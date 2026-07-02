@@ -1,0 +1,50 @@
+import Link from "next/link";
+import { ensureAppUser } from "@/lib/users";
+import { planAllows } from "@/lib/plans";
+import { USING_MOCK_AI } from "@/lib/ai";
+import { LinkedInFlow } from "@/components/linkedin/linkedin-flow";
+
+export default async function LinkedInPage() {
+  const user = await ensureAppUser();
+  const canUse = planAllows(user?.current_plan ?? "free", "linkedin");
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <div className="flex items-center gap-3">
+        <h1 className="text-2xl font-semibold tracking-tight">LinkedIn optimization</h1>
+        <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-foreground/40">
+          Paid
+        </span>
+      </div>
+      <p className="mt-1 text-sm text-foreground/55">
+        Get a JD-matched score and a prioritized checklist to make recruiters find — and pick — you.
+      </p>
+
+      {!canUse ? (
+        <div className="mt-8 rounded-2xl border border-brand/30 bg-brand/10 p-8 text-center">
+          <p className="text-sm text-foreground/80">
+            LinkedIn optimization is part of the <span className="font-semibold text-white">Resume + LinkedIn</span> plan.
+          </p>
+          <Link
+            href="/dashboard/billing"
+            className="mt-4 inline-block rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
+          >
+            Unlock LinkedIn →
+          </Link>
+        </div>
+      ) : (
+        <>
+          {USING_MOCK_AI && (
+            <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
+              Dev mode — analysis uses the built-in mock engine. Set <code>AI_SERVICE_URL</code> for the
+              real agent.
+            </p>
+          )}
+          <div className="mt-8">
+            <LinkedInFlow />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

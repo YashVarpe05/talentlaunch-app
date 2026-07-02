@@ -1,0 +1,34 @@
+import { MatchFlow } from "@/components/resume/match-flow";
+import { USING_MOCK_AI } from "@/lib/ai";
+import { ensureAppUser } from "@/lib/users";
+import { planAllows } from "@/lib/plans";
+
+export default async function ResumePage() {
+  const user = await ensureAppUser();
+  const canOptimize = planAllows(user?.current_plan ?? "free", "resume_optimize");
+  return (
+    <div className="mx-auto max-w-3xl">
+      <div className="flex items-center gap-3">
+        <h1 className="text-2xl font-semibold tracking-tight">Resume match</h1>
+        <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-foreground/40">
+          Free
+        </span>
+      </div>
+      <p className="mt-1 text-sm text-foreground/55">
+        Upload your resume and a job description to see your ATS match score and exactly which gaps to
+        close.
+      </p>
+
+      {USING_MOCK_AI && (
+        <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
+          Dev mode — scoring uses the built-in mock engine. Set <code>AI_SERVICE_URL</code> to switch
+          to the real agent (no other code changes needed).
+        </p>
+      )}
+
+      <div className="mt-8">
+        <MatchFlow canOptimize={canOptimize} />
+      </div>
+    </div>
+  );
+}
