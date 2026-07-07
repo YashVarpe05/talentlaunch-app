@@ -96,6 +96,12 @@ async function reportTests() {
   check("orphan skills flagged", cats.seniority.checks.find((c) => c.id === "skill_evidence")?.status !== "pass");
   check("leadership pass at entry level", cats.seniority.checks.find((c) => c.id === "leadership_signals")?.status === "pass");
   check("seniority not 0%", cats.seniority.score > 0, cats.seniority.score);
+
+  // Peer benchmarking — Yash's resume is React/Node → web_dev, entry level.
+  const bench = cats.seniority.checks.find((c) => c.id === "peer_benchmark");
+  check("peer_benchmark present", !!bench, bench);
+  check("detects web_dev track", bench?.summary.includes("Web Development") === true, bench?.summary);
+  check("reads as entry level (student)", bench?.summary.includes("Student / Entry level") === true, bench?.summary);
   check("every check has FAQs", report.categories.every((c) => c.checks.every((k) => k.faqs.length > 0)));
   check("filename check pass", cats.ats_essentials.checks.find((c) => c.id === "filename")?.status === "pass");
 

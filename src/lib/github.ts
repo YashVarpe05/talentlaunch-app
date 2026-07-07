@@ -20,10 +20,19 @@ export const githubConfigured = Boolean(
   CLIENT_ID && CLIENT_SECRET && process.env.TOKEN_ENCRYPTION_KEY,
 );
 
-/** Canonical callback URL. Behind proxies/custom domains req.url's origin can
- *  be wrong — set APP_URL to pin it; falls back to the request origin. */
+/** Canonical callback URL — must exactly match the URL registered on the
+ *  GitHub OAuth App. Resolution order:
+ *   1. APP_URL (explicit override for custom domains)
+ *   2. VERCEL_PROJECT_PRODUCTION_URL (auto on Vercel — pins EVERY deployment,
+ *      including preview URLs, to the one production callback so only a single
+ *      URL needs registering on GitHub)
+ *   3. the request origin (local dev → http://localhost:3000)
+ */
 export function callbackUrl(reqUrl: string): string {
-  const base = process.env.APP_URL || new URL(reqUrl).origin;
+  const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  const base =
+    process.env.APP_URL ||
+    (vercelProd ? `https://${vercelProd}` : new URL(reqUrl).origin);
   return new URL("/api/github/callback", base).toString();
 }
 

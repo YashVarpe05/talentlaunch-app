@@ -12,6 +12,7 @@
 import { hasSection } from "./resume-parse";
 import { structureResume, analyzeTimeline, type StructuredResume } from "./resume-structured";
 import { textHasSkill } from "./skill-match";
+import { benchmarkResume } from "./peer-benchmark";
 
 export type CheckStatus = "pass" | "warning" | "fail" | "info";
 
@@ -425,9 +426,33 @@ function discriminationChecks(s: StructuredResume, text: string, now: Date): Che
   return checks;
 }
 
-function seniorityChecks(s: StructuredResume): CheckResult[] {
+function seniorityChecks(s: StructuredResume, now: Date): CheckResult[] {
   const checks: CheckResult[] = [];
   const expProjText = `${s.experience.map((e) => e.bullets.join(" ")).join(" ")} ${s.projectsText}`.trim();
+
+  // Peer benchmarking — detect the target track and compare against the core
+  // skills peers in that track show, plus an experience-band estimate.
+  const skillText = `${s.skills.join(", ")} ${expProjText} ${s.educationText} ${s.experience.map((e) => e.header).join(" ")}`;
+  const bench = benchmarkResume({ skillText, experience: s.experience, graduationYear: s.graduationYear, now });
+  const covPct = Math.round(bench.coverage * 100);
+  checks.push({
+    id: "peer_benchmark",
+    category: "seniority",
+    title: "Peer Benchmarking",
+    status: bench.coverage >= 0.7 ? "pass" : bench.coverage >= 0.4 ? "warning" : "fail",
+    engine: "rule",
+    summary: `${bench.present.length}/${bench.coreSkills.length} core ${bench.trackLabel} skills (${covPct}%) · reads as ${bench.seniority}.`,
+    detail: `Compared against the table-stakes skills recruiters expect for ${bench.trackLabel} roles. Missing core skills weaken both keyword matching and credibility versus peers targeting the same roles.`,
+    evidence: bench.missing.length ? [{ text: bench.missing.join(", "), note: `expected for ${bench.trackLabel}, not found` }] : undefined,
+    fix: bench.missing.length
+      ? `Add honest evidence of the core skills you actually have from: ${bench.missing.join(", ")}. Don't list skills you can't back up — build a small project instead.`
+      : undefined,
+    faqs: [
+      { q: "How is my target role detected?", a: "From the skills already on your resume — we match them against common role profiles and benchmark against the closest one." },
+      { q: "What if my target role is different?", a: "Add the skills for your actual target role; the benchmark follows the skills you list, so it will re-detect." },
+    ],
+    weight: 3,
+  });
 
   // Skill evidence — orphan (listed, undemonstrated) vs hidden (demonstrated, unlisted).
   const orphan = s.skills.filter((skill) => skill.length >= 2 && !textHasSkill(expProjText, skill));
@@ -507,7 +532,7 @@ export function buildRuleReport(input: CheckerInput): ResumeReport {
     hr_red_flags: [], // filled by LLM merge (HR red flags)
     linkedin_compat: [], // filled by LLM merge when a LinkedIn PDF is provided
     discrimination: discriminationChecks(s, input.resumeText, now),
-    seniority: seniorityChecks(s),
+    seniority: seniorityChecks(s, now),
   };
 
   return assembleReport(byCategory, false, now);

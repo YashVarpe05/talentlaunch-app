@@ -67,11 +67,24 @@ export function totalExperienceMonths(experience: ExperienceEntry[], now = new D
   return months;
 }
 
-function estimateSeniority(experience: ExperienceEntry[], months: number): SeniorityBand {
-  const hasSeniorTitle = /\b(senior|lead|principal|manager|head|director|staff)\b/i.test(
-    experience.map((e) => e.header).join(" "),
-  );
-  if (hasSeniorTitle || months >= 60) return "Senior";
+function estimateSeniority(
+  experience: ExperienceEntry[],
+  months: number,
+  graduationYear: number | null,
+  now: Date,
+): SeniorityBand {
+  // Not yet graduated → student, regardless of club-role tenure. This also
+  // stops a volunteer "Club Lead" title from reading as a senior engineer.
+  if (graduationYear && graduationYear > now.getFullYear()) return "Student / Entry level";
+
+  // Senior TITLES only — "Club Lead"/"Team Lead" are excluded (a bare "lead"
+  // is too broad); and a title only counts when backed by real tenure.
+  const hasSeniorTitle =
+    /\b(senior|principal|staff|director|vp|head of|engineering lead|tech lead|architect)\b/i.test(
+      experience.map((e) => e.header).join(" "),
+    ) || /\bmanager\b/i.test(experience.map((e) => e.header).join(" "));
+
+  if (months >= 60 || (hasSeniorTitle && months >= 24)) return "Senior";
   if (months >= 24) return "Mid-level";
   if (months >= 6) return "Junior";
   return "Student / Entry level";
@@ -80,6 +93,7 @@ function estimateSeniority(experience: ExperienceEntry[], months: number): Senio
 export function benchmarkResume(opts: {
   skillText: string; // resume text to scan for skills (skills + bullets + projects)
   experience: ExperienceEntry[];
+  graduationYear?: number | null;
   now?: Date;
 }): PeerBenchmark {
   const now = opts.now ?? new Date();
@@ -96,7 +110,7 @@ export function benchmarkResume(opts: {
     present,
     missing,
     coverage: coreSkills.length ? present.length / coreSkills.length : 0,
-    seniority: estimateSeniority(opts.experience, monthsExperience),
+    seniority: estimateSeniority(opts.experience, monthsExperience, opts.graduationYear ?? null, now),
     monthsExperience,
   };
 }
