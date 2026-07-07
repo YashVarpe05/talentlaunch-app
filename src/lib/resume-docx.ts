@@ -39,15 +39,7 @@ export async function markdownToDocx(markdown: string): Promise<Buffer> {
         }),
       );
     } else if (t.type === "list") {
-      for (const item of t.items) {
-        children.push(
-          new Paragraph({
-            bullet: { level: 0 },
-            spacing: { after: 40 },
-            children: [new TextRun({ text: clean(item.text), size: 22, font: FONT })],
-          }),
-        );
-      }
+      pushListItems(t as unknown as { items: { text: string; tokens: unknown[] }[] }, 0, children);
     } else if (t.type !== "space" && "text" in t && typeof t.text === "string" && t.text.trim()) {
       children.push(
         new Paragraph({ children: [new TextRun({ text: clean(t.text), size: 22, font: FONT })] }),
@@ -68,10 +60,39 @@ export async function markdownToDocx(markdown: string): Promise<Buffer> {
   return Packer.toBuffer(doc);
 }
 
+/** Flatten a (possibly nested) markdown list into bulleted paragraphs.
+ *  LLM output regularly nests: project title bullet → achievement sub-bullets. */
+function pushListItems(
+  list: { items: { text: string; tokens: unknown[] }[] },
+  level: number,
+  children: Paragraph[],
+): void {
+  for (const item of list.items) {
+    const toks = item.tokens as { type: string; text?: string }[];
+    // The item's own text = everything except nested lists.
+    const own = toks.filter((tk) => tk.type !== "list").map((tk) => tk.text ?? "").join(" ");
+    const text = clean(own || item.text);
+    if (text) {
+      children.push(
+        new Paragraph({
+          bullet: { level },
+          spacing: { after: 40 },
+          children: [new TextRun({ text, size: 22, font: FONT })],
+        }),
+      );
+    }
+    for (const tk of toks) {
+      if (tk.type === "list") {
+        pushListItems(tk as unknown as { items: { text: string; tokens: unknown[] }[] }, Math.min(level + 1, 2), children);
+      }
+    }
+  }
+}
+
 function clean(md: string): string {
   return md
     .replace(/\*\*/g, "")
     .replace(/[*_`]/g, "")
-    .replace(/\\n/g, " ")
+    .replace(/\s*\n\s*/g, " ") // collapse soft-wrapped lines into spaces
     .trim();
 }

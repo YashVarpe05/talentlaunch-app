@@ -1,14 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ScoreGauge } from "@/components/score-gauge";
-import { PROJECT_TEMPLATES, type ProjectTemplate } from "@/lib/projects";
 import type { Category } from "@/lib/ai";
+
+/** Client-safe template metadata — the file contents stay server-side. */
+export type TemplateMeta = {
+  id: string;
+  category: Category;
+  title: string;
+  description: string;
+  skills: string[];
+  fileCount: number;
+};
 
 type GhStatus = {
   connected: boolean;
   configured: boolean;
   revoked?: boolean;
+  cached?: boolean;
   username?: string;
   score?: number;
   repoCount?: number;
@@ -21,75 +31,140 @@ const tracks: { id: Category; label: string }[] = [
   { id: "ai_ml", label: "AI / ML" },
 ];
 
-export function GithubFlow() {
+export function GithubFlow({
+  templates,
+  initialError,
+  initialTrack,
+}: {
+  templates: TemplateMeta[];
+  initialError?: string;
+  initialTrack?: Category;
+}) {
   const [status, setStatus] = useState<GhStatus | null>(null);
-  const [track, setTrack] = useState<Category>("web_dev");
+  const [statusError, setStatusError] = useState("");
+  const [banner, setBanner] = useState(initialError ?? "");
+  const [track, setTrack] = useState<Category>(initialTrack ?? "web_dev");
+  const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
-    fetch("/api/github/status")
-      .then((r) => r.json())
-      .then(setStatus)
-      .catch(() => setStatus({ connected: false, configured: false }));
+  // No synchronous setState before the first await — the effect below calls
+  // this directly and the react-hooks/set-state-in-effect rule (rightly)
+  // requires state updates to happen past an async boundary.
+  const loadStatus = useCallback(async (refresh = false) => {
+    try {
+      const res = await fetch(`/api/github/status${refresh ? "?refresh=1" : ""}`);
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusError(data.error ?? "Couldn't reach GitHub — try again shortly.");
+        return;
+      }
+      setStatusError("");
+      setStatus(data);
+    } catch {
+      setStatusError("Network error — try again.");
+    } finally {
+      setRefreshing(false);
+    }
   }, []);
 
-  if (!status) {
+  useEffect(() => {
+    // Initial load — setState only inside promise callbacks (lint-safe).
+    fetch("/api/github/status")
+      .then(async (res) => ({ ok: res.ok, data: await res.json() }))
+      .then(({ ok, data }) =>
+        ok ? setStatus(data) : setStatusError(data.error ?? "Couldn't reach GitHub — try again shortly."),
+      )
+      .catch(() => setStatusError("Network error — try again."));
+  }, []);
+
+  if (!status && !statusError) {
     return <p className="text-sm text-foreground/50">Checking your GitHub connection…</p>;
   }
 
-  if (!status.connected) {
-    return <ConnectCard configured={status.configured} revoked={status.revoked} />;
-  }
-
-  const templates = PROJECT_TEMPLATES.filter((t) => t.category === track);
-
   return (
-    <div className="space-y-8">
-      {/* Profile audit */}
-      <div className="flex flex-col items-center gap-6 rounded-2xl border border-white/10 bg-white/[0.02] p-6 sm:flex-row">
-        <ScoreGauge value={status.score ?? 0} />
-        <div className="flex-1 text-center sm:text-left">
-          <p className="text-xs uppercase tracking-wider text-foreground/40">
-            github.com/{status.username} · {status.repoCount} repos
-          </p>
-          <h2 className="mt-1 text-2xl font-semibold">Profile score</h2>
-          <ul className="mt-3 space-y-1.5">
-            {(status.gaps ?? []).map((g) => (
-              <li key={g} className="flex items-start gap-2 text-sm text-foreground/65">
-                <span className="mt-0.5 text-amber-300">⚠</span>
-                {g}
-              </li>
-            ))}
-          </ul>
-        </div>
-        <DisconnectButton onDone={() => setStatus({ connected: false, configured: status.configured })} />
-      </div>
+    <div className="space-y-6">
+      {banner && (
+        <p className="flex items-start justify-between gap-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
+          {banner}
+          <button onClick={() => setBanner("")} className="text-rose-300/60 hover:text-rose-200">✕</button>
+        </p>
+      )}
 
-      {/* Project recommendations */}
-      <div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold">Add a portfolio project</h3>
-          <div className="flex gap-2">
-            {tracks.map((t) => (
+      {statusError && (
+        <p className="rounded-lg border border-amber-400/25 bg-amber-400/[0.07] px-4 py-2.5 text-sm text-amber-300">
+          {statusError}{" "}
+          <button onClick={() => loadStatus()} className="underline underline-offset-2">Retry</button>
+        </p>
+      )}
+
+      {status && !status.connected && <ConnectCard configured={status.configured} revoked={status.revoked} />}
+
+      {status?.connected && (
+        <>
+          {/* Profile audit */}
+          <div className="flex flex-col items-center gap-6 rounded-2xl border border-white/10 bg-white/[0.02] p-6 sm:flex-row">
+            <ScoreGauge value={status.score ?? 0} />
+            <div className="flex-1 text-center sm:text-left">
+              <p className="text-xs uppercase tracking-wider text-foreground/40">
+                github.com/{status.username} · {status.repoCount} repos
+                {status.cached && " · cached"}
+              </p>
+              <h2 className="mt-1 text-2xl font-semibold">Profile score</h2>
+              <ul className="mt-3 space-y-1.5">
+                {(status.gaps ?? []).map((g) => (
+                  <li key={g} className="flex items-start gap-2 text-sm text-foreground/65">
+                    <span className="mt-0.5 text-amber-300">⚠</span>
+                    {g}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="flex flex-col gap-2">
               <button
-                key={t.id}
-                onClick={() => setTrack(t.id)}
-                className={`rounded-full border px-3.5 py-1.5 text-xs transition-colors ${
-                  track === t.id
-                    ? "border-brand bg-brand/15 text-brand-light"
-                    : "border-white/10 text-foreground/60 hover:border-white/20"
-                }`}
+                onClick={() => {
+                  setRefreshing(true);
+                  void loadStatus(true);
+                }}
+                disabled={refreshing}
+                className="rounded-full border border-white/15 px-4 py-2 text-xs text-foreground/60 hover:bg-white/5 disabled:opacity-50"
               >
-                {t.label}
+                {refreshing ? "Re-auditing…" : "Refresh audit"}
               </button>
-            ))}
+              <DisconnectButton
+                onDone={() => setStatus({ connected: false, configured: status.configured })}
+              />
+            </div>
           </div>
-        </div>
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
-          {templates.map((t) => (
-            <ProjectCard key={t.id} template={t} />
-          ))}
-        </div>
-      </div>
+
+          {/* Project recommendations */}
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold">Add a portfolio project</h3>
+              <div className="flex gap-2">
+                {tracks.map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setTrack(t.id)}
+                    className={`rounded-full border px-3.5 py-1.5 text-xs transition-colors ${
+                      track === t.id
+                        ? "border-brand bg-brand/15 text-brand-light"
+                        : "border-white/10 text-foreground/60 hover:border-white/20"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="mt-4 grid gap-4 md:grid-cols-2">
+              {templates
+                .filter((t) => t.category === track)
+                .map((t) => (
+                  <ProjectCard key={t.id} template={t} />
+                ))}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -112,8 +187,9 @@ function ConnectCard({ configured, revoked }: { configured: boolean; revoked?: b
       </p>
       {!configured && (
         <p className="mx-auto mt-4 max-w-md rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
-          Dev mode — GitHub OAuth keys aren&apos;t set, so pushes are simulated. Add{" "}
-          <code>GITHUB_CLIENT_ID</code> + <code>GITHUB_CLIENT_SECRET</code> for real repos.
+          Dev mode — GitHub OAuth keys aren&apos;t set, so the connection and pushes are simulated.
+          Add <code>GITHUB_CLIENT_ID</code>, <code>GITHUB_CLIENT_SECRET</code> and{" "}
+          <code>TOKEN_ENCRYPTION_KEY</code> for real repos.
         </p>
       )}
       <a
@@ -129,12 +205,12 @@ function ConnectCard({ configured, revoked }: { configured: boolean; revoked?: b
 type PushState =
   | { phase: "idle" }
   | { phase: "pushing"; step: number }
-  | { phase: "done"; repoUrl: string; steps: string[]; mock?: boolean }
+  | { phase: "done"; repoUrl: string; mock?: boolean }
   | { phase: "error"; message: string };
 
 const PUSH_STEPS = ["Creating repository…", "Generating README…", "Pushing files…"];
 
-function ProjectCard({ template }: { template: ProjectTemplate }) {
+function ProjectCard({ template }: { template: TemplateMeta }) {
   const [state, setState] = useState<PushState>({ phase: "idle" });
 
   async function push() {
@@ -157,7 +233,7 @@ function ProjectCard({ template }: { template: ProjectTemplate }) {
         setState({ phase: "error", message: data.error ?? "Push failed." });
         return;
       }
-      setState({ phase: "done", repoUrl: data.repoUrl, steps: data.steps, mock: data.mock });
+      setState({ phase: "done", repoUrl: data.repoUrl, mock: data.mock });
     } catch {
       setState({ phase: "error", message: "Network error — please try again." });
     } finally {
@@ -176,7 +252,7 @@ function ProjectCard({ template }: { template: ProjectTemplate }) {
           </span>
         ))}
       </div>
-      <p className="mt-2 text-xs text-foreground/35">{template.files.length + 1} files · README included</p>
+      <p className="mt-2 text-xs text-foreground/35">{template.fileCount} files · README included</p>
 
       <div className="mt-4">
         {state.phase === "idle" && (
@@ -201,9 +277,7 @@ function ProjectCard({ template }: { template: ProjectTemplate }) {
         )}
         {state.phase === "done" && (
           <div className="rounded-lg border border-emerald-400/25 bg-emerald-400/[0.07] p-3 text-sm">
-            <p className="text-emerald-300">
-              ✓ Repo created{state.mock ? " (simulated — dev mode)" : ""}
-            </p>
+            <p className="text-emerald-300">✓ Repo created{state.mock ? " (simulated — dev mode)" : ""}</p>
             <a
               href={state.repoUrl}
               target="_blank"
@@ -237,7 +311,7 @@ function DisconnectButton({ onDone }: { onDone: () => void }) {
         onDone();
       }}
       disabled={busy}
-      className="self-start rounded-full border border-white/15 px-4 py-2 text-xs text-foreground/60 hover:bg-white/5 disabled:opacity-50"
+      className="rounded-full border border-white/15 px-4 py-2 text-xs text-foreground/60 hover:bg-white/5 disabled:opacity-50"
     >
       {busy ? "Disconnecting…" : "Disconnect"}
     </button>

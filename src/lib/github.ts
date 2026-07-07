@@ -5,15 +5,39 @@ import crypto from "crypto";
 // GitHub integration (Phase 5) — classic OAuth App, `public_repo` scope.
 // MVP choice: non-expiring user token, simplest vault. Production upgrade
 // path: GitHub App (fine-grained perms, expiring tokens, 15k req/hr).
-// Dry-run mode: when GITHUB_CLIENT_ID/SECRET are unset, pushes are simulated
-// so the whole flow is testable with zero keys (same pattern as payments).
+// Dry-run mode: when not fully configured, pushes are simulated so the
+// whole flow is testable with zero keys (same pattern as payments).
 // ─────────────────────────────────────────────────────────────────────
 
 const CLIENT_ID = process.env.GITHUB_CLIENT_ID;
 const CLIENT_SECRET = process.env.GITHUB_CLIENT_SECRET;
 const API = "https://api.github.com";
 
-export const githubConfigured = Boolean(CLIENT_ID && CLIENT_SECRET);
+// TOKEN_ENCRYPTION_KEY is required too — without it the OAuth callback can't
+// persist the token (encryptToken throws), so treat the integration as
+// unconfigured rather than letting users authorize into a guaranteed failure.
+export const githubConfigured = Boolean(
+  CLIENT_ID && CLIENT_SECRET && process.env.TOKEN_ENCRYPTION_KEY,
+);
+
+/** Canonical callback URL. Behind proxies/custom domains req.url's origin can
+ *  be wrong — set APP_URL to pin it; falls back to the request origin. */
+export function callbackUrl(reqUrl: string): string {
+  const base = process.env.APP_URL || new URL(reqUrl).origin;
+  return new URL("/api/github/callback", base).toString();
+}
+
+/** Error with the GitHub HTTP status attached so callers can branch
+ *  (401 = revoked auth, 403/429 = rate limit, 5xx = transient). */
+export class GhError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+    this.name = "GhError";
+  }
+}
 
 // ── OAuth ────────────────────────────────────────────────────────────
 export function makeState(): string {
@@ -56,10 +80,16 @@ function headers(token: string): Record<string, string> {
 }
 
 async function gh<T>(token: string, path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API}${path}`, { ...init, headers: { ...headers(token), ...(init?.headers ?? {}) } });
+  const res = await fetch(`${API}${path}`, {
+    ...init,
+    headers: { ...headers(token), ...(init?.headers ?? {}) },
+  });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`GitHub ${init?.method ?? "GET"} ${path} → ${res.status}: ${body.slice(0, 200)}`);
+    throw new GhError(
+      `GitHub ${init?.method ?? "GET"} ${path} → ${res.status}: ${body.slice(0, 200)}`,
+      res.status,
+    );
   }
   return (await res.json()) as T;
 }
@@ -70,7 +100,6 @@ export type GhRepo = {
   language: string | null;
   pushed_at: string;
   fork: boolean;
-  has_readme?: boolean;
 };
 
 export async function getUser(token: string): Promise<{ login: string; html_url: string }> {
@@ -81,9 +110,13 @@ export async function listRepos(token: string): Promise<GhRepo[]> {
   return gh(token, "/user/repos?per_page=100&sort=pushed&type=owner");
 }
 
+/** true = has README, false = confirmed missing (404). Other errors throw —
+ *  a rate limit must not be counted as "no README" and deflate the score. */
 async function repoHasReadme(token: string, owner: string, repo: string): Promise<boolean> {
   const res = await fetch(`${API}/repos/${owner}/${repo}/readme`, { headers: headers(token) });
-  return res.ok;
+  if (res.ok) return true;
+  if (res.status === 404) return false;
+  throw new GhError(`GitHub GET /repos/${owner}/${repo}/readme → ${res.status}`, res.status);
 }
 
 export async function createRepo(
@@ -97,6 +130,30 @@ export async function createRepo(
   });
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Get the branch ref, retrying briefly — after createRepo(auto_init) GitHub
+ *  writes the initial commit asynchronously, so the ref can 404 at first. */
+async function getRefWithRetry(
+  token: string,
+  owner: string,
+  repo: string,
+  branch: string,
+): Promise<{ object: { sha: string } }> {
+  const delays = [0, 600, 1200, 2400];
+  let lastError: unknown;
+  for (const delay of delays) {
+    if (delay) await sleep(delay);
+    try {
+      return await gh(token, `/repos/${owner}/${repo}/git/ref/heads/${branch}`);
+    } catch (e) {
+      lastError = e;
+      if (!(e instanceof GhError) || e.status !== 404) throw e;
+    }
+  }
+  throw lastError;
+}
+
 /** Push files as ONE commit via the Git Data API.
  *  Sequence (MUST be serial — create/update endpoints conflict in parallel):
  *  ref → base commit → base tree → blobs → tree → commit → update ref */
@@ -108,7 +165,7 @@ export async function pushFiles(
   files: { path: string; content: string }[],
   message: string,
 ): Promise<{ commitSha: string }> {
-  const ref = await gh<{ object: { sha: string } }>(token, `/repos/${owner}/${repo}/git/ref/heads/${branch}`);
+  const ref = await getRefWithRetry(token, owner, repo, branch);
   const baseCommitSha = ref.object.sha;
 
   const baseCommit = await gh<{ tree: { sha: string } }>(
@@ -151,7 +208,7 @@ export type GithubAudit = {
 };
 
 export async function auditProfile(token: string): Promise<GithubAudit & { username: string }> {
-  const [user, repos] = [await getUser(token), await listRepos(token)];
+  const [user, repos] = await Promise.all([getUser(token), listRepos(token)]);
   const own = repos.filter((r) => !r.fork);
   const gaps: string[] = [];
   let score = 0;
@@ -160,12 +217,12 @@ export async function auditProfile(token: string): Promise<GithubAudit & { usern
   score += Math.min(own.length, 5) * 5;
   if (own.length < 3) gaps.push(`Only ${own.length} original repo${own.length === 1 ? "" : "s"} — recruiters look for 3+.`);
 
-  // README coverage on the 6 most recent (0–35)
+  // README coverage on the 6 most recent (0–35) — parallel, one round trip.
   const recent = own.slice(0, 6);
-  let readmeCount = 0;
-  for (const r of recent) {
-    if (await repoHasReadme(token, user.login, r.name)) readmeCount++;
-  }
+  const readmeFlags = await Promise.all(
+    recent.map((r) => repoHasReadme(token, user.login, r.name)),
+  );
+  const readmeCount = readmeFlags.filter(Boolean).length;
   score += recent.length ? Math.round((readmeCount / recent.length) * 35) : 0;
   if (recent.length && readmeCount < recent.length) {
     gaps.push(`${recent.length - readmeCount} of your recent repos have no README — they read as unfinished.`);

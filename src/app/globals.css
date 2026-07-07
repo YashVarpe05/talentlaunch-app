@@ -24,3 +24,13 @@ body {
   font-family: var(--font-sans), system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
+
+/* Live document editor — empty-bullet placeholder + serif resume look */
+.resume-doc [contenteditable][data-placeholder]:empty::before {
+  content: attr(data-placeholder);
+  color: #b8b8b8;
+  pointer-events: none;
+}
+.resume-doc {
+  font-family: Georgia, "Times New Roman", serif;
+}

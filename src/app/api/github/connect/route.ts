@@ -1,21 +1,25 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
-import { authorizeUrl, githubConfigured, makeState } from "@/lib/github";
+import { authorizeUrl, callbackUrl, githubConfigured, makeState } from "@/lib/github";
+import { requireFeature } from "@/lib/users";
 
 export const runtime = "nodejs";
 
 // Step 1 of OAuth: redirect the user to GitHub's authorize page.
+// Gated: connecting GitHub is part of the Full Package feature.
 export async function GET(req: Request) {
-  const { userId } = await auth();
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const gate = await requireFeature("github");
+  if (gate.response) return gate.response;
 
+  // Dev mode (no OAuth keys): mark a simulated connection via cookie so the
+  // whole flow — audit + simulated push — is exercisable with zero keys.
   if (!githubConfigured) {
-    return NextResponse.redirect(new URL("/dashboard/github?dev=1", req.url));
+    const res = NextResponse.redirect(new URL("/dashboard/github?connected=1", req.url));
+    res.cookies.set("gh_dev", "1", { httpOnly: true, sameSite: "lax", path: "/" });
+    return res;
   }
 
   const state = makeState();
-  const redirectUri = new URL("/api/github/callback", req.url).toString();
-  const res = NextResponse.redirect(authorizeUrl(state, redirectUri));
+  const res = NextResponse.redirect(authorizeUrl(state, callbackUrl(req.url)));
   res.cookies.set("gh_oauth_state", state, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",

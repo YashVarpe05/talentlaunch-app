@@ -2,6 +2,7 @@ import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
 import { Logo } from "@/components/logo";
+import { PoweredByDorkLab } from "@/components/powered-by-dorklab";
 
 export default async function Home() {
   const { userId } = await auth();
@@ -63,6 +64,7 @@ export default async function Home() {
             </SignUpButton>
           )}
         </div>
+        <PoweredByDorkLab align="center" className="mt-10" />
       </section>
     </main>
   );

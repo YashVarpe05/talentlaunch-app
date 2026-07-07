@@ -36,8 +36,8 @@ export default async function LinkedInPage() {
         <>
           {USING_MOCK_AI && (
             <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
-              Dev mode — analysis uses the built-in mock engine. Set <code>AI_SERVICE_URL</code> for the
-              real agent.
+              Dev mode — analysis uses the built-in mock engine. Set <code>GEMINI_API_KEY</code>{" "}
+              (free) or <code>ANTHROPIC_API_KEY</code> for real AI analysis.
             </p>
           )}
           <div className="mt-8">

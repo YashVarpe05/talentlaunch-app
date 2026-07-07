@@ -1,47 +1,93 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
 import { extractResumeText } from "@/lib/extract";
-import { optimizeResume, type Category } from "@/lib/ai";
-import { ensureAppUser } from "@/lib/users";
-import { planAllows } from "@/lib/plans";
+import { AiBusyError, optimizeResume, parseCategory } from "@/lib/ai";
+import { requireFeature } from "@/lib/users";
+import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
+import { enforceDailyLimit } from "@/lib/usage";
+import { getSupabaseAdmin } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
-  const { userId } = await auth();
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const gate = await requireFeature("resume_optimize");
+  if (gate.response) return gate.response;
 
-  // Plan gate — server-side enforcement (not just the UI).
-  const user = await ensureAppUser();
-  if (!planAllows(user?.current_plan ?? "free", "resume_optimize")) {
-    return NextResponse.json(
-      { error: "Optimizing your resume needs a paid plan." },
-      { status: 403 },
-    );
-  }
+  const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "resume_optimize");
+  if (limited) return limited;
 
   const form = await req.formData();
   const file = form.get("resume");
+  const resumeTextField = String(form.get("resumeText") ?? "").trim();
   const jdText = String(form.get("jd") ?? "").trim();
-  const categoryRaw = String(form.get("category") ?? "");
-  const category = (["dsa", "web_dev", "ai_ml"].includes(categoryRaw)
-    ? categoryRaw
-    : undefined) as Category | undefined;
+  const category = parseCategory(form.get("category"));
+  const resumeId = String(form.get("resumeId") ?? "").trim() || null;
 
-  if (!(file instanceof File)) {
-    return NextResponse.json({ error: "Resume file required." }, { status: 400 });
-  }
-  if (jdText.length < 30) {
-    return NextResponse.json({ error: "Job description required." }, { status: 400 });
+  if (jdText.length < 30 || jdText.length > MAX_TEXT_CHARS) {
+    return NextResponse.json({ error: "Job description required (and within limits)." }, { status: 400 });
   }
 
+  // Accept pre-extracted text (from the match step — avoids re-uploading and
+  // re-parsing the same file) or a fresh file upload.
   let resumeText: string;
-  try {
-    resumeText = await extractResumeText(file);
-  } catch {
-    return NextResponse.json({ error: "Couldn't read that file." }, { status: 400 });
+  if (resumeTextField) {
+    if (resumeTextField.length > MAX_TEXT_CHARS) {
+      return NextResponse.json({ error: "Resume text too large." }, { status: 400 });
+    }
+    resumeText = resumeTextField;
+  } else {
+    if (!(file instanceof File)) {
+      return NextResponse.json({ error: "Resume file required." }, { status: 400 });
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json({ error: "File too large (max 5 MB)." }, { status: 400 });
+    }
+    try {
+      resumeText = await extractResumeText(file);
+    } catch {
+      return NextResponse.json({ error: "Couldn't read that file." }, { status: 400 });
+    }
   }
 
-  const result = await optimizeResume({ resumeText, jdText, category });
-  return NextResponse.json(result);
+  if (resumeText.replace(/\s/g, "").length < 50) {
+    return NextResponse.json(
+      { error: "Your resume looks empty or image-based — ATS can't read it. Upload a text PDF/DOCX." },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const result = await optimizeResume({ resumeText, jdText, category });
+    if (resumeId) await persistOptimized(resumeId, gate.user.id, result);
+    return NextResponse.json(result);
+  } catch (e) {
+    if (e instanceof AiBusyError) {
+      return NextResponse.json({ error: e.message }, { status: 503 });
+    }
+    console.error("[resume/optimize] failed:", e);
+    return NextResponse.json({ error: "Optimization service is unavailable — try again." }, { status: 502 });
+  }
+}
+
+/** Merge the optimized markdown + change list into the resume's existing
+ *  match_breakdown jsonb — best-effort, never blocks the response. */
+async function persistOptimized(
+  resumeId: string,
+  userId: string,
+  result: Awaited<ReturnType<typeof optimizeResume>>,
+): Promise<void> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  try {
+    const { data: existing } = await supabase
+      .from("resumes")
+      .select("match_breakdown")
+      .eq("id", resumeId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (!existing) return; // not this user's resume — don't write
+    const merged = { ...(existing.match_breakdown as object), optimized_markdown: result.markdown, changes: result.changes };
+    await supabase.from("resumes").update({ match_breakdown: merged }).eq("id", resumeId).eq("user_id", userId);
+  } catch (e) {
+    console.error("[resume/optimize] history persist failed:", e);
+  }
 }

@@ -1,6 +1,8 @@
-import { currentUser } from "@clerk/nextjs/server";
+import { cache } from "react";
+import { NextResponse } from "next/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
 import { getSupabaseAdmin } from "./supabase/admin";
-import type { Plan } from "./plans";
+import { planAllows, type Feature, type Plan } from "./plans";
 
 export type { Plan };
 
@@ -12,12 +14,13 @@ export type AppUser = {
 };
 
 /**
- * Get the signed-in Clerk user and upsert a matching row into Supabase
- * `app_users` (Clerk is the source of truth for identity; Supabase stores
- * app data keyed by the Clerk user id). Degrades gracefully if Supabase
- * isn't configured yet.
+ * Get the signed-in Clerk user and their app row (plan) from Supabase.
+ * Read-first (no write on every render); inserts only on first sight.
+ * On a runtime DB error we retry with a plain SELECT before giving up, so a
+ * transient upsert failure doesn't downgrade a paying user to "free".
+ * Deduped per-request via React cache().
  */
-export async function ensureAppUser(): Promise<AppUser | null> {
+export const ensureAppUser = cache(async (): Promise<AppUser | null> => {
   const user = await currentUser();
   if (!user) return null;
 
@@ -26,14 +29,58 @@ export async function ensureAppUser(): Promise<AppUser | null> {
   const fallback: AppUser = { id: user.id, email, name, current_plan: "free" };
 
   const supabase = getSupabaseAdmin();
-  if (!supabase) return fallback; // backend not wired yet
+  if (!supabase) return fallback; // backend not wired yet (dev mode)
 
-  const { data, error } = await supabase
+  // Read-first — the common case after first sign-in.
+  const { data: existing, error: readError } = await supabase
     .from("app_users")
-    .upsert({ id: user.id, email, name }, { onConflict: "id" })
     .select("id, email, name, current_plan")
-    .single();
+    .eq("id", user.id)
+    .maybeSingle();
+  if (existing) return existing as AppUser;
 
-  if (error || !data) return fallback;
-  return data as AppUser;
+  if (!readError) {
+    // Genuinely new user — create the row.
+    const { data: created, error: insertError } = await supabase
+      .from("app_users")
+      .upsert({ id: user.id, email, name }, { onConflict: "id" })
+      .select("id, email, name, current_plan")
+      .single();
+    if (created) return created as AppUser;
+    if (insertError) console.error("[users] insert failed:", insertError.message);
+  } else {
+    console.error("[users] read failed:", readError.message);
+    // One retry — a transient read error must not demote a paying user.
+    const { data: retry } = await supabase
+      .from("app_users")
+      .select("id, email, name, current_plan")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (retry) return retry as AppUser;
+  }
+  return fallback;
+});
+
+/**
+ * Shared API-route guard: authenticated + entitled to `feature`.
+ * Returns { user } on success, or { response } to return immediately.
+ * One implementation so a gate can't be silently omitted or drift.
+ */
+export async function requireFeature(
+  feature: Feature,
+): Promise<{ user: AppUser; response?: never } | { user?: never; response: NextResponse }> {
+  const { userId } = await auth();
+  if (!userId) {
+    return { response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
+  }
+  const user = await ensureAppUser();
+  if (!user || !planAllows(user.current_plan, feature)) {
+    return {
+      response: NextResponse.json(
+        { error: "This feature needs a paid plan — see Billing." },
+        { status: 403 },
+      ),
+    };
+  }
+  return { user };
 }

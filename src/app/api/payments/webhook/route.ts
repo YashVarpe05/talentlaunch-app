@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyWebhookSignature } from "@/lib/razorpay";
-import { markPaymentPaid, setUserPlan } from "@/lib/billing";
+import { markPaymentPaid, upgradeUserPlan } from "@/lib/billing";
 import { isPaidPlanId } from "@/lib/plans";
 
 export const runtime = "nodejs";
@@ -40,7 +40,7 @@ export async function POST(req: Request) {
       const planId = rec?.planId ?? notes.plan;
       const userId = rec?.userId ?? notes.userId;
       if (userId && isPaidPlanId(planId)) {
-        await setUserPlan(userId, planId);
+        await upgradeUserPlan(userId, planId);
       }
     }
   }

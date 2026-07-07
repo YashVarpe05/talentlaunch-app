@@ -77,8 +77,14 @@ export function PlansGrid({ currentPlan, mock }: { currentPlan: Plan; mock: bool
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(r),
           });
-          if (v.ok) router.refresh();
-          else setError("Payment captured but verification failed — refresh in a moment.");
+          const data = await v.json().catch(() => ({}));
+          if (v.ok && data.ok) {
+            router.refresh();
+          } else if (data.pending) {
+            setError("Payment received — your plan is being activated. Refresh in a moment.");
+          } else {
+            setError("Payment captured but verification failed — refresh in a moment.");
+          }
         },
       });
       rzp.open();

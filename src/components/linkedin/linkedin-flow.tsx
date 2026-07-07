@@ -166,11 +166,58 @@ function Results({ result, onReset }: { result: LinkedInResult; onReset: () => v
         <div className="flex-1 text-center sm:text-left">
           <p className="text-xs uppercase tracking-wider text-foreground/40">LinkedIn match</p>
           <h2 className="mt-1 text-2xl font-semibold">{result.verdict}</h2>
-          <p className="mt-2 text-sm text-foreground/55">
-            Copy the suggestions below into LinkedIn — highest-impact changes first.
-          </p>
+          {result.breakdown ? (
+            <div className="mt-4 space-y-1.5">
+              {result.breakdown.map((b) => (
+                <div key={b.section}>
+                  <div className="flex items-center justify-between text-xs text-foreground/55">
+                    <span>{b.section}</span>
+                    <span className="tabular-nums">
+                      {b.score} / {b.max}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-white/8">
+                    <div
+                      className="h-full rounded-full bg-brand"
+                      style={{ width: `${(b.score / b.max) * 100}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-2 text-sm text-foreground/55">
+              Copy the suggestions below into LinkedIn — highest-impact changes first.
+            </p>
+          )}
         </div>
       </div>
+
+      {result.checks && result.checks.length > 0 && (
+        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
+          <h3 className="text-sm font-semibold">Profile structure</h3>
+          <ul className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2">
+            {result.checks.map((c) => (
+              <li key={c.id} className="text-sm">
+                {c.passed ? (
+                  <span className="flex items-start gap-2 text-foreground/65">
+                    <span className="mt-0.5 text-emerald-300">✓</span>
+                    {c.label}
+                  </span>
+                ) : (
+                  <span className="flex items-start gap-2 text-amber-300/90">
+                    <span className="mt-0.5">⚠</span>
+                    <span>
+                      {c.label}
+                      {c.detail && <span className="block text-xs text-foreground/50">{c.detail}</span>}
+                    </span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <CopyCard label="Suggested headline" value={result.suggested_headline} />
       <CopyCard label="Suggested About" value={result.suggested_about} multiline />
@@ -181,6 +228,24 @@ function Results({ result, onReset }: { result: LinkedInResult; onReset: () => v
           <ChecklistRow key={i} item={item} />
         ))}
       </div>
+
+      {result.post_ideas && result.post_ideas.length > 0 && (
+        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
+          <h3 className="text-sm font-semibold">Post ideas — build recruiter visibility</h3>
+          <p className="mt-1 text-xs text-foreground/45">
+            Recruiters check your activity before interviews. Post consistently about your projects
+            and learning — one idea per week is enough.
+          </p>
+          <ul className="mt-3 space-y-2">
+            {result.post_ideas.map((idea, i) => (
+              <li key={i} className="flex items-start justify-between gap-3 rounded-lg border border-white/8 bg-white/[0.02] p-3">
+                <span className="text-sm text-foreground/80">{idea}</span>
+                <CopyButton value={idea} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <button
         onClick={onReset}

@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import type { MatchResult } from "@/lib/ai";
+import type { ProjectSuggestion } from "@/lib/project-gap";
 import { ScoreGauge } from "@/components/score-gauge";
 import { OptimizerEditor } from "./optimizer-editor";
 
@@ -14,19 +15,34 @@ const categories = [
 
 type Status = "idle" | "loading" | "done" | "error";
 
-export function MatchFlow({ canOptimize }: { canOptimize: boolean }) {
+export function MatchFlow({ canOptimize, canGithub }: { canOptimize: boolean; canGithub: boolean }) {
   const [category, setCategory] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [jd, setJd] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
   const [result, setResult] = useState<MatchResult | null>(null);
+  const [resumeText, setResumeText] = useState("");
+  const [resumeId, setResumeId] = useState<string | null>(null);
+  const [projectSuggestion, setProjectSuggestion] = useState<ProjectSuggestion | null>(null);
   const [dragging, setDragging] = useState(false);
   const [optimizing, setOptimizing] = useState(false);
   const [optimized, setOptimized] = useState<{ markdown: string; changes: string[] } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const MAX_FILE_BYTES = 5 * 1024 * 1024;
   const canSubmit = !!file && jd.trim().length >= 30 && status !== "loading";
+
+  function pickFile(f: File | null) {
+    if (f && f.size > MAX_FILE_BYTES) {
+      setError("That file is over 5 MB — export a smaller PDF/DOCX.");
+      setStatus("error");
+      return;
+    }
+    setError("");
+    if (status === "error") setStatus("idle");
+    setFile(f);
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -46,6 +62,9 @@ export function MatchFlow({ canOptimize }: { canOptimize: boolean }) {
         return;
       }
       setResult(data);
+      setResumeText(data.resumeText ?? ""); // reused by optimize — no re-upload
+      setResumeId(data.resumeId ?? null); // links optimize/export back to this history row
+      setProjectSuggestion(data.projectSuggestion ?? null);
       setStatus("done");
     } catch {
       setError("Network error — please try again.");
@@ -54,13 +73,16 @@ export function MatchFlow({ canOptimize }: { canOptimize: boolean }) {
   }
 
   async function onOptimize() {
-    if (!file) return;
+    if (!file && !resumeText) return;
     setOptimizing(true);
     setError("");
     const fd = new FormData();
-    fd.append("resume", file);
+    // Prefer the already-extracted text (skips re-upload + re-parse server-side).
+    if (resumeText) fd.append("resumeText", resumeText);
+    else if (file) fd.append("resume", file);
     fd.append("jd", jd);
     if (category) fd.append("category", category);
+    if (resumeId) fd.append("resumeId", resumeId);
     try {
       const res = await fetch("/api/resume/optimize", { method: "POST", body: fd });
       const data = await res.json();
@@ -82,6 +104,9 @@ export function MatchFlow({ canOptimize }: { canOptimize: boolean }) {
     setOptimized(null);
     setError("");
     setFile(null);
+    setResumeText("");
+    setResumeId(null);
+    setProjectSuggestion(null);
     setJd("");
   }
 
@@ -94,6 +119,7 @@ export function MatchFlow({ canOptimize }: { canOptimize: boolean }) {
         jdText={jd}
         category={category || undefined}
         beforeScore={result.total_score}
+        resumeId={resumeId}
         onBack={() => setOptimized(null)}
       />
     );
@@ -104,7 +130,9 @@ export function MatchFlow({ canOptimize }: { canOptimize: boolean }) {
     return (
       <Results
         result={result}
+        projectSuggestion={projectSuggestion}
         canOptimize={canOptimize}
+        canGithub={canGithub}
         optimizing={optimizing}
         error={error}
         onOptimize={onOptimize}
@@ -150,7 +178,7 @@ export function MatchFlow({ canOptimize }: { canOptimize: boolean }) {
             e.preventDefault();
             setDragging(false);
             const f = e.dataTransfer.files?.[0];
-            if (f) setFile(f);
+            if (f) pickFile(f);
           }}
           onClick={() => inputRef.current?.click()}
           className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors ${
@@ -162,7 +190,7 @@ export function MatchFlow({ canOptimize }: { canOptimize: boolean }) {
             type="file"
             accept=".pdf,.docx"
             className="hidden"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
           />
           {file ? (
             <p className="text-sm">
@@ -208,14 +236,18 @@ export function MatchFlow({ canOptimize }: { canOptimize: boolean }) {
 
 function Results({
   result,
+  projectSuggestion,
   canOptimize,
+  canGithub,
   optimizing,
   error,
   onOptimize,
   onReset,
 }: {
   result: MatchResult;
+  projectSuggestion: ProjectSuggestion | null;
   canOptimize: boolean;
+  canGithub: boolean;
   optimizing: boolean;
   error: string;
   onOptimize: () => void;
@@ -256,14 +288,77 @@ function Results({
         </div>
       </div>
 
+      <p className="rounded-lg border border-white/10 bg-white/[0.02] px-4 py-2.5 text-xs text-foreground/50">
+        <span className="font-medium text-foreground/70">Target: 75–85%.</span> That&apos;s the range
+        where recruiters shortlist — above ~90% often reads as keyword-stuffed.
+      </p>
+
       <div className="grid gap-4 sm:grid-cols-2">
         <SkillCard title="Matched skills" empty="No overlapping skills detected." skills={result.matched_skills} tone="ok" />
         <SkillCard title="Missing — add these" empty="Nothing missing — strong coverage!" skills={result.missing_skills} tone="warn" />
       </div>
 
+      {result.keyword_rows && result.keyword_rows.length > 0 && (
+        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
+          <h3 className="text-sm font-semibold">Keyword comparison</h3>
+          <p className="mt-1 text-xs text-foreground/45">
+            How often each skill from the job description appears — ATS ranking weighs frequency.
+          </p>
+          <table className="mt-3 w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs uppercase tracking-wider text-foreground/40">
+                <th className="pb-2 font-medium">Keyword</th>
+                <th className="pb-2 text-right font-medium">In job post</th>
+                <th className="pb-2 text-right font-medium">In your resume</th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.keyword_rows.map((row) => (
+                <tr key={row.keyword} className="border-t border-white/5">
+                  <td className="py-1.5">{row.keyword}</td>
+                  <td className="py-1.5 text-right tabular-nums text-foreground/60">{row.jd_count}</td>
+                  <td
+                    className={`py-1.5 text-right tabular-nums ${
+                      row.resume_count === 0 ? "text-amber-300" : "text-emerald-300"
+                    }`}
+                  >
+                    {row.resume_count === 0 ? "missing" : row.resume_count}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {projectSuggestion && (
+        <ProjectGapCard suggestion={projectSuggestion} canGithub={canGithub} />
+      )}
+
       <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
         <h3 className="text-sm font-semibold">ATS readability</h3>
-        {result.is_ats_friendly ? (
+        {result.ats_checks && result.ats_checks.length > 0 ? (
+          <ul className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2">
+            {result.ats_checks.map((c) => (
+              <li key={c.id} className="text-sm">
+                {c.passed ? (
+                  <span className="flex items-start gap-2 text-foreground/65">
+                    <span className="mt-0.5 text-emerald-300">✓</span>
+                    {c.label}
+                  </span>
+                ) : (
+                  <span className="flex items-start gap-2 text-amber-300/90">
+                    <span className="mt-0.5">⚠</span>
+                    <span>
+                      {c.label}
+                      {c.detail && <span className="block text-xs text-foreground/50">{c.detail}</span>}
+                    </span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : result.is_ats_friendly ? (
           <p className="mt-2 text-sm text-emerald-300">✓ Your resume parses cleanly for ATS systems.</p>
         ) : (
           <ul className="mt-2 space-y-1.5">
@@ -313,6 +408,103 @@ function Results({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function ProjectGapCard({
+  suggestion,
+  canGithub,
+}: {
+  suggestion: ProjectSuggestion;
+  canGithub: boolean;
+}) {
+  return (
+    <div className="rounded-2xl border border-brand/25 bg-brand/[0.06] p-5">
+      <div className="flex items-center gap-2">
+        <h3 className="text-sm font-semibold">Portfolio project gap</h3>
+        <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-foreground/40">
+          Full Package
+        </span>
+      </div>
+      <p className="mt-1.5 text-sm text-foreground/65">
+        {suggestion.has_projects_section ? (
+          <>
+            This job asks for skills your projects don&apos;t demonstrate yet — and projects are the
+            first thing recruiters check for freshers.
+          </>
+        ) : (
+          <>
+            Your resume has no <span className="font-medium text-foreground">Projects</span> section —
+            for freshers, projects are the #1 signal recruiters check.
+          </>
+        )}
+      </p>
+      {suggestion.gap_skills.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {suggestion.gap_skills.map((s) => (
+            <span key={s} className="rounded-full border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 text-xs text-amber-200">
+              {s}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {suggestion.templates.length === 0 ? (
+        <p className="mt-3 text-xs text-foreground/50">
+          We don&apos;t have a one-click project for these skills yet — build a small project that uses
+          them, or let Optimize weave them into your Skills section where honest.
+        </p>
+      ) : (
+        <>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {suggestion.templates.map((t) => (
+              <div key={t.id} className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                <h4 className="text-sm font-medium">{t.title}</h4>
+                <p className="mt-1 text-xs text-foreground/55">{t.description}</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {t.skills.map((s) => (
+                    <span
+                      key={s}
+                      className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                        t.covers.includes(s)
+                          ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
+                          : "border-white/10 bg-white/5 text-foreground/50"
+                      }`}
+                    >
+                      {s}
+                    </span>
+                  ))}
+                </div>
+                <p className="mt-2 text-[11px] text-foreground/35">
+                  {t.fileCount} files · working code · professional README
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            {canGithub ? (
+              <Link
+                href={`/dashboard/github?track=${suggestion.templates[0]?.category ?? "web_dev"}`}
+                className="rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
+              >
+                Add to my GitHub →
+              </Link>
+            ) : (
+              <Link
+                href="/dashboard/billing"
+                className="rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
+              >
+                Unlock GitHub auto-projects →
+              </Link>
+            )}
+            <p className="text-xs text-foreground/45">
+              Creates a real public repo on your account — one clean commit, ready to list on this resume.
+            </p>
+          </div>
+        </>
+      )}
     </div>
   );
 }

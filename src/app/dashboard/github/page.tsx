@@ -1,11 +1,28 @@
 import Link from "next/link";
 import { ensureAppUser } from "@/lib/users";
 import { planAllows } from "@/lib/plans";
-import { GithubFlow } from "@/components/github/github-flow";
+import { PROJECT_TEMPLATES } from "@/lib/projects";
+import { parseCategory } from "@/lib/ai";
+import { GithubFlow, type TemplateMeta } from "@/components/github/github-flow";
 
-export default async function GitHubPage() {
+export default async function GitHubPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string; track?: string }>;
+}) {
   const user = await ensureAppUser();
   const canUse = planAllows(user?.current_plan ?? "free", "github");
+  const { error, track } = await searchParams;
+
+  // Only ship metadata to the client — template file contents stay server-side.
+  const templateMeta: TemplateMeta[] = PROJECT_TEMPLATES.map((t) => ({
+    id: t.id,
+    category: t.category,
+    title: t.title,
+    description: t.description,
+    skills: t.skills,
+    fileCount: t.files.length + 1, // + generated README
+  }));
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -34,7 +51,7 @@ export default async function GitHubPage() {
         </div>
       ) : (
         <div className="mt-8">
-          <GithubFlow />
+          <GithubFlow templates={templateMeta} initialError={error} initialTrack={parseCategory(track)} />
         </div>
       )}
     </div>

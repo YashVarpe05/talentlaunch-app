@@ -38,13 +38,50 @@ export async function deleteIntegration(userId: string): Promise<void> {
   await supabase.from("github_integrations").delete().eq("user_id", userId);
 }
 
-export async function updateAudit(userId: string, score: number, repoCount: number): Promise<void> {
+export type CachedAudit = {
+  score: number;
+  repoCount: number;
+  gaps: string[];
+  auditedAt: string;
+};
+
+export async function saveAudit(
+  userId: string,
+  audit: { score: number; repoCount: number; gaps: string[] },
+): Promise<void> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return;
   await supabase
     .from("github_integrations")
-    .update({ profile_score: score, repo_count: repoCount })
+    .update({
+      profile_score: audit.score,
+      repo_count: audit.repoCount,
+      audit_gaps: audit.gaps,
+      audited_at: new Date().toISOString(),
+    })
     .eq("user_id", userId);
+}
+
+/** Cached audit if it exists and is younger than maxAgeMs. */
+export async function getCachedAudit(
+  userId: string,
+  maxAgeMs: number,
+): Promise<CachedAudit | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+  const { data } = await supabase
+    .from("github_integrations")
+    .select("profile_score, repo_count, audit_gaps, audited_at")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!data?.audited_at || data.profile_score == null) return null;
+  if (Date.now() - Date.parse(data.audited_at) > maxAgeMs) return null;
+  return {
+    score: data.profile_score as number,
+    repoCount: (data.repo_count as number) ?? 0,
+    gaps: (data.audit_gaps as string[]) ?? [],
+    auditedAt: data.audited_at as string,
+  };
 }
 
 export async function recordProject(row: {

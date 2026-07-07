@@ -42,17 +42,39 @@ Create a project → run [`supabase/schema.sql`](supabase/schema.sql) in the SQL
 | **4** ✅ | LinkedIn PDF → JD-matched score + prioritized checklist (analyze-and-advise) |
 | **5** ✅ | GitHub OAuth → profile audit + auto repo create + README/project push (Git Data API, one commit; dry-run without keys) |
 | **6** ✅ | In-house AI brain — `lib/llm.ts` (Claude API, structured outputs); real LLM powers resume optimize, LinkedIn analysis and README generation when `ANTHROPIC_API_KEY` is set |
-| 7 | Assisted apply — per-JD Application Kit (tailored resume, cover letter, form answers) + tracker board. No unattended bots (LinkedIn ToS) |
+| **7** ✅ | Assisted apply — per-JD Application Kit (tailored resume, cover letter, form answers) + tracker board. No unattended bots (LinkedIn ToS) |
+| **8** ✅ | Interview Prep — per-application likely questions (behavioral + technical) with STAR answer guides grounded in the resume, questions to ask the interviewer, prep tips |
+
+### Assisted apply (Phase 7)
+`/dashboard/applications` is a tracker board (Saved → Applied → Interviewing → Offer / Rejected) —
+free for everyone. Any paid plan unlocks per-JD **Application Kits**: a tailored ATS resume, cover
+letter and copy-ready answers to the standard form questions, generated from your resume + the saved
+JD (mock engine in dev, real LLM with `ANTHROPIC_API_KEY`). Deliberately assistive-only: you review
+and paste — no auto-apply bots (LinkedIn ToS). Requires the `applications` table — re-run
+[`supabase/schema.sql`](supabase/schema.sql) (it's idempotent) if you set up before Phase 7.
+
+### Interview Prep (Phase 8)
+Once a tracked job has a JD, any paid plan can generate **Interview Prep** on the application detail
+panel: the questions this exact interview is likely to ask (technical from the JD's stack — including
+honest-answer prep for skills you're missing — plus behavioral and why-us), each with a *why they ask
+it* and a STAR answer guide grounded in your real resume, smart questions to ask the interviewer, and
+prep tips. Same engine seam as kits (mock in dev, real LLM with `ANTHROPIC_API_KEY`); stored on the
+application (`interview_prep` column — re-run [`supabase/schema.sql`](supabase/schema.sql), it's
+idempotent).
 
 **Architecture note:** all AI behavior lives behind the seam in `src/lib/ai.ts`. Resolution order per
-call: external `AI_SERVICE_URL` (optional override) → in-house LLM (`ANTHROPIC_API_KEY` set) →
-deterministic mock. Any LLM error falls back to the mock, so the product never breaks on API issues.
+call: external `AI_SERVICE_URL` (optional override) → in-house LLM (`ANTHROPIC_API_KEY` or
+`GEMINI_API_KEY` set; Anthropic wins if both) → deterministic mock. Any LLM error falls back to the
+mock, so the product never breaks on API issues.
 Match **scoring stays deterministic by design** — instant, explainable and free (it re-runs on every
 keystroke in the resume editor); the LLM does the generation (rewrites, checklists, READMEs).
 
 ### Activate the AI brain (Phase 6)
-1. Get an API key at [console.anthropic.com](https://console.anthropic.com) (pay-as-you-go).
-2. Set `ANTHROPIC_API_KEY` in `.env.local` (optionally `LLM_MODEL`; default `claude-opus-4-8`).
+1. Get an API key — **free**: [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
+   (Gemini, no card, rate-limited) or **production**:
+   [console.anthropic.com](https://console.anthropic.com) (Claude, pay-as-you-go).
+2. Set `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` in `.env.local` (optionally `LLM_MODEL`; defaults:
+   `gemini-2.5-flash` / `claude-opus-4-8`).
 3. Restart. The dev-mode banners disappear and optimize/LinkedIn/README calls use the real model.
 Prompts include hard honesty rules: no invented employers/dates/metrics — unknown numbers become
 `[X]` placeholders for the student to fill in.

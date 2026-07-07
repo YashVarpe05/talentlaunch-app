@@ -58,9 +58,14 @@ create table if not exists public.github_integrations (
   access_token_encrypted text,                        -- encrypt before storing
   profile_score         integer,
   repo_count            integer,
+  audit_gaps            jsonb,                        -- cached audit gap list
+  audited_at            timestamptz,                  -- when the audit was last run
   created_at            timestamptz not null default now(),
   unique (user_id)
 );
+-- If upgrading an existing database, run:
+--   alter table public.github_integrations add column if not exists audit_gaps jsonb;
+--   alter table public.github_integrations add column if not exists audited_at timestamptz;
 
 create table if not exists public.generated_projects (
   id           uuid primary key default gen_random_uuid(),
@@ -78,12 +83,14 @@ create table if not exists public.payments (
   id                 uuid primary key default gen_random_uuid(),
   user_id            text not null references public.app_users(id) on delete cascade,
   plan_id            text,
-  razorpay_order_id  text,
+  razorpay_order_id  text unique,                      -- markPaymentPaid relies on uniqueness (.single())
   razorpay_payment_id text,
   amount             integer,                          -- paise
   status             text not null default 'created',  -- created | paid | failed
   created_at         timestamptz not null default now()
 );
+-- If upgrading an existing database, run:
+--   alter table public.payments add constraint payments_order_id_unique unique (razorpay_order_id);
 
 -- Lock everything down: server-side (service role) access only.
 alter table public.app_users           enable row level security;
@@ -93,3 +100,38 @@ alter table public.linkedin_audits     enable row level security;
 alter table public.github_integrations enable row level security;
 alter table public.generated_projects  enable row level security;
 alter table public.payments            enable row level security;
+
+-- Phase 7: assisted apply — per-JD application tracker + generated kit.
+create table if not exists public.applications (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     text not null references public.app_users(id) on delete cascade,
+  company     text not null,
+  role_title  text not null,
+  jd_text     text not null,
+  status      text not null default 'saved',  -- saved | applied | interviewing | offer | rejected
+  notes       text,
+  kit         jsonb,                           -- ApplicationKit (cover letter, form answers, resume)
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create index if not exists applications_user_idx on public.applications (user_id, created_at desc);
+
+alter table public.applications enable row level security;
+
+-- Phase 8: interview prep — generated per-application (questions, answer
+-- guides, questions to ask, tips). Idempotent for existing installs.
+alter table public.applications add column if not exists interview_prep jsonb;
+
+-- Phase 9: per-user, per-feature usage counters (rate limiting). One row per
+-- call; daily caps are enforced by counting rows created since UTC midnight
+-- (see src/lib/usage.ts). Cheap to store, easy to reason about, and doubles
+-- as a usage-analytics log later.
+create table if not exists public.usage_events (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    text not null references public.app_users(id) on delete cascade,
+  feature    text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists usage_events_user_feature_idx
+  on public.usage_events (user_id, feature, created_at desc);
+alter table public.usage_events enable row level security;

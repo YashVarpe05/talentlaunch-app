@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
 import { Logo } from "@/components/logo";
+import { PoweredByDorkLab } from "@/components/powered-by-dorklab";
 
 const nav = [
   { href: "/dashboard", label: "Overview" },
   { href: "/dashboard/resume", label: "Resume" },
+  { href: "/dashboard/checker", label: "Resume Checker" },
   { href: "/dashboard/linkedin", label: "LinkedIn" },
   { href: "/dashboard/github", label: "GitHub" },
+  { href: "/dashboard/applications", label: "Applications" },
   { href: "/dashboard/billing", label: "Billing" },
 ];
 
@@ -33,8 +36,8 @@ export default function DashboardLayout({
             </Link>
           ))}
         </nav>
-        <div className="mt-auto rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs text-foreground/50">
-          Phase 0 · shell. Resume, LinkedIn &amp; GitHub flows arrive next.
+        <div className="mt-auto border-t border-white/10 px-2 pt-4">
+          <PoweredByDorkLab />
         </div>
       </aside>
 

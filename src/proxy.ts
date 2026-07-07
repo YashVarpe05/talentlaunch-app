@@ -1,5 +1,6 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
+// Next 16 "proxy" file convention (renamed from the deprecated middleware.ts).
 // Routes that require a signed-in user.
 const isProtectedRoute = createRouteMatcher(["/dashboard(.*)"]);
 
@@ -15,5 +16,7 @@ export const config = {
     "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpg|jpeg|gif|png|svg|ico|webp|woff2?|ttf|map)).*)",
     // …and always run on API routes.
     "/(api|trpc)(.*)",
+    // Clerk auto-proxy path (required by the Clerk CLI setup).
+    "/__clerk/:path*",
   ],
 };

@@ -45,11 +45,12 @@ export const PLANS: Record<PaidPlanId, PlanMeta> = {
   },
 };
 
+// Derived from PLANS — single source of truth, no parallel maps to drift.
 export const PLAN_LABEL: Record<Plan, string> = {
   free: "Free",
-  resume_ats: "Resume ATS",
-  resume_linkedin: "Resume + LinkedIn",
-  full_package: "Full Package",
+  ...(Object.fromEntries(
+    Object.values(PLANS).map((p) => [p.id, p.label]),
+  ) as Record<PaidPlanId, string>),
 };
 
 const PLAN_RANK: Record<Plan, number> = {
@@ -59,16 +60,10 @@ const PLAN_RANK: Record<Plan, number> = {
   full_package: 3,
 };
 
-const PLAN_FEATURES: Record<Plan, Feature[]> = {
-  free: [],
-  resume_ats: ["resume_optimize"],
-  resume_linkedin: ["resume_optimize", "linkedin"],
-  full_package: ["resume_optimize", "linkedin", "github"],
-};
-
-/** Does this plan unlock a given feature? Used to gate Phases 3–5. */
+/** Does this plan unlock a given feature? Used to gate paid routes. */
 export function planAllows(plan: Plan, feature: Feature): boolean {
-  return PLAN_FEATURES[plan].includes(feature);
+  if (plan === "free") return false;
+  return PLANS[plan].features.includes(feature);
 }
 
 export function planRank(plan: Plan): number {

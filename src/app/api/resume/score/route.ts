@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
-import { matchResume, type Category } from "@/lib/ai";
+import { matchResume, parseCategory } from "@/lib/ai";
+import { MAX_TEXT_CHARS } from "@/lib/limits";
 
 export const runtime = "nodejs";
 
@@ -9,15 +10,24 @@ export async function POST(req: Request) {
   const { userId } = await auth();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const { resumeText, jdText, category } = await req.json().catch(() => ({}));
+  const body = await req.json().catch(() => ({}));
+  const { resumeText, jdText } = body;
   if (typeof resumeText !== "string" || typeof jdText !== "string" || jdText.trim().length < 30) {
     return NextResponse.json({ error: "resumeText and jdText required." }, { status: 400 });
   }
+  if (resumeText.length > MAX_TEXT_CHARS || jdText.length > MAX_TEXT_CHARS) {
+    return NextResponse.json({ error: "Input too large." }, { status: 400 });
+  }
 
-  const result = await matchResume({
-    resumeText,
-    jdText,
-    category: category as Category | undefined,
-  });
-  return NextResponse.json(result);
+  try {
+    const result = await matchResume({
+      resumeText,
+      jdText,
+      category: parseCategory(body.category),
+    });
+    return NextResponse.json(result);
+  } catch (e) {
+    console.error("[resume/score] failed:", e);
+    return NextResponse.json({ error: "Scoring service is unavailable." }, { status: 502 });
+  }
 }

@@ -1,26 +1,16 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
 import { createRepo, githubConfigured, pushFiles } from "@/lib/github";
 import { getIntegration, recordProject } from "@/lib/github-store";
 import { getTemplate } from "@/lib/projects";
 import { generateReadme } from "@/lib/ai";
-import { ensureAppUser } from "@/lib/users";
-import { planAllows } from "@/lib/plans";
+import { requireFeature } from "@/lib/users";
 
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
-  const { userId } = await auth();
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  // Plan gate — Full Package only.
-  const user = await ensureAppUser();
-  if (!planAllows(user?.current_plan ?? "free", "github")) {
-    return NextResponse.json(
-      { error: "GitHub auto-setup needs the Full Package plan." },
-      { status: 403 },
-    );
-  }
+  const gate = await requireFeature("github");
+  if (gate.response) return gate.response;
+  const userId = gate.user.id;
 
   const { templateId } = await req.json().catch(() => ({}));
   const template = getTemplate(String(templateId ?? ""));

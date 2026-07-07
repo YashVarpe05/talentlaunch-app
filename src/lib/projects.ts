@@ -1,6 +1,8 @@
-// Pre-built portfolio project templates (2 per track). Real, minimal, working
-// code — research-backed choice: templates ship reliably, AI personalizes the
-// README (mock now, LLM in Phase 6). Client-safe (no server-only imports).
+// Pre-built portfolio project templates (2-3 per track). Real, minimal,
+// working code — research-backed choice: templates ship reliably, AI
+// personalizes the README. Client-safe (no server-only imports).
+// The resume match report recommends these when a JD asks for skills the
+// candidate's projects don't demonstrate (src/lib/project-gap.ts).
 
 import type { Category } from "./ai";
 
@@ -295,6 +297,269 @@ def test_count_islands():
   },
 
   // ── Web Dev ─────────────────────────────────────────────────────────
+  {
+    id: "job-application-tracker",
+    category: "web_dev",
+    name: "job-application-tracker",
+    title: "Job Application Tracker (React)",
+    description:
+      "React + Vite app to track job applications across status columns — components, hooks, derived state and localStorage persistence.",
+    skills: ["React", "JavaScript", "HTML", "CSS"],
+    files: [
+      {
+        path: "package.json",
+        content: `{
+  "name": "job-application-tracker",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.0",
+    "vite": "^6.0.0"
+  }
+}
+`,
+      },
+      {
+        path: "vite.config.js",
+        content: `import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+export default defineConfig({
+  plugins: [react()],
+});
+`,
+      },
+      {
+        path: "index.html",
+        content: `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Job Application Tracker</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+`,
+      },
+      {
+        path: "src/main.jsx",
+        content: `import React from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App.jsx";
+import "./styles.css";
+
+createRoot(document.getElementById("root")).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);
+`,
+      },
+      {
+        path: "src/App.jsx",
+        content: `import { useEffect, useMemo, useState } from "react";
+import ApplicationForm from "./components/ApplicationForm.jsx";
+import StatusColumn from "./components/StatusColumn.jsx";
+
+export const STATUSES = ["Saved", "Applied", "Interviewing", "Offer", "Rejected"];
+const STORAGE_KEY = "job-applications";
+
+export default function App() {
+  const [applications, setApplications] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(applications));
+  }, [applications]);
+
+  const byStatus = useMemo(() => {
+    const groups = Object.fromEntries(STATUSES.map((s) => [s, []]));
+    for (const app of applications) groups[app.status].push(app);
+    return groups;
+  }, [applications]);
+
+  function addApplication({ company, role }) {
+    setApplications((apps) => [
+      { id: crypto.randomUUID(), company, role, status: "Saved", createdAt: Date.now() },
+      ...apps,
+    ]);
+  }
+
+  function moveApplication(id, status) {
+    setApplications((apps) => apps.map((a) => (a.id === id ? { ...a, status } : a)));
+  }
+
+  function removeApplication(id) {
+    setApplications((apps) => apps.filter((a) => a.id !== id));
+  }
+
+  return (
+    <main className="app">
+      <h1>Job Application Tracker</h1>
+      <p className="subtitle">{applications.length} applications tracked</p>
+      <ApplicationForm onAdd={addApplication} />
+      <div className="board">
+        {STATUSES.map((status) => (
+          <StatusColumn
+            key={status}
+            status={status}
+            applications={byStatus[status]}
+            onMove={moveApplication}
+            onRemove={removeApplication}
+          />
+        ))}
+      </div>
+    </main>
+  );
+}
+`,
+      },
+      {
+        path: "src/components/ApplicationForm.jsx",
+        content: `import { useState } from "react";
+
+export default function ApplicationForm({ onAdd }) {
+  const [company, setCompany] = useState("");
+  const [role, setRole] = useState("");
+
+  function handleSubmit(e) {
+    e.preventDefault();
+    if (!company.trim() || !role.trim()) return;
+    onAdd({ company: company.trim(), role: role.trim() });
+    setCompany("");
+    setRole("");
+  }
+
+  return (
+    <form className="form" onSubmit={handleSubmit}>
+      <input
+        value={company}
+        onChange={(e) => setCompany(e.target.value)}
+        placeholder="Company"
+        aria-label="Company"
+      />
+      <input
+        value={role}
+        onChange={(e) => setRole(e.target.value)}
+        placeholder="Role title"
+        aria-label="Role title"
+      />
+      <button type="submit">Add</button>
+    </form>
+  );
+}
+`,
+      },
+      {
+        path: "src/components/StatusColumn.jsx",
+        content: `import { STATUSES } from "../App.jsx";
+
+export default function StatusColumn({ status, applications, onMove, onRemove }) {
+  return (
+    <section className="column">
+      <h2>
+        {status} <span className="count">{applications.length}</span>
+      </h2>
+      {applications.map((app) => (
+        <article key={app.id} className="card">
+          <strong>{app.company}</strong>
+          <span>{app.role}</span>
+          <div className="actions">
+            <select
+              value={app.status}
+              onChange={(e) => onMove(app.id, e.target.value)}
+              aria-label="Move to status"
+            >
+              {STATUSES.map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+            <button onClick={() => onRemove(app.id)} aria-label="Remove">
+              ✕
+            </button>
+          </div>
+        </article>
+      ))}
+    </section>
+  );
+}
+`,
+      },
+      {
+        path: "src/styles.css",
+        content: `* { box-sizing: border-box; margin: 0; }
+
+body {
+  font-family: system-ui, sans-serif;
+  background: #f4f5f7;
+  color: #1a1a2e;
+}
+
+.app { max-width: 1100px; margin: 0 auto; padding: 24px; }
+.subtitle { color: #666; margin: 4px 0 16px; }
+
+.form { display: flex; gap: 8px; margin-bottom: 20px; }
+.form input {
+  flex: 1;
+  padding: 10px 12px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+}
+.form button {
+  padding: 10px 20px;
+  border: 0;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #fff;
+  cursor: pointer;
+}
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+.column { background: #ebedf0; border-radius: 10px; padding: 10px; }
+.column h2 { font-size: 14px; margin-bottom: 8px; }
+.count { color: #888; font-weight: normal; }
+
+.card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+.card span { font-size: 13px; color: #555; }
+.actions { display: flex; gap: 6px; margin-top: 6px; }
+.actions select { flex: 1; font-size: 12px; }
+.actions button { border: 0; background: none; cursor: pointer; color: #999; }
+`,
+      },
+    ],
+  },
   {
     id: "task-manager-api",
     category: "web_dev",

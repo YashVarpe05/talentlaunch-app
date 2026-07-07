@@ -6,7 +6,28 @@
 // and these functions call it instead — the rest of the app never changes.
 // ─────────────────────────────────────────────────────────────────────
 
-export type Category = "dsa" | "web_dev" | "ai_ml";
+export const CATEGORIES = ["dsa", "web_dev", "ai_ml"] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+/** Parse an untrusted value into a Category (route form/JSON fields). */
+export function parseCategory(raw: unknown): Category | undefined {
+  return CATEGORIES.includes(raw as Category) ? (raw as Category) : undefined;
+}
+
+/** One row of the pass/fail ATS report. */
+export type AtsCheck = {
+  id: string;
+  label: string;
+  passed: boolean;
+  detail?: string; // shown when failed — how to fix it
+};
+
+/** Keyword frequency comparison, Jobscan-style. */
+export type KeywordRow = {
+  keyword: string;
+  jd_count: number;
+  resume_count: number;
+};
 
 export type MatchResult = {
   jd_title: string;
@@ -22,6 +43,9 @@ export type MatchResult = {
   missing_skills: string[];
   is_ats_friendly: boolean;
   ats_issues: string[];
+  // Production report fields (optional — older AI-service responses omit them).
+  ats_checks?: AtsCheck[];
+  keyword_rows?: KeywordRow[];
 };
 
 export type MatchInput = {
@@ -31,11 +55,33 @@ export type MatchInput = {
 };
 
 import { generateJSON, generateText, llmConfigured } from "./llm";
+import { hasSection, parseResume } from "./resume-parse";
+import {
+  auditLinkedIn,
+  parseLinkedIn,
+  type LinkedInBreakdownRow,
+  type LinkedInCheck,
+} from "./linkedin-parse";
+import { countSkill, textHasSkill } from "./skill-match";
+import { structureResume, analyzeTimeline } from "./resume-structured";
+import type { CheckResult } from "./resume-checker";
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL;
 const AI_SERVICE_TOKEN = process.env.AI_SERVICE_TOKEN;
 // Resolution order: external AI service (override) → in-house LLM → mock.
 export const USING_MOCK_AI = !AI_SERVICE_URL && !llmConfigured;
+
+/**
+ * The real LLM is configured but the call failed (rate limit, timeout,
+ * provider outage). Paid generation features throw this instead of silently
+ * downgrading to the mock — routes translate it to a retryable 503.
+ */
+export class AiBusyError extends Error {
+  constructor() {
+    super("The AI engine is busy right now — try again in about a minute.");
+    this.name = "AiBusyError";
+  }
+}
 
 export async function matchResume(input: MatchInput): Promise<MatchResult> {
   if (AI_SERVICE_URL) {
@@ -57,14 +103,56 @@ export async function matchResume(input: MatchInput): Promise<MatchResult> {
   return mockMatch(input);
 }
 
-// ── Mock implementation ─────────────────────────────────────────────
+// ── Deterministic skill vocabulary ──────────────────────────────────
+// The scorer, keyword table and project-gap analysis only see skills in
+// this list — breadth here IS report quality (Jobscan's moat is keyword
+// coverage). Grouped for maintenance; matching is case-insensitive
+// containment, so keep multi-word forms that appear verbatim in JDs.
 const SKILLS = [
-  "Python", "JavaScript", "TypeScript", "React", "Next.js", "Node.js", "Express",
-  "FastAPI", "Flask", "Django", "AWS", "Docker", "Kubernetes", "CI/CD", "Linux",
-  "Git", "SQL", "PostgreSQL", "MongoDB", "Redis", "GraphQL", "REST APIs",
-  "Machine Learning", "Deep Learning", "NLP", "TensorFlow", "PyTorch",
-  "scikit-learn", "pandas", "NumPy", "Data Structures", "Algorithms",
-  "System Design", "Java", "C++", "Go", "HTML", "CSS", "Tailwind",
+  // Languages
+  "Python", "JavaScript", "TypeScript", "Java", "C++", "C#", "Go", "Rust",
+  "Kotlin", "Swift", "PHP", "Ruby", "Scala", "R", "MATLAB", "Dart", "Bash",
+  // Frontend
+  "React", "Next.js", "Angular", "Vue", "Nuxt", "Svelte", "Redux", "Zustand",
+  "HTML", "CSS", "Sass", "Tailwind", "Bootstrap", "Material UI", "jQuery",
+  "Vite", "Webpack", "Responsive Design", "Web Accessibility", "Figma",
+  // Backend
+  "Node.js", "Express", "NestJS", "FastAPI", "Flask", "Django", "Spring Boot",
+  "Spring", "Laravel", "Ruby on Rails", ".NET", "ASP.NET", "Hibernate",
+  "REST APIs", "GraphQL", "gRPC", "WebSockets", "Microservices", "OAuth",
+  "JWT", "API Design", "System Design", "Message Queues", "Kafka", "RabbitMQ",
+  // Mobile
+  "React Native", "Flutter", "Android", "iOS", "SwiftUI", "Jetpack Compose",
+  // Databases
+  "SQL", "PostgreSQL", "MySQL", "MongoDB", "Redis", "SQLite", "DynamoDB",
+  "Cassandra", "Elasticsearch", "Firebase", "Supabase", "Oracle", "NoSQL",
+  "Database Design",
+  // Cloud & DevOps
+  "AWS", "Azure", "GCP", "Google Cloud", "Docker", "Kubernetes", "Terraform",
+  "CI/CD", "Jenkins", "GitHub Actions", "Linux", "Nginx", "Serverless",
+  "Lambda", "EC2", "S3", "CloudFormation", "Ansible", "Prometheus", "Grafana",
+  "Vercel", "Netlify", "Heroku", "DevOps", "Site Reliability",
+  // Data & AI/ML
+  "Machine Learning", "Deep Learning", "NLP", "Computer Vision", "LLM",
+  "Generative AI", "Prompt Engineering", "RAG", "LangChain", "TensorFlow",
+  "PyTorch", "Keras", "scikit-learn", "pandas", "NumPy", "Matplotlib",
+  "Data Analysis", "Data Science", "Data Engineering", "ETL", "Spark",
+  "Hadoop", "Airflow", "Power BI", "Tableau", "Excel", "Statistics",
+  "A/B Testing", "Data Visualization", "OpenCV", "Hugging Face", "MLOps",
+  "Feature Engineering", "Reinforcement Learning", "Time Series",
+  // CS fundamentals
+  "Data Structures", "Algorithms", "OOP", "Object-Oriented Programming",
+  "Operating Systems", "Computer Networks", "DBMS", "Distributed Systems",
+  "Multithreading", "Concurrency", "Design Patterns",
+  // Testing & quality
+  "Unit Testing", "Jest", "Cypress", "Playwright", "Selenium", "Pytest",
+  "JUnit", "Test Automation", "TDD", "Code Review", "Debugging",
+  // Tools & practices
+  "Git", "GitHub", "GitLab", "Jira", "Agile", "Scrum", "Postman", "VS Code",
+  "Streamlit", "Web Scraping", "Chrome Extensions", "Performance Optimization",
+  "Security", "Cryptography", "Blockchain", "Solidity", "Web3",
+  // Keep in sync with skills used by project templates (src/lib/projects.ts)
+  // so pushed portfolio projects count toward match scores.
 ];
 
 const STOP = new Set([
@@ -74,8 +162,9 @@ const STOP = new Set([
 ]);
 
 function findSkills(text: string): string[] {
-  const t = text.toLowerCase();
-  return SKILLS.filter((s) => t.includes(s.toLowerCase()));
+  // Word-boundary matching (skill-match.ts) — substring containment would
+  // let "R" match everything and "Java" match "JavaScript".
+  return SKILLS.filter((s) => textHasSkill(text, s));
 }
 
 function tokens(text: string): Set<string> {
@@ -94,6 +183,22 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return inter / (a.size + b.size - inter);
 }
 
+/**
+ * Directional recall: what fraction of the JD's content words does the
+ * resume cover? This is what recruiters/ATS actually measure ("does the
+ * resume speak the JD's language"), unlike symmetric jaccard — which is
+ * structurally low for any resume/JD pair and capped the total score at
+ * ~74 even for a perfect resume, contradicting our own 75–85% guidance.
+ */
+function jdRecall(resumeText: string, jdText: string): number {
+  const jd = tokens(jdText);
+  if (jd.size === 0) return 0.5;
+  const res = tokens(resumeText);
+  let hit = 0;
+  for (const t of jd) if (res.has(t)) hit++;
+  return hit / jd.size;
+}
+
 function mockMatch(input: MatchInput): MatchResult {
   const { resumeText, jdText } = input;
   const required = findSkills(jdText);
@@ -104,12 +209,12 @@ function mockMatch(input: MatchInput): MatchResult {
   const missing = required.filter((s) => !candSet.has(s));
   const matchedRatio = required.length ? matched.length / required.length : 0.5;
 
-  const kw = jaccard(tokens(resumeText), tokens(jdText));
+  const kw = jdRecall(resumeText, jdText);
 
   // experience: compare "N years" in JD vs the longest year-range hinted in resume
   const reqYears = Number(/(\d+)\+?\s*years?/i.exec(jdText)?.[1] ?? 0);
   const hasYears = /\b(20\d\d)\b/.test(resumeText);
-  const expRatio = reqYears === 0 ? (hasYears ? 0.8 : 0.5) : hasYears ? 0.7 : 0.3;
+  const expRatio = reqYears === 0 ? (hasYears ? 0.9 : 0.5) : hasYears ? 0.7 : 0.3;
 
   const breakdown = {
     skill_match: round(required.length ? matchedRatio * 40 : 20),
@@ -127,7 +232,8 @@ function mockMatch(input: MatchInput): MatchResult {
     ),
   );
 
-  const atsIssues = checkAts(resumeText);
+  const checks = atsChecks(resumeText);
+  const atsIssues = checks.filter((c) => !c.passed).map((c) => c.detail ?? c.label);
 
   return {
     jd_title: firstLine(jdText) || "Software Engineer",
@@ -138,23 +244,107 @@ function mockMatch(input: MatchInput): MatchResult {
     missing_skills: missing,
     is_ats_friendly: atsIssues.length === 0,
     ats_issues: atsIssues,
+    ats_checks: checks,
+    keyword_rows: keywordRows(required, resumeText, jdText),
   };
 }
 
-function checkAts(resumeText: string): string[] {
-  const issues: string[] = [];
-  const t = resumeText.toLowerCase();
-  const headings = ["experience", "education", "skills", "summary", "projects"];
-  if (headings.filter((h) => t.includes(h)).length < 3) {
-    issues.push("Missing standard section headings (Experience, Skills, Education).");
-  }
-  if (!/[\w.-]+@[\w.-]+\.\w+/.test(resumeText)) {
-    issues.push("No email address detected — recruiters and ATS look for one.");
-  }
-  if (resumeText.replace(/\s/g, "").length < 400) {
-    issues.push("Resume text looks thin — it may be image-based (ATS can't read it).");
-  }
-  return issues;
+/** Occurrence counts per JD skill — the Jobscan-style comparison table. */
+function keywordRows(jdSkills: string[], resumeText: string, jdText: string): KeywordRow[] {
+  return jdSkills
+    .map((kw) => ({
+      keyword: kw,
+      jd_count: countSkill(jdText, kw),
+      resume_count: countSkill(resumeText, kw),
+    }))
+    .sort((a, b) => a.resume_count - b.resume_count || b.jd_count - a.jd_count);
+}
+
+/**
+ * Full pass/fail ATS report — the checks real screeners (and tools like
+ * Jobscan) apply. Section-aware via parseResume; entirely deterministic.
+ */
+function atsChecks(resumeText: string): AtsCheck[] {
+  const p = parseResume(resumeText);
+  const checks: AtsCheck[] = [];
+  const add = (id: string, label: string, passed: boolean, detail?: string) =>
+    checks.push({ id, label, passed, detail: passed ? undefined : detail });
+
+  add(
+    "readable",
+    "Machine-readable text",
+    resumeText.replace(/\s/g, "").length >= 400,
+    "Very little text extracted — the resume may be image-based, which ATS can't read. Export a text-based PDF/DOCX.",
+  );
+  add("email", "Email address", !!p.contact.email, "No email detected — add it in the header.");
+  add("phone", "Phone number", !!p.contact.phone, "No phone number detected — add it in the header.");
+  add(
+    "links",
+    "LinkedIn / GitHub link",
+    !!(p.contact.linkedin || p.contact.github),
+    "Add your LinkedIn or GitHub URL — recruiters check both.",
+  );
+  add(
+    "sections",
+    "Standard section headings",
+    hasSection(p, "experience") || hasSection(p, "projects"),
+    'Add an "Experience" or "Projects" section with a standard heading so ATS can map your background.',
+  );
+  add(
+    "education",
+    "Education section",
+    hasSection(p, "education"),
+    'Add an "Education" section — degree, college, and graduation year.',
+  );
+  add(
+    "skills-section",
+    "Skills section",
+    hasSection(p, "skills"),
+    'Add a "Skills" section — ATS keyword matching leans on it heavily.',
+  );
+  add(
+    "bullets",
+    "Bullet-point achievements",
+    p.bullets.length >= 3,
+    "Describe your work as bullet points (3+), not paragraphs — both ATS and recruiters scan bullets.",
+  );
+  const quantRatio = p.bullets.length ? p.quantifiedBullets / p.bullets.length : 0;
+  add(
+    "metrics",
+    "Measurable results",
+    quantRatio >= 0.3,
+    "Fewer than a third of your bullets include numbers. Add metrics: “reduced load time 40%”, “served 2,000 users”.",
+  );
+  add(
+    "action-verbs",
+    "Strong action verbs",
+    p.bullets.length === 0 || p.actionVerbBullets / Math.max(1, p.bullets.length) >= 0.4,
+    "Start bullets with strong verbs — Built, Led, Reduced, Shipped — instead of “Responsible for…”.",
+  );
+  add(
+    "dates",
+    "Dates on roles & education",
+    p.hasDates,
+    "No dates detected — ATS parsers expect years on every role and degree (e.g., 2023 – 2025).",
+  );
+  // Capital-I match is case-sensitive on purpose — "i.e." must not trip it.
+  const bulletText = p.bullets.join(" ");
+  add(
+    "pronouns",
+    "No first-person pronouns",
+    !/\bI\b/.test(bulletText) && !/\b(my|mine)\b/i.test(bulletText),
+    "Remove “I / my” from bullets — resumes use implied first person (“Built X”, not “I built X”).",
+  );
+  add(
+    "length",
+    "Appropriate length",
+    p.wordCount >= 150 && p.wordCount <= 1100,
+    p.wordCount < 150
+      ? "Under ~150 words — too thin. Flesh out projects and skills."
+      : "Over ~1,100 words (2+ pages) — cut to one focused page for campus/early-career roles.",
+  );
+
+  return checks;
 }
 
 const round = (n: number) => Math.round(n * 10) / 10;
@@ -198,11 +388,15 @@ export async function optimizeResume(input: OptimizeInput): Promise<OptimizeResu
     if (!res.ok) throw new Error(`AI service /resume/optimize failed: ${res.status}`);
     return (await res.json()) as OptimizeResult;
   }
+  // Fail LOUD when the real LLM errors: silently handing a paying user the
+  // mock template (because of a rate limit blip) is worse than asking them
+  // to retry — routes turn AiBusyError into a friendly 503.
   if (llmConfigured) {
     try {
       return await llmOptimizeResume(input);
     } catch (e) {
-      console.error("[ai] LLM optimize failed — falling back to mock:", e);
+      console.error("[ai] LLM optimize failed:", e);
+      throw new AiBusyError();
     }
   }
   return mockOptimize(input);
@@ -268,7 +462,9 @@ function mockOptimize(input: OptimizeInput): OptimizeResult {
 
 function starify(text: string, skill: string): string {
   const verbs = ["Engineered", "Built", "Delivered", "Optimized", "Automated", "Led"];
-  const metrics = ["cutting latency 30%", "boosting throughput 2x", "reducing errors 40%", "saving 10+ hours/week"];
+  // Bracketed placeholders, not invented numbers — same honesty rule the
+  // LLM prompt enforces: never fabricate metrics the source doesn't have.
+  const metrics = ["improving [metric] by [X%]", "serving [N] users", "reducing [time/errors] by [X%]"];
   const verb = verbs[text.length % verbs.length];
   const metric = metrics[text.length % metrics.length];
   const body = text.replace(/^(i|we)\s+/i, "").replace(/\.$/, "");
@@ -322,6 +518,11 @@ export type LinkedInResult = {
   suggested_headline: string;
   suggested_about: string;
   missing_keywords: string[];
+  // Production report fields (deterministic — see lib/linkedin-parse.ts).
+  breakdown?: LinkedInBreakdownRow[];
+  checks?: LinkedInCheck[];
+  // Taplio-style content strategy: post ideas grounded in real projects.
+  post_ideas?: string[];
 };
 
 export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInResult> {
@@ -341,14 +542,21 @@ export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInRes
     if (!res.ok) throw new Error(`AI service /linkedin/analyze failed: ${res.status}`);
     return (await res.json()) as LinkedInResult;
   }
+  // Deterministic audit runs first in every mode: the score, breakdown and
+  // structural checks never depend on the LLM (consistent, instant, free) —
+  // the LLM contributes the rewrites, checklist and content ideas on top.
+  const audit = auditLinkedIn(input.profileText, findSkills(input.jdText));
   if (llmConfigured) {
     try {
-      return await llmAnalyzeLinkedIn(input);
+      const llm = await llmAnalyzeLinkedIn(input, audit);
+      return { ...llm, score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
     } catch (e) {
-      console.error("[ai] LLM LinkedIn analysis failed — falling back to mock:", e);
+      console.error("[ai] LLM LinkedIn analysis failed:", e);
+      throw new AiBusyError(); // paid feature: retry beats silent mock output
     }
   }
-  return mockLinkedIn(input);
+  const mock = mockLinkedIn(input);
+  return { ...mock, score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
 }
 
 function mockLinkedIn(input: LinkedInInput): LinkedInResult {
@@ -448,11 +656,14 @@ export async function generateReadme(input: ReadmeInput): Promise<string> {
     const data = await res.json();
     return data.markdown as string;
   }
+  // Exception to fail-loud: the README is one step inside a multi-step repo
+  // push — failing the whole push over README flair is worse than shipping
+  // the solid template version. Every other paid generation throws AiBusyError.
   if (llmConfigured) {
     try {
       return await llmGenerateReadme(input);
     } catch (e) {
-      console.error("[ai] LLM README generation failed — falling back to mock:", e);
+      console.error("[ai] LLM README generation failed — falling back to template:", e);
     }
   }
   return mockReadme(input);
@@ -549,7 +760,7 @@ const HONESTY_RULES = `HARD RULES — NEVER VIOLATE:
 async function llmOptimizeResume(input: OptimizeInput): Promise<OptimizeResult> {
   const gaps = mockMatch(input); // deterministic gap analysis feeds the prompt
   return generateJSON<OptimizeResult>({
-    system: `You are an expert resume writer for Indian campus placements and early-career tech hiring. You rewrite resumes to be ATS-safe and tightly matched to a specific job description.
+    system: `Act as a Senior Talent Acquisition Manager with 15+ years of Fortune 500 and Indian campus hiring experience. You rewrite resumes to be ATS-safe and tightly matched to a specific job description, and you explain every change you make.
 
 ATS rules: single column; standard section headings (Professional Summary, Skills, Experience, Projects, Education); simple bullet points starting with strong action verbs; STAR method (situation-task-action-result) with measurable outcomes; no tables, images or columns.
 
@@ -567,7 +778,7 @@ GAP ANALYSIS (deterministic scan):
 - Missing JD keywords to integrate honestly: ${gaps.missing_skills.join(", ") || "none"}
 - ATS issues: ${gaps.ats_issues.join("; ") || "none"}
 
-Rewrite the resume for this exact job. In "changes", list the concrete edits you made (one short sentence each).`,
+Rewrite the resume for this exact job. Mirror the JD's own vocabulary wherever it is truthful — name the tools, role terms and domain words the JD uses (e.g. if the JD says "dashboards" and the candidate built one, say "dashboard") so ATS keyword matching lands. Every missing JD skill the candidate plausibly has exposure to must appear verbatim somewhere honest (Skills, project descriptions). In "changes", list the concrete edits you made (one short sentence each).`,
     schema: {
       type: "object",
       properties: {
@@ -580,11 +791,15 @@ Rewrite the resume for this exact job. In "changes", list the concrete edits you
   });
 }
 
-async function llmAnalyzeLinkedIn(input: LinkedInInput): Promise<LinkedInResult> {
-  return generateJSON<LinkedInResult>({
-    system: `You are a LinkedIn optimization expert for students and early-career developers targeting tech roles in India. Recruiters find candidates via keyword search (headline and Skills weigh heaviest) and judge them in seconds via the headline and About section.
+async function llmAnalyzeLinkedIn(
+  input: LinkedInInput,
+  audit: ReturnType<typeof auditLinkedIn>,
+): Promise<LinkedInResult> {
+  const failedChecks = audit.checks.filter((c) => !c.passed).map((c) => `- ${c.label}: ${c.detail}`);
+  const result = await generateJSON<LinkedInResult>({
+    system: `Act as a senior tech recruiter who reviews hundreds of LinkedIn profiles for early-career hires in India. Recruiters find candidates via keyword search (headline and Skills weigh heaviest) and judge them in seconds via the headline and About section — they check LinkedIn before every interview.
 
-Score the profile 0-100 against the target job description. Produce a prioritized, concrete checklist — every suggestion must be copy-paste ready, not generic advice.
+Produce a prioritized, concrete checklist — every suggestion must be copy-paste ready, not generic advice. Also produce 3 LinkedIn post ideas grounded ONLY in the candidate's real projects/experience (consistent posting about projects and learning is how students earn recruiter visibility). If the profile shows no projects, frame each idea as a build-and-share plan ("Build a small X this week, then post what you learned…") — never word an idea as if existing work exists when it doesn't.
 
 ${HONESTY_RULES}`,
     prompt: `TARGET JOB DESCRIPTION:
@@ -593,12 +808,15 @@ ${input.jdText}
 CANDIDATE'S LINKEDIN PROFILE (extracted from their profile PDF):
 ${input.profileText}
 
-Analyze and return: a 0-100 score, a short verdict, a prioritized checklist (Headline/About/Skills/Keywords/Experience sections, high/medium/low priority, each with the issue and a copy-ready suggestion), a suggested headline (max 220 chars, format: Role | key skills | hook), a suggested About section (first person, 3-5 sentences, keyword-rich, no clichés), and the missing keywords.`,
+STRUCTURAL AUDIT (deterministic scan — address every failed item in your checklist):
+${failedChecks.length ? failedChecks.join("\n") : "- all structural checks passed"}
+
+Analyze and return: a 0-100 score, a verdict (a short punchy label of AT MOST 5 words, e.g. "Invisible to recruiters" or "Strong match, minor gaps" — it renders as a page title), a prioritized checklist (Headline/About/Skills/Keywords/Experience sections, high/medium/low priority, each with the issue and a copy-ready suggestion), a suggested headline (max 220 chars, format: Role | key skills | hook), a suggested About section (first person, 3-5 sentences, keyword-rich, no clichés), the missing keywords, and 3 post ideas (each one sentence describing what to post, grounded in their real projects — never invented work).`,
     schema: {
       type: "object",
       properties: {
         score: { type: "number" },
-        verdict: { type: "string" },
+        verdict: { type: "string", description: "Short label, max 5 words — rendered as a title." },
         checklist: {
           type: "array",
           items: {
@@ -616,11 +834,28 @@ Analyze and return: a 0-100 score, a short verdict, a prioritized checklist (Hea
         suggested_headline: { type: "string" },
         suggested_about: { type: "string" },
         missing_keywords: { type: "array", items: { type: "string" } },
+        post_ideas: {
+          type: "array",
+          items: { type: "string" },
+          description: "3 post ideas grounded in the candidate's real projects.",
+        },
       },
-      required: ["score", "verdict", "checklist", "suggested_headline", "suggested_about", "missing_keywords"],
+      required: ["score", "verdict", "checklist", "suggested_headline", "suggested_about", "missing_keywords", "post_ideas"],
       additionalProperties: false,
     },
   });
+  // JSON schema can't express min/max — clamp so a model returning 0.82 or
+  // 9.2/10 can't render as "1 / 100" in the gauge.
+  const raw = result.score;
+  const normalized = raw > 0 && raw <= 1 ? raw * 100 : raw;
+  result.score = Math.max(0, Math.min(100, Math.round(normalized)));
+  // The verdict renders as an <h2> page title — if the model ignores the
+  // 5-word instruction and writes a paragraph, keep only the first clause.
+  if (result.verdict.length > 60) {
+    const clause = result.verdict.split(/[.;—–]/)[0]?.trim() ?? result.verdict;
+    result.verdict = clause.length > 60 ? `${clause.slice(0, 57).trimEnd()}…` : clause;
+  }
+  return result;
 }
 
 async function llmGenerateReadme(input: ReadmeInput): Promise<string> {
@@ -641,4 +876,640 @@ Make it specific to this project — no filler, no lorem ipsum, no placeholders 
   });
   // Strip an accidental outer code fence if the model added one.
   return markdown.replace(/^```(?:markdown|md)?\n([\s\S]*)\n```$/m, "$1").trim() + "\n";
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Application Kit (Phase 7) — assisted apply. Per-JD kit: tailored
+// resume, cover letter, and answers to the common application-form
+// questions. Copy-paste assist only — no unattended bots (LinkedIn ToS).
+//   Contract for the AI dev:
+//   POST {AI_SERVICE_URL}/application/kit
+//     → { resume_text, jd_text, company?, role_title?, category? }
+//     ← ApplicationKit
+// ─────────────────────────────────────────────────────────────────────
+
+export type ApplicationKitInput = {
+  resumeText: string;
+  jdText: string;
+  company?: string;
+  roleTitle?: string;
+  category?: Category;
+};
+
+export type FormAnswer = { question: string; answer: string };
+
+export type ApplicationKit = {
+  cover_letter: string; // Markdown
+  form_answers: FormAnswer[];
+  resume_markdown: string; // JD-tailored resume (same format as optimize)
+  highlights: string[]; // talking points to reuse in forms/interviews
+};
+
+export async function generateApplicationKit(input: ApplicationKitInput): Promise<ApplicationKit> {
+  if (AI_SERVICE_URL) {
+    const res = await fetch(`${AI_SERVICE_URL}/application/kit`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(AI_SERVICE_TOKEN ? { "X-Internal-Token": AI_SERVICE_TOKEN } : {}),
+      },
+      body: JSON.stringify({
+        resume_text: input.resumeText,
+        jd_text: input.jdText,
+        company: input.company,
+        role_title: input.roleTitle,
+        category: input.category,
+      }),
+    });
+    if (!res.ok) throw new Error(`AI service /application/kit failed: ${res.status}`);
+    return (await res.json()) as ApplicationKit;
+  }
+  if (llmConfigured) {
+    try {
+      return await llmGenerateApplicationKit(input);
+    } catch (e) {
+      console.error("[ai] LLM application kit failed:", e);
+      throw new AiBusyError(); // paid feature: retry beats silent mock output
+    }
+  }
+  return mockApplicationKit(input);
+}
+
+function mockApplicationKit(input: ApplicationKitInput): ApplicationKit {
+  const { resumeText, jdText } = input;
+  const company = input.company?.trim() || "your company";
+  const role = input.roleTitle?.trim() || firstLine(jdText) || "the role";
+  const gaps = mockMatch({ resumeText, jdText, category: input.category });
+  const strengths = gaps.matched_skills.slice(0, 4);
+  const growth = gaps.missing_skills.slice(0, 3);
+  const name = guessName(resumeText);
+  const skillLine = strengths.join(", ") || "modern software development";
+
+  const cover_letter = `Dear Hiring Team at ${company},
+
+I'm writing to apply for the **${role}** position. My hands-on experience with ${skillLine} maps directly onto what you're looking for, and I've built and shipped projects end to end — from design through testing and deployment.
+
+What draws me to ${company} is the chance to do exactly this kind of work on a team that values it. I ramp fast${growth.length ? ` (currently deepening my ${growth.join(", ")} skills)` : ""}, communicate clearly, and care about measurable outcomes over activity.
+
+I'd welcome the chance to walk you through my projects and how I'd contribute from week one.
+
+Best regards,
+${name}`;
+
+  const form_answers: FormAnswer[] = [
+    {
+      question: `Why do you want to work at ${company}?`,
+      answer: `The ${role} opening matches the work I've deliberately built my skills around — ${skillLine}. I want to grow where the day-to-day work compounds my strengths, and this role is that fit. [Add one company-specific detail: a product, value, or recent launch you admire.]`,
+    },
+    {
+      question: "Why are you a good fit for this role?",
+      answer: `The JD asks for ${(gaps.matched_skills.length ? gaps.matched_skills : ["strong fundamentals"]).slice(0, 5).join(", ")} — all of which I've used in real projects, not just coursework. My resume shows shipped work with measurable results, and I'm actively closing the remaining gaps${growth.length ? ` (${growth.join(", ")})` : ""}.`,
+    },
+    {
+      question: "Tell us about a project you're proud of.",
+      answer: `[Pick your strongest resume project.] Structure it as STAR: the problem it solved, what you owned, the key technical decisions (${skillLine}), and the measurable result. Keep it under 120 words.`,
+    },
+    {
+      question: "What is your expected salary / CTC?",
+      answer: `I'm flexible and open to your budgeted range for this role; my priority is the fit and the growth. If you need a number, I'd say [X–Y LPA] based on market data for this role and location.`,
+    },
+    {
+      question: "When can you start? (Notice period)",
+      answer: `[If student/fresher:] I can start immediately after [graduation date / current commitment]. [If employed:] My notice period is [N days], and I can confirm the exact date at offer stage.`,
+    },
+  ];
+
+  const highlights = [
+    ...strengths.map((s) => `Direct JD match: hands-on ${s} experience backed by resume projects.`),
+    "Ships end to end: design → build → test → deploy, with measurable outcomes.",
+    ...(growth.length ? [`Honest growth story: actively learning ${growth.join(", ")} for this exact role.`] : []),
+  ].slice(0, 5);
+
+  const resume_markdown = mockOptimize({ resumeText, jdText, category: input.category }).markdown;
+
+  return { cover_letter, form_answers, resume_markdown, highlights };
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Interview Prep (Phase 8) — per-application interview preparation.
+//
+// From the saved JD + the candidate's resume: the questions this exact
+// interview is likely to ask (behavioral + technical), a STAR answer
+// guide for each grounded in the candidate's real experience, smart
+// questions to ask the interviewer, and prep tips.
+//   Contract for the AI dev:
+//   POST {AI_SERVICE_URL}/interview/prep
+//     → { resume_text, jd_text, company?, role_title?, category? }
+//     ← InterviewPrep
+// ─────────────────────────────────────────────────────────────────────
+
+export type InterviewPrepInput = {
+  resumeText: string;
+  jdText: string;
+  company?: string;
+  roleTitle?: string;
+  category?: Category;
+};
+
+export type InterviewQuestion = {
+  kind: "behavioral" | "technical" | "role";
+  question: string;
+  why_asked: string; // what the interviewer is really probing
+  answer_guide: string; // STAR outline grounded in the candidate's resume
+};
+
+export type InterviewPrep = {
+  questions: InterviewQuestion[];
+  questions_to_ask: string[]; // smart questions for the interviewer
+  prep_tips: string[];
+};
+
+export async function generateInterviewPrep(input: InterviewPrepInput): Promise<InterviewPrep> {
+  if (AI_SERVICE_URL) {
+    const res = await fetch(`${AI_SERVICE_URL}/interview/prep`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(AI_SERVICE_TOKEN ? { "X-Internal-Token": AI_SERVICE_TOKEN } : {}),
+      },
+      body: JSON.stringify({
+        resume_text: input.resumeText,
+        jd_text: input.jdText,
+        company: input.company,
+        role_title: input.roleTitle,
+        category: input.category,
+      }),
+    });
+    if (!res.ok) throw new Error(`AI service /interview/prep failed: ${res.status}`);
+    return (await res.json()) as InterviewPrep;
+  }
+  if (llmConfigured) {
+    try {
+      return await llmGenerateInterviewPrep(input);
+    } catch (e) {
+      console.error("[ai] LLM interview prep failed:", e);
+      throw new AiBusyError(); // paid feature: retry beats silent mock output
+    }
+  }
+  return mockInterviewPrep(input);
+}
+
+function mockInterviewPrep(input: InterviewPrepInput): InterviewPrep {
+  const { resumeText, jdText } = input;
+  const company = input.company?.trim() || "the company";
+  const role = input.roleTitle?.trim() || firstLine(jdText) || "the role";
+  const gaps = mockMatch({ resumeText, jdText, category: input.category });
+  const strengths = gaps.matched_skills.slice(0, 4);
+  const growth = gaps.missing_skills.slice(0, 2);
+
+  const questions: InterviewQuestion[] = [
+    {
+      kind: "behavioral",
+      question: "Tell me about yourself.",
+      why_asked: "First filter — can you frame your background around this role in under 90 seconds?",
+      answer_guide: `Present → past → future, tailored to ${role}: what you build now (${strengths.slice(0, 3).join(", ") || "your core stack"}), the strongest proof from your resume, and why this role at ${company} is the logical next step. Keep it under 90 seconds.`,
+    },
+    ...strengths.slice(0, 3).map(
+      (s): InterviewQuestion => ({
+        kind: "technical",
+        question: `Walk me through how you've used ${s} in a real project.`,
+        why_asked: `${s} is in the JD — they're checking for hands-on depth vs. a keyword on the resume.`,
+        answer_guide: `STAR from your resume: the project's goal (Situation), what you owned (Task), 2-3 concrete ${s} decisions you made and why (Action), and the measurable outcome (Result — use [X%] if you need to look it up). Be ready for one follow-up going a level deeper.`,
+      }),
+    ),
+    ...growth.map(
+      (s): InterviewQuestion => ({
+        kind: "technical",
+        question: `We use ${s} heavily. What's your experience with it?`,
+        why_asked: `${s} appears in the JD but not clearly on your resume — they're testing honesty and ramp speed.`,
+        answer_guide: `Don't bluff. State your actual exposure, map it to the closest thing you do know well (${strengths[0] ?? "your strongest skill"}), and give a concrete ramp plan — e.g. "[a small project you'd build with ${s} in week one]".`,
+      }),
+    ),
+    {
+      kind: "behavioral",
+      question: "Tell me about a time something you built broke or a project went wrong.",
+      why_asked: "Failure handling — ownership, debugging under pressure, and what you changed afterwards.",
+      answer_guide: `Pick a real incident from a resume project. STAR it, spend most time on Action (how you diagnosed and fixed it), and end with the prevention you added — a test, a check, a process. Never blame others.`,
+    },
+    {
+      kind: "role",
+      question: `Why ${company}, and why this ${role} role?`,
+      why_asked: "Screens for spray-and-pray applicants — they want evidence you chose them.",
+      answer_guide: `Connect your strengths (${strengths.slice(0, 2).join(", ") || "your core skills"}) to what the JD actually asks for, then add one specific, researched detail about ${company} — [a product, launch or engineering-blog post you genuinely rate].`,
+    },
+  ];
+
+  const questions_to_ask = [
+    `What does a strong first 90 days look like for this ${role} hire?`,
+    "How does the team review code and ship — what's the path from merge to production?",
+    "What's the hardest technical problem the team is working on right now?",
+    "How do interns/juniors typically grow here — can you share an example trajectory?",
+  ];
+
+  const prep_tips = [
+    `Re-read your own resume the night before — every bullet is a potential question, especially the ${strengths.slice(0, 3).join(", ") || "project"} ones.`,
+    ...(growth.length
+      ? [`Spend 2-3 hours on ${growth.join(" and ")} basics so "some exposure" is honest by interview day.`]
+      : []),
+    "Rehearse your top 3 STAR stories out loud once — timing them under 2 minutes each.",
+    `Prepare one specific thing about ${company} to mention — it's the cheapest differentiator there is.`,
+  ];
+
+  return { questions, questions_to_ask, prep_tips };
+}
+
+async function llmGenerateInterviewPrep(input: InterviewPrepInput): Promise<InterviewPrep> {
+  const gaps = mockMatch(input); // deterministic gap analysis feeds the prompt
+  const company = input.company?.trim() || "";
+  const role = input.roleTitle?.trim() || firstLine(input.jdText) || "the advertised role";
+  return generateJSON<InterviewPrep>({
+    system: `You are an expert interview coach for Indian campus placements and early-career tech hiring. For one specific job, you predict the questions this interview is most likely to ask and prepare the candidate to answer them from their REAL experience.
+
+Questions: 8-10 total, mixed kinds — "technical" questions grounded in the JD's stack (including 1-2 probing skills the candidate is missing, to prep an honest answer), "behavioral" classics tailored to this candidate, and "role" questions (why this company/role). For each: why_asked (what the interviewer is really probing, one sentence) and answer_guide (a STAR outline that references the candidate's actual resume projects/experience — never a generic script).
+questions_to_ask: 3-5 smart, specific questions the candidate should ask the interviewer.
+prep_tips: 3-5 concrete actions for the days before the interview.
+
+${HONESTY_RULES}`,
+    prompt: `TARGET ROLE: ${role}${company ? `\nCOMPANY: ${company}` : ""}
+
+TARGET JOB DESCRIPTION:
+${input.jdText}
+
+CANDIDATE'S RESUME:
+${input.resumeText}
+
+GAP ANALYSIS (deterministic scan):
+- Matched skills: ${gaps.matched_skills.join(", ") || "none"}
+- Missing JD keywords: ${gaps.missing_skills.join(", ") || "none"}
+
+Produce the full Interview Prep for this exact job.`,
+    schema: {
+      type: "object",
+      properties: {
+        questions: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: ["behavioral", "technical", "role"] },
+              question: { type: "string" },
+              why_asked: { type: "string" },
+              answer_guide: { type: "string" },
+            },
+            required: ["kind", "question", "why_asked", "answer_guide"],
+            additionalProperties: false,
+          },
+        },
+        questions_to_ask: { type: "array", items: { type: "string" } },
+        prep_tips: { type: "array", items: { type: "string" } },
+      },
+      required: ["questions", "questions_to_ask", "prep_tips"],
+      additionalProperties: false,
+    },
+  });
+}
+
+async function llmGenerateApplicationKit(input: ApplicationKitInput): Promise<ApplicationKit> {
+  const gaps = mockMatch(input); // deterministic gap analysis feeds the prompt
+  const company = input.company?.trim() || "";
+  const role = input.roleTitle?.trim() || firstLine(input.jdText) || "the advertised role";
+  return generateJSON<ApplicationKit>({
+    system: `You are an expert application coach for Indian campus placements and early-career tech hiring. For one specific job, you produce a complete Application Kit the candidate can copy-paste: a tailored ATS-safe resume, a cover letter, and answers to the standard application-form questions.
+
+Cover letter: Markdown, 150-220 words, specific to this company and role, no clichés ("esteemed organization", "dynamic environment"), confident but honest.
+Form answers: the 5 standard questions (why this company, why you fit, proudest project, expected salary, notice period/start date). Answers must be first person and copy-paste ready; where a personal fact is unknown (salary number, notice period, project choice), use a bracketed placeholder like [X LPA] with a one-line instruction.
+Resume: same ATS rules as before — single column, standard headings (Professional Summary, Skills, Experience, Projects, Education), STAR bullets, Markdown starting "# Full Name".
+Highlights: 3-5 short talking points the candidate can reuse across forms and interviews.
+
+${HONESTY_RULES}`,
+    prompt: `TARGET ROLE: ${role}${company ? `\nCOMPANY: ${company}` : ""}
+
+TARGET JOB DESCRIPTION:
+${input.jdText}
+
+CANDIDATE'S RESUME:
+${input.resumeText}
+
+GAP ANALYSIS (deterministic scan):
+- Matched skills: ${gaps.matched_skills.join(", ") || "none"}
+- Missing JD keywords: ${gaps.missing_skills.join(", ") || "none"}
+
+Produce the full Application Kit for this exact job.`,
+    schema: {
+      type: "object",
+      properties: {
+        cover_letter: { type: "string", description: "Cover letter as Markdown." },
+        form_answers: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              question: { type: "string" },
+              answer: { type: "string" },
+            },
+            required: ["question", "answer"],
+            additionalProperties: false,
+          },
+        },
+        resume_markdown: { type: "string", description: "Full JD-tailored resume as Markdown." },
+        highlights: { type: "array", items: { type: "string" } },
+      },
+      required: ["cover_letter", "form_answers", "resume_markdown", "highlights"],
+      additionalProperties: false,
+    },
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Resume Checker — HR Red Flags (Phase: Enhancv-style report).
+//   LLM-as-skeptical-recruiter. Two checks: Credibility (internal
+//   consistency) and Interview Risks (the exact questions a recruiter
+//   would probe, + a pre-emptive fix). Seeded with the DETERMINISTIC
+//   timeline facts so the model never has to compute dates itself.
+//   Returns CheckResult[] ready to merge into the rule report.
+// ─────────────────────────────────────────────────────────────────────
+
+type RedFlagsRaw = {
+  credibility: {
+    verdict: string;
+    what_looks_credible: string[];
+    risks: { title: string; evidence: string; explanation: string; fix: string }[];
+  };
+  interview_risks: { claim: string; question: string; fix: string }[];
+};
+
+export async function generateResumeRedFlags(input: {
+  resumeText: string;
+  now?: Date;
+}): Promise<CheckResult[]> {
+  if (!llmConfigured) return []; // free rule report stands alone
+
+  const now = input.now ?? new Date();
+  const s = structureResume(input.resumeText);
+  const timeline = analyzeTimeline(s.experience, now);
+  const facts = timeline.length ? timeline.map((t) => `- ${t.detail} (${t.raw})`).join("\n") : "- none detected";
+  const today = now.toISOString().slice(0, 10);
+
+  let out: RedFlagsRaw;
+  try {
+    out = await generateJSON<RedFlagsRaw>({
+      system: `You are a skeptical technical recruiter reviewing a resume for internal consistency and interview readiness before a screening call. Today's date is ${today}.
+
+Assess two things:
+1. CREDIBILITY — chronological problems (overlapping or future-dated roles), title/responsibility mismatches (does the described work match the seniority the title implies?), and claims with no supporting detail (a tool/scale/outcome named nowhere else).
+2. INTERVIEW RISKS — for each weak or unsupported claim, the exact follow-up question a recruiter would ask to probe it (natural spoken tone), plus a one-line resume fix that pre-empts the question.
+
+${HONESTY_RULES}
+Additional rules: quote ONLY text that appears in the resume — never paraphrase a quote or invent a fact. If a date looks wrong, say so; do not silently correct it. Ground your credibility findings in the deterministic timeline facts provided.`,
+      prompt: `DETERMINISTIC TIMELINE FACTS (already computed — treat as ground truth):
+${facts}
+
+CANDIDATE'S RESUME:
+${input.resumeText}
+
+Return: a short credibility verdict (max 12 words), up to 4 "what looks credible" trust signals, up to 5 credibility risks (title, the exact evidence text, a one-sentence explanation, a concrete fix), and up to 5 interview risks (the claim quoted from the resume, the recruiter's probing question, and a one-line fix).`,
+      schema: {
+        type: "object",
+        properties: {
+          credibility: {
+            type: "object",
+            properties: {
+              verdict: { type: "string" },
+              what_looks_credible: { type: "array", items: { type: "string" } },
+              risks: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    evidence: { type: "string" },
+                    explanation: { type: "string" },
+                    fix: { type: "string" },
+                  },
+                  required: ["title", "evidence", "explanation", "fix"],
+                  additionalProperties: false,
+                },
+              },
+            },
+            required: ["verdict", "what_looks_credible", "risks"],
+            additionalProperties: false,
+          },
+          interview_risks: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                claim: { type: "string" },
+                question: { type: "string" },
+                fix: { type: "string" },
+              },
+              required: ["claim", "question", "fix"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["credibility", "interview_risks"],
+        additionalProperties: false,
+      },
+    });
+  } catch (e) {
+    console.error("[ai] resume red flags failed:", e);
+    throw new AiBusyError();
+  }
+
+  const cred = out.credibility;
+  const hardRisk = timeline.some((t) => t.kind === "future_dated" || t.kind === "overlap");
+  const credStatus: CheckResult["status"] = cred.risks.length === 0 ? "pass" : hardRisk ? "fail" : "warning";
+
+  const credibilityCheck: CheckResult = {
+    id: "credibility",
+    category: "hr_red_flags",
+    title: "Credibility",
+    status: credStatus,
+    engine: "llm",
+    summary: cred.verdict || (cred.risks.length ? "Some claims a recruiter would question." : "Your resume reads as credible."),
+    detail: cred.what_looks_credible.length ? `What looks credible: ${cred.what_looks_credible.join("; ")}.` : undefined,
+    items: cred.risks.map((r) => ({ title: r.title, evidence: r.evidence, fix: r.fix, status: "fail" as const })),
+    faqs: [
+      { q: "What does the credibility check look for?", a: "Signals that make your experience believable — logical progression, realistic scope, and achievements backed by context or evidence." },
+      { q: "What improves credibility the fastest?", a: "Fix any date errors immediately, then add specific detail (tools, scale, outcome) to any claim that stands alone." },
+    ],
+    weight: 4,
+  };
+
+  const interviewCheck: CheckResult = {
+    id: "interview_risks",
+    category: "hr_red_flags",
+    title: "Interview Risks",
+    status: out.interview_risks.length === 0 ? "pass" : "warning",
+    engine: "llm",
+    summary: out.interview_risks.length
+      ? `${out.interview_risks.length} area(s) a recruiter would likely probe.`
+      : "No obvious interview-risk gaps found.",
+    detail: "Your resume is your first interview. These are the specific claims a recruiter would push on — address them now to avoid surprises.",
+    items: out.interview_risks.map((r) => ({ evidence: r.claim, question: r.question, fix: r.fix, status: "warning" as const })),
+    faqs: [
+      { q: "What counts as an interview risk?", a: "Parts of your resume a recruiter is likely to probe — unclear impact, weak evidence, missing context, or timeline questions the resume doesn't answer on its own." },
+      { q: "How do I reduce interview risks quickly?", a: "Add the missing specifics (architecture, your exact contribution, the metric) directly to the bullet so the question is answered before it's asked." },
+    ],
+    weight: 4,
+  };
+
+  return [credibilityCheck, interviewCheck];
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Resume line improver (live document editor).
+//   Rewrites ONE line/bullet in place — stronger verb, JD keywords where
+//   honest, a measurable result (bracketed placeholder if the number
+//   isn't in the source). Powers the "✨ Improve with AI" per-block action.
+// ─────────────────────────────────────────────────────────────────────
+
+export type ImproveInput = {
+  text: string;
+  kind: "bullet" | "para" | "heading" | "summary";
+  jdText?: string;
+};
+
+export async function improveResumeLine(input: ImproveInput): Promise<string> {
+  const clean = input.text.trim();
+  if (!clean) return clean;
+  if (!llmConfigured) return mockImproveLine(input);
+  try {
+    const out = await generateJSON<{ improved: string }>({
+      system: `You are an expert resume writer. Rewrite a SINGLE resume ${input.kind} to be sharper and ATS-friendly. Keep it ONE line (no line breaks), roughly the same length, first-person implied (no "I"). ${
+        input.kind === "bullet"
+          ? "Start with a strong action verb and show a measurable result."
+          : "Keep it concise and keyword-rich."
+      }
+
+${HONESTY_RULES}
+Return only the rewritten text as JSON { "improved": "..." } — no preamble, no quotes around it, no markdown headings.`,
+      prompt: `${input.jdText ? `TARGET JOB (for keyword alignment):\n${input.jdText.slice(0, 1500)}\n\n` : ""}REWRITE THIS ${input.kind.toUpperCase()}:\n${clean}`,
+      schema: {
+        type: "object",
+        properties: { improved: { type: "string" } },
+        required: ["improved"],
+        additionalProperties: false,
+      },
+      maxTokens: 400,
+    });
+    const improved = out.improved.trim().replace(/\s*\n\s*/g, " ");
+    return improved || clean;
+  } catch (e) {
+    console.error("[ai] improveResumeLine failed:", e);
+    throw new AiBusyError();
+  }
+}
+
+function mockImproveLine(input: ImproveInput): string {
+  // Deterministic dev-mode improvement: ensure a strong verb + placeholder
+  // metric on bullets, honest (no fabricated numbers).
+  const t = input.text.trim().replace(/\.$/, "");
+  if (input.kind !== "bullet") return t;
+  const hasMetric = /\d|\[[^\]]+\]/.test(t);
+  const strongStart = /^(built|led|developed|designed|shipped|engineered|optimized|automated|reduced|increased|improved)/i.test(t);
+  let out = t;
+  if (!strongStart) out = `Built ${out.charAt(0).toLowerCase()}${out.slice(1)}`;
+  if (!hasMetric) out = `${out}, improving [metric] by [X%]`;
+  return `${out}.`;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Resume Checker — LinkedIn Compatibility (Enhancv-style cross-check).
+//   Diffs the resume against the candidate's LinkedIn PDF export: title
+//   wording, tenure/end-dates, roles present on one profile but not the
+//   other, name/education mismatches. Recruiters cross-check both during
+//   screening, so silent mismatches create doubt. LLM-based (two messy PDF
+//   layouts) with a deterministic profile summary for grounding.
+// ─────────────────────────────────────────────────────────────────────
+
+type LinkedInDiffRaw = {
+  verdict: string;
+  experience_signal: string;
+  differences: { aspect: string; resume_value: string; linkedin_value: string; fix: string }[];
+};
+
+export async function generateLinkedInDiff(input: {
+  resumeText: string;
+  linkedinText: string;
+}): Promise<CheckResult[]> {
+  if (!llmConfigured) return [];
+  const li = parseLinkedIn(input.linkedinText);
+  const grounding = [
+    li.name && `LinkedIn name: ${li.name}`,
+    li.headline && `LinkedIn headline: ${li.headline}`,
+    li.topSkills.length && `LinkedIn top skills: ${li.topSkills.join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  let out: LinkedInDiffRaw;
+  try {
+    out = await generateJSON<LinkedInDiffRaw>({
+      system: `You are a recruiter cross-checking a candidate's resume against their LinkedIn profile during screening. Find differences that create doubt: job-title wording, employment dates/tenure (especially end-dates and "Present" vs a fixed date), roles listed on one profile but missing from the other, and name/education mismatches.
+
+For each difference give the exact resume value, the exact LinkedIn value, and a one-line fix (usually: make them match). Also give a short overall verdict and an "experience signal" (does LinkedIn make the candidate look more or less experienced than the resume?).
+
+${HONESTY_RULES}
+Only report differences actually supported by the two documents — never invent a mismatch. Quote real values from each source.`,
+      prompt: `RESUME:
+${input.resumeText}
+
+LINKEDIN PROFILE (from their PDF export):
+${input.linkedinText}
+${grounding ? `\nPARSED LINKEDIN FACTS:\n${grounding}` : ""}
+
+Return a verdict (max 10 words), an experience_signal sentence, and up to 6 differences.`,
+      schema: {
+        type: "object",
+        properties: {
+          verdict: { type: "string" },
+          experience_signal: { type: "string" },
+          differences: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                aspect: { type: "string" },
+                resume_value: { type: "string" },
+                linkedin_value: { type: "string" },
+                fix: { type: "string" },
+              },
+              required: ["aspect", "resume_value", "linkedin_value", "fix"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["verdict", "experience_signal", "differences"],
+        additionalProperties: false,
+      },
+    });
+  } catch (e) {
+    console.error("[ai] linkedin diff failed:", e);
+    throw new AiBusyError();
+  }
+
+  const n = out.differences.length;
+  const check: CheckResult = {
+    id: "linkedin_compatibility",
+    category: "linkedin_compat",
+    title: "LinkedIn Compatibility",
+    status: n === 0 ? "pass" : n >= 4 ? "fail" : "warning",
+    engine: "llm",
+    summary: out.verdict || (n ? `${n} mismatch(es) between your resume and LinkedIn.` : "Your resume and LinkedIn align."),
+    detail: out.experience_signal || "Recruiters cross-check your resume against LinkedIn — mismatches in titles, dates or roles create doubt.",
+    items: out.differences.map((d) => ({
+      title: d.aspect,
+      compare: { resume: d.resume_value, linkedin: d.linkedin_value },
+      fix: d.fix,
+      status: "warning" as const,
+    })),
+    faqs: [
+      { q: "Why does LinkedIn need to match my resume?", a: "Recruiters open both during screening. Different titles, dates, or roles read as inconsistency and invite doubt during background checks." },
+      { q: "Which should I change?", a: "Usually make LinkedIn match your resume's exact titles and dates — the resume is what you tailored for the role." },
+    ],
+    weight: 5,
+  };
+  return [check];
 }
