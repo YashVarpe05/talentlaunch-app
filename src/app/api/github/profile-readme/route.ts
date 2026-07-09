@@ -1,0 +1,78 @@
+import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
+import { ensureProfileRepo, isGithubConfigured, listRepos, pushFiles } from "@/lib/github";
+import { getIntegration } from "@/lib/github-store";
+import { generateProfileReadme } from "@/lib/ai";
+import { ensureAppUser } from "@/lib/users";
+import { enforceDailyLimit } from "@/lib/usage";
+import { MAX_TEXT_CHARS } from "@/lib/limits";
+
+export const runtime = "nodejs";
+
+// POST { action: "generate" }        → { markdown }
+// POST { action: "push", markdown }  → { repoUrl, commitSha }
+// Generates/pushes the special USERNAME/USERNAME profile README from the
+// user's REAL repos. Free connected feature; generation is rate-limited.
+export async function POST(req: Request) {
+  const { userId } = await auth();
+  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const user = await ensureAppUser();
+
+  const body = await req.json().catch(() => ({}));
+  const action = body.action === "push" ? "push" : "generate";
+
+  const integration = await getIntegration(userId);
+  if (!integration) {
+    return NextResponse.json({ error: "Connect your GitHub account first." }, { status: 400 });
+  }
+
+  if (action === "generate") {
+    const limited = await enforceDailyLimit(userId, user?.current_plan ?? "free", "github_readme");
+    if (limited) return limited;
+    try {
+      const repos = (await listRepos(integration.token)).filter((r) => !r.fork);
+      const languages = [...new Set(repos.map((r) => r.language).filter(Boolean) as string[])];
+      const markdown = await generateProfileReadme({
+        username: integration.username,
+        repos: repos.map((r) => ({ name: r.name, description: r.description, language: r.language })),
+        languages,
+      });
+      if (!markdown) {
+        return NextResponse.json(
+          { error: "AI isn't configured — a profile README needs GEMINI_API_KEY or ANTHROPIC_API_KEY." },
+          { status: 503 },
+        );
+      }
+      return NextResponse.json({ markdown, username: integration.username });
+    } catch (e) {
+      console.error("[github/profile-readme] generate failed:", e);
+      return NextResponse.json({ error: "Couldn't read your repos — try again shortly." }, { status: 502 });
+    }
+  }
+
+  // ── push ──
+  const markdown = String(body.markdown ?? "");
+  if (!markdown.trim()) return NextResponse.json({ error: "Nothing to push." }, { status: 400 });
+  if (markdown.length > MAX_TEXT_CHARS) return NextResponse.json({ error: "README too large." }, { status: 400 });
+
+  if (!(await isGithubConfigured())) {
+    await new Promise((r) => setTimeout(r, 900));
+    return NextResponse.json({ mock: true, repoUrl: `https://github.com/${integration.username}` });
+  }
+
+  try {
+    const repo = await ensureProfileRepo(integration.token, integration.username);
+    const { commitSha } = await pushFiles(
+      integration.token,
+      repo.owner.login,
+      repo.name,
+      repo.default_branch || "main",
+      [{ path: "README.md", content: markdown }],
+      "Update profile README",
+    );
+    return NextResponse.json({ repoUrl: repo.html_url, commitSha });
+  } catch (e) {
+    console.error("[github/profile-readme] push failed:", e);
+    return NextResponse.json({ error: "GitHub push failed — please try again." }, { status: 502 });
+  }
+}

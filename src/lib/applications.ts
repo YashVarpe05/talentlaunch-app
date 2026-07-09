@@ -11,7 +11,7 @@ import type { ApplicationKit, InterviewPrep } from "./ai";
 // the UI shows a dev-mode banner in that case).
 // ─────────────────────────────────────────────────────────────────────
 
-export const APPLICATION_STATUSES = [
+const APPLICATION_STATUSES = [
   "saved",
   "applied",
   "interviewing",

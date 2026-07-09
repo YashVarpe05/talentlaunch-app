@@ -1,9 +1,19 @@
 import { CheckerFlow } from "@/components/resume/checker-flow";
-import { USING_MOCK_AI } from "@/lib/ai";
+import { isUsingMockAi } from "@/lib/ai";
+import { getCheckerPersistenceStatus } from "@/lib/resume-checker-persistence";
 
-export default function CheckerPage() {
+export const metadata = {
+  title: "Resume Checker",
+  description: "20+ checks across content, ATS readiness, HR red flags, bias signals, and seniority.",
+};
+
+export default async function CheckerPage() {
+  const [usingMockAi, persistence] = await Promise.all([
+    isUsingMockAi(),
+    getCheckerPersistenceStatus(),
+  ]);
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto max-w-6xl">
       <div className="flex items-center gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Resume Checker</h1>
         <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-foreground/40">
@@ -15,7 +25,7 @@ export default function CheckerPage() {
         readiness, HR red flags, bias signals and seniority, with the exact fix for every issue.
       </p>
 
-      {USING_MOCK_AI && (
+      {usingMockAi && (
         <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
           Dev mode — the rule-based checks run fully; AI credibility &amp; interview-risk analysis needs{" "}
           <code>GEMINI_API_KEY</code> (free) or <code>ANTHROPIC_API_KEY</code>.
@@ -23,7 +33,7 @@ export default function CheckerPage() {
       )}
 
       <div className="mt-8">
-        <CheckerFlow />
+        <CheckerFlow persistence={persistence} />
       </div>
     </div>
   );

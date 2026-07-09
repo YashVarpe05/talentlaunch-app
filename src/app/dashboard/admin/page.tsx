@@ -1,0 +1,332 @@
+import Link from "next/link";
+import { getCurrentAdmin } from "@/lib/admin";
+import { getAdminOverview } from "@/lib/admin-users";
+import { getProjectUnlockPricing, listIntegrationAdminViews } from "@/lib/admin-config";
+import { AdminCharts } from "@/components/admin/admin-charts";
+import {
+  POSTGREST_NOTIFICATION_QUEUE_SQL,
+  POSTGREST_SCHEMA_RELOAD_SQL,
+  RESUME_CHECKER_MIGRATION_PATH,
+} from "@/lib/checker-db-readiness";
+import { getCheckerPersistenceStatus } from "@/lib/resume-checker-persistence";
+
+export default async function AdminOverviewPage() {
+  const admin = await getCurrentAdmin();
+  if (!admin) return null;
+
+  const [overview, pricing, integrations, checkerPersistence] = await Promise.all([
+    getAdminOverview(),
+    getProjectUnlockPricing(),
+    listIntegrationAdminViews(),
+    getCheckerPersistenceStatus(),
+  ]);
+
+  const configuredIntegrations = integrations.filter((item) =>
+    Object.values(item.values).some((value) => value.configured),
+  ).length;
+
+  return (
+    <div className="space-y-6">
+      {/* Metrics Row */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+        <MetricCard
+          label="Users"
+          value={overview.users}
+          icon={
+            <svg className="h-5 w-5 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
+            </svg>
+          }
+          glowColor="rgba(56, 189, 248, 0.1)"
+        />
+        <MetricCard
+          label="Admins"
+          value={overview.admins}
+          icon={
+            <svg className="h-5 w-5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+            </svg>
+          }
+          glowColor="rgba(99, 102, 241, 0.1)"
+        />
+        <MetricCard
+          label="Unlocks"
+          value={overview.projectUnlocks}
+          icon={
+            <svg className="h-5 w-5 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+            </svg>
+          }
+          glowColor="rgba(245, 158, 11, 0.1)"
+        />
+        <MetricCard
+          label="Projects Pushed"
+          value={overview.generatedProjects}
+          icon={
+            <svg className="h-5 w-5 text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+            </svg>
+          }
+          glowColor="rgba(192, 132, 252, 0.1)"
+        />
+        <MetricCard
+          label="Payments"
+          value={overview.payments}
+          icon={
+            <svg className="h-5 w-5 text-pink-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+            </svg>
+          }
+          glowColor="rgba(244, 63, 94, 0.1)"
+        />
+        <MetricCard
+          label="Revenue"
+          value={`₹${Math.round(overview.revenuePaise / 100).toLocaleString("en-IN")}`}
+          icon={
+            <svg className="h-5 w-5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M12 16v1M3 12a9 9 0 1118 0 9 9 0 01-18 0z" />
+            </svg>
+          }
+          glowColor="rgba(16, 185, 129, 0.1)"
+        />
+        <MetricCard
+          label="Audit Events"
+          value={overview.auditEvents}
+          icon={
+            <svg className="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+            </svg>
+          }
+          glowColor="rgba(156, 163, 175, 0.1)"
+        />
+      </div>
+
+      {/* Analytics Trend & Live Telemetry Layout */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        {/* Left 2 Cols: Custom SVG Charts */}
+        <div className="lg:col-span-2">
+          <AdminCharts
+            revenueTrend={overview.revenueTrend}
+            signupTrend={overview.signupTrend}
+            pushTrend={overview.pushTrend}
+          />
+        </div>
+
+        {/* Right 1 Col: Live Activity Feed */}
+        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-6 shadow-xl flex flex-col h-[348px]">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground/80">Live Telemetry</h3>
+            <p className="mt-0.5 text-xs text-foreground/45">Real-time log of events across the network.</p>
+          </div>
+          <div className="mt-4 flex-1 overflow-y-auto space-y-3 pr-1 scrollbar-thin">
+            {overview.recentEvents.map((evt) => (
+              <div key={evt.id} className="flex flex-col gap-1 border-b border-white/5 pb-2.5 last:border-0 last:pb-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`rounded px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase ${
+                    evt.type === "payment"
+                      ? evt.status === "paid" ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-rose-500/10 text-rose-400 border border-rose-500/20"
+                      : evt.type === "user"
+                        ? "bg-sky-500/10 text-sky-400 border border-sky-500/20"
+                        : evt.type === "push"
+                          ? "bg-purple-500/10 text-purple-400 border border-purple-500/20"
+                          : evt.type === "unlock"
+                            ? "bg-amber-500/10 text-amber-400 border border-amber-500/20"
+                            : "bg-white/5 text-foreground/50 border border-white/10"
+                  }`}>
+                    {evt.type === "payment" ? `PAYMENT (${evt.status})` : evt.type}
+                  </span>
+                  <span className="font-mono text-[9px] text-foreground/35">
+                    {new Date(evt.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                </div>
+                <p className="text-xs text-foreground/75 leading-tight">{evt.message}</p>
+                {evt.userEmail && (
+                  <p className="text-[10px] text-foreground/35 font-mono truncate">{evt.userEmail}</p>
+                )}
+              </div>
+            ))}
+            {overview.recentEvents.length === 0 && (
+              <div className="flex h-full items-center justify-center text-xs text-foreground/35">
+                No recent activity logged.
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Control Panels */}
+      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+        <PanelCard
+          title="Project Unlock Pricing"
+          href="/dashboard/admin/pricing"
+          badge={<span className="rounded bg-brand/10 border border-brand/20 px-2 py-0.5 text-[10px] font-semibold text-brand-light">ACTIVE</span>}
+        >
+          <div className="flex items-baseline gap-2">
+            <span className="text-3xl font-bold tracking-tight">
+              {pricing.currency === "INR" ? "₹" : pricing.currency} {Math.round(pricing.amount / 100).toLocaleString("en-IN")}
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-foreground/45 leading-relaxed">
+            Global target price for custom sandbox repo pushes. Configure base amount or currency overrides.
+          </p>
+        </PanelCard>
+
+        <PanelCard
+          title="System Integrations"
+          href="/dashboard/admin/integrations"
+          badge={
+            <div className="flex items-center gap-1.5">
+              <span className={`inline-block h-2 w-2 rounded-full ${configuredIntegrations === integrations.length ? "bg-emerald-400 animate-pulse" : "bg-amber-400 animate-pulse"}`} />
+              <span className="text-[10px] font-semibold text-foreground/60">{configuredIntegrations}/{integrations.length} OK</span>
+            </div>
+          }
+        >
+          <div className="flex items-baseline gap-2">
+            <span className="text-3xl font-bold tracking-tight">{configuredIntegrations}</span>
+            <span className="text-sm text-foreground/45">configured</span>
+          </div>
+          <p className="mt-2 text-xs text-foreground/45 leading-relaxed">
+            Telemetry adapters for LLMs (Anthropic, Gemini), Razorpay payments, and Clerk authentication credentials.
+          </p>
+        </PanelCard>
+
+        <PanelCard
+          title="Project Library"
+          href="/dashboard/admin/projects"
+          badge={<span className="rounded bg-purple-500/10 border border-purple-500/20 px-2 py-0.5 text-[10px] font-semibold text-purple-300">SANDBOX</span>}
+        >
+          <div className="flex items-center gap-1.5 mt-1 text-sm text-foreground/60">
+            <span>Upload templates, assign custom targets, and monitor source files.</span>
+          </div>
+          <span className="mt-4 inline-block text-xs font-semibold text-brand-light group-hover:underline">
+            Manage templates →
+          </span>
+        </PanelCard>
+
+        <CheckerHistoryPanel persistence={checkerPersistence} />
+      </div>
+    </div>
+  );
+}
+
+function CheckerHistoryPanel({
+  persistence,
+}: {
+  persistence: Awaited<ReturnType<typeof getCheckerPersistenceStatus>>;
+}) {
+  const issues = [
+    ...persistence.missingTables.map((name) => `Missing table: ${name}`),
+    ...persistence.inaccessibleTables.map((name) => `Check grants/RLS: ${name}`),
+    ...persistence.missingBuckets.map((name) => `Missing bucket: ${name}`),
+    ...persistence.inaccessibleBuckets.map((name) => `Check bucket access: ${name}`),
+  ];
+
+  return (
+    <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-6 shadow-lg">
+      <div className="flex items-center justify-between gap-3">
+        <h4 className="text-sm font-semibold text-foreground/80">Checker History</h4>
+        <span
+          className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+            persistence.available
+              ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
+              : "border-amber-500/20 bg-amber-500/10 text-amber-200"
+          }`}
+        >
+          {persistence.available ? "READY" : "ACTION NEEDED"}
+        </span>
+      </div>
+      <p className="mt-4 text-xs leading-relaxed text-foreground/55">
+        {persistence.available
+          ? "Saved checker reports, reopened drafts, and exported report PDF paths are ready."
+          : (persistence.warning ?? "Saved checker reports are running in session-only mode.")}
+      </p>
+      {!persistence.available && (
+        <div className="mt-4 space-y-3 text-xs text-foreground/50">
+          {issues.length > 0 && (
+            <ul className="space-y-1">
+              {issues.map((issue) => (
+                <li key={issue}>{issue}</li>
+              ))}
+            </ul>
+          )}
+          {persistence.configured ? (
+            <>
+              <p>
+                Run <code>{RESUME_CHECKER_MIGRATION_PATH}</code> in Supabase SQL editor.
+              </p>
+              {persistence.missingTables.length > 0 && (
+                <p>
+                  If the SQL already ran, run <code>{POSTGREST_SCHEMA_RELOAD_SQL}</code> and then{" "}
+                  <code>{POSTGREST_NOTIFICATION_QUEUE_SQL}</code>.
+                </p>
+              )}
+            </>
+          ) : (
+            <p>
+              Set the Supabase bootstrap env first, then re-run the checker DB readiness probe.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MetricCard({
+  label,
+  value,
+  icon,
+  glowColor,
+}: {
+  label: string;
+  value: React.ReactNode;
+  icon: React.ReactNode;
+  glowColor: string;
+}) {
+  return (
+    <div
+      className="relative overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02] p-5 transition-all duration-300 hover:border-white/20 hover:scale-[1.02]"
+      style={{
+        boxShadow: `0 4px 30px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 20px ${glowColor}`,
+      }}
+    >
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium text-foreground/40 uppercase tracking-wider">{label}</span>
+        <div className="rounded-lg bg-white/5 p-2 border border-white/5">
+          {icon}
+        </div>
+      </div>
+      <p className="mt-4 text-3xl font-bold tracking-tight text-white tabular-nums">{value}</p>
+    </div>
+  );
+}
+
+function PanelCard({
+  title,
+  href,
+  badge,
+  children,
+}: {
+  title: string;
+  href: string;
+  badge?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02] p-6 shadow-lg transition-all duration-300 hover:border-brand/40 hover:bg-white/[0.04]"
+    >
+      {/* Soft gradient background glow on hover */}
+      <div className="absolute inset-0 -z-10 bg-gradient-to-br from-brand/5 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
+      
+      <div>
+        <div className="flex items-center justify-between">
+          <h4 className="text-sm font-semibold text-foreground/80">{title}</h4>
+          {badge}
+        </div>
+        <div className="mt-4">{children}</div>
+      </div>
+    </Link>
+  );
+}

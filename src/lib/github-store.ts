@@ -92,6 +92,10 @@ export async function recordProject(row: {
   skills: string[];
   readme: string;
   files: string[];
+  templateRef?: string;
+  adminTemplateId?: string | null;
+  commitSha?: string | null;
+  mock?: boolean;
 }): Promise<void> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return;
@@ -103,5 +107,9 @@ export async function recordProject(row: {
     skills: row.skills,
     readme: row.readme,
     pushed_files: row.files,
+    template_ref: row.templateRef ?? null,
+    admin_template_id: row.adminTemplateId ?? null,
+    commit_sha: row.commitSha ?? null,
+    mock: row.mock ?? false,
   });
 }

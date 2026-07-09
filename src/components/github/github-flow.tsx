@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { ScoreGauge } from "@/components/score-gauge";
 import type { Category } from "@/lib/ai";
+import { loadRazorpayCheckout } from "@/lib/razorpay-client";
+import { ProfileReadmeCard } from "./profile-readme-card";
 
 /** Client-safe template metadata — the file contents stay server-side. */
 export type TemplateMeta = {
@@ -12,7 +14,24 @@ export type TemplateMeta = {
   description: string;
   skills: string[];
   fileCount: number;
+  isAdminTemplate: boolean;
+  isAssigned: boolean;
+  tags: string[];
+  unlock: {
+    templateRef: string;
+    adminTemplateId: string | null;
+    requiresUnlock: boolean;
+    unlocked: boolean;
+    amount: number;
+    currency: string;
+  };
 };
+
+function priceLabel(amount: number, currency: string): string {
+  if (amount <= 0) return "Free";
+  if (currency === "INR") return `₹${Math.round(amount / 100).toLocaleString("en-IN")}`;
+  return `${currency} ${(amount / 100).toFixed(2)}`;
+}
 
 type GhStatus = {
   connected: boolean;
@@ -135,10 +154,13 @@ export function GithubFlow({
             </div>
           </div>
 
+          {/* Profile README generator */}
+          <ProfileReadmeCard username={status.username} />
+
           {/* Project recommendations */}
           <div>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold">Add a portfolio project</h3>
+              <h3 className="text-sm font-semibold">Choose a project to push</h3>
               <div className="flex gap-2">
                 {tracks.map((t) => (
                   <button
@@ -179,8 +201,8 @@ function ConnectCard({ configured, revoked }: { configured: boolean; revoked?: b
       )}
       <h2 className="text-xl font-semibold">Connect your GitHub</h2>
       <p className="mx-auto mt-2 max-w-md text-sm text-foreground/55">
-        We score your profile the way recruiters read it, then create public portfolio repos on your
-        account — professional README, working code, one clean commit.
+        We generate the profile report first. Project payment happens later, only when you pick a
+        project to push to your GitHub.
       </p>
       <p className="mx-auto mt-2 max-w-md text-xs text-foreground/40">
         Permission requested: <code>public_repo</code> (public repositories only). Disconnect anytime.
@@ -204,6 +226,7 @@ function ConnectCard({ configured, revoked }: { configured: boolean; revoked?: b
 
 type PushState =
   | { phase: "idle" }
+  | { phase: "unlocking" }
   | { phase: "pushing"; step: number }
   | { phase: "done"; repoUrl: string; mock?: boolean }
   | { phase: "error"; message: string };
@@ -212,8 +235,69 @@ const PUSH_STEPS = ["Creating repository…", "Generating README…", "Pushing f
 
 function ProjectCard({ template }: { template: TemplateMeta }) {
   const [state, setState] = useState<PushState>({ phase: "idle" });
+  const [unlocked, setUnlocked] = useState(!template.unlock.requiresUnlock || template.unlock.unlocked);
 
-  async function push() {
+  async function unlock(continueToPush = false) {
+    setState({ phase: "unlocking" });
+    try {
+      const res = await fetch("/api/payments/create-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemType: "project_unlock", templateId: template.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setState({ phase: "error", message: data.error ?? "Could not start checkout." });
+        return;
+      }
+      if (data.unlocked || data.mock) {
+        setUnlocked(true);
+        if (continueToPush) {
+          await pushUnlocked();
+        } else {
+          setState({ phase: "idle" });
+        }
+        return;
+      }
+      const ok = await loadRazorpayCheckout();
+      if (!ok || !window.Razorpay) {
+        setState({ phase: "error", message: "Could not load the payment window. Check your connection." });
+        return;
+      }
+      const checkout = new window.Razorpay({
+        key: data.keyId,
+        amount: data.amount,
+        currency: data.currency,
+        order_id: data.orderId,
+        name: "Talent Launch",
+        description: data.itemLabel ?? template.title,
+        theme: { color: "#3d81e3" },
+        handler: async (result) => {
+          const verify = await fetch("/api/payments/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(result),
+          });
+          const verified = await verify.json().catch(() => ({}));
+          if (verify.ok && verified.ok) {
+            setUnlocked(true);
+            if (continueToPush) {
+              await pushUnlocked();
+            } else {
+              setState({ phase: "idle" });
+            }
+          } else {
+            setState({ phase: "error", message: "Payment captured but unlock is pending. Refresh in a moment." });
+          }
+        },
+      });
+      checkout.open();
+    } catch {
+      setState({ phase: "error", message: "Something went wrong. Please try again." });
+    }
+  }
+
+  async function pushUnlocked() {
     setState({ phase: "pushing", step: 0 });
     const ticker = setInterval(
       () =>
@@ -230,6 +314,7 @@ function ProjectCard({ template }: { template: TemplateMeta }) {
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data.requiresPayment) setUnlocked(false);
         setState({ phase: "error", message: data.error ?? "Push failed." });
         return;
       }
@@ -241,9 +326,27 @@ function ProjectCard({ template }: { template: TemplateMeta }) {
     }
   }
 
+  async function push() {
+    if (!unlocked) {
+      await unlock(true);
+      return;
+    }
+    await pushUnlocked();
+  }
+
   return (
     <div className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.02] p-5">
       <h4 className="font-medium">{template.title}</h4>
+      {template.isAssigned && (
+        <span className="mt-2 w-fit rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 text-[10px] uppercase tracking-wider text-brand-light">
+          Assigned project
+        </span>
+      )}
+      {template.isAdminTemplate && !template.isAssigned && (
+        <span className="mt-2 w-fit rounded-full border border-emerald-400/25 bg-emerald-400/[0.08] px-2 py-0.5 text-[10px] uppercase tracking-wider text-emerald-300">
+          Project library
+        </span>
+      )}
       <p className="mt-1.5 text-sm text-foreground/55">{template.description}</p>
       <div className="mt-3 flex flex-wrap gap-1.5">
         {template.skills.map((s) => (
@@ -251,8 +354,20 @@ function ProjectCard({ template }: { template: TemplateMeta }) {
             {s}
           </span>
         ))}
+        {template.tags.map((tag) => (
+          <span key={tag} className="rounded-full border border-brand/20 bg-brand/5 px-2 py-0.5 text-[11px] text-brand-light/80">
+            {tag}
+          </span>
+        ))}
       </div>
       <p className="mt-2 text-xs text-foreground/35">{template.fileCount} files · README included</p>
+      {template.unlock.requiresUnlock && (
+        <p className="mt-1 text-xs text-foreground/40">
+          {unlocked
+            ? "Unlocked for GitHub push"
+            : `Payment at push · ${priceLabel(template.unlock.amount, template.unlock.currency)}`}
+        </p>
+      )}
 
       <div className="mt-4">
         {state.phase === "idle" && (
@@ -260,9 +375,14 @@ function ProjectCard({ template }: { template: TemplateMeta }) {
             onClick={push}
             className="rounded-full bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand/90"
           >
-            Create on my GitHub →
+            {unlocked
+              ? "Create on my GitHub →"
+              : template.unlock.amount > 0
+                ? `Pay ${priceLabel(template.unlock.amount, template.unlock.currency)} & create →`
+                : "Unlock free & create →"}
           </button>
         )}
+        {state.phase === "unlocking" && <p className="text-sm text-foreground/60">Preparing project unlock...</p>}
         {state.phase === "pushing" && (
           <ul className="space-y-1 text-sm">
             {PUSH_STEPS.map((label, i) => (

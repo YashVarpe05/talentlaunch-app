@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import { ScoreGauge } from "@/components/score-gauge";
 import { DocumentEditor } from "./document-editor";
+import { CoverLetterCard } from "./cover-letter-card";
 
 export function OptimizerEditor({
   initialMarkdown,
@@ -255,6 +256,8 @@ export function OptimizerEditor({
           ← Back to score
         </button>
       </div>
+
+      <CoverLetterCard resumeText={md} jdText={jdText} />
     </div>
   );
 }

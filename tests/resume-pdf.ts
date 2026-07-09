@@ -1,5 +1,8 @@
 // QA: markdown → PDF export (both templates). Checks magic bytes + size.
-import { markdownToPdf } from "../src/lib/resume-pdf";
+import assert from "node:assert/strict";
+import { markdownToPdf, parseResumePdfOptions } from "../src/lib/resume-pdf";
+import { buildRuleReport } from "../src/lib/resume-checker";
+import { resumeReportToPdf } from "../src/lib/resume-report-pdf";
 
 const MD = `# Aditya Bhagat
 adityabhagat007@gmail.com | +91 98765 43210 | linkedin.com/in/aditya-bhagat
@@ -25,6 +28,10 @@ B.Tech Computer Science, Pune University — 2022 – 2026 (CGPA 8.4)
 
 async function main() {
   let fail = 0;
+  const parsedOptions = parseResumePdfOptions({ templateId: "tech-modern", template: "invalid" });
+  assert.equal(parsedOptions.templateId, "tech-modern");
+  assert.equal(Object.hasOwn(parsedOptions, "template"), false);
+
   for (const template of ["classic", "modern"] as const) {
     const buf = await markdownToPdf(MD, template);
     const magic = buf.subarray(0, 5).toString("latin1");
@@ -32,8 +39,42 @@ async function main() {
     console.log(`  ${ok ? "ok  " : "FAIL"} ${template}: ${buf.length} bytes, magic=${JSON.stringify(magic)}`);
     if (!ok) fail++;
   }
+  const styledBuf = await markdownToPdf(MD, {
+    templateId: "executive-polished",
+    template: "classic",
+    density: "spacious",
+    font: "droid",
+    bulletStyle: "decimal",
+    margin: "wide",
+    lineHeight: "relaxed",
+    headingCase: "normal",
+    headingStyle: "shaded",
+    rulePosition: "above",
+  });
+  const styledMagic = styledBuf.subarray(0, 5).toString("latin1");
+  const styledOk = styledMagic === "%PDF-" && styledBuf.length > 1500;
+  console.log(`  ${styledOk ? "ok  " : "FAIL"} styled: ${styledBuf.length} bytes, magic=${JSON.stringify(styledMagic)}`);
+  if (!styledOk) fail++;
+  const templateBuf = await markdownToPdf(MD, {
+    templateId: "tech-modern",
+    density: "compact",
+    bulletStyle: "dash",
+  });
+  const templateMagic = templateBuf.subarray(0, 5).toString("latin1");
+  const templateOk = templateMagic === "%PDF-" && templateBuf.length > 1500;
+  console.log(`  ${templateOk ? "ok  " : "FAIL"} template-id: ${templateBuf.length} bytes, magic=${JSON.stringify(templateMagic)}`);
+  if (!templateOk) fail++;
+  const report = buildRuleReport({
+    resumeText: MD,
+    file: { filename: "aditya_resume.pdf", sizeBytes: 120000, mime: "application/pdf" },
+  });
+  const reportBuf = await resumeReportToPdf(report, "aditya_resume.pdf");
+  const reportMagic = reportBuf.subarray(0, 5).toString("latin1");
+  const reportOk = reportMagic === "%PDF-" && reportBuf.length > 1500;
+  console.log(`  ${reportOk ? "ok  " : "FAIL"} checker report: ${reportBuf.length} bytes, magic=${JSON.stringify(reportMagic)}`);
+  if (!reportOk) fail++;
   if (fail > 0) process.exit(1);
-  console.log("PDF export: 2 passed, 0 failed");
+  console.log("PDF export: 5 passed, 0 failed");
 }
 
 main();

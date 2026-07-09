@@ -1,14 +1,19 @@
 import { MatchFlow } from "@/components/resume/match-flow";
 import { ResumeHistory } from "@/components/resume/resume-history";
-import { USING_MOCK_AI } from "@/lib/ai";
+import { isUsingMockAi } from "@/lib/ai";
 import { ensureAppUser } from "@/lib/users";
 import { planAllows } from "@/lib/plans";
+
+export const metadata = {
+  title: "Resume Match",
+  description: "Upload your resume and a job description to see your ATS match score and gaps.",
+};
 
 export default async function ResumePage() {
   const user = await ensureAppUser();
   const plan = user?.current_plan ?? "free";
   const canOptimize = planAllows(plan, "resume_optimize");
-  const canGithub = planAllows(plan, "github");
+  const usingMockAi = await isUsingMockAi();
   return (
     <div className="mx-auto max-w-3xl">
       <div className="flex items-center gap-3">
@@ -22,7 +27,7 @@ export default async function ResumePage() {
         close.
       </p>
 
-      {USING_MOCK_AI && (
+      {usingMockAi && (
         <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
           Dev mode — AI rewriting uses the built-in template engine. Set <code>GEMINI_API_KEY</code>{" "}
           (free — aistudio.google.com/apikey) or <code>ANTHROPIC_API_KEY</code> for real AI output.
@@ -31,7 +36,7 @@ export default async function ResumePage() {
       )}
 
       <div className="mt-8">
-        <MatchFlow canOptimize={canOptimize} canGithub={canGithub} />
+        <MatchFlow canOptimize={canOptimize} canGithub={true} />
       </div>
       <ResumeHistory />
     </div>

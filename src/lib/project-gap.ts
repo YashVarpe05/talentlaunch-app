@@ -5,7 +5,7 @@
 // resume's Projects section against the JD's required skills: if the JD
 // asks for skills no project demonstrates, we recommend ready-to-push
 // portfolio templates (lib/projects.ts) that close exactly that gap —
-// feeding the GitHub auto-setup feature (Full Package plan).
+// feeding the GitHub project library and unlock flow.
 // ─────────────────────────────────────────────────────────────────────
 
 import type { Category } from "./ai";
@@ -14,7 +14,7 @@ import { PROJECT_TEMPLATES } from "./projects";
 import { textHasSkill } from "./skill-match";
 
 /** Client-safe template recommendation — no file contents. */
-export type ProjectRecommendation = {
+type ProjectRecommendation = {
   id: string;
   category: Category;
   title: string;

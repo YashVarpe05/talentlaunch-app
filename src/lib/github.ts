@@ -1,5 +1,6 @@
 import "server-only";
 import crypto from "crypto";
+import { getIntegrationRuntimeConfig } from "./admin-config";
 
 // ─────────────────────────────────────────────────────────────────────
 // GitHub integration (Phase 5) — classic OAuth App, `public_repo` scope.
@@ -9,16 +10,32 @@ import crypto from "crypto";
 // whole flow is testable with zero keys (same pattern as payments).
 // ─────────────────────────────────────────────────────────────────────
 
-const CLIENT_ID = process.env.GITHUB_CLIENT_ID;
-const CLIENT_SECRET = process.env.GITHUB_CLIENT_SECRET;
 const API = "https://api.github.com";
 
 // TOKEN_ENCRYPTION_KEY is required too — without it the OAuth callback can't
 // persist the token (encryptToken throws), so treat the integration as
 // unconfigured rather than letting users authorize into a guaranteed failure.
-export const githubConfigured = Boolean(
-  CLIENT_ID && CLIENT_SECRET && process.env.TOKEN_ENCRYPTION_KEY,
-);
+async function getGithubRuntimeConfig(): Promise<{
+  clientId: string;
+  clientSecret: string;
+  appUrl: string;
+  configured: boolean;
+}> {
+  const config = await getIntegrationRuntimeConfig("github");
+  const clientId = config.client_id || "";
+  const clientSecret = config.client_secret || "";
+  const appUrl = config.app_url || "";
+  return {
+    clientId,
+    clientSecret,
+    appUrl,
+    configured: Boolean(clientId && clientSecret && process.env.TOKEN_ENCRYPTION_KEY),
+  };
+}
+
+export async function isGithubConfigured(): Promise<boolean> {
+  return (await getGithubRuntimeConfig()).configured;
+}
 
 /** Canonical callback URL — must exactly match the URL registered on the
  *  GitHub OAuth App. Resolution order:
@@ -28,10 +45,11 @@ export const githubConfigured = Boolean(
  *      URL needs registering on GitHub)
  *   3. the request origin (local dev → http://localhost:3000)
  */
-export function callbackUrl(reqUrl: string): string {
+export async function callbackUrl(reqUrl: string): Promise<string> {
+  const config = await getGithubRuntimeConfig();
   const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL;
   const base =
-    process.env.APP_URL ||
+    config.appUrl ||
     (vercelProd ? `https://${vercelProd}` : new URL(reqUrl).origin);
   return new URL("/api/github/callback", base).toString();
 }
@@ -53,9 +71,10 @@ export function makeState(): string {
   return crypto.randomBytes(16).toString("hex");
 }
 
-export function authorizeUrl(state: string, redirectUri: string): string {
+export async function authorizeUrl(state: string, redirectUri: string): Promise<string> {
+  const config = await getGithubRuntimeConfig();
   const p = new URLSearchParams({
-    client_id: CLIENT_ID ?? "",
+    client_id: config.clientId,
     redirect_uri: redirectUri,
     scope: "public_repo",
     state,
@@ -64,12 +83,13 @@ export function authorizeUrl(state: string, redirectUri: string): string {
 }
 
 export async function exchangeCode(code: string, redirectUri: string): Promise<string> {
+  const config = await getGithubRuntimeConfig();
   const res = await fetch("https://github.com/login/oauth/access_token", {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({
-      client_id: CLIENT_ID,
-      client_secret: CLIENT_SECRET,
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
       code,
       redirect_uri: redirectUri,
     }),
@@ -106,10 +126,27 @@ async function gh<T>(token: string, path: string, init?: RequestInit): Promise<T
 export type GhRepo = {
   name: string;
   html_url: string;
+  description: string | null;
   language: string | null;
   pushed_at: string;
   fork: boolean;
 };
+
+/** Ensure the special USERNAME/USERNAME profile repo exists (creating it with
+ *  an initial commit if missing) and return its ref for a README push. */
+export async function ensureProfileRepo(
+  token: string,
+  username: string,
+): Promise<{ name: string; default_branch: string; html_url: string; owner: { login: string } }> {
+  try {
+    return await gh(token, `/repos/${username}/${username}`);
+  } catch (e) {
+    if (e instanceof GhError && e.status === 404) {
+      return createRepo(token, username, "");
+    }
+    throw e;
+  }
+}
 
 export async function getUser(token: string): Promise<{ login: string; html_url: string }> {
   return gh(token, "/user");

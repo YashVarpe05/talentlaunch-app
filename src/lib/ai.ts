@@ -15,7 +15,7 @@ export function parseCategory(raw: unknown): Category | undefined {
 }
 
 /** One row of the pass/fail ATS report. */
-export type AtsCheck = {
+type AtsCheck = {
   id: string;
   label: string;
   passed: boolean;
@@ -23,7 +23,7 @@ export type AtsCheck = {
 };
 
 /** Keyword frequency comparison, Jobscan-style. */
-export type KeywordRow = {
+type KeywordRow = {
   keyword: string;
   jd_count: number;
   resume_count: number;
@@ -54,7 +54,8 @@ export type MatchInput = {
   category?: Category;
 };
 
-import { generateJSON, generateText, llmConfigured } from "./llm";
+import { getIntegrationRuntimeConfig } from "./admin-config";
+import { generateJSON, generateText, isLlmConfigured } from "./llm";
 import { hasSection, parseResume } from "./resume-parse";
 import {
   auditLinkedIn,
@@ -66,10 +67,38 @@ import { countSkill, textHasSkill } from "./skill-match";
 import { structureResume, analyzeTimeline } from "./resume-structured";
 import type { CheckResult } from "./resume-checker";
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL;
-const AI_SERVICE_TOKEN = process.env.AI_SERVICE_TOKEN;
+async function getAiServiceRuntimeConfig(): Promise<{ url: string; token: string }> {
+  const config = await getIntegrationRuntimeConfig("ai_service");
+  return {
+    url: config.url || "",
+    token: config.token || "",
+  };
+}
+
+export async function isUsingMockAi(): Promise<boolean> {
+  const service = await getAiServiceRuntimeConfig();
+  return !service.url && !(await isLlmConfigured());
+}
+
+async function requestAiService<T>(
+  path: string,
+  body: Record<string, unknown>,
+  label: string,
+): Promise<T | null> {
+  const service = await getAiServiceRuntimeConfig();
+  if (!service.url) return null;
+  const res = await fetch(`${service.url}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(service.token ? { "X-Internal-Token": service.token } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`AI service ${label} failed: ${res.status}`);
+  return (await res.json()) as T;
+}
 // Resolution order: external AI service (override) → in-house LLM → mock.
-export const USING_MOCK_AI = !AI_SERVICE_URL && !llmConfigured;
 
 /**
  * The real LLM is configured but the call failed (rate limit, timeout,
@@ -84,22 +113,19 @@ export class AiBusyError extends Error {
 }
 
 export async function matchResume(input: MatchInput): Promise<MatchResult> {
-  if (AI_SERVICE_URL) {
-    const res = await fetch(`${AI_SERVICE_URL}/match`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(AI_SERVICE_TOKEN ? { "X-Internal-Token": AI_SERVICE_TOKEN } : {}),
-      },
-      body: JSON.stringify({
-        resume_text: input.resumeText,
-        jd_text: input.jdText,
-        category: input.category,
-      }),
-    });
-    if (!res.ok) throw new Error(`AI service /match failed: ${res.status}`);
-    return (await res.json()) as MatchResult;
+  if (process.env.PLAYWRIGHT_TEST === "true") {
+    return mockMatch(input);
   }
+  const serviceResult = await requestAiService<MatchResult>(
+    "/match",
+    {
+      resume_text: input.resumeText,
+      jd_text: input.jdText,
+      category: input.category,
+    },
+    "/match",
+  );
+  if (serviceResult) return serviceResult;
   return mockMatch(input);
 }
 
@@ -372,26 +398,20 @@ export type OptimizeResult = {
 };
 
 export async function optimizeResume(input: OptimizeInput): Promise<OptimizeResult> {
-  if (AI_SERVICE_URL) {
-    const res = await fetch(`${AI_SERVICE_URL}/resume/optimize`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(AI_SERVICE_TOKEN ? { "X-Internal-Token": AI_SERVICE_TOKEN } : {}),
-      },
-      body: JSON.stringify({
-        resume_text: input.resumeText,
-        jd_text: input.jdText,
-        category: input.category,
-      }),
-    });
-    if (!res.ok) throw new Error(`AI service /resume/optimize failed: ${res.status}`);
-    return (await res.json()) as OptimizeResult;
-  }
+  const serviceResult = await requestAiService<OptimizeResult>(
+    "/resume/optimize",
+    {
+      resume_text: input.resumeText,
+      jd_text: input.jdText,
+      category: input.category,
+    },
+    "/resume/optimize",
+  );
+  if (serviceResult) return serviceResult;
   // Fail LOUD when the real LLM errors: silently handing a paying user the
   // mock template (because of a rate limit blip) is worse than asking them
   // to retry — routes turn AiBusyError into a friendly 503.
-  if (llmConfigured) {
+  if (await isLlmConfigured()) {
     try {
       return await llmOptimizeResume(input);
     } catch (e) {
@@ -526,27 +546,21 @@ export type LinkedInResult = {
 };
 
 export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInResult> {
-  if (AI_SERVICE_URL) {
-    const res = await fetch(`${AI_SERVICE_URL}/linkedin/analyze`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(AI_SERVICE_TOKEN ? { "X-Internal-Token": AI_SERVICE_TOKEN } : {}),
-      },
-      body: JSON.stringify({
-        profile_text: input.profileText,
-        jd_text: input.jdText,
-        category: input.category,
-      }),
-    });
-    if (!res.ok) throw new Error(`AI service /linkedin/analyze failed: ${res.status}`);
-    return (await res.json()) as LinkedInResult;
-  }
+  const serviceResult = await requestAiService<LinkedInResult>(
+    "/linkedin/analyze",
+    {
+      profile_text: input.profileText,
+      jd_text: input.jdText,
+      category: input.category,
+    },
+    "/linkedin/analyze",
+  );
+  if (serviceResult) return serviceResult;
   // Deterministic audit runs first in every mode: the score, breakdown and
   // structural checks never depend on the LLM (consistent, instant, free) —
   // the LLM contributes the rewrites, checklist and content ideas on top.
   const audit = auditLinkedIn(input.profileText, findSkills(input.jdText));
-  if (llmConfigured) {
+  if (await isLlmConfigured()) {
     try {
       const llm = await llmAnalyzeLinkedIn(input, audit);
       return { ...llm, score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
@@ -643,23 +657,12 @@ export type ReadmeInput = {
 };
 
 export async function generateReadme(input: ReadmeInput): Promise<string> {
-  if (AI_SERVICE_URL) {
-    const res = await fetch(`${AI_SERVICE_URL}/readme/generate`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(AI_SERVICE_TOKEN ? { "X-Internal-Token": AI_SERVICE_TOKEN } : {}),
-      },
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) throw new Error(`AI service /readme/generate failed: ${res.status}`);
-    const data = await res.json();
-    return data.markdown as string;
-  }
+  const serviceResult = await requestAiService<{ markdown: string }>("/readme/generate", input, "/readme/generate");
+  if (serviceResult) return serviceResult.markdown;
   // Exception to fail-loud: the README is one step inside a multi-step repo
   // push — failing the whole push over README flair is worse than shipping
   // the solid template version. Every other paid generation throws AiBusyError.
-  if (llmConfigured) {
+  if (await isLlmConfigured()) {
     try {
       return await llmGenerateReadme(input);
     } catch (e) {
@@ -896,7 +899,7 @@ export type ApplicationKitInput = {
   category?: Category;
 };
 
-export type FormAnswer = { question: string; answer: string };
+type FormAnswer = { question: string; answer: string };
 
 export type ApplicationKit = {
   cover_letter: string; // Markdown
@@ -906,25 +909,19 @@ export type ApplicationKit = {
 };
 
 export async function generateApplicationKit(input: ApplicationKitInput): Promise<ApplicationKit> {
-  if (AI_SERVICE_URL) {
-    const res = await fetch(`${AI_SERVICE_URL}/application/kit`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(AI_SERVICE_TOKEN ? { "X-Internal-Token": AI_SERVICE_TOKEN } : {}),
-      },
-      body: JSON.stringify({
-        resume_text: input.resumeText,
-        jd_text: input.jdText,
-        company: input.company,
-        role_title: input.roleTitle,
-        category: input.category,
-      }),
-    });
-    if (!res.ok) throw new Error(`AI service /application/kit failed: ${res.status}`);
-    return (await res.json()) as ApplicationKit;
-  }
-  if (llmConfigured) {
+  const serviceResult = await requestAiService<ApplicationKit>(
+    "/application/kit",
+    {
+      resume_text: input.resumeText,
+      jd_text: input.jdText,
+      company: input.company,
+      role_title: input.roleTitle,
+      category: input.category,
+    },
+    "/application/kit",
+  );
+  if (serviceResult) return serviceResult;
+  if (await isLlmConfigured()) {
     try {
       return await llmGenerateApplicationKit(input);
     } catch (e) {
@@ -1025,25 +1022,19 @@ export type InterviewPrep = {
 };
 
 export async function generateInterviewPrep(input: InterviewPrepInput): Promise<InterviewPrep> {
-  if (AI_SERVICE_URL) {
-    const res = await fetch(`${AI_SERVICE_URL}/interview/prep`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(AI_SERVICE_TOKEN ? { "X-Internal-Token": AI_SERVICE_TOKEN } : {}),
-      },
-      body: JSON.stringify({
-        resume_text: input.resumeText,
-        jd_text: input.jdText,
-        company: input.company,
-        role_title: input.roleTitle,
-        category: input.category,
-      }),
-    });
-    if (!res.ok) throw new Error(`AI service /interview/prep failed: ${res.status}`);
-    return (await res.json()) as InterviewPrep;
-  }
-  if (llmConfigured) {
+  const serviceResult = await requestAiService<InterviewPrep>(
+    "/interview/prep",
+    {
+      resume_text: input.resumeText,
+      jd_text: input.jdText,
+      company: input.company,
+      role_title: input.roleTitle,
+      category: input.category,
+    },
+    "/interview/prep",
+  );
+  if (serviceResult) return serviceResult;
+  if (await isLlmConfigured()) {
     try {
       return await llmGenerateInterviewPrep(input);
     } catch (e) {
@@ -1242,7 +1233,8 @@ export async function generateResumeRedFlags(input: {
   resumeText: string;
   now?: Date;
 }): Promise<CheckResult[]> {
-  if (!llmConfigured) return []; // free rule report stands alone
+  if (process.env.PLAYWRIGHT_TEST === "true") return [];
+  if (!(await isLlmConfigured())) return []; // free rule report stands alone
 
   const now = input.now ?? new Date();
   const s = structureResume(input.resumeText);
@@ -1374,7 +1366,7 @@ export type ImproveInput = {
 export async function improveResumeLine(input: ImproveInput): Promise<string> {
   const clean = input.text.trim();
   if (!clean) return clean;
-  if (!llmConfigured) return mockImproveLine(input);
+  if (!(await isLlmConfigured())) return mockImproveLine(input);
   try {
     const out = await generateJSON<{ improved: string }>({
       system: `You are an expert resume writer. Rewrite a SINGLE resume ${input.kind} to be sharper and ATS-friendly. Keep it ONE line (no line breaks), roughly the same length, first-person implied (no "I"). ${
@@ -1434,7 +1426,7 @@ export async function generateLinkedInDiff(input: {
   resumeText: string;
   linkedinText: string;
 }): Promise<CheckResult[]> {
-  if (!llmConfigured) return [];
+  if (!(await isLlmConfigured())) return [];
   const li = parseLinkedIn(input.linkedinText);
   const grounding = [
     li.name && `LinkedIn name: ${li.name}`,
@@ -1512,4 +1504,148 @@ Return a verdict (max 10 words), an experience_signal sentence, and up to 6 diff
     weight: 5,
   };
   return [check];
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Admin — suggest project-template metadata from imported repo files.
+//   Reads a sample of the files (README, manifests, key sources) and
+//   proposes title/description/skills/tags/category so admins don't type
+//   them by hand. Best-effort: callers skip on failure (import still works).
+// ─────────────────────────────────────────────────────────────────────
+
+export type SuggestedProjectMeta = {
+  title: string;
+  description: string;
+  skills: string[];
+  tags: string[];
+  category: Category;
+};
+
+export async function suggestProjectMeta(
+  files: { path: string; content: string }[],
+): Promise<SuggestedProjectMeta | null> {
+  if (!(await isLlmConfigured())) return null;
+
+  // Prioritise the files that describe a project, cap total chars for cost.
+  const priority = (p: string) => {
+    const l = p.toLowerCase();
+    if (l.endsWith("readme.md")) return 0;
+    if (/(package\.json|requirements\.txt|pyproject\.toml|go\.mod|cargo\.toml|pom\.xml)$/.test(l)) return 1;
+    if (/\.(md|txt)$/.test(l)) return 2;
+    return 3;
+  };
+  const ordered = [...files].sort((a, b) => priority(a.path) - priority(b.path));
+  let budget = 12000;
+  const sample: string[] = [];
+  for (const f of ordered) {
+    const chunk = `--- ${f.path} ---\n${f.content.slice(0, 2000)}`;
+    if (budget - chunk.length < 0) break;
+    budget -= chunk.length;
+    sample.push(chunk);
+  }
+  const fileList = files.map((f) => f.path).slice(0, 80).join("\n");
+
+  try {
+    const out = await generateJSON<SuggestedProjectMeta>({
+      system: `You classify a coding project for a student portfolio catalog. Given its files, produce concise, accurate metadata. category MUST be one of: dsa (data structures/algorithms/core CS), web_dev (web/frontend/backend/full-stack), ai_ml (AI/ML/data). skills = real technologies actually used (from manifests/imports), max 10. tags = 2-5 short lowercase labels (e.g. frontend, api, beginner). title = a clean human title. description = 1-2 recruiter-facing sentences on what it demonstrates. Never invent technologies not present in the files.`,
+      prompt: `FILE LIST:\n${fileList}\n\nFILE SAMPLES:\n${sample.join("\n\n")}`,
+      maxTokens: 1024,
+      schema: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          description: { type: "string" },
+          skills: { type: "array", items: { type: "string" } },
+          tags: { type: "array", items: { type: "string" } },
+          category: { type: "string", enum: ["dsa", "web_dev", "ai_ml"] },
+        },
+        required: ["title", "description", "skills", "tags", "category"],
+        additionalProperties: false,
+      },
+    });
+    return { ...out, category: parseCategory(out.category) ?? "web_dev" };
+  } catch (e) {
+    console.error("[ai] suggestProjectMeta failed:", e);
+    return null;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// GitHub — profile README generator (the special USERNAME/USERNAME repo
+// whose README shows on the profile page). Grounded in the user's REAL
+// repos + languages so it never invents projects; produces recruiter-facing
+// markdown. Returns "" when no LLM is configured (caller shows a notice).
+// ─────────────────────────────────────────────────────────────────────
+
+export type ProfileReadmeInput = {
+  username: string;
+  repos: { name: string; description: string | null; language: string | null }[];
+  languages: string[];
+  gaps?: string[];
+};
+
+export async function generateProfileReadme(input: ProfileReadmeInput): Promise<string> {
+  if (!(await isLlmConfigured())) return "";
+
+  const repoLines = input.repos
+    .slice(0, 10)
+    .map((r) => `- ${r.name}${r.language ? ` (${r.language})` : ""}${r.description ? `: ${r.description}` : ""}`)
+    .join("\n");
+
+  return generateText({
+    system: `You write a professional GitHub PROFILE README (the special USERNAME/USERNAME repo shown on the profile page) for an early-career developer in India. Output GitHub-flavored Markdown only — no code fences around the whole thing, no preamble.
+
+Structure: a short header line with name/handle and a one-line tagline; a brief "About Me" (2-3 sentences); a "Tech Stack" section listing ONLY the languages/tools evident from their repos; a "Featured Projects" section linking 3-4 of their real repos with a one-line value statement each (link as https://github.com/${input.username}/REPO); and a "Connect" line.
+
+Rules: use ONLY the real repositories and languages provided — never invent a project, star count, or metric. Keep it tight and recruiter-facing. You may include shields.io tech badges (they render on GitHub). Do not fabricate employers or credentials.`,
+    prompt: `GitHub username: ${input.username}
+Languages seen across repos: ${input.languages.join(", ") || "unknown"}
+Repositories:
+${repoLines || "(none)"}
+${input.gaps?.length ? `\nProfile gaps to subtly address (don't list them literally): ${input.gaps.join("; ")}` : ""}
+
+Write the profile README now.`,
+    maxTokens: 2048,
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Resume — cover-letter generator (paid, part of the resume flow).
+//   Grounded strictly in the candidate's real resume + the target JD.
+//   Honest: never invents employers, dates, or metrics.
+// ─────────────────────────────────────────────────────────────────────
+
+export type CoverLetterInput = {
+  resumeText: string;
+  jdText: string;
+  company?: string;
+  role?: string;
+};
+
+export async function generateCoverLetter(input: CoverLetterInput): Promise<string> {
+  if (!(await isLlmConfigured())) throw new AiBusyError();
+  const company = input.company?.trim() || "";
+  const role = input.role?.trim() || firstLine(input.jdText) || "the advertised role";
+  try {
+    return await generateText({
+      system: `Act as an executive career coach writing a cover letter for an early-career candidate in India. Write a natural, specific, confident letter (3-4 short paragraphs) that connects the candidate's REAL experience directly to this role, avoids clichés ("I am writing to apply…", "team player", "hard-working"), and ends with a confident call to action.
+
+${HONESTY_RULES}
+Use only facts present in the resume — never invent an employer, project, date, or metric. Output plain text/markdown (no letterhead placeholders like [Your Address]).`,
+      prompt: `TARGET ROLE: ${role}${company ? `\nCOMPANY: ${company}` : ""}
+
+JOB DESCRIPTION:
+${input.jdText}
+
+CANDIDATE'S RESUME:
+${input.resumeText}
+
+Write the cover letter now.`,
+      maxTokens: 1500,
+    });
+  } catch (e) {
+    if (e instanceof AiBusyError) throw e;
+    console.error("[ai] generateCoverLetter failed:", e);
+    throw new AiBusyError();
+  }
 }

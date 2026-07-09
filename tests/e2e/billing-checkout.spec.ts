@@ -1,0 +1,38 @@
+import { test, expect } from "@playwright/test";
+import { gotoWithDevRetry, resetMockDb, signInAsMockUser } from "./helpers";
+
+test("Billing checkout flow and feature gating validation", async ({ page, context }) => {
+  resetMockDb();
+
+  page.on("pageerror", (err) => console.error(`[BROWSER ERROR] ${err.message}`));
+
+  await signInAsMockUser(context);
+
+  // Ensure user is on free plan: visit LinkedIn page which should be locked
+  await gotoWithDevRetry(page, "/dashboard/linkedin");
+  await expect(page.locator("text=Unlock LinkedIn →")).toBeVisible();
+
+  // Click on Unlock which should redirect to Billing page
+  await page.click("text=Unlock LinkedIn →");
+  await page.waitForURL("**/dashboard/billing");
+  await expect(page.locator("h1")).toContainText("Billing");
+
+  // Locating the upgrade button within the "Resume + LinkedIn" pricing card precisely
+  const card = page.locator("div.flex.flex-col.rounded-2xl", {
+    has: page.locator("h3", { hasText: "Resume + LinkedIn" }),
+  });
+  const upgradeBtn = card.locator("button");
+  
+  await expect(upgradeBtn).toBeVisible();
+  await upgradeBtn.click();
+
+  // Wait for the "Active" badge to appear on that specific card
+  const activeBadge = card.locator("text=Active");
+  await expect(activeBadge).toBeVisible();
+
+  // Now that the plan is upgraded, visit LinkedIn page again. It should be unlocked!
+  await gotoWithDevRetry(page, "/dashboard/linkedin");
+  await expect(page.locator("text=LinkedIn optimization")).toBeVisible();
+  await expect(page.locator("text=Unlock LinkedIn →")).not.toBeVisible();
+  await expect(page.locator("textarea[placeholder*='targeting']")).toBeVisible();
+});

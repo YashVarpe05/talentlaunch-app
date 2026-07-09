@@ -1,11 +1,17 @@
 import { ensureAppUser } from "@/lib/users";
 import { PLAN_LABEL } from "@/lib/plans";
-import { paymentsConfigured } from "@/lib/razorpay";
+import { isPaymentsConfigured } from "@/lib/razorpay";
 import { PlansGrid } from "@/components/billing/plans";
+
+export const metadata = {
+  title: "Billing",
+  description: "One-time plan upgrades — pay once, keep the features forever.",
+};
 
 export default async function BillingPage() {
   const user = await ensureAppUser();
   const currentPlan = user?.current_plan ?? "free";
+  const paymentsConfigured = await isPaymentsConfigured();
 
   return (
     <div className="mx-auto max-w-4xl">

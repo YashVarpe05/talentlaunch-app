@@ -2,8 +2,9 @@
 // billing UI and server routes can use it.
 
 export type Plan = "free" | "resume_ats" | "resume_linkedin" | "full_package";
-export type Feature = "resume_optimize" | "linkedin" | "github";
+export type Feature = "resume_optimize" | "linkedin";
 export type PaidPlanId = Exclude<Plan, "free">;
+
 
 export type PlanMeta = {
   id: PaidPlanId;
@@ -39,9 +40,9 @@ export const PLANS: Record<PaidPlanId, PlanMeta> = {
     label: "Full Package",
     inr: "₹2,500",
     amount: 250000,
-    blurb: "Resume + LinkedIn + GitHub auto-setup with generated projects.",
-    perks: ["Everything in Resume + LinkedIn", "GitHub auto repos + READMEs", "Portfolio projects + interview Q&A"],
-    features: ["resume_optimize", "linkedin", "github"],
+    blurb: "Resume + LinkedIn + application kit and interview prep.",
+    perks: ["Everything in Resume + LinkedIn", "Application kit support", "Portfolio project guidance + interview Q&A"],
+    features: ["resume_optimize", "linkedin"],
   },
 };
 

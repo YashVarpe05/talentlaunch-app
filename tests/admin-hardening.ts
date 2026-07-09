@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+const root = process.cwd();
+
+function source(file: string): string {
+  return fs.readFileSync(path.join(root, file), "utf8");
+}
+
+function check(name: string, condition: unknown) {
+  assert.ok(condition, name);
+}
+
+const migration = source("supabase/migrations/20260708023000_admin_console_hardening.sql");
+const checkerMigration = source("supabase/migrations/20260709090000_resume_checker_reports.sql");
+const schema = source("supabase/schema.sql");
+const billing = source("src/lib/billing.ts");
+const verifyRoute = source("src/app/api/payments/verify/route.ts");
+const webhookRoute = source("src/app/api/payments/webhook/route.ts");
+const createOrderRoute = source("src/app/api/payments/create-order/route.ts");
+const resumeMatchRoute = source("src/app/api/resume/match/route.ts");
+const adminUsers = source("src/lib/admin-users.ts");
+const adminConfig = source("src/lib/admin-config.ts");
+const adminHealth = source("src/lib/admin-health.ts");
+const adminProjects = source("src/lib/admin-projects.ts");
+const adminOverviewPage = source("src/app/dashboard/admin/page.tsx");
+const checkerDbReadiness = source("src/lib/checker-db-readiness.ts");
+const checkerHistory = source("src/lib/resume-checker-history.ts");
+const checkerExportRoute = source("src/app/api/resume/check/export-report/route.ts");
+const serverAuth = source("src/lib/server-auth.ts");
+const mockClerkServer = source("tests/_mock-clerk-server.ts");
+const proxy = source("src/proxy.ts");
+const checkerPage = source("src/app/dashboard/checker/page.tsx");
+const checkerCheckRoute = source("src/app/api/resume/check/route.ts");
+const checkerHistoryRoute = source("src/app/api/resume/check/history/route.ts");
+const checkerFlow = source("src/components/resume/checker-flow.tsx");
+const documentEditor = source("src/components/resume/document-editor.tsx");
+const checkerPersistence = source("src/lib/resume-checker-persistence.ts");
+const resumePdf = source("src/lib/resume-pdf.tsx");
+const resumeExportRoute = source("src/app/api/resume/export/route.ts");
+const razorpay = source("src/lib/razorpay.ts");
+
+for (const sql of [migration, schema]) {
+  check("payments order constraint is idempotent", sql.includes("payments_order_id_unique"));
+  check("payments order unique index exists", sql.includes("payments_razorpay_order_id_unique_idx"));
+  check("project unlocks have payment index", sql.includes("project_unlocks_payment_idx"));
+  check("audit logs have admin index", sql.includes("admin_audit_logs_admin_idx"));
+  check("admin tables revoke browser roles", sql.includes("from anon, authenticated"));
+  check("admin tables grant service role", sql.includes("to service_role"));
+}
+
+for (const sql of [checkerMigration, schema]) {
+  check("checker report table exists", sql.includes("resume_checker_reports"));
+  check("checker report table has RLS", sql.includes("resume_checker_reports enable row level security"));
+  check("checker report table revokes browser roles", sql.includes("resume_checker_reports from anon, authenticated"));
+  check("checker report table grants service role", sql.includes("resume_checker_reports to service_role"));
+  check("checker report migration reloads PostgREST schema", sql.toLowerCase().includes("notify pgrst, 'reload schema'"));
+}
+
+check(
+  "recordPayment upserts by Razorpay order id",
+  /upsert\(payload,\s*\{\s*onConflict:\s*"razorpay_order_id"\s*\}\)/.test(billing),
+);
+check("recordPayment refuses refunded order overwrite", billing.includes("refusing to overwrite refunded order"));
+check("markPaymentPaid refuses refunded orders", billing.includes('existing?.status === "refunded"') && billing.includes('.neq("status", "refunded")'));
+check("verify route blocks refunded replay", verifyRoute.includes("This payment has already been refunded."));
+check("webhook skips refunded replay", webhookRoute.includes('skipped: "refunded"'));
+check("create-order uses shared server auth", createOrderRoute.includes("getAuthUserId()") && !createOrderRoute.includes("@clerk/nextjs/server"));
+check("resume match uses shared server auth", resumeMatchRoute.includes("getAuthUserId()") && !resumeMatchRoute.includes("@clerk/nextjs/server"));
+check("project unlock refund revokes entitlement", billing.includes("project_unlock.revoked"));
+check("legacy refunds do not downgrade plans", !billing.includes("setUserPlan(") || !/markPaymentRefunded[\s\S]*setUserPlan/.test(billing));
+
+check("verify recovery records missing payment rows", verifyRoute.includes("recordPayment({"));
+check("verify recovery preserves Razorpay amount and currency", verifyRoute.includes("orderMoney(order"));
+check("webhook recovery records missing payment rows", webhookRoute.includes("recordPayment({"));
+check("webhook grants use event amount and currency", webhookRoute.includes("webhookMoney(payment, order, rec)"));
+
+check("self-admin removal uses bootstrap guard", adminUsers.includes("hasBootstrapAdminAccess(admin)"));
+check("self-admin removal has explicit error", adminUsers.includes("cannot remove your own admin access"));
+check("integration clear mutation exists", adminConfig.includes("clearIntegrationConfigField"));
+check("integration clear is audited", adminConfig.includes("integration_config.cleared"));
+check("Razorpay client cache includes key secret", razorpay.includes("keySecret: string") && razorpay.includes("client.keySecret !== config.keySecret"));
+check("server auth test bypass is localhost-only", serverAuth.includes("allowPlaywrightAuthBypass") && serverAuth.includes('headers()') && serverAuth.includes('"localhost"'));
+check("mock Clerk server test bypass is localhost-only", mockClerkServer.includes("allowMockAuth") && mockClerkServer.includes('headers()') && mockClerkServer.includes('"localhost"'));
+check("proxy Playwright shortcut is localhost-only", proxy.includes("isLocalPlaywrightRequest") && proxy.includes("req.nextUrl.hostname") && proxy.includes("mock_user"));
+check("admin health helper reports missing schema", adminHealth.includes("getAdminSchemaHealth"));
+check("admin health uses runtime-like select probe", !adminHealth.includes("head: true"));
+check("admin overview reads checker persistence status", adminOverviewPage.includes("getCheckerPersistenceStatus()"));
+check("admin overview shows checker history readiness", adminOverviewPage.includes("Checker History"));
+check("admin overview points to checker migration", adminOverviewPage.includes("RESUME_CHECKER_MIGRATION_PATH"));
+check("admin overview shows PostgREST reload command", adminOverviewPage.includes("POSTGREST_SCHEMA_RELOAD_SQL"));
+check("admin overview distinguishes missing Supabase env", adminOverviewPage.includes("persistence.configured"));
+check("checker db readiness uses runtime-like select probe", !checkerDbReadiness.includes("head: true"));
+check("checker history reads are user scoped", checkerHistory.includes('.eq("user_id", userId)'));
+check("checker history save fails when row missing", checkerHistory.includes("if (!existing) return false"));
+check("checker export loads saved report by owner", checkerExportRoute.includes("getCheckerReport(userId, reportId)"));
+check("checker page reads persistence status server-side", checkerPage.includes("getCheckerPersistenceStatus()"));
+check("checker page passes persistence to client flow", checkerPage.includes("<CheckerFlow persistence={persistence} />"));
+check("checker check response reports history availability", checkerCheckRoute.includes("historyAvailable: Boolean(reportId)"));
+check("checker history route avoids listing when persistence unavailable", checkerHistoryRoute.includes("persistence.available ? await listCheckerReports(userId) : []"));
+check("checker flow shows unavailable history panel", checkerFlow.includes("Saved checker history is temporarily unavailable."));
+check("checker flow disables save when history unavailable", checkerFlow.includes("disabled={saving || !reportId || !historyAvailable}"));
+check("checker flow has expanded neutral builder controls", checkerFlow.includes("onHeadingStyleChange"));
+check("resume PDF option parsing omits invalid fields", resumePdf.includes("const parsed: Partial<ResumePdfOptions> = {}"));
+check("resume export preserves query template unless options override", resumeExportRoute.includes("pdfOptions.template ?? parsePdfTemplate"));
+check("admin project update verifies affected row", adminProjects.includes(".update({ ...validated.value") && adminProjects.includes(".select(\"id\")"));
+check("admin project delete verifies affected row", adminProjects.includes(".delete()") && adminProjects.includes("return !error && Boolean(data)"));
+check("checker persistence helper does not expose service role", !checkerPersistence.includes("SUPABASE_SERVICE_ROLE_KEY"));
+check("checker persistence reports inaccessible resources", checkerPersistence.includes("inaccessibleTables"));
+check("checker persistence reports configured state", checkerPersistence.includes("configured: false"));
+for (const appSource of [checkerFlow, documentEditor, resumePdf]) {
+  check("resume builder stays institute-neutral", !/\b(IIT|Patna|contentRoll|contentCourse|contentCollege)\b/.test(appSource));
+}
+
+console.log("admin hardening tests passed");

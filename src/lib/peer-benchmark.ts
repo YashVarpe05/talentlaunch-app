@@ -13,7 +13,7 @@ import { ymOrdinal, nowOrdinal, type ExperienceEntry } from "./resume-structured
 
 // Core skills a recruiter expects to see for each track. Kept deliberately
 // small — these are the "table stakes", not an exhaustive list.
-export const REFERENCE_SKILLS: Record<Category, string[]> = {
+const REFERENCE_SKILLS: Record<Category, string[]> = {
   web_dev: ["HTML", "CSS", "JavaScript", "React", "Node.js", "REST APIs", "SQL", "Git", "TypeScript", "Responsive Design"],
   dsa: ["Data Structures", "Algorithms", "C++", "Java", "Python", "System Design", "Git", "OOP", "Problem Solving", "SQL"],
   ai_ml: ["Python", "Machine Learning", "Deep Learning", "pandas", "NumPy", "scikit-learn", "NLP", "Data Analysis", "Git", "SQL"],
@@ -25,7 +25,7 @@ const TRACK_LABEL: Record<Category, string> = {
   ai_ml: "AI / ML",
 };
 
-export type SeniorityBand = "Student / Entry level" | "Junior" | "Mid-level" | "Senior";
+type SeniorityBand = "Student / Entry level" | "Junior" | "Mid-level" | "Senior";
 
 export type PeerBenchmark = {
   track: Category;
@@ -39,7 +39,7 @@ export type PeerBenchmark = {
 };
 
 /** Pick the track whose reference skills the resume covers best. */
-export function detectTrack(text: string): Category {
+function detectTrack(text: string): Category {
   let best: Category = "web_dev";
   let bestScore = -1;
   for (const track of Object.keys(REFERENCE_SKILLS) as Category[]) {
@@ -53,7 +53,7 @@ export function detectTrack(text: string): Category {
 }
 
 /** Total months across dated roles (fixed-term summed; "Present" → now). */
-export function totalExperienceMonths(experience: ExperienceEntry[], now = new Date()): number {
+function totalExperienceMonths(experience: ExperienceEntry[], now = new Date()): number {
   const nowOrd = nowOrdinal(now);
   let months = 0;
   for (const e of experience) {

@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { requireFeature } from "@/lib/users";
 import { markdownToDocx } from "@/lib/resume-docx";
-import { markdownToPdf, parsePdfTemplate } from "@/lib/resume-pdf";
+import { markdownToPdf, parsePdfTemplate, parseResumePdfOptions } from "@/lib/resume-pdf";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
 import { enforceDailyLimit } from "@/lib/usage";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
@@ -22,7 +22,7 @@ export async function POST(req: Request) {
   const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "resume_export");
   if (limited) return limited;
 
-  const { markdown, filename, resumeId, afterScore } = await req.json().catch(() => ({}));
+  const { markdown, filename, resumeId, afterScore, options } = await req.json().catch(() => ({}));
   if (typeof markdown !== "string" || !markdown.trim()) {
     return json({ error: "markdown required" }, 400);
   }
@@ -43,8 +43,12 @@ export async function POST(req: Request) {
   }
 
   const isPdf = format === "pdf";
+  const pdfOptions = parseResumePdfOptions(options);
   const buffer = isPdf
-    ? await markdownToPdf(markdown, parsePdfTemplate(params.get("template")))
+    ? await markdownToPdf(markdown, {
+        template: pdfOptions.template ?? parsePdfTemplate(params.get("template")),
+        ...pdfOptions,
+      })
     : await markdownToDocx(markdown);
   const contentType = isPdf
     ? "application/pdf"

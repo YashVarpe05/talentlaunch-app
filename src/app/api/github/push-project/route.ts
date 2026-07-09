@@ -1,24 +1,42 @@
 import { NextResponse } from "next/server";
-import { createRepo, githubConfigured, pushFiles } from "@/lib/github";
+import { auth } from "@clerk/nextjs/server";
+import { createRepo, isGithubConfigured, pushFiles } from "@/lib/github";
 import { getIntegration, recordProject } from "@/lib/github-store";
-import { getTemplate } from "@/lib/projects";
+import { getTemplateForUser } from "@/lib/admin-projects";
 import { generateReadme } from "@/lib/ai";
-import { requireFeature } from "@/lib/users";
+import { ensureAppUser } from "@/lib/users";
+import { ensureFreeProjectUnlock } from "@/lib/project-unlocks";
 
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
-	const gate = await requireFeature("github");
-	if (gate.response) return gate.response;
-	const userId = gate.user.id;
+	const { userId } = await auth();
+	if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+	await ensureAppUser();
 
 	const { templateId } = await req.json().catch(() => ({}));
-	const template = getTemplate(String(templateId ?? ""));
+	const template = await getTemplateForUser(userId, String(templateId ?? ""));
 	if (!template)
 		return NextResponse.json(
 			{ error: "Unknown project template." },
 			{ status: 400 },
 		);
+
+	const unlock = await ensureFreeProjectUnlock(userId, template);
+	if (!unlock.ok) {
+		return NextResponse.json(
+			{
+				error:
+					unlock.status.amount > 0
+						? "Unlock this project before creating it on GitHub."
+						: unlock.error,
+				requiresPayment: unlock.status.amount > 0,
+				amount: unlock.status.amount,
+				currency: unlock.status.currency,
+			},
+			{ status: unlock.status.amount > 0 ? 402 : 500 },
+		);
+	}
 
 	const readme = await generateReadme({
 		name: template.name,
@@ -27,10 +45,11 @@ export async function POST(req: Request) {
 		skills: template.skills,
 		fileTree: template.files.map((f) => f.path),
 	});
-	const files = [...template.files, { path: "README.md", content: readme }];
+	const sourceFiles = template.files.filter((file) => file.path.toLowerCase() !== "readme.md");
+	const files = [...sourceFiles, { path: "README.md", content: readme }];
 
 	// ── Dry-run mode (no GitHub OAuth app configured): simulate the push.
-	if (!githubConfigured) {
+	if (!(await isGithubConfigured())) {
 		await new Promise((r) => setTimeout(r, 1200));
 		const repoUrl = `https://github.com/dev-user/${template.name}`;
 		await recordProject({
@@ -41,6 +60,9 @@ export async function POST(req: Request) {
 			skills: template.skills,
 			readme,
 			files: files.map((f) => f.path),
+			templateRef: template.templateRef ?? template.id,
+			adminTemplateId: template.adminTemplateId ?? null,
+			mock: true,
 		});
 		return NextResponse.json({
 			mock: true,
@@ -85,6 +107,10 @@ export async function POST(req: Request) {
 			skills: template.skills,
 			readme,
 			files: files.map((f) => f.path),
+			templateRef: template.templateRef ?? template.id,
+			adminTemplateId: template.adminTemplateId ?? null,
+			commitSha,
+			mock: false,
 		});
 		return NextResponse.json({
 			repoUrl: repo.html_url,

@@ -3,33 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { PLANS, planRank, type PaidPlanId, type Plan } from "@/lib/plans";
-
-type RazorpayOptions = {
-  key: string;
-  amount: number;
-  currency: string;
-  order_id: string;
-  name: string;
-  description: string;
-  handler: (r: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => void;
-  theme?: { color?: string };
-};
-declare global {
-  interface Window {
-    Razorpay?: new (options: RazorpayOptions) => { open: () => void };
-  }
-}
-
-function loadRazorpay(): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (window.Razorpay) return resolve(true);
-    const s = document.createElement("script");
-    s.src = "https://checkout.razorpay.com/v1/checkout.js";
-    s.onload = () => resolve(true);
-    s.onerror = () => resolve(false);
-    document.body.appendChild(s);
-  });
-}
+import { loadRazorpayCheckout } from "@/lib/razorpay-client";
 
 export function PlansGrid({ currentPlan, mock }: { currentPlan: Plan; mock: boolean }) {
   const router = useRouter();
@@ -58,7 +32,7 @@ export function PlansGrid({ currentPlan, mock }: { currentPlan: Plan; mock: bool
       }
 
       // Real Razorpay Checkout.
-      const ok = await loadRazorpay();
+      const ok = await loadRazorpayCheckout();
       if (!ok || !window.Razorpay) {
         setError("Couldn't load the payment window. Check your connection.");
         return;

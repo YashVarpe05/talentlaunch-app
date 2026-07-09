@@ -8,6 +8,15 @@ import type { Category } from "./ai";
 
 export type ProjectTemplate = {
   id: string;
+  templateRef?: string;
+  adminTemplateId?: string;
+  isAdminTemplate?: boolean;
+  isAssigned?: boolean;
+  visibility?: "public" | "assigned";
+  tags?: string[];
+  requiresUnlock?: boolean;
+  priceAmount?: number | null;
+  priceCurrency?: string | null;
   category: Category;
   name: string; // repo name
   title: string;
@@ -1045,19 +1054,3 @@ pytest>=8.0
     ],
   },
 ];
-
-/** Rank templates for a track (optionally by JD skill overlap). Mechanical — no LLM. */
-export function recommendProjects(category: Category, jdSkills?: string[]): ProjectTemplate[] {
-  const pool = PROJECT_TEMPLATES.filter((t) => t.category === category);
-  const rest = PROJECT_TEMPLATES.filter((t) => t.category !== category);
-  const rank = (t: ProjectTemplate) => {
-    if (!jdSkills?.length) return 0;
-    const jd = new Set(jdSkills.map((s) => s.toLowerCase()));
-    return t.skills.filter((s) => jd.has(s.toLowerCase())).length;
-  };
-  return [...pool.sort((a, b) => rank(b) - rank(a)), ...rest.sort((a, b) => rank(b) - rank(a))];
-}
-
-export function getTemplate(id: string): ProjectTemplate | undefined {
-  return PROJECT_TEMPLATES.find((t) => t.id === id);
-}

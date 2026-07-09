@@ -2,15 +2,86 @@ import "server-only";
 import React from "react";
 import { marked } from "marked";
 import { Document, Font, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
+import {
+  DEFAULT_BUILDER_SETTINGS,
+  getResumeTemplate,
+  normalizeBuilderSettings,
+  type EditorBulletStyle,
+  type EditorDensity,
+  type EditorFont,
+  type EditorHeadingCase,
+  type EditorHeadingStyle,
+  type EditorLineHeight,
+  type EditorMargin,
+  type EditorRulePosition,
+  type ResumeBuilderSettings,
+  type ResumePdfTemplate,
+  type ResumeTemplateId,
+} from "./resume-templates";
 
 // Convert (edited) Markdown → a professional, ATS-safe PDF.
 // Same single-column rules as the DOCX exporter; built-in Helvetica only
 // (no font files to bundle — keeps the serverless bundle tiny).
 
-export type PdfTemplate = "classic" | "modern";
+export type PdfTemplate = ResumePdfTemplate;
+export type ResumePdfOptions = {
+  template?: PdfTemplate;
+  templateId?: ResumeTemplateId;
+  density?: EditorDensity;
+  font?: EditorFont;
+  bulletStyle?: EditorBulletStyle;
+  margin?: EditorMargin;
+  lineHeight?: EditorLineHeight;
+  headingCase?: EditorHeadingCase;
+  headingStyle?: EditorHeadingStyle;
+  rulePosition?: EditorRulePosition;
+};
+
+type ResolvedPdfOptions = ResumeBuilderSettings;
 
 export function parsePdfTemplate(raw: unknown): PdfTemplate {
   return raw === "modern" ? "modern" : "classic";
+}
+
+export function parseResumePdfOptions(raw: unknown): Partial<ResumePdfOptions> {
+  if (!raw || typeof raw !== "object") return {};
+  const input = raw as Record<string, unknown>;
+  const parsed: Partial<ResumePdfOptions> = {};
+  const templateId = oneOf(input.templateId, ["ats-clean", "tech-modern", "compact-impact", "executive-polished", "product-focused"]);
+  const template = oneOf(input.template ?? input.pdfTemplate, ["classic", "modern"]);
+  const density = oneOf(input.density, ["compact", "comfortable", "spacious"]);
+  const font = oneOf(input.font, ["verdanaSans", "verdanaSerif", "roboto", "droid"]);
+  const bulletStyle = oneOf(input.bulletStyle, ["dot", "dash", "square", "circle", "decimal"]);
+  const margin = oneOf(input.margin, ["narrow", "normal", "wide"]);
+  const lineHeight = oneOf(input.lineHeight, ["tight", "normal", "relaxed"]);
+  const headingCase = oneOf(input.headingCase, ["normal", "uppercase"]);
+  const headingStyle = oneOf(input.headingStyle, ["ruled", "shaded"]);
+  const rulePosition = oneOf(input.rulePosition, ["above", "below"]);
+
+  if (templateId) parsed.templateId = templateId;
+  if (template) parsed.template = template;
+  if (density) parsed.density = density;
+  if (font) parsed.font = font;
+  if (bulletStyle) parsed.bulletStyle = bulletStyle;
+  if (margin) parsed.margin = margin;
+  if (lineHeight) parsed.lineHeight = lineHeight;
+  if (headingCase) parsed.headingCase = headingCase;
+  if (headingStyle) parsed.headingStyle = headingStyle;
+  if (rulePosition) parsed.rulePosition = rulePosition;
+  return parsed;
+}
+
+function oneOf<const T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : undefined;
+}
+
+function resolvePdfOptions(input: PdfTemplate | ResumePdfOptions = "classic"): ResolvedPdfOptions {
+  const partial = typeof input === "string" ? { template: input } : input;
+  return normalizeBuilderSettings({
+    ...DEFAULT_BUILDER_SETTINGS,
+    ...partial,
+    pdfTemplate: partial.template ?? (partial as Partial<ResumeBuilderSettings>).pdfTemplate,
+  });
 }
 
 // Resumes read badly with mid-word hyphenation — disable it globally.
@@ -74,10 +145,10 @@ function toBlocks(markdown: string): Block[] {
 }
 
 /** Render `**bold**` spans inside a react-pdf <Text>. */
-function inline(text: string): React.ReactNode[] {
+function inline(text: string, boldFamily: string): React.ReactNode[] {
   return text.split(/\*\*(.+?)\*\*/g).map((part, i) =>
     i % 2 === 1 ? (
-      <Text key={i} style={{ fontFamily: "Helvetica-Bold" }}>
+      <Text key={i} style={{ fontFamily: boldFamily }}>
         {part}
       </Text>
     ) : (
@@ -86,32 +157,76 @@ function inline(text: string): React.ReactNode[] {
   );
 }
 
-const ACCENT = "#1e5aa8"; // print-safe deep blue (Modern template)
+function fontFamilyFor(font: ResolvedPdfOptions["font"]) {
+  if (font === "droid" || font === "verdanaSerif") {
+    return { regular: "Times-Roman", bold: "Times-Bold" };
+  }
+  return { regular: "Helvetica", bold: "Helvetica-Bold" };
+}
 
-function makeStyles(template: PdfTemplate) {
-  const modern = template === "modern";
+function pagePaddingFor(options: ResolvedPdfOptions) {
+  const vertical = options.margin === "narrow" ? 34 : options.margin === "wide" ? 50 : 42;
+  const horizontal = options.margin === "narrow" ? 36 : options.margin === "wide" ? 60 : 48;
+  return { vertical, horizontal };
+}
+
+function lineHeightFor(lineHeight: ResolvedPdfOptions["lineHeight"]) {
+  if (lineHeight === "tight") return 1.18;
+  if (lineHeight === "relaxed") return 1.5;
+  return 1.35;
+}
+
+function bulletGlyphFor(style: ResolvedPdfOptions["bulletStyle"], depth: number, index?: number) {
+  if (style === "decimal" && depth === 0 && index) return `${index}.`;
+  if (style === "square") return "▪";
+  if (style === "circle") return "◦";
+  if (style === "dash" || depth > 0) return "-";
+  return "•";
+}
+
+function makeStyles(options: ResolvedPdfOptions) {
+  const template = getResumeTemplate(options.templateId);
+  const modern = options.pdfTemplate === "modern";
+  const accent = template.accent;
+  const font = fontFamilyFor(options.font);
+  const padding = pagePaddingFor(options);
+  const lineHeight = lineHeightFor(options.lineHeight);
+  const baseSize = options.density === "compact" ? 9.5 : options.density === "spacious" ? 10.5 : 10;
+  const headingRule =
+    options.headingStyle === "shaded"
+      ? {
+          backgroundColor: "#d7d7d7",
+          borderBottomWidth: 0,
+          borderTopWidth: 0,
+          paddingHorizontal: 6,
+          paddingTop: 2,
+          paddingBottom: 2,
+        }
+      : options.rulePosition === "above"
+        ? { borderTopWidth: 0.75, borderBottomWidth: 0, paddingTop: 2, paddingBottom: 1 }
+        : { borderTopWidth: 0, borderBottomWidth: 0.75, paddingTop: 0, paddingBottom: 2 };
   return StyleSheet.create({
     // No page-level lineHeight: react-pdf inherits it as a *computed* value
     // (body-size line box), which makes the large name overlap the contact
     // line — each text style sets its own multiplier instead.
     page: {
-      fontFamily: "Helvetica",
-      fontSize: 10,
+      fontFamily: font.regular,
+      fontSize: baseSize,
       color: "#141414",
-      paddingVertical: 42,
-      paddingHorizontal: 48,
+      paddingVertical: padding.vertical,
+      paddingHorizontal: padding.horizontal,
     },
     name: {
-      fontFamily: "Helvetica-Bold",
-      fontSize: modern ? 21 : 18,
+      fontFamily: font.bold,
+      fontSize: modern ? baseSize + 11 : baseSize + 8,
       lineHeight: 1.15,
       textAlign: modern ? "left" : "center",
-      color: modern ? ACCENT : "#141414",
+      color: modern ? accent : "#141414",
       marginBottom: 3,
     },
     nameRule: {
       borderBottomWidth: modern ? 2 : 0,
-      borderBottomColor: ACCENT,
+      borderBottomColor: accent,
       marginBottom: 6,
       paddingBottom: modern ? 4 : 0,
     },
@@ -123,32 +238,35 @@ function makeStyles(template: PdfTemplate) {
       marginBottom: 1,
     },
     heading: {
-      fontFamily: "Helvetica-Bold",
-      fontSize: 10.5,
+      fontFamily: font.bold,
+      fontSize: baseSize + 0.5,
       lineHeight: 1.2,
-      textTransform: "uppercase" as const,
+      textTransform: options.headingCase === "uppercase" ? ("uppercase" as const) : ("none" as const),
       letterSpacing: 0.8,
-      color: modern ? ACCENT : "#141414",
-      borderBottomWidth: 0.75,
-      borderBottomColor: modern ? ACCENT : "#3a3a3a",
-      paddingBottom: 2,
+      color: options.headingStyle === "shaded" ? "#222222" : modern ? accent : "#141414",
+      borderTopColor: modern ? accent : "#3a3a3a",
+      borderBottomColor: modern ? accent : "#3a3a3a",
+      ...headingRule,
       marginTop: 12,
       marginBottom: 5,
     },
-    para: { lineHeight: 1.35, marginBottom: 3 },
+    para: { lineHeight, marginBottom: 3 },
     bulletRow: { flexDirection: "row" as const, marginBottom: 2.5, paddingRight: 6 },
-    bulletGlyph: { width: 12, lineHeight: 1.35, color: modern ? ACCENT : "#141414" },
-    bulletText: { flex: 1, lineHeight: 1.35 },
+    bulletGlyph: { width: 16, lineHeight, color: modern ? accent : "#141414" },
+    bulletText: { flex: 1, lineHeight },
+    bold: { fontFamily: font.bold },
   });
 }
 
-function ResumePdf({ blocks, template }: { blocks: Block[]; template: PdfTemplate }) {
-  const s = makeStyles(template);
+function ResumePdf({ blocks, options }: { blocks: Block[]; options: ResolvedPdfOptions }) {
+  const s = makeStyles(options);
+  const font = fontFamilyFor(options.font);
   // Group the header (name + contact lines) so the modern accent rule sits
   // under the whole block.
   const headerEnd = blocks.findIndex((b) => b.type !== "name" && b.type !== "contact");
   const header = headerEnd === -1 ? blocks : blocks.slice(0, headerEnd);
   const body = headerEnd === -1 ? [] : blocks.slice(headerEnd);
+  let topBulletIndex = 0;
 
   return (
     <Document>
@@ -175,16 +293,17 @@ function ResumePdf({ blocks, template }: { blocks: Block[]; template: PdfTemplat
             );
           }
           if (b.type === "bullet") {
+            const bulletIndex = b.depth === 0 ? ++topBulletIndex : undefined;
             return (
               <View key={i} style={[s.bulletRow, { paddingLeft: b.depth * 14 }]} wrap={false}>
-                <Text style={s.bulletGlyph}>{b.depth === 0 ? "•" : "–"}</Text>
-                <Text style={s.bulletText}>{inline(b.text)}</Text>
+                <Text style={s.bulletGlyph}>{bulletGlyphFor(options.bulletStyle, b.depth, bulletIndex)}</Text>
+                <Text style={s.bulletText}>{inline(b.text, font.bold)}</Text>
               </View>
             );
           }
           return (
             <Text key={i} style={s.para}>
-              {inline(b.text)}
+              {inline(b.text, font.bold)}
             </Text>
           );
         })}
@@ -195,8 +314,9 @@ function ResumePdf({ blocks, template }: { blocks: Block[]; template: PdfTemplat
 
 export async function markdownToPdf(
   markdown: string,
-  template: PdfTemplate = "classic",
+  options: PdfTemplate | ResumePdfOptions = "classic",
 ): Promise<Buffer> {
-  const buffer = await renderToBuffer(<ResumePdf blocks={toBlocks(markdown)} template={template} />);
+  const resolved = resolvePdfOptions(options);
+  const buffer = await renderToBuffer(<ResumePdf blocks={toBlocks(markdown)} options={resolved} />);
   return Buffer.from(buffer);
 }

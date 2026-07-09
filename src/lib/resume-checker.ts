@@ -14,9 +14,9 @@ import { structureResume, analyzeTimeline, type StructuredResume } from "./resum
 import { textHasSkill } from "./skill-match";
 import { benchmarkResume } from "./peer-benchmark";
 
-export type CheckStatus = "pass" | "warning" | "fail" | "info";
+type CheckStatus = "pass" | "warning" | "fail" | "info";
 
-export type CheckCategoryId =
+type CheckCategoryId =
   | "content"
   | "sections"
   | "ats_essentials"
@@ -25,11 +25,11 @@ export type CheckCategoryId =
   | "discrimination"
   | "seniority";
 
-export type Evidence = { text: string; note?: string };
+type Evidence = { text: string; note?: string };
 
 // A sub-card inside a check (used by HR Red Flags / Interview Risks, which
 // show several findings each with its own evidence + fix, Enhancv-style).
-export type CheckItem = {
+type CheckItem = {
   title?: string;
   evidence?: string; // exact resume text that triggered it
   question?: string; // recruiter role-play question (interview risks)
@@ -61,14 +61,49 @@ export type CategoryReport = {
   checks: CheckResult[];
 };
 
+export type ReportAction = {
+  id: string;
+  title: string;
+  category: string;
+  status: CheckStatus;
+  detail: string;
+  fix?: string;
+};
+
+type ResumeScanSnapshot = {
+  wordCount: number;
+  bulletCount: number;
+  quantifiedBulletCount: number;
+  actionVerbBulletCount: number;
+  sectionsDetected: string[];
+  missingSections: string[];
+  contactDetected: string[];
+};
+
+export type ResumeReportSummary = {
+  verdict: "launch_ready" | "strong" | "needs_work" | "high_risk";
+  headline: string;
+  narrative: string;
+  totalChecks: number;
+  passedChecks: number;
+  warningChecks: number;
+  failedChecks: number;
+  priorityActions: ReportAction[];
+  quickWins: ReportAction[];
+  strengths: ReportAction[];
+  editorHints: ReportAction[];
+};
+
 export type ResumeReport = {
   overallScore: number;
   categories: CategoryReport[];
+  summary: ResumeReportSummary;
+  scan: ResumeScanSnapshot;
   usingLlm: boolean;
   generatedAt: string;
 };
 
-export type FileMeta = { filename?: string; sizeBytes?: number; mime?: string };
+type FileMeta = { filename?: string; sizeBytes?: number; mime?: string };
 
 export type CheckerInput = {
   resumeText: string;
@@ -90,6 +125,82 @@ const CATEGORY_META: { id: CheckCategoryId; name: string; weight: number }[] = [
 ];
 
 const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length;
+
+const COMMON_TYPOS: Record<string, string> = {
+  accomodate: "accommodate",
+  acheive: "achieve",
+  adress: "address",
+  colaborated: "collaborated",
+  commited: "committed",
+  seperate: "separate",
+  recieve: "receive",
+  responsibile: "responsible",
+  teh: "the",
+  occured: "occurred",
+  definately: "definitely",
+  enviroment: "environment",
+  managment: "management",
+  sucess: "success",
+};
+
+const BUZZWORDS = [
+  "hardworking",
+  "go-getter",
+  "team player",
+  "detail oriented",
+  "detail-oriented",
+  "self starter",
+  "self-starter",
+  "results driven",
+  "results-driven",
+  "responsible for",
+  "passionate",
+  "fast learner",
+];
+
+const EDITOR_HINT_IDS = new Set([
+  "essential_sections",
+  "contact_info",
+  "section_order",
+  "file_format_size",
+  "template_design",
+  "header_links",
+  "bullet_length",
+  "quantify_impact",
+  "action_verbs",
+  "writing_hygiene",
+  "buzzwords",
+  "skill_evidence",
+]);
+
+const QUICK_WIN_IDS = new Set([
+  "filename",
+  "file_format_size",
+  "email_professional",
+  "header_links",
+  "contact_info",
+  "section_order",
+  "bullet_length",
+  "repetition",
+  "writing_hygiene",
+  "personal_pronouns",
+  "buzzwords",
+]);
+
+function sentenceCount(text: string): number {
+  return text
+    .split(/[.!?]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 20).length;
+}
+
+function statusRank(status: CheckStatus): number {
+  return status === "fail" ? 3 : status === "warning" ? 2 : status === "info" ? 1 : 0;
+}
+
+function firstFix(check: CheckResult): string | undefined {
+  return check.fix ?? check.items?.find((item) => item.fix)?.fix;
+}
 
 // ── Rule checks ──────────────────────────────────────────────────────
 // Each returns a CheckResult. Pure functions of the structured resume.
@@ -201,6 +312,129 @@ function contentChecks(s: StructuredResume, text: string): CheckResult[] {
     weight: 2,
   });
 
+  const actionRatio = p.bullets.length ? p.actionVerbBullets / p.bullets.length : 1;
+  const weakOpeners = p.bullets.filter((b) => {
+    const first = b.split(/\s+/)[0]?.toLowerCase().replace(/[^a-z]/g, "");
+    return first ? p.actionVerbBullets === 0 || !/(built|developed|designed|implemented|created|led|launched|improved|reduced|increased|optimized|automated|migrated|architected|shipped|delivered|engineered|integrated|deployed|managed|mentored|collaborated|analyzed|researched|tested|debugged|refactored|scaled|streamlined|achieved|published|trained|contributed)/.test(first) : true;
+  });
+  checks.push({
+    id: "action_verbs",
+    category: "content",
+    title: "Action Verbs",
+    status: actionRatio >= 0.7 ? "pass" : actionRatio >= 0.45 ? "warning" : "fail",
+    engine: "rule",
+    summary:
+      actionRatio >= 0.7
+        ? "Most bullets open with strong action verbs."
+        : `${weakOpeners.length} bullet(s) could start with a stronger action verb.`,
+    detail:
+      "Recruiters scan the first word of each bullet. Strong verbs make ownership clear before they read the details.",
+    evidence: weakOpeners.slice(0, 4).map((b) => ({ text: b })),
+    fix:
+      actionRatio >= 0.7
+        ? undefined
+        : "Rewrite weak openings with direct verbs such as Built, Shipped, Led, Automated, Improved, Integrated, or Reduced.",
+    faqs: [
+      { q: "What counts as a strong action verb?", a: "A verb that makes your ownership obvious: Built, Shipped, Led, Automated, Improved, Integrated, or Reduced." },
+      { q: "Should every bullet start with a verb?", a: "Almost always. It keeps the resume fast to scan and makes the result feel earned." },
+    ],
+    weight: 3,
+  });
+
+  const typoFindings = Object.entries(COMMON_TYPOS)
+    .filter(([bad]) => new RegExp(`\\b${bad}\\b`, "i").test(text))
+    .map(([bad, suggestion]) => ({ bad, suggestion }));
+  const noisyLines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /\s{3,}|[!?.,]{2,}|\b[a-z]+[A-Z][a-z]+\b/.test(line));
+  checks.push({
+    id: "writing_hygiene",
+    category: "content",
+    title: "Spelling & Grammar",
+    status: typoFindings.length === 0 && noisyLines.length === 0 ? "pass" : typoFindings.length + noisyLines.length <= 2 ? "warning" : "fail",
+    engine: "rule",
+    summary:
+      typoFindings.length || noisyLines.length
+        ? `${typoFindings.length + noisyLines.length} writing hygiene signal(s) need review.`
+        : "No obvious spelling or grammar hygiene issues found.",
+    detail:
+      "Typos, inconsistent spacing, and rough punctuation create doubt fast. This checker uses conservative signals so you review likely issues without noisy false positives.",
+    evidence: [
+      ...typoFindings.slice(0, 4).map(({ bad, suggestion }) => ({ text: bad, note: `did you mean ${suggestion}?` })),
+      ...noisyLines.slice(0, 2).map((line) => ({ text: line, note: "formatting or punctuation looks noisy" })),
+    ],
+    fix:
+      typoFindings.length || noisyLines.length
+        ? "Correct the flagged words and normalize spacing/punctuation before exporting. Then run the checker again."
+        : undefined,
+    faqs: [
+      { q: "Is this a full spellchecker?", a: "No. It catches high-confidence resume hygiene issues; still run a dedicated spelling pass before applying." },
+      { q: "Can brand names be flagged?", a: "This rule is intentionally conservative. If a real brand is highlighted, keep it and add clearer context around it." },
+    ],
+    weight: 2,
+  });
+
+  const pronounMatches = text.match(/\b(I|me|my|mine|we|our)\b/gi) ?? [];
+  checks.push({
+    id: "personal_pronouns",
+    category: "content",
+    title: "Personal Pronouns",
+    status: pronounMatches.length === 0 ? "pass" : pronounMatches.length <= 2 ? "warning" : "fail",
+    engine: "rule",
+    summary: pronounMatches.length ? `${pronounMatches.length} personal pronoun(s) found.` : "No first-person pronouns found.",
+    detail:
+      "Resume bullets should be concise fragments, not first-person paragraphs. Removing pronouns usually makes bullets sharper.",
+    evidence: pronounMatches.slice(0, 5).map((word) => ({ text: word })),
+    fix: pronounMatches.length ? "Remove I, me, my, we, and our from bullets. Start with the action instead." : undefined,
+    faqs: [
+      { q: "Is it wrong to use I on a resume?", a: "It is uncommon in modern resumes. Use direct achievement fragments instead." },
+      { q: "What should I write instead?", a: "Change 'I built a dashboard' to 'Built a dashboard that...'." },
+    ],
+    weight: 1,
+  });
+
+  const buzzwordHits = BUZZWORDS.filter((word) => new RegExp(`\\b${word.replace(/[ -]/g, "[ -]")}\\b`, "i").test(text));
+  checks.push({
+    id: "buzzwords",
+    category: "content",
+    title: "Cliches & Buzzwords",
+    status: buzzwordHits.length === 0 ? "pass" : buzzwordHits.length <= 2 ? "warning" : "fail",
+    engine: "rule",
+    summary: buzzwordHits.length ? `Generic phrases found: ${buzzwordHits.slice(0, 4).join(", ")}.` : "No obvious resume cliches found.",
+    detail:
+      "Generic personality claims take space without proving capability. Recruiters trust evidence, not adjectives.",
+    evidence: buzzwordHits.slice(0, 5).map((word) => ({ text: word })),
+    fix: buzzwordHits.length ? "Replace each generic phrase with proof: project scale, result, user impact, team size, or technology used." : undefined,
+    faqs: [
+      { q: "Are buzzwords always bad?", a: "Only when they are unsupported. If you claim ownership or passion, prove it through a concrete achievement." },
+      { q: "What is better than 'team player'?", a: "Show the collaboration: 'Coordinated with 4 designers and 2 backend engineers to ship...'" },
+    ],
+    weight: 2,
+  });
+
+  const sentences = sentenceCount(text);
+  const averageSentenceWords = sentences ? Math.round(wordCount(text) / sentences) : wordCount(text);
+  const longBullets = p.bullets.filter((b) => wordCount(b) > 32);
+  const readable = averageSentenceWords <= 28 && longBullets.length <= 2;
+  checks.push({
+    id: "readability",
+    category: "content",
+    title: "Readability",
+    status: readable ? "pass" : longBullets.length <= 4 ? "warning" : "fail",
+    engine: "rule",
+    summary: readable ? "Your resume is easy to scan." : `${longBullets.length} dense bullet(s) or long sentences slow the scan.`,
+    detail:
+      "Recruiters skim first. Short, specific bullets keep the strongest evidence visible in a six-second scan.",
+    evidence: longBullets.slice(0, 3).map((b) => ({ text: b, note: `${wordCount(b)} words` })),
+    fix: readable ? undefined : "Split dense bullets into one achievement each and keep most bullets under 30-35 words.",
+    faqs: [
+      { q: "How readable should a resume be?", a: "Readable enough for a recruiter to understand the role, action, and result without rereading." },
+      { q: "Should I remove technical detail?", a: "No. Keep the technical detail, but make the sentence structure lighter." },
+    ],
+    weight: 2,
+  });
+
   return checks;
 }
 
@@ -269,6 +503,54 @@ function sectionChecks(s: StructuredResume): CheckResult[] {
     weight: 2,
   });
 
+  const words = p.wordCount;
+  const lengthOk = words >= 350 && words <= 850;
+  checks.push({
+    id: "resume_length",
+    category: "sections",
+    title: "Resume Length",
+    status: lengthOk ? "pass" : words < 250 || words > 1000 ? "fail" : "warning",
+    engine: "rule",
+    summary: lengthOk ? `${words} words is a healthy resume length.` : `${words} words may be ${words < 350 ? "too light" : "too dense"}.`,
+    detail:
+      "Early-career and mid-level resumes usually work best as a focused one-page document. Too little content lacks proof; too much content hides the signal.",
+    fix:
+      lengthOk
+        ? undefined
+        : words < 350
+          ? "Add more project and experience proof: scope, stack, metrics, and outcomes."
+          : "Trim older or weaker bullets and keep only the highest-signal achievements.",
+    faqs: [
+      { q: "How long should my resume be?", a: "For most students and early-career candidates, one focused page is best. Senior profiles can use two pages when every section earns the space." },
+      { q: "Is word count the same as page count?", a: "No, but it is a useful proxy when we only have extracted text." },
+    ],
+    weight: 2,
+  });
+
+  const thinExperience = s.experience.filter((entry) => entry.bullets.length > 0 && entry.bullets.length < 2);
+  const hasProjects = hasSection(p, "projects");
+  const sectionDepthOk = thinExperience.length === 0 && (hasExp || hasProjects);
+  checks.push({
+    id: "section_depth",
+    category: "sections",
+    title: "Section Depth",
+    status: sectionDepthOk ? "pass" : thinExperience.length <= 1 ? "warning" : "fail",
+    engine: "rule",
+    summary: sectionDepthOk ? "Your core sections have enough supporting detail." : `${thinExperience.length || 1} section(s) look thin.`,
+    detail:
+      "A section heading is not enough. Each role or major project needs enough bullets to prove what you owned, how you built it, and what changed.",
+    evidence: thinExperience.slice(0, 3).map((entry) => ({ text: entry.header, note: `${entry.bullets.length} bullet(s)` })),
+    fix:
+      sectionDepthOk
+        ? undefined
+        : "Add 2-4 specific bullets under thin roles/projects: action, technology, scale, and result.",
+    faqs: [
+      { q: "How many bullets should each role have?", a: "Usually 2-5. Use fewer for older or less relevant roles and more for the strongest recent work." },
+      { q: "What belongs in a project section?", a: "Problem, stack, your contribution, measurable result, and a live link or GitHub link when possible." },
+    ],
+    weight: 2,
+  });
+
   return checks;
 }
 
@@ -318,6 +600,33 @@ function atsEssentialChecks(s: StructuredResume, file: FileMeta | undefined, tex
       });
     }
   }
+
+  const totalLines = text.split(/\r?\n/).filter((l) => l.trim()).length || 1;
+  const parsedLines = p.sections
+    .filter((sec) => sec.kind !== "other")
+    .reduce((n, sec) => n + sec.lines.length + 1, 0);
+  const parseRate = Math.min(100, Math.round((parsedLines / totalLines) * 100));
+  const layoutNoise = text
+    .split(/\r?\n/)
+    .filter((line) => (line.match(/\t/g)?.length ?? 0) >= 2 || (line.match(/\|/g)?.length ?? 0) >= 3);
+  const designOk = parseRate >= 75 && layoutNoise.length === 0;
+  checks.push({
+    id: "template_design",
+    category: "ats_essentials",
+    title: "Design & Template",
+    status: designOk ? "pass" : parseRate >= 60 ? "warning" : "fail",
+    engine: "rule",
+    summary: designOk ? "Your layout reads like a simple ATS-friendly document." : "The layout may be too hard for ATS or recruiters to scan.",
+    detail:
+      "Beautiful resumes still need a clean text layer. Single-column structure, clear section rules, and readable spacing are safer than heavy tables, images, or dense columns.",
+    evidence: layoutNoise.slice(0, 3).map((line) => ({ text: line, note: "table/column-like extraction" })),
+    fix: designOk ? undefined : "Use a clean one-column template, visible headings, selectable text, and avoid tables, image-only content, and decorative columns.",
+    faqs: [
+      { q: "Can I use a designed resume template?", a: "Yes, but keep the content selectable and the structure simple. Design should help scanning, not hide information." },
+      { q: "What template is safest?", a: "A one-column PDF with standard headings, simple dividers, and plain text contact links." },
+    ],
+    weight: 2,
+  });
 
   // Professional email.
   if (p.contact.email) {
@@ -430,6 +739,37 @@ function seniorityChecks(s: StructuredResume, now: Date): CheckResult[] {
   const checks: CheckResult[] = [];
   const expProjText = `${s.experience.map((e) => e.bullets.join(" ")).join(" ")} ${s.projectsText}`.trim();
 
+  const experienceCount = s.experience.length;
+  const ownershipSignals = (expProjText.match(/\b(owned|led|shipped|launched|architected|designed|built|automated|optimized|coordinated|mentored)\b/gi) ?? []).length;
+  const timelineIssues = analyzeTimeline(s.experience, now).filter((finding) => finding.kind === "future_dated" || finding.kind === "overlap");
+  const progressionOk = timelineIssues.length === 0 && (experienceCount <= 1 || ownershipSignals >= 2);
+  checks.push({
+    id: "career_progression",
+    category: "seniority",
+    title: "Career Progression",
+    status: progressionOk ? "pass" : timelineIssues.length ? "warning" : "warning",
+    engine: "rule",
+    summary: progressionOk
+      ? "Your timeline shows a believable growth path for your experience level."
+      : timelineIssues.length
+        ? "Timeline issues make your progression harder to trust."
+        : "Add more ownership signals to show growth over time.",
+    detail:
+      "Recruiters look for increasing scope: stronger projects, clearer ownership, and dates that tell a clean story.",
+    evidence: timelineIssues.slice(0, 2).map((finding) => ({ text: finding.raw, note: finding.detail })),
+    fix:
+      progressionOk
+        ? undefined
+        : timelineIssues.length
+          ? "Correct the timeline first, then make the role progression easy to follow."
+          : "Add bullets that show what you owned, shipped, improved, or led as your work became more complex.",
+    faqs: [
+      { q: "What does career progression mean on a resume?", a: "The resume should show stronger scope over time: bigger projects, clearer ownership, more impact, or broader technical responsibility." },
+      { q: "Can students show progression?", a: "Yes. Show progression through projects, internships, open-source work, club ownership, and increasing technical depth." },
+    ],
+    weight: 2,
+  });
+
   // Peer benchmarking — detect the target track and compare against the core
   // skills peers in that track show, plus an experience-band estimate.
   const skillText = `${s.skills.join(", ")} ${expProjText} ${s.educationText} ${s.experience.map((e) => e.header).join(" ")}`;
@@ -524,6 +864,7 @@ function scoreCategory(checks: CheckResult[]): number {
 export function buildRuleReport(input: CheckerInput): ResumeReport {
   const now = input.now ?? new Date();
   const s = structureResume(input.resumeText);
+  const scan = buildScanSnapshot(s);
 
   const byCategory: Record<CheckCategoryId, CheckResult[]> = {
     content: contentChecks(s, input.resumeText),
@@ -535,7 +876,7 @@ export function buildRuleReport(input: CheckerInput): ResumeReport {
     seniority: seniorityChecks(s, now),
   };
 
-  return assembleReport(byCategory, false, now);
+  return assembleReport(byCategory, false, now, scan);
 }
 
 /**
@@ -551,10 +892,146 @@ export function withExtraChecks(report: ResumeReport, extra: CheckResult[]): Res
   >;
   for (const chk of extra) (byCategory[chk.category] ??= []).push(chk);
   const usingLlm = report.usingLlm || extra.some((c) => c.engine === "llm");
-  return assembleReport(byCategory, usingLlm, new Date(report.generatedAt));
+  return assembleReport(byCategory, usingLlm, new Date(report.generatedAt), report.scan);
 }
 
-function assembleReport(byCategory: Record<CheckCategoryId, CheckResult[]>, usingLlm: boolean, now: Date): ResumeReport {
+function buildScanSnapshot(s: StructuredResume): ResumeScanSnapshot {
+  const p = s.parsed;
+  const sectionKinds = new Set(p.sections.filter((section) => section.kind !== "other").map((section) => section.kind));
+  const hasExp = sectionKinds.has("experience") || sectionKinds.has("projects");
+  const missingSections = [
+    !hasExp && "Experience or Projects",
+    !sectionKinds.has("education") && "Education",
+    !sectionKinds.has("skills") && "Skills",
+    !sectionKinds.has("summary") && "Summary",
+  ].filter(Boolean) as string[];
+
+  const label = (kind: string) =>
+    ({
+      summary: "Summary",
+      experience: "Experience",
+      education: "Education",
+      skills: "Skills",
+      projects: "Projects",
+      certifications: "Certifications",
+      achievements: "Achievements",
+    })[kind] ?? kind;
+
+  return {
+    wordCount: p.wordCount,
+    bulletCount: p.bullets.length,
+    quantifiedBulletCount: p.quantifiedBullets,
+    actionVerbBulletCount: p.actionVerbBullets,
+    sectionsDetected: [...sectionKinds].map(label),
+    missingSections,
+    contactDetected: [
+      p.contact.email && "Email",
+      p.contact.phone && "Phone",
+      p.contact.linkedin && "LinkedIn",
+      p.contact.github && "GitHub",
+    ].filter(Boolean) as string[],
+  };
+}
+
+function actionFromCheck(check: CheckResult, categories: CategoryReport[]): ReportAction {
+  const category = categories.find((cat) => cat.id === check.category)?.name ?? check.category;
+  return {
+    id: check.id,
+    title: check.title,
+    category,
+    status: check.status,
+    detail: check.summary,
+    fix: firstFix(check),
+  };
+}
+
+function buildSummary(categories: CategoryReport[], scan: ResumeScanSnapshot, overallScore: number): ResumeReportSummary {
+  const checks = categories.flatMap((category) => category.checks);
+  const failed = checks.filter((check) => check.status === "fail");
+  const warnings = checks.filter((check) => check.status === "warning");
+  const passed = checks.filter((check) => check.status === "pass");
+  const issues = [...failed, ...warnings].sort((a, b) => statusRank(b.status) - statusRank(a.status) || b.weight - a.weight);
+
+  const verdict: ResumeReportSummary["verdict"] =
+    overallScore >= 85 && failed.length === 0
+      ? "launch_ready"
+      : overallScore >= 72
+        ? "strong"
+        : overallScore >= 55
+          ? "needs_work"
+          : "high_risk";
+
+  const headline =
+    verdict === "launch_ready"
+      ? "Launch-ready resume"
+      : verdict === "strong"
+        ? "Strong resume with focused fixes"
+        : verdict === "needs_work"
+          ? "Needs cleanup before serious applications"
+          : "High-risk resume before applying";
+
+  const narrative =
+    issues.length === 0
+      ? `All ${checks.length} checks passed. Keep the resume aligned with the role before you apply.`
+      : `${failed.length} critical issue${failed.length === 1 ? "" : "s"} and ${warnings.length} warning${warnings.length === 1 ? "" : "s"} found across ${categories.filter((category) => category.checks.length > 0).length} active categories. Fix the highest-impact items first, then rerun the scan.`;
+
+  const priorityActions = issues.slice(0, 6).map((check) => actionFromCheck(check, categories));
+  const quickWins = issues.filter((check) => QUICK_WIN_IDS.has(check.id)).slice(0, 5).map((check) => actionFromCheck(check, categories));
+  const strengths = passed
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 5)
+    .map((check) => actionFromCheck(check, categories));
+  const editorHints = issues
+    .filter((check) => EDITOR_HINT_IDS.has(check.id))
+    .slice(0, 6)
+    .map((check) => actionFromCheck(check, categories));
+
+  if (editorHints.length < 3) {
+    editorHints.push(
+      {
+        id: "editor_section_order",
+        title: "Use the editor to keep sections clean",
+        category: "Editor",
+        status: "info",
+        detail: scan.missingSections.length
+          ? `Add missing sections: ${scan.missingSections.join(", ")}.`
+          : "Keep Summary, Skills, Experience or Projects, and Education easy to scan.",
+        fix: scan.missingSections.length
+          ? `Create standard headings for ${scan.missingSections.join(", ")}.`
+          : "Use short headings, simple dividers, and consistent spacing.",
+      },
+      {
+        id: "editor_bullet_metrics",
+        title: "Turn bullets into proof",
+        category: "Editor",
+        status: "info",
+        detail: `${scan.quantifiedBulletCount}/${scan.bulletCount || 1} bullets currently include measurable proof.`,
+        fix: "For each important bullet, add scale, metric, user count, time saved, or business result.",
+      },
+    );
+  }
+
+  return {
+    verdict,
+    headline,
+    narrative,
+    totalChecks: checks.length,
+    passedChecks: passed.length,
+    warningChecks: warnings.length,
+    failedChecks: failed.length,
+    priorityActions,
+    quickWins,
+    strengths,
+    editorHints,
+  };
+}
+
+function assembleReport(
+  byCategory: Record<CheckCategoryId, CheckResult[]>,
+  usingLlm: boolean,
+  now: Date,
+  scan: ResumeScanSnapshot,
+): ResumeReport {
   const categories: CategoryReport[] = CATEGORY_META.map((meta) => {
     const checks = byCategory[meta.id];
     return {
@@ -576,5 +1053,5 @@ function assembleReport(byCategory: Record<CheckCategoryId, CheckResult[]>, usin
     }, 0),
   );
 
-  return { overallScore: overall, categories, usingLlm, generatedAt: now.toISOString() };
+  return { overallScore: overall, categories, summary: buildSummary(categories, scan, overall), scan, usingLlm, generatedAt: now.toISOString() };
 }

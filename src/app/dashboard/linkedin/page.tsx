@@ -1,12 +1,18 @@
 import Link from "next/link";
 import { ensureAppUser } from "@/lib/users";
 import { planAllows } from "@/lib/plans";
-import { USING_MOCK_AI } from "@/lib/ai";
+import { isUsingMockAi } from "@/lib/ai";
 import { LinkedInFlow } from "@/components/linkedin/linkedin-flow";
+
+export const metadata = {
+  title: "LinkedIn Optimization",
+  description: "Get a JD-matched score and prioritized checklist for your LinkedIn profile.",
+};
 
 export default async function LinkedInPage() {
   const user = await ensureAppUser();
   const canUse = planAllows(user?.current_plan ?? "free", "linkedin");
+  const usingMockAi = await isUsingMockAi();
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -34,7 +40,7 @@ export default async function LinkedInPage() {
         </div>
       ) : (
         <>
-          {USING_MOCK_AI && (
+          {usingMockAi && (
             <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
               Dev mode — analysis uses the built-in mock engine. Set <code>GEMINI_API_KEY</code>{" "}
               (free) or <code>ANTHROPIC_API_KEY</code> for real AI analysis.

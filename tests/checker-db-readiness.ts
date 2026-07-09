@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+
+import {
+  checkResumeCheckerDbReadiness,
+  formatResumeCheckerReadiness,
+  type ReadinessClient,
+} from "../src/lib/checker-db-readiness";
+import { isMissingSchemaError, isMissingStorageBucketError } from "../src/lib/supabase-errors";
+
+type ErrorMap = Record<string, { code?: string; message?: string } | null>;
+
+function fakeClient(tableErrors: ErrorMap, bucketErrors: ErrorMap): ReadinessClient {
+  return {
+    from(table: string) {
+      return {
+        select() {
+          return {
+            async limit() {
+              return { error: tableErrors[table] ?? null };
+            },
+          };
+        },
+      };
+    },
+    storage: {
+      async getBucket(bucket: string) {
+        return { error: bucketErrors[bucket] ?? null };
+      },
+    },
+  };
+}
+
+function check(name: string, condition: unknown) {
+  assert.ok(condition, name);
+}
+
+check("PGRST205 is schema missing", isMissingSchemaError({ code: "PGRST205", message: "schema cache miss" }));
+check("NoSuchBucket is bucket missing", isMissingStorageBucketError({ code: "NoSuchBucket", message: "not found" }));
+
+async function main() {
+  const ready = await checkResumeCheckerDbReadiness(fakeClient({}, {}));
+  check("ready state is ok", ready.ok);
+  check("ready formatter says OK", formatResumeCheckerReadiness(ready).includes("OK"));
+
+  const missing = await checkResumeCheckerDbReadiness(
+    fakeClient(
+      {
+        resume_checker_reports: {
+          code: "PGRST205",
+          message: "Could not find the table 'public.resume_checker_reports' in the schema cache",
+        },
+      },
+      {
+        resumes: { code: "NoSuchBucket", message: "Bucket not found" },
+      },
+    ),
+  );
+  check("missing state is not ok", !missing.ok);
+  check("missing report table is listed", missing.missingTables.includes("resume_checker_reports"));
+  check("missing resumes bucket is listed", missing.missingBuckets.includes("resumes"));
+check("formatter includes migration path", formatResumeCheckerReadiness(missing).includes("20260709090000_resume_checker_reports.sql"));
+check("formatter includes schema reload SQL", formatResumeCheckerReadiness(missing).includes("notify pgrst, 'reload schema';"));
+check("formatter includes notification queue SQL", formatResumeCheckerReadiness(missing).includes("select pg_notification_queue_usage();"));
+
+const inaccessible = await checkResumeCheckerDbReadiness(
+    fakeClient({ app_users: { code: "42501", message: "permission denied for table app_users" } }, {}),
+  );
+  check("permission error is inaccessible", inaccessible.inaccessibleTables.includes("app_users"));
+
+  console.log("checker db readiness tests passed");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

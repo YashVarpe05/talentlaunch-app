@@ -22,6 +22,7 @@ export function PoweredByDorkLab({
           alt="DorkLab"
           width={150}
           height={54}
+          loading="eager"
           className="h-auto w-36 sm:w-40"
         />
       </span>

@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
 import { extractResumeText } from "@/lib/extract";
 import { matchResume, parseCategory } from "@/lib/ai";
 import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
@@ -8,11 +7,12 @@ import { enforceDailyLimit } from "@/lib/usage";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { storeResumeFile } from "@/lib/resume-storage";
 import { analyzeProjectGap } from "@/lib/project-gap";
+import { getAuthUserId } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -39,7 +39,8 @@ export async function POST(req: Request) {
   let resumeText: string;
   try {
     resumeText = await extractResumeText(file);
-  } catch {
+  } catch (err) {
+    console.error("[api/resume/match] extract error:", err);
     return NextResponse.json(
       { error: "Couldn't read that file. Upload a text-based PDF or DOCX." },
       { status: 400 },
@@ -58,15 +59,11 @@ export async function POST(req: Request) {
   try {
     const result = await matchResume({ resumeText, jdText, category });
     const resumeId = await persistMatch({ userId, file, resumeText, jdText, category, result });
-    // Do the JD's required skills show up in the candidate's projects? If
-    // not, recommend pushable portfolio templates that close the gap.
     const projectSuggestion = analyzeProjectGap({
       resumeText,
       jdSkills: [...result.matched_skills, ...result.missing_skills],
       category,
     });
-    // Include the extracted text so the optimize step can reuse it without
-    // re-uploading and re-parsing the same file.
     return NextResponse.json({ ...result, resumeText, resumeId, projectSuggestion });
   } catch (e) {
     console.error("[resume/match] failed:", e);

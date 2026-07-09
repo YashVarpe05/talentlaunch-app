@@ -10,7 +10,9 @@ export type UsageFeature =
   | "resume_check"
   | "linkedin_analyze"
   | "application_kit"
-  | "interview_prep";
+  | "interview_prep"
+  | "github_readme"
+  | "cover_letter";
 
 // Daily caps per plan. Free gets enough to genuinely evaluate the product;
 // paid tiers get generous limits sized for real usage, not scripted abuse.
@@ -21,7 +23,7 @@ export type UsageFeature =
 const DAILY_LIMITS: Record<Plan, Partial<Record<UsageFeature, number>>> = {
   // resume_check is a free lead-magnet: the rule report is unlimited, this cap
   // only governs the LLM HR-red-flags portion (skipped gracefully when hit).
-  free: { resume_match: 5, resume_export: 5, resume_check: 5 },
+  free: { resume_match: 5, resume_export: 5, resume_check: 5, github_readme: 3, cover_letter: 3 },
   resume_ats: {
     resume_match: 20,
     resume_optimize: 15,
@@ -29,6 +31,8 @@ const DAILY_LIMITS: Record<Plan, Partial<Record<UsageFeature, number>>> = {
     resume_check: 20,
     application_kit: 10,
     interview_prep: 10,
+    github_readme: 10,
+    cover_letter: 15,
   },
   resume_linkedin: {
     resume_match: 20,
@@ -38,6 +42,8 @@ const DAILY_LIMITS: Record<Plan, Partial<Record<UsageFeature, number>>> = {
     linkedin_analyze: 10,
     application_kit: 10,
     interview_prep: 10,
+    github_readme: 10,
+    cover_letter: 15,
   },
   full_package: {
     resume_match: 30,
@@ -47,6 +53,8 @@ const DAILY_LIMITS: Record<Plan, Partial<Record<UsageFeature, number>>> = {
     linkedin_analyze: 15,
     application_kit: 15,
     interview_prep: 15,
+    github_readme: 15,
+    cover_letter: 20,
   },
 };
 

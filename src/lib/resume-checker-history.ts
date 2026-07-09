@@ -1,0 +1,206 @@
+import "server-only";
+import type { ResumeReport } from "./resume-checker";
+import { signResumeUrl } from "./resume-storage";
+import { getSupabaseAdmin } from "./supabase/admin";
+import {
+  DEFAULT_BUILDER_SETTINGS,
+  normalizeBuilderSettings,
+  type ResumeBuilderSettings,
+} from "./resume-templates";
+
+export type CheckerReportHistoryRow = {
+  id: string;
+  originalName: string | null;
+  overallScore: number | null;
+  createdAt: string;
+  updatedAt: string;
+  reportPdfUrl: string | null;
+  hasReportPdf: boolean;
+  report: ResumeReport | null;
+  resumeText: string;
+  builderMarkdown: string;
+  builderSettings: ResumeBuilderSettings;
+};
+
+export type SaveCheckerReportInput = {
+  userId: string;
+  originalName?: string | null;
+  resumeText: string;
+  builderMarkdown: string;
+  report: ResumeReport;
+  redFlagsNote?: string | null;
+  builderSettings?: ResumeBuilderSettings | null;
+};
+
+type CheckerReportRecord = {
+  id: string;
+  original_name: string | null;
+  resume_text: string | null;
+  builder_markdown: string | null;
+  report: ResumeReport | null;
+  overall_score: number | null;
+  report_pdf_path: string | null;
+  metadata: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+};
+
+function missingTable(error: { code?: string; message?: string } | null | undefined): boolean {
+  const msg = error?.message ?? "";
+  return error?.code === "42P01" || msg.includes("resume_checker_reports");
+}
+
+function sanitizeReportName(name?: string | null): string | null {
+  if (!name) return null;
+  return name.replace(/[^\w .-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160) || null;
+}
+
+function readBuilderSettings(metadata: unknown): ResumeBuilderSettings {
+  const raw =
+    metadata && typeof metadata === "object"
+      ? (metadata as Record<string, unknown>).builderSettings
+      : null;
+  return normalizeBuilderSettings(raw ?? DEFAULT_BUILDER_SETTINGS);
+}
+
+export async function saveCheckerReport(input: SaveCheckerReportInput): Promise<string | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+
+  const payload = {
+    user_id: input.userId,
+    original_name: sanitizeReportName(input.originalName),
+    resume_text: input.resumeText,
+    builder_markdown: input.builderMarkdown,
+    report: input.report,
+    overall_score: input.report.overallScore,
+    metadata: {
+      redFlagsNote: input.redFlagsNote ?? null,
+      builderSettings: normalizeBuilderSettings(input.builderSettings ?? DEFAULT_BUILDER_SETTINGS),
+    },
+  };
+
+  const { data, error } = await supabase
+    .from("resume_checker_reports")
+    .insert(payload)
+    .select("id")
+    .single();
+
+  if (error) {
+    if (!missingTable(error)) console.error("[resume-checker-history] save failed:", error.message);
+    return null;
+  }
+  return data?.id ?? null;
+}
+
+export async function updateCheckerReportDraft(
+  userId: string,
+  reportId: string,
+  builderMarkdown: string,
+  builderSettings?: ResumeBuilderSettings | null,
+): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return false;
+
+  const { data: existing, error: readError } = await supabase
+    .from("resume_checker_reports")
+    .select("metadata")
+    .eq("id", reportId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (readError) {
+    if (!missingTable(readError)) console.error("[resume-checker-history] draft read failed:", readError.message);
+    return false;
+  }
+  if (!existing) return false;
+
+  const metadata = {
+    ...((existing?.metadata as Record<string, unknown> | null) ?? {}),
+    ...(builderSettings ? { builderSettings: normalizeBuilderSettings(builderSettings) } : {}),
+  };
+
+  const { error } = await supabase
+    .from("resume_checker_reports")
+    .update({ builder_markdown: builderMarkdown, metadata, updated_at: new Date().toISOString() })
+    .eq("id", reportId)
+    .eq("user_id", userId);
+
+  if (error) {
+    if (!missingTable(error)) console.error("[resume-checker-history] draft update failed:", error.message);
+    return false;
+  }
+  return true;
+}
+
+export async function getCheckerReport(userId: string, reportId: string): Promise<CheckerReportRecord | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+
+  const { data, error } = await supabase
+    .from("resume_checker_reports")
+    .select("id, original_name, resume_text, builder_markdown, report, overall_score, report_pdf_path, metadata, created_at, updated_at")
+    .eq("id", reportId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error) {
+    if (!missingTable(error)) console.error("[resume-checker-history] read failed:", error.message);
+    return null;
+  }
+  return (data as CheckerReportRecord | null) ?? null;
+}
+
+export async function listCheckerReports(userId: string, limit = 20): Promise<CheckerReportHistoryRow[]> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return [];
+
+  const { data, error } = await supabase
+    .from("resume_checker_reports")
+    .select("id, original_name, resume_text, builder_markdown, report, overall_score, report_pdf_path, metadata, created_at, updated_at")
+    .eq("user_id", userId)
+    .order("updated_at", { ascending: false })
+    .limit(Math.max(1, Math.min(limit, 50)));
+
+  if (error) {
+    if (!missingTable(error)) console.error("[resume-checker-history] list failed:", error.message);
+    return [];
+  }
+
+  return Promise.all(
+    ((data ?? []) as CheckerReportRecord[]).map(async (row) => ({
+      id: row.id,
+      originalName: row.original_name,
+      overallScore: row.overall_score,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      reportPdfUrl: row.report_pdf_path ? await signResumeUrl(row.report_pdf_path) : null,
+      hasReportPdf: Boolean(row.report_pdf_path),
+      report: row.report,
+      resumeText: row.resume_text ?? "",
+      builderMarkdown: row.builder_markdown ?? "",
+      builderSettings: readBuilderSettings(row.metadata),
+    })),
+  );
+}
+
+export async function attachCheckerReportPdf(
+  userId: string,
+  reportId: string,
+  reportPdfPath: string,
+): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return false;
+
+  const { error } = await supabase
+    .from("resume_checker_reports")
+    .update({ report_pdf_path: reportPdfPath, updated_at: new Date().toISOString() })
+    .eq("id", reportId)
+    .eq("user_id", userId);
+
+  if (error) {
+    if (!missingTable(error)) console.error("[resume-checker-history] attach pdf failed:", error.message);
+    return false;
+  }
+  return true;
+}

@@ -1,8 +1,9 @@
 import { cache } from "react";
 import { NextResponse } from "next/server";
-import { auth, currentUser } from "@clerk/nextjs/server";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { planAllows, type Feature, type Plan } from "./plans";
+import { getMockUserPlan } from "./mock-db";
+import { getAuthUserId, getCurrentServerUser } from "./server-auth";
 
 export type { Plan };
 
@@ -11,6 +12,7 @@ export type AppUser = {
   email: string | null;
   name: string | null;
   current_plan: Plan;
+  is_admin?: boolean;
 };
 
 /**
@@ -21,12 +23,17 @@ export type AppUser = {
  * Deduped per-request via React cache().
  */
 export const ensureAppUser = cache(async (): Promise<AppUser | null> => {
-  const user = await currentUser();
+  const user = await getCurrentServerUser();
   if (!user) return null;
 
   const email = user.primaryEmailAddress?.emailAddress ?? null;
   const name = [user.firstName, user.lastName].filter(Boolean).join(" ") || null;
-  const fallback: AppUser = { id: user.id, email, name, current_plan: "free" };
+  const fallback: AppUser = {
+    id: user.id,
+    email,
+    name,
+    current_plan: process.env.PLAYWRIGHT_TEST === "true" ? getMockUserPlan(user.id) : "free",
+  };
 
   const supabase = getSupabaseAdmin();
   if (!supabase) return fallback; // backend not wired yet (dev mode)
@@ -69,7 +76,7 @@ export const ensureAppUser = cache(async (): Promise<AppUser | null> => {
 export async function requireFeature(
   feature: Feature,
 ): Promise<{ user: AppUser; response?: never } | { user?: never; response: NextResponse }> {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) {
     return { response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }

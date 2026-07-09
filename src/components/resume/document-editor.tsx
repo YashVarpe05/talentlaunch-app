@@ -1,243 +1,369 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
+import Placeholder from "@tiptap/extension-placeholder";
 import {
-  type Block,
-  blocksToMarkdown,
-  inlineHtmlToMd,
-  inlineMdToHtml,
-  markdownToBlocks,
-  newBlockId,
-} from "@/lib/resume-blocks";
+  Bold,
+  Heading1,
+  Heading2,
+  Indent,
+  Italic,
+  List,
+  ListPlus,
+  Outdent,
+  Sparkles,
+  Undo2,
+} from "lucide-react";
+import {
+  inlineMarkdownToTiptapContent,
+  markdownToTiptapDoc,
+  tiptapDocToMarkdown,
+} from "@/lib/resume-editor-doc";
+import type {
+  EditorBulletStyle,
+  EditorDensity,
+  EditorFont,
+  EditorHeadingCase,
+  EditorHeadingStyle,
+  EditorLineHeight,
+  EditorMargin,
+  EditorRulePosition,
+} from "@/lib/resume-templates";
 
-/**
- * Live WYSIWYG resume editor. Renders the markdown as an editable resume
- * document (name / contact / sections / bullets) and serializes edits back
- * to markdown, so the parent's live re-score, PDF/DOCX export and history
- * all keep working. Each block has inline actions incl. "✨ Improve with AI".
- */
+export type {
+  EditorBulletStyle,
+  EditorDensity,
+  EditorFont,
+  EditorHeadingCase,
+  EditorHeadingStyle,
+  EditorLineHeight,
+  EditorMargin,
+  EditorRulePosition,
+} from "@/lib/resume-templates";
+
 export function DocumentEditor({
   markdown,
   onChange,
   jdText,
   canAi,
   onError,
+  revision = 0,
+  density = "comfortable",
+  font = "droid",
+  bulletStyle = "dot",
+  margin = "normal",
+  lineHeight = "normal",
+  headingCase = "uppercase",
+  headingStyle = "ruled",
+  rulePosition = "below",
 }: {
   markdown: string;
   onChange: (md: string) => void;
   jdText: string;
   canAi: boolean;
   onError: (msg: string) => void;
+  revision?: number;
+  density?: EditorDensity;
+  font?: EditorFont;
+  bulletStyle?: EditorBulletStyle;
+  margin?: EditorMargin;
+  lineHeight?: EditorLineHeight;
+  headingCase?: EditorHeadingCase;
+  headingStyle?: EditorHeadingStyle;
+  rulePosition?: EditorRulePosition;
 }) {
-  // Blocks hold structure (order/type/depth/id); live text lives in textMap so
-  // typing never triggers a re-render that would drop the caret.
-  const [blocks, setBlocks] = useState<Block[]>(() => markdownToBlocks(markdown));
-  // Live per-block text (keyed by id). Absent keys fall back to block.text, so
-  // no up-front seeding is needed — only edited blocks get an entry.
-  const textMap = useRef<Record<string, string>>({});
-  const [focusId, setFocusId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastRevision = useRef(revision);
+  const [busy, setBusy] = useState(false);
 
-  const serialize = useCallback(
-    (list: Block[]) => list.map((b) => ({ ...b, text: textMap.current[b.id] ?? b.text })),
+  const commit = useCallback(
+    (editor: Editor) => {
+      if (commitTimer.current) clearTimeout(commitTimer.current);
+      commitTimer.current = setTimeout(() => {
+        onChange(tiptapDocToMarkdown(editor.getJSON()));
+      }, 250);
+    },
+    [onChange],
+  );
+
+  const editor = useEditor(
+    {
+      immediatelyRender: false,
+      extensions: [
+        StarterKit.configure({
+          heading: { levels: [1, 2] },
+          bulletList: { keepMarks: true, keepAttributes: false },
+          orderedList: false,
+          codeBlock: false,
+          blockquote: false,
+          horizontalRule: false,
+        }),
+        Placeholder.configure({
+          placeholder: ({ node }) => {
+            if (node.type.name === "heading") return "Section title";
+            return "Add a resume line...";
+          },
+        }),
+      ],
+      content: markdownToTiptapDoc(markdown),
+      editorProps: {
+        attributes: {
+          class: [
+            "resume-tiptap",
+            `resume-density-${density}`,
+            `resume-font-${font}`,
+            `resume-bullets-${bulletStyle}`,
+            `resume-line-${lineHeight}`,
+            `resume-heading-case-${headingCase}`,
+            `resume-heading-style-${headingStyle}`,
+            `resume-rule-${rulePosition}`,
+          ].join(" "),
+        },
+      },
+      onUpdate: ({ editor: nextEditor }) => commit(nextEditor),
+    },
     [],
   );
 
-  // Debounced commit up to the parent (drives re-score + export).
-  const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const commit = useCallback(
-    (list: Block[]) => {
+  useEffect(() => {
+    if (!editor) return;
+    if (revision === lastRevision.current) return;
+    lastRevision.current = revision;
+    editor.commands.setContent(markdownToTiptapDoc(markdown), { emitUpdate: false });
+  }, [editor, markdown, revision]);
+
+  useEffect(() => {
+    if (!editor) return;
+    editor.setOptions({
+      editorProps: {
+        attributes: {
+          class: [
+            "resume-tiptap",
+            `resume-density-${density}`,
+            `resume-font-${font}`,
+            `resume-bullets-${bulletStyle}`,
+            `resume-line-${lineHeight}`,
+            `resume-heading-case-${headingCase}`,
+            `resume-heading-style-${headingStyle}`,
+            `resume-rule-${rulePosition}`,
+          ].join(" "),
+        },
+      },
+    });
+  }, [bulletStyle, density, editor, font, headingCase, headingStyle, lineHeight, rulePosition]);
+
+  useEffect(() => {
+    return () => {
       if (commitTimer.current) clearTimeout(commitTimer.current);
-      commitTimer.current = setTimeout(() => onChange(blocksToMarkdown(serialize(list))), 300);
-    },
-    [onChange, serialize],
-  );
+    };
+  }, []);
 
-  const onEditText = useCallback(
-    (id: string, md: string) => {
-      textMap.current[id] = md;
-      commit(blocks);
-    },
-    [blocks, commit],
-  );
+  async function improveCurrentLine() {
+    if (!editor || busy) return;
+    const selection = editor.state.selection;
+    const $from = selection.$from;
+    const parent = $from.parent;
+    const text = parent.textContent.trim();
+    if (!text) return;
 
-  async function improve(block: Block) {
-    if (busyId) return;
-    const text = textMap.current[block.id] ?? block.text;
-    if (!text.trim()) return;
-    setBusyId(block.id);
+    const depth = $from.depth;
+    const from = $from.before(depth);
+    const to = $from.after(depth);
+    const kind = parent.type.name === "heading" ? "heading" : parent.type.name === "paragraph" ? "bullet" : "para";
+
+    setBusy(true);
     onError("");
     try {
       const res = await fetch("/api/resume/improve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text,
-          kind: block.type === "heading" ? "heading" : block.type === "bullet" ? "bullet" : "para",
-          jdText,
-        }),
+        body: JSON.stringify({ text, kind, jdText }),
       });
       const data = await res.json();
       if (!res.ok) {
         onError(data.error ?? "Couldn't improve that line.");
         return;
       }
-      // Programmatic change → bump the block's identity-version so its editable
-      // re-initializes with the new text (caret reset here is expected).
-      textMap.current[block.id] = data.improved;
-      const next = blocks.map((b) => (b.id === block.id ? { ...b, text: data.improved } : b));
-      setBlocks(next);
-      onChange(blocksToMarkdown(serialize(next)));
+      editor
+        .chain()
+        .focus()
+        .insertContentAt(
+          { from, to },
+          {
+            type: parent.type.name,
+            attrs: parent.attrs,
+            content: inlineMarkdownToTiptapContent(String(data.improved ?? text)),
+          },
+        )
+        .run();
+      onChange(tiptapDocToMarkdown(editor.getJSON()));
     } catch {
-      onError("Network error — please try again.");
+      onError("Network error while improving that line.");
     } finally {
-      setBusyId(null);
+      setBusy(false);
     }
   }
 
-  function addBulletAfter(id: string) {
-    const idx = blocks.findIndex((b) => b.id === id);
-    const depth = blocks[idx]?.depth ?? 0;
-    const nb: Block = { id: newBlockId(), type: "bullet", text: "", depth };
-    textMap.current[nb.id] = "";
-    setFocusId(nb.id);
-    const next = [...blocks.slice(0, idx + 1), nb, ...blocks.slice(idx + 1)];
-    setBlocks(next);
-    commit(next);
-  }
-
-  function deleteBlock(id: string) {
-    const next = blocks.filter((b) => b.id !== id);
-    delete textMap.current[id];
-    setBlocks(next);
-    onChange(blocksToMarkdown(serialize(next)));
-  }
-
   return (
-    <div className="resume-doc rounded-xl border border-white/10 bg-[#fdfdfc] px-8 py-7 text-[#1a1a1a] shadow-sm">
-      {blocks.map((block) => (
-        <BlockRow
-          key={block.id}
-          block={block}
-          busy={busyId === block.id}
-          disabledAi={busyId !== null || !canAi}
-          autoFocus={focusId === block.id}
-          onEdit={onEditText}
-          onImprove={() => improve(block)}
-          onAddBullet={() => addBulletAfter(block.id)}
-          onDelete={() => deleteBlock(block.id)}
-        />
-      ))}
-      {blocks.length === 0 && <p className="text-sm text-[#888]">Empty document.</p>}
+    <div
+      className="rounded-[18px] border border-white/10 bg-[#f4f7fb] p-3 shadow-[0_24px_70px_rgba(0,0,0,0.28)]"
+      data-testid="resume-document-editor"
+    >
+      <EditorToolbar editor={editor} busy={busy} canAi={canAi} onImprove={improveCurrentLine} />
+      <div
+        className="resume-doc mx-auto min-h-[760px] bg-[#fdfdfc] text-[#1a1a1a] shadow-[0_12px_38px_rgba(15,23,42,0.18)]"
+        data-testid="resume-document-page"
+        style={{
+          fontFamily: fontFamilyFor(font),
+          padding: paddingFor(margin, density),
+        }}
+      >
+        <EditorContent editor={editor} />
+      </div>
     </div>
   );
 }
 
-function BlockRow({
-  block,
+function EditorToolbar({
+  editor,
   busy,
-  disabledAi,
-  autoFocus,
-  onEdit,
+  canAi,
   onImprove,
-  onAddBullet,
-  onDelete,
 }: {
-  block: Block;
+  editor: Editor | null;
   busy: boolean;
-  disabledAi: boolean;
-  autoFocus: boolean;
-  onEdit: (id: string, md: string) => void;
+  canAi: boolean;
   onImprove: () => void;
-  onAddBullet: () => void;
-  onDelete: () => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  // Set innerHTML on mount and whenever the block's text changes externally
-  // (AI improve). Typing does NOT change block.text, so the caret is safe.
-  useEffect(() => {
-    const el = ref.current;
-    if (el && el.innerHTML !== inlineMdToHtml(block.text)) {
-      el.innerHTML = inlineMdToHtml(block.text);
-    }
-  }, [block.text]);
-
-  useEffect(() => {
-    if (autoFocus) ref.current?.focus();
-  }, [autoFocus]);
-
-  const cls =
-    block.type === "name"
-      ? "text-center text-2xl font-bold"
-      : block.type === "contact"
-        ? "text-center text-[11px] text-[#555] mt-0.5"
-        : block.type === "heading"
-          ? "mt-4 border-b border-[#333] pb-1 text-[11px] font-bold uppercase tracking-wider text-[#1a5aa8]"
-          : block.type === "bullet"
-            ? "text-[13px] leading-snug"
-            : "text-[13px] leading-snug mt-1";
-
-  const editable = (
-    <div
-      ref={ref}
-      contentEditable
-      suppressContentEditableWarning
-      onInput={() => onEdit(block.id, inlineHtmlToMd(ref.current?.innerHTML ?? ""))}
-      className={`outline-none focus:bg-[#1a5aa8]/5 ${cls}`}
-      data-placeholder={block.type === "bullet" ? "New bullet…" : ""}
-    />
-  );
-
-  const showAi = block.type === "bullet" || block.type === "para" || block.type === "contact";
-  const canDelete = block.type !== "name";
-
+  const disabled = !editor;
   return (
-    <div className={`group relative ${block.type === "bullet" ? "flex gap-2 pl-1" : ""} ${block.type !== "name" && block.type !== "contact" ? "mt-1.5" : ""}`}>
-      {block.type === "bullet" && (
-        <span className="mt-[3px] select-none text-[#1a5aa8]" style={{ marginLeft: block.depth * 14 }}>
-          {block.depth === 0 ? "•" : "–"}
-        </span>
-      )}
-      <div className="min-w-0 flex-1">{editable}</div>
-
-      {/* Hover toolbar */}
-      <div className="absolute -right-1 top-0 flex translate-x-full items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-        {showAi && (
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={onImprove}
-            disabled={disabledAi}
-            title="Improve with AI"
-            className="rounded-md border border-brand/30 bg-brand/10 px-1.5 py-0.5 text-xs text-brand-light hover:bg-brand/20 disabled:opacity-40"
-          >
-            {busy ? "…" : "✨"}
-          </button>
-        )}
-        {block.type === "bullet" && (
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={onAddBullet}
-            title="Add bullet below"
-            className="rounded-md border border-white/15 bg-white/70 px-1.5 py-0.5 text-xs text-[#555] hover:bg-white"
-          >
-            +
-          </button>
-        )}
-        {canDelete && (
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={onDelete}
-            title="Delete line"
-            className="rounded-md border border-white/15 bg-white/70 px-1.5 py-0.5 text-xs text-rose-500 hover:bg-white"
-          >
-            ✕
-          </button>
-        )}
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-slate-700">
+      <div className="flex flex-wrap items-center gap-1">
+        <ToolbarButton
+          label="Name heading"
+          disabled={disabled}
+          active={editor?.isActive("heading", { level: 1 })}
+          onClick={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()}
+        >
+          <Heading1 className="h-4 w-4" />
+        </ToolbarButton>
+        <ToolbarButton
+          label="Section heading"
+          disabled={disabled}
+          active={editor?.isActive("heading", { level: 2 })}
+          onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
+        >
+          <Heading2 className="h-4 w-4" />
+        </ToolbarButton>
+        <ToolbarButton
+          label="Bold"
+          disabled={disabled}
+          active={editor?.isActive("bold")}
+          onClick={() => editor?.chain().focus().toggleBold().run()}
+        >
+          <Bold className="h-4 w-4" />
+        </ToolbarButton>
+        <ToolbarButton
+          label="Italic"
+          disabled={disabled}
+          active={editor?.isActive("italic")}
+          onClick={() => editor?.chain().focus().toggleItalic().run()}
+        >
+          <Italic className="h-4 w-4" />
+        </ToolbarButton>
+        <ToolbarButton
+          label="Bullet list"
+          disabled={disabled}
+          active={editor?.isActive("bulletList")}
+          onClick={() => editor?.chain().focus().toggleBulletList().run()}
+        >
+          <List className="h-4 w-4" />
+        </ToolbarButton>
+        <ToolbarButton
+          label="Add bullet"
+          disabled={disabled}
+          onClick={() => editor?.chain().focus().insertContent({ type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph" }] }] }).run()}
+        >
+          <ListPlus className="h-4 w-4" />
+        </ToolbarButton>
+        <ToolbarButton
+          label="Outdent"
+          disabled={disabled}
+          onClick={() => editor?.chain().focus().liftListItem("listItem").run()}
+        >
+          <Outdent className="h-4 w-4" />
+        </ToolbarButton>
+        <ToolbarButton
+          label="Indent"
+          disabled={disabled}
+          onClick={() => editor?.chain().focus().sinkListItem("listItem").run()}
+        >
+          <Indent className="h-4 w-4" />
+        </ToolbarButton>
+        <ToolbarButton
+          label="Undo"
+          disabled={disabled}
+          onClick={() => editor?.chain().focus().undo().run()}
+        >
+          <Undo2 className="h-4 w-4" />
+        </ToolbarButton>
       </div>
+      <button
+        type="button"
+        onClick={onImprove}
+        disabled={disabled || busy || !canAi}
+        className="inline-flex items-center gap-2 rounded-full border border-blue-500/20 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-45"
+      >
+        <Sparkles className="h-3.5 w-3.5" />
+        {busy ? "Improving..." : "Improve line"}
+      </button>
     </div>
   );
+}
+
+function ToolbarButton({
+  label,
+  active,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  active?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      disabled={disabled}
+      onClick={onClick}
+      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border text-slate-600 transition-colors ${
+        active
+          ? "border-blue-300 bg-blue-50 text-blue-700"
+          : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+      } disabled:cursor-not-allowed disabled:opacity-45`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function fontFamilyFor(font: EditorFont): string {
+  if (font === "verdanaSans") return "Verdana, Arial, sans-serif";
+  if (font === "verdanaSerif") return "Verdana, Georgia, serif";
+  if (font === "roboto") return "Roboto, Arial, Helvetica, sans-serif";
+  return "Georgia, 'Times New Roman', serif";
+}
+
+function paddingFor(margin: EditorMargin, density: EditorDensity): string {
+  const vertical = density === "compact" ? "20px" : density === "spacious" ? "34px" : "28px";
+  const horizontal = margin === "narrow" ? "32px" : margin === "wide" ? "58px" : "44px";
+  return `${vertical} ${horizontal}`;
 }

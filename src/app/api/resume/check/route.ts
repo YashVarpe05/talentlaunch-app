@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
 import { extractResumeText } from "@/lib/extract";
 import { AiBusyError, generateLinkedInDiff, generateResumeRedFlags } from "@/lib/ai";
 import { buildRuleReport, withExtraChecks, type CheckResult } from "@/lib/resume-checker";
+import { resumeTextToMarkdown } from "@/lib/resume-checker-builder";
+import { saveCheckerReport } from "@/lib/resume-checker-history";
+import { unsavedCheckerHistoryWarning } from "@/lib/resume-checker-persistence";
+import { getAuthUserId } from "@/lib/server-auth";
+import { DEFAULT_BUILDER_SETTINGS } from "@/lib/resume-templates";
 import { ensureAppUser } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
@@ -14,7 +18,7 @@ export const runtime = "nodejs";
 // Free Enhancv-style report: rule checks always run; the LLM HR-red-flags
 // layer runs when AI is configured and the user is under the daily cap.
 export async function POST(req: Request) {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const user = await ensureAppUser();
 
@@ -97,5 +101,25 @@ export async function POST(req: Request) {
   }
 
   const report = withExtraChecks(ruleReport, extra);
-  return NextResponse.json({ report, redFlagsNote, resumeText });
+  const builderMarkdown = resumeTextToMarkdown(resumeText);
+  const reportId = await saveCheckerReport({
+    userId,
+    originalName: fileMeta?.filename ?? null,
+    resumeText,
+    builderMarkdown,
+    report,
+    redFlagsNote,
+    builderSettings: DEFAULT_BUILDER_SETTINGS,
+  });
+
+  return NextResponse.json({
+    report,
+    redFlagsNote,
+    resumeText,
+    builderMarkdown,
+    builderSettings: DEFAULT_BUILDER_SETTINGS,
+    reportId,
+    historyAvailable: Boolean(reportId),
+    historyWarning: reportId ? null : unsavedCheckerHistoryWarning(),
+  });
 }

@@ -79,6 +79,13 @@ check("true fixed-term overlap caught", fo.some(f => f.kind === "overlap"), fo.m
 
 // ── Report engine ────────────────────────────────────────────────────
 import { buildRuleReport, withExtraChecks, type CheckResult } from "../src/lib/resume-checker";
+import {
+  applyLocalCheckerFix,
+  replaceResumeEvidenceText,
+  resumeTextToMarkdown,
+} from "../src/lib/resume-checker-builder";
+import { markdownToTiptapDoc, tiptapDocToMarkdown } from "../src/lib/resume-editor-doc";
+import { normalizeBuilderSettings } from "../src/lib/resume-templates";
 
 async function reportTests() {
   const report = buildRuleReport({
@@ -90,12 +97,17 @@ async function reportTests() {
   const cats = Object.fromEntries(report.categories.map((c) => [c.id, c]));
   check("5 rule categories populated", report.categories.filter((c) => c.checks.length > 0).length === 5);
   check("hr_red_flags empty in rule report", cats.hr_red_flags.checks.length === 0);
-  check("sections 100%", cats.sections.score === 100, cats.sections.score);
+  check("sections scored with depth checks", cats.sections.score > 0 && cats.sections.score < 100, cats.sections.score);
   check("date inconsistency failed (future-dated)", cats.ats_essentials.checks.find((c) => c.id === "date_link_consistency")?.status === "fail");
   check("gap flagged", cats.discrimination.checks.find((c) => c.id === "employment_gaps")?.status === "warning");
   check("orphan skills flagged", cats.seniority.checks.find((c) => c.id === "skill_evidence")?.status !== "pass");
   check("leadership pass at entry level", cats.seniority.checks.find((c) => c.id === "leadership_signals")?.status === "pass");
   check("seniority not 0%", cats.seniority.score > 0, cats.seniority.score);
+  check("summary generated", report.summary.priorityActions.length > 0 && report.summary.totalChecks > 20, report.summary);
+  check("scan snapshot generated", report.scan.bulletCount === 6 && report.scan.sectionsDetected.includes("Experience"), report.scan);
+  check("new content checks present", ["action_verbs", "writing_hygiene", "personal_pronouns", "buzzwords", "readability"].every((id) => cats.content.checks.some((c) => c.id === id)));
+  check("template design check present", cats.ats_essentials.checks.some((c) => c.id === "template_design"));
+  check("career progression check present", cats.seniority.checks.some((c) => c.id === "career_progression"));
 
   // Peer benchmarking — Yash's resume is React/Node → web_dev, entry level.
   const bench = cats.seniority.checks.find((c) => c.id === "peer_benchmark");
@@ -105,11 +117,69 @@ async function reportTests() {
   check("every check has FAQs", report.categories.every((c) => c.checks.every((k) => k.faqs.length > 0)));
   check("filename check pass", cats.ats_essentials.checks.find((c) => c.id === "filename")?.status === "pass");
 
+  const builderMd = resumeTextToMarkdown(`Yash Varpe
+yashvarpe2005@gmail.com | github.com/yash
+Experience
+- I built dashboard
+- Worked on APIs
+Skills
+React, Next.js`);
+  check("builder markdown creates name", builderMd.startsWith("# Yash Varpe"), builderMd);
+  check("builder markdown creates sections", builderMd.includes("## Experience") && builderMd.includes("## Skills"), builderMd);
+  check("builder markdown stays neutral", !/IIT Patna|roll no|signature/i.test(builderMd), builderMd);
+
+  const tiptapRoundtrip = tiptapDocToMarkdown(markdownToTiptapDoc(builderMd));
+  check("tiptap doc roundtrip keeps name", tiptapRoundtrip.startsWith("# Yash Varpe"), tiptapRoundtrip);
+  check("tiptap doc roundtrip keeps bullets", tiptapRoundtrip.includes("- I built dashboard") && tiptapRoundtrip.includes("- Worked on APIs"), tiptapRoundtrip);
+  check("tiptap doc roundtrip stays neutral", !/IIT Patna|roll no|signature/i.test(tiptapRoundtrip), tiptapRoundtrip);
+
+  const templateSettings = normalizeBuilderSettings({
+    templateId: "tech-modern",
+    density: "spacious",
+    font: "roboto",
+    bulletStyle: "dash",
+    margin: "wide",
+    lineHeight: "relaxed",
+    headingCase: "normal",
+    headingStyle: "shaded",
+    rulePosition: "above",
+  });
+  check("builder settings preserves valid template", templateSettings.templateId === "tech-modern" && templateSettings.pdfTemplate === "modern", templateSettings);
+  check("builder settings preserves valid overrides", templateSettings.density === "spacious" && templateSettings.headingStyle === "shaded", templateSettings);
+  const fallbackSettings = normalizeBuilderSettings({ templateId: "unknown", density: "huge" });
+  check("builder settings safely fall back", fallbackSettings.templateId === "ats-clean" && fallbackSettings.density === "comfortable", fallbackSettings);
+
+  const collapsedBuilderMd = resumeTextToMarkdown(
+    "Yash Varpe +91-8766080040 | yashvarpe2005@gmail.com | linkedin.com/in/yashvarpe | github.com/YashVarpe05 PROFESSIONAL SUMMARY Third-year IT student focused on AI products and web systems. TECHNICAL SKILLS React, Next.js, TypeScript, Node.js, PostgreSQL, Docker EXPERIENCE Frontend Developer Intern - Kasparro AI Jan 2026 - Mar 2026 Bangalore Developed the frontend for an AI revenue intelligence platform Reduced time-to-insight for analysts by implementing data-dense UI components Integrated AI output structures into dashboards PROJECTS NOVA AI Chatbot Built a production-ready chatbot with cascaded LLM routing EDUCATION B.E. Information Technology 2024 - 2027",
+  );
+  check("collapsed extraction keeps name only in h1", collapsedBuilderMd.startsWith("# Yash Varpe\n"), collapsedBuilderMd);
+  check("collapsed extraction splits contact from name", collapsedBuilderMd.includes("+91-8766080040") && !collapsedBuilderMd.startsWith("# Yash Varpe +91"), collapsedBuilderMd);
+  check("collapsed extraction recovers standard sections", ["## Professional Summary", "## Technical Skills", "## Experience", "## Projects", "## Education"].every((section) => collapsedBuilderMd.includes(section)), collapsedBuilderMd);
+  check("collapsed extraction recovers experience bullets", collapsedBuilderMd.includes("- Developed the frontend") && collapsedBuilderMd.includes("- Reduced time-to-insight") && collapsedBuilderMd.includes("- Integrated AI output"), collapsedBuilderMd);
+
+  const pronounFix = applyLocalCheckerFix(builderMd, {
+    evidence: "I built dashboard",
+    checkId: "personal_pronouns",
+  });
+  check("apply fix rewrites one matching bullet", pronounFix.changed && pronounFix.markdown.includes("- Built dashboard"), pronounFix);
+
+  const aiReplace = replaceResumeEvidenceText(builderMd, "Worked on APIs", "Built APIs handling [N] requests/day");
+  check("AI replacement targets evidence line", aiReplace.changed && aiReplace.markdown.includes("Built APIs handling [N] requests/day"), aiReplace);
+
+  const noMatch = applyLocalCheckerFix(builderMd, { evidence: "missing bullet", checkId: "quantify_impact" });
+  check("apply fix no match falls back safely", !noMatch.changed && noMatch.markdown === builderMd, noMatch);
+
   // Bad filename detection
   const bad = buildRuleReport({ resumeText: RESUME, file: { filename: "resume_final_v3 (2).pdf", sizeBytes: 3 * 1024 * 1024, mime: "application/pdf" }, now });
   const badCats = Object.fromEntries(bad.categories.map((c) => [c.id, c]));
   check("bad filename flagged", badCats.ats_essentials.checks.find((c) => c.id === "filename")?.status === "warning");
   check("oversize file flagged", badCats.ats_essentials.checks.find((c) => c.id === "file_format_size")?.status === "warning");
+
+  const typo = buildRuleReport({ resumeText: `${RESUME}\n- I definately recieve teh user adress.`, now });
+  const typoCats = Object.fromEntries(typo.categories.map((c) => [c.id, c]));
+  const writing = typoCats.content.checks.find((c) => c.id === "writing_hygiene");
+  check("writing hygiene flags common typos", writing?.status !== "pass" && (writing?.evidence?.length ?? 0) >= 3, writing);
+  check("personal pronouns flagged", typoCats.content.checks.find((c) => c.id === "personal_pronouns")?.status !== "pass");
 
   // LLM merge raises category from empty→scored and can lower overall
   const hr: CheckResult[] = [

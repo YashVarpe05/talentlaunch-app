@@ -9,7 +9,7 @@
 
 import { marked } from "marked";
 
-export type BlockType = "name" | "contact" | "heading" | "para" | "bullet";
+type BlockType = "name" | "contact" | "heading" | "para" | "bullet";
 
 export type Block = {
   id: string; // stable key for React lists

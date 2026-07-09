@@ -1,0 +1,48 @@
+import { test, expect } from "@playwright/test";
+import { resetMockDb, signInAsMockUser } from "./helpers";
+
+const RESUME_TEXT = `# Aditya Bhagat
+adityabhagat007@gmail.com | +91 98765 43210
+
+## Experience
+**Web Developer Intern — Acme Labs** (Jan 2025 – Jun 2025)
+- Built a React dashboard used by 2,000 students, reducing support tickets 35%
+- Developed REST APIs with Node.js and PostgreSQL handling 10k requests/day
+
+## Skills
+React, TypeScript, Node.js, Kubernetes
+`;
+
+test("Resume upload and ATS match scoring flow", async ({ page, context }) => {
+  resetMockDb();
+
+  page.on("pageerror", (err) => console.error(`[BROWSER ERROR] ${err.message}`));
+
+  await signInAsMockUser(context);
+
+  await page.goto("/dashboard/resume");
+
+  // Upload the text-based resume
+  await page.setInputFiles("input[type='file']", {
+    name: "resume.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(RESUME_TEXT),
+  });
+
+  // Paste a job description containing skills
+  await page.fill(
+    "textarea",
+    "We are looking for a Software Engineer with expertise in React, TypeScript, Node.js, and Kubernetes."
+  );
+
+  // Click on a target category track
+  await page.click("text=Web Dev");
+
+  // Submit scoring form
+  await page.click("button:has-text('Check my match')");
+
+  // Verify match results view loaded successfully
+  await expect(page.locator("text=Matched skills")).toBeVisible();
+  await expect(page.locator("text=Missing — add these")).toBeVisible();
+  await expect(page.locator("text=/ 100")).toBeVisible(); // Score gauge text
+});

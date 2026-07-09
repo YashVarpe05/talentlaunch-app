@@ -4,7 +4,6 @@ import { auth } from "@clerk/nextjs/server";
 import { callbackUrl, exchangeCode, getUser } from "@/lib/github";
 import { saveIntegration } from "@/lib/github-store";
 import { ensureAppUser } from "@/lib/users";
-import { planAllows } from "@/lib/plans";
 
 export const runtime = "nodejs";
 
@@ -17,10 +16,7 @@ export async function GET(req: Request) {
   const fail = (reason: string) =>
     NextResponse.redirect(new URL(`/dashboard/github?error=${encodeURIComponent(reason)}`, req.url));
 
-  const user = await ensureAppUser();
-  if (!planAllows(user?.current_plan ?? "free", "github")) {
-    return fail("GitHub auto-setup needs the Full Package plan.");
-  }
+  await ensureAppUser();
 
   const url = new URL(req.url);
   const code = url.searchParams.get("code");
@@ -32,7 +28,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const token = await exchangeCode(code, callbackUrl(req.url));
+    const token = await exchangeCode(code, await callbackUrl(req.url));
     const ghUser = await getUser(token);
     const saved = await saveIntegration(userId, ghUser.login, token);
     if (!saved) return fail("Connected to GitHub but couldn't save it — check Supabase configuration.");

@@ -1,0 +1,69 @@
+import "server-only";
+import { cache } from "react";
+import { currentUser } from "@clerk/nextjs/server";
+import { getSupabaseAdmin } from "./supabase/admin";
+import { ensureAppUser } from "./users";
+
+export type AdminUser = {
+  id: string;
+  email: string | null;
+  name: string | null;
+};
+
+function envList(name: string): string[] {
+  return (process.env[name] ?? "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function envAllowsAdmin(user: AdminUser): boolean {
+  const adminIds = envList("TALENTLAUNCH_ADMIN_USER_IDS");
+  const adminEmails = envList("TALENTLAUNCH_ADMIN_EMAILS");
+  return (
+    adminIds.includes(user.id.toLowerCase()) ||
+    Boolean(user.email && adminEmails.includes(user.email.toLowerCase()))
+  );
+}
+
+export function hasBootstrapAdminAccess(user: AdminUser): boolean {
+  return envAllowsAdmin(user);
+}
+
+export const getCurrentAdmin = cache(async (): Promise<AdminUser | null> => {
+  const clerkUser = await currentUser();
+  if (!clerkUser) return null;
+
+  const user: AdminUser = {
+    id: clerkUser.id,
+    email: clerkUser.primaryEmailAddress?.emailAddress ?? null,
+    name: [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(" ") || null,
+  };
+
+  if (envAllowsAdmin(user)) {
+    await ensureAppUser();
+    return user;
+  }
+
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    return process.env.NODE_ENV !== "production" ? user : null;
+  }
+
+  const { data, error } = await supabase
+    .from("app_users")
+    .select("is_admin")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (error) {
+    console.error("[admin] admin lookup failed:", error.message);
+    return null;
+  }
+
+  return data?.is_admin === true ? user : null;
+});
+
+export async function isCurrentUserAdmin(): Promise<boolean> {
+  return Boolean(await getCurrentAdmin());
+}
