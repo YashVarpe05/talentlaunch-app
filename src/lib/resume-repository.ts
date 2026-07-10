@@ -433,6 +433,27 @@ export async function claimResumeUploadSession(userId: string, sessionId: string
   return Boolean(data?.id);
 }
 
+export async function reclaimResumeUploadSession(
+  userId: string,
+  sessionId: string,
+  idempotencyKey: string,
+  staleBefore: string,
+): Promise<boolean> {
+  const supabase = requireClient();
+  const { data, error } = await supabase
+    .from("resume_upload_sessions")
+    .update({ updated_at: new Date().toISOString() })
+    .eq("id", sessionId)
+    .eq("user_id", userId)
+    .eq("status", "processing")
+    .eq("completion_idempotency_key", idempotencyKey)
+    .lt("updated_at", staleBefore)
+    .select("id")
+    .maybeSingle();
+  if (error) fail(error);
+  return Boolean(data?.id);
+}
+
 export async function failResumeUploadSession(userId: string, sessionId: string, status: "rejected" | "expired", code: string, summary: string): Promise<void> {
   const supabase = requireClient();
   const { error } = await supabase

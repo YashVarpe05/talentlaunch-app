@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import type { AuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 type Phase = "idle" | "generating" | "ready" | "pushing" | "done";
 
 /** Generate + push the special USERNAME/USERNAME profile README from the
  *  user's real repos. Self-contained so the parent github-flow only mounts it. */
-export function ProfileReadmeCard({ username }: { username?: string }) {
+export function ProfileReadmeCard({ username, apiFetch }: { username?: string; apiFetch: AuthenticatedFetch }) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [markdown, setMarkdown] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
@@ -17,7 +18,7 @@ export function ProfileReadmeCard({ username }: { username?: string }) {
     setPhase("generating");
     setError("");
     try {
-      const res = await fetch("/api/github/profile-readme", {
+      const res = await apiFetch("/api/github/profile-readme", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "generate" }),
@@ -40,7 +41,7 @@ export function ProfileReadmeCard({ username }: { username?: string }) {
     setPhase("pushing");
     setError("");
     try {
-      const res = await fetch("/api/github/profile-readme", {
+      const res = await apiFetch("/api/github/profile-readme", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "push", markdown }),

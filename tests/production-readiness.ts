@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { detectResumeFileKind } from "../src/lib/extract";
 import { isPrivateNetworkAddress, parseOutboundHttpUrl } from "../src/lib/network-security";
+import { readResumeJson } from "../src/lib/resume-api";
 
 const root = process.cwd();
 const source = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
@@ -20,6 +21,17 @@ assert.equal(parseOutboundHttpUrl("https://api.example.com/v1").hostname, "api.e
 assert.throws(() => parseOutboundHttpUrl("http://api.example.com"), /HTTPS/);
 assert.throws(() => parseOutboundHttpUrl("https://127.0.0.1"), /Private/);
 assert.throws(() => parseOutboundHttpUrl("https://user:pass@example.com"), /credentials/);
+
+async function verifyBoundedResumeJson(): Promise<void> {
+  assert.deepEqual(
+    await readResumeJson(new Request("https://talentlaunch.test/api/resume", { method: "POST", body: '{"ok":true}' }), 64),
+    { ok: true },
+  );
+  await assert.rejects(
+    readResumeJson(new Request("https://talentlaunch.test/api/resume", { method: "POST", body: '{"tooLarge":true}' }), 4),
+    /too large/i,
+  );
+}
 
 const verifyRoute = source("src/app/api/payments/verify/route.ts");
 const createOrderRoute = source("src/app/api/payments/create-order/route.ts");
@@ -51,17 +63,26 @@ assert.ok(webhook.includes("MAX_WEBHOOK_BYTES"), "webhook body is bounded");
 const aiService = source("src/lib/ai.ts");
 assert.ok(aiService.includes('redirect: "error"'), "AI service redirects are blocked");
 assert.ok(aiService.includes("AbortSignal.timeout"), "AI service request has a timeout");
+assert.ok(aiService.includes('process.env.NODE_ENV !== "production"') && aiService.includes("if (!developmentFallbackAllowed()) throw new AiBusyError()"), "production AI rewrites do not return development placeholder copy");
 
 const serverAuth = source("src/lib/server-auth.ts");
+const authenticatedFetch = source("src/lib/use-authenticated-fetch.ts");
 const github = source("src/lib/github.ts");
 const githubFlow = source("src/components/github/github-flow.tsx");
 const githubPush = source("src/app/api/github/push-project/route.ts");
 const applications = source("src/lib/applications.ts");
+const githubPublicScan = source("src/lib/github-public-scan.ts");
 const checkerRoute = source("src/app/api/resume/check/route.ts");
 const checkerFlow = source("src/components/resume/checker-flow.tsx");
 const improvementRoute = source("src/app/api/resume/improve/route.ts");
 const createVersionRoute = source("src/app/api/resume/check/create-version/route.ts");
 const documentEditor = source("src/components/resume/document-editor.tsx");
+const resumeExtract = source("src/lib/extract.ts");
+const resumeService = source("src/lib/resume-service.ts");
+const resumeRepository = source("src/lib/resume-repository.ts");
+const architectureMigration = source("supabase/migrations/20260711103000_resume_architecture_hardening.sql");
+const interviewStore = source("src/lib/resume-interview.ts");
+const reportExport = source("src/app/api/resume/check/export-report/route.ts");
 const careerRoute = source("src/app/api/v1/career-profile/route.ts");
 const careerMigration = source("supabase/migrations/20260710124404_career_intelligence_engine.sql");
 assert.ok(
@@ -69,24 +90,56 @@ assert.ok(
   "account status lookup fails closed in production",
 );
 assert.ok(github.includes('process.env.NODE_ENV !== "production"'), "GitHub simulation is environment-gated");
-assert.ok(githubFlow.includes("useAuth()") && githubFlow.includes("await getToken()"), "GitHub status waits for a Clerk client session token");
+assert.ok(authenticatedFetch.includes("useAuth()") && authenticatedFetch.includes("await getToken()"), "authenticated client requests use the current Clerk token");
+assert.ok(githubFlow.includes("useAuthenticatedFetch()") && githubFlow.includes("authenticatedFetch(`/api/github/status"), "GitHub status waits for an authenticated client request");
 assert.ok(githubFlow.includes("initialStatusRequest.current"), "GitHub status makes one initial hydration request");
 assert.ok(githubPush.includes("isGithubDevModeAllowed()"), "production GitHub pushes cannot be simulated");
+assert.ok(githubPush.indexOf("getIntegration(userId)") < githubPush.indexOf("generateReadme({"), "GitHub connection is verified before spending an AI generation call");
+assert.ok(githubPush.includes('enforceDailyLimit(userId, user?.current_plan ?? "free", "github_readme")'), "project README generation is rate limited");
+assert.ok(githubPublicScan.includes("AbortSignal.timeout(8_000)"), "public GitHub scans have a bounded network timeout");
+assert.ok(baseResume.includes('redirect: "manual"') && baseResume.includes("AbortSignal.timeout(3500)"), "LinkedIn URL validation does not follow redirects and has a timeout");
 assert.ok(applications.includes("devStoreAllowed()"), "production applications cannot use ephemeral storage");
 assert.ok(
   checkerRoute.includes("if (draftOnly)") && checkerRoute.includes("updateCheckerReportAnalysis"),
   "edited-draft reanalysis updates history without creating another Base Resume",
 );
 assert.ok(!checkerFlow.includes(".txt,text/plain"), "resume upload UI does not promise unsupported plain-text files");
-assert.ok(checkerFlow.includes("authenticatedFetch(\"/api/resume/check\"") && checkerFlow.includes("await getToken()"), "Resume Checker upload carries the Clerk session token");
+assert.ok(checkerFlow.includes("useAuthenticatedFetch()") && checkerFlow.includes("authenticatedFetch(\"/api/resume/check\""), "Resume Checker upload carries the Clerk session token");
+for (const clientPath of [
+  "src/components/resume/resume-improvement-studio.tsx",
+  "src/components/resume/document-editor.tsx",
+  "src/components/resume/cover-letter-card.tsx",
+  "src/components/resume/resume-history.tsx",
+  "src/components/resume/optimizer-editor.tsx",
+  "src/components/resume/match-flow.tsx",
+]) {
+  assert.ok(source(clientPath).includes("useAuthenticatedFetch()"), `${clientPath} uses the shared authenticated request path`);
+}
 assert.ok(checkerFlow.includes("The analysis completed, but the report response was incomplete"), "Resume Checker rejects an incomplete report payload explicitly");
 assert.ok(improvementRoute.indexOf('requireFeature("resume_optimize")') < improvementRoute.indexOf("generateResumeImprovement(parsed.value"), "structured AI suggestions remain behind the optimize feature gate");
 assert.ok(createVersionRoute.indexOf("getAuthUserId()") < createVersionRoute.indexOf("await saveResumeFoundation"), "Resume Version creation verifies ownership before persistence");
 assert.ok(createVersionRoute.indexOf("await getCheckerReport(userId, reportId)") < createVersionRoute.indexOf("await saveResumeFoundation"), "Resume Version metadata accepts only an owned checker report");
 assert.ok(documentEditor.includes("setPendingLine") && documentEditor.includes("acceptPendingLine"), "editor AI rewrites require explicit approval");
+assert.ok(!documentEditor.includes("commitTimer"), "editor changes are not lost behind a pending debounce when an action runs");
+assert.ok(resumeExtract.includes("validateResumeUpload"), "legacy resume extraction uses the hardened upload validator");
+assert.ok(resumeRepository.includes("reclaimResumeUploadSession") && resumeService.includes("UPLOAD_PROCESSING_LEASE_MS"), "interrupted upload completion can be reclaimed safely");
+assert.ok(resumeService.includes('session.status !== "processing" && Date.parse(session.expiresAt)'), "an active upload lease is not expired by the initial upload deadline");
+assert.ok(resumeService.includes("downloadResumeFile(recoveryPath)") && resumeService.includes("findCommittedVersion"), "promoted upload files survive uncertain database responses and can be recovered");
+assert.ok(!createVersionRoute.includes("body?.overallScore"), "published Resume Version scores are never trusted from the client");
+assert.ok(createVersionRoute.includes("updateBaseResumeAnalysisProjection"), "published Resume Version score projection comes from server analysis");
+assert.ok(architectureMigration.includes("sync_current_base_resume_profile"), "Base Resume restore and removal resynchronize profile fields");
+assert.ok(architectureMigration.includes("security invoker") && architectureMigration.includes("from public, anon, authenticated"), "profile synchronization trigger keeps server-only privileges");
+assert.ok(architectureMigration.includes("resume_architecture_ready") && architectureMigration.includes("base_resumes_profile_sync_update"), "database readiness verifies the profile synchronization trigger");
+assert.ok(interviewStore.includes('process.env.NODE_ENV !== "production"'), "interview memory storage is disabled in production");
+assert.ok(reportExport.includes("MAX_REPORT_BODY_BYTES"), "checker report export bounds client-controlled report payloads");
 assert.ok(careerRoute.indexOf("getAuthUserId()") < careerRoute.indexOf("getCareerIntelligence(userId"), "Career Intelligence authenticates before reading profile evidence");
 assert.ok(careerMigration.includes("enable row level security"), "Career Intelligence snapshots enable RLS");
 assert.ok(careerMigration.includes("revoke all on table public.career_intelligence_snapshots from anon, authenticated"), "Career Intelligence snapshots deny browser roles");
 assert.ok(careerMigration.includes("grant select, insert, delete on table public.career_intelligence_snapshots to service_role"), "Career Intelligence snapshots explicitly grant the server role");
 
-console.log("production readiness tests passed");
+verifyBoundedResumeJson()
+  .then(() => console.log("production readiness tests passed"))
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

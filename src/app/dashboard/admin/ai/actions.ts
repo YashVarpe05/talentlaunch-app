@@ -109,7 +109,7 @@ export async function saveModelAction(formData: FormData) {
 export async function deleteModelAction(formData: FormData) {
   const admin = await getCurrentAdmin();
   if (!admin) redirect(`${AI_PATH}?error=Admin+access+required`);
-  finish(await deleteAiModel(admin.id, required(formData, "modelId")), "Model removed");
+  finish(await deleteAiModel(admin.id, required(formData, "id")), "Model removed");
 }
 
 export async function saveRouteAction(formData: FormData) {
@@ -132,5 +132,5 @@ export async function saveRouteAction(formData: FormData) {
 export async function testProviderAction(formData: FormData) {
   const admin = await getCurrentAdmin();
   if (!admin) redirect(`${AI_PATH}?error=Admin+access+required`);
-  finish(await runAiProviderTest(admin.id, required(formData, "providerId")), "Provider health check succeeded");
+  finish(await runAiProviderTest(admin.id, required(formData, "id")), "Provider health check succeeded");
 }

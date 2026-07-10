@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 type HistoryItem = {
   id: string;
@@ -39,13 +40,15 @@ function relativeDate(iso: string): string {
 }
 
 export function ResumeHistory() {
+  const { authenticatedFetch, isLoaded, isSignedIn } = useAuthenticatedFetch();
   const [items, setItems] = useState<HistoryItem[] | null>(null);
   const [baseVersions, setBaseVersions] = useState<BaseResumeVersion[]>([]);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    fetch("/api/resume/history")
+    if (!isLoaded || !isSignedIn) return;
+    authenticatedFetch("/api/resume/history")
       .then(async (res) => ({ ok: res.ok, data: await res.json() }))
       .then(({ ok, data }) => {
         if (!ok) return setError(data.error ?? "Couldn't load history.");
@@ -53,7 +56,7 @@ export function ResumeHistory() {
         setBaseVersions(Array.isArray(data.baseResume?.versions) ? data.baseResume.versions : []);
       })
       .catch(() => setError("Network error - try again."));
-  }, []);
+  }, [authenticatedFetch, isLoaded, isSignedIn]);
 
   if (error) return null; // History is optional; do not block the page.
   if (!items) return null; // Avoid a flash of an empty state while loading.
@@ -63,7 +66,7 @@ export function ResumeHistory() {
     if (!version.sourceFileId) return;
     setDownloading(version.id);
     try {
-      const response = await fetch(`/api/v1/resume-files/${version.sourceFileId}/download`, { method: "POST" });
+      const response = await authenticatedFetch(`/api/v1/resume-files/${version.sourceFileId}/download`, { method: "POST" });
       const payload = await response.json();
       const signedUrl = payload.data?.signedUrl;
       if (response.ok && typeof signedUrl === "string") window.location.assign(signedUrl);

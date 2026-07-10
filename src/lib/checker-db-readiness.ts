@@ -16,6 +16,8 @@ export const RESUME_PARSER_MIGRATION_PATH =
   "supabase/migrations/20260710081235_resume_parser_engine.sql";
 export const RESUME_INTELLIGENCE_MIGRATION_PATH =
   "supabase/migrations/20260710091415_resume_intelligence_engine.sql";
+export const RESUME_ARCHITECTURE_MIGRATION_PATH =
+  "supabase/migrations/20260711103000_resume_architecture_hardening.sql";
 
 export const POSTGREST_SCHEMA_RELOAD_SQL = "notify pgrst, 'reload schema';";
 export const POSTGREST_NOTIFICATION_QUEUE_SQL = "select pg_notification_queue_usage();";
@@ -102,6 +104,7 @@ type ReadinessCheck = {
 
 export type ResumeCheckerDbReadiness = {
   ok: boolean;
+  architecture: ReadinessCheck;
   tables: ReadinessCheck[];
   buckets: ReadinessCheck[];
   missingTables: string[];
@@ -111,9 +114,10 @@ export type ResumeCheckerDbReadiness = {
   message: string;
 };
 
-type QueryResult = { error: SupabaseLikeError };
+type QueryResult = { data?: unknown; error: SupabaseLikeError };
 
 export type ReadinessClient = {
+  rpc(functionName: string): Promise<QueryResult>;
   from(table: string): {
     select(column: string): {
       limit(count: number): Promise<QueryResult>;
@@ -145,28 +149,40 @@ function checkFromError(
 export async function checkResumeCheckerDbReadiness(
   supabase: ReadinessClient,
 ): Promise<ResumeCheckerDbReadiness> {
-  const tables = await Promise.all(
-    REQUIRED_CHECKER_TABLES.map(async ({ table, column, purpose }) => {
-      const { error } = await supabase
-        .from(table)
-        .select(column)
-        .limit(1);
-      return checkFromError(table, purpose, error, isMissingSchemaError);
-    }),
-  );
+  const health = await supabase.rpc("resume_architecture_ready");
+  const architecture = health.error
+    ? checkFromError("resume_architecture_ready", "verifies Resume tables, profile synchronization, and private storage", health.error, isMissingSchemaError)
+    : health.data === true
+      ? { name: "resume_architecture_ready", purpose: "verifies Resume tables, profile synchronization, and private storage", status: "ok" as const, code: null, message: null }
+      : { name: "resume_architecture_ready", purpose: "verifies Resume tables, profile synchronization, and private storage", status: "missing" as const, code: "ARCHITECTURE_INCOMPLETE", message: "The Resume architecture health check returned false." };
 
-  const buckets = await Promise.all(
-    REQUIRED_CHECKER_BUCKETS.map(async ({ bucket, purpose }) => {
-      const { error } = await supabase.storage.getBucket(bucket);
-      return checkFromError(bucket, purpose, error, isMissingStorageBucketError);
-    }),
-  );
+  const tables = architecture.status === "ok"
+    ? REQUIRED_CHECKER_TABLES.map(({ table, purpose }) => ({ name: table, purpose, status: "ok" as const, code: null, message: null }))
+    : await Promise.all(
+        REQUIRED_CHECKER_TABLES.map(async ({ table, column, purpose }) => {
+          const { error } = await supabase
+            .from(table)
+            .select(column)
+            .limit(1);
+          return checkFromError(table, purpose, error, isMissingSchemaError);
+        }),
+      );
+
+  const buckets = architecture.status === "ok"
+    ? REQUIRED_CHECKER_BUCKETS.map(({ bucket, purpose }) => ({ name: bucket, purpose, status: "ok" as const, code: null, message: null }))
+    : await Promise.all(
+        REQUIRED_CHECKER_BUCKETS.map(async ({ bucket, purpose }) => {
+          const { error } = await supabase.storage.getBucket(bucket);
+          return checkFromError(bucket, purpose, error, isMissingStorageBucketError);
+        }),
+      );
 
   const missingTables = tables.filter((check) => check.status === "missing").map((check) => check.name);
   const inaccessibleTables = tables.filter((check) => check.status === "inaccessible").map((check) => check.name);
   const missingBuckets = buckets.filter((check) => check.status === "missing").map((check) => check.name);
   const inaccessibleBuckets = buckets.filter((check) => check.status === "inaccessible").map((check) => check.name);
   const ok =
+    architecture.status === "ok" &&
     missingTables.length === 0 &&
     inaccessibleTables.length === 0 &&
     missingBuckets.length === 0 &&
@@ -174,6 +190,7 @@ export async function checkResumeCheckerDbReadiness(
 
   return {
     ok,
+    architecture,
     tables,
     buckets,
     missingTables,
@@ -200,16 +217,21 @@ export function formatResumeCheckerReadiness(
   const command = opts.command ?? "npm run qa:checker-db";
   const lines = [`Resume checker DB readiness: ${readiness.ok ? "OK" : "NOT READY"}`];
 
+  lines.push(lineForCheck("function", readiness.architecture));
   for (const table of readiness.tables) lines.push(lineForCheck("table", table));
   for (const bucket of readiness.buckets) lines.push(lineForCheck("bucket", bucket));
 
   if (!readiness.ok) {
-    lines.push(
-      `Next: run ${migrationPath}, ${BASE_RESUME_MIGRATION_PATH}, ${RESUME_INTERVIEW_MIGRATION_PATH}, ${RESUME_FOUNDATION_MIGRATION_PATH}, ${RESUME_PARSER_MIGRATION_PATH}, and ${RESUME_INTELLIGENCE_MIGRATION_PATH} in the Supabase SQL editor, confirm the resumes bucket exists, then re-run ${command}.`,
-    );
-    if (readiness.missingTables.length > 0) {
+    const dataObjectsReady = readiness.missingTables.length === 0 &&
+      readiness.inaccessibleTables.length === 0 &&
+      readiness.missingBuckets.length === 0 &&
+      readiness.inaccessibleBuckets.length === 0;
+    lines.push(dataObjectsReady
+      ? `Next: run ${RESUME_ARCHITECTURE_MIGRATION_PATH} in the Supabase SQL editor, then re-run ${command}.`
+      : `Next: run ${migrationPath}, ${BASE_RESUME_MIGRATION_PATH}, ${RESUME_INTERVIEW_MIGRATION_PATH}, ${RESUME_FOUNDATION_MIGRATION_PATH}, ${RESUME_PARSER_MIGRATION_PATH}, ${RESUME_INTELLIGENCE_MIGRATION_PATH}, and ${RESUME_ARCHITECTURE_MIGRATION_PATH} in the Supabase SQL editor, confirm the resumes bucket exists, then re-run ${command}.`);
+    if (readiness.missingTables.length > 0 || readiness.architecture.status === "missing") {
       lines.push(
-        `If SQL was already run and PGRST205 persists, run ${POSTGREST_SCHEMA_RELOAD_SQL} and then ${POSTGREST_NOTIFICATION_QUEUE_SQL}`,
+        `If SQL was already run and the schema cache error persists, run ${POSTGREST_SCHEMA_RELOAD_SQL} and then ${POSTGREST_NOTIFICATION_QUEUE_SQL}`,
       );
     }
   }

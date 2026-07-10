@@ -6,7 +6,7 @@ import { runResumeIntelligence } from "@/lib/resume-intelligence";
 import { saveResumeIntelligenceAnalysis } from "@/lib/resume-intelligence-repository";
 import { applyResumeIntelligence } from "@/lib/resume-intelligence-legacy";
 import { AiBusyError, generateResumeRedFlags, matchResumeDeterministic } from "@/lib/ai";
-import { saveBaseResume } from "@/lib/base-resume";
+import { saveBaseResume, updateBaseResumeAnalysisProjection } from "@/lib/base-resume";
 import { buildGithubEnrichmentChecks, computeGithubJdMatchScore, scanGithubPublicProfile } from "@/lib/github-public-scan";
 import { buildRuleReport, normalizeTargetRole, withExtraChecks, type CheckResult } from "@/lib/resume-checker";
 import { resumeTextToMarkdown } from "@/lib/resume-checker-builder";
@@ -22,6 +22,7 @@ import { ensureAppUser } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
 import { withAiRequestContext } from "@/lib/llm";
+import { isResumeUuid } from "@/lib/resume-api";
 
 export const runtime = "nodejs";
 
@@ -33,11 +34,17 @@ export async function POST(req: Request) {
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const user = await ensureAppUser();
 
-  const form = await req.formData();
+  const declaredLength = Number(req.headers.get("content-length") ?? 0);
+  if (declaredLength > MAX_UPLOAD_BYTES + 512 * 1024) {
+    return NextResponse.json({ error: "Resume request too large." }, { status: 413 });
+  }
+  const form = await req.formData().catch(() => null);
+  if (!form) return NextResponse.json({ error: "Expected a multipart resume request." }, { status: 400 });
   const file = form.get("resume");
   const resumeTextField = String(form.get("resumeText") ?? "").trim();
   const draftOnly = form.get("mode") === "draft";
-  const existingReportId = String(form.get("reportId") ?? "").trim().slice(0, 100);
+  const reportIdValue = String(form.get("reportId") ?? "").trim();
+  const existingReportId = isResumeUuid(reportIdValue) ? reportIdValue : "";
   const targetRole = normalizeTargetRole(String(form.get("targetRole") ?? ""));
   const jobDescription = String(form.get("jobDescription") ?? "").replace(/\s+/g, " ").trim().slice(0, 6000) || null;
 
@@ -184,17 +191,25 @@ export async function POST(req: Request) {
     });
     if (baseResume?.parserResult) {
       const exactIntelligence = runResumeIntelligence({ parserResult: baseResume.parserResult, targetRole, jobDescription, file: fileMeta });
-      report = applyResumeIntelligence(
-        report,
-        exactIntelligence,
-      );
+      report = {
+        ...applyResumeIntelligence(report, exactIntelligence),
+        resumeSnapshot: buildResumeReportSnapshot(baseResume.parserResult),
+      };
       if (baseResume.resumeId) {
-        await saveResumeIntelligenceAnalysis({
-          userId,
-          resumeId: baseResume.resumeId,
-          resumeVersionId: baseResume.versionId,
-          report: exactIntelligence,
-        });
+        await Promise.all([
+          saveResumeIntelligenceAnalysis({
+            userId,
+            resumeId: baseResume.resumeId,
+            resumeVersionId: baseResume.versionId,
+            report: exactIntelligence,
+          }),
+          updateBaseResumeAnalysisProjection({
+            userId,
+            versionId: baseResume.versionId,
+            overallScore: exactIntelligence.overallScore.value,
+            report,
+          }),
+        ]);
       }
     }
     reportId = await saveCheckerReport({

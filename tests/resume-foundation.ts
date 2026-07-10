@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import JSZip from "jszip";
+import { extractResumeBytes } from "../src/lib/extract";
 import {
   buildCanonicalResumeDocument,
   hashCanonicalResume,
@@ -67,6 +68,14 @@ async function main() {
   const renamedHashes = hashCanonicalResume(renamed.document);
   assert.equal(firstHashes.contentHash, renamedHashes.contentHash, "content hash ignores import metadata");
   assert.notEqual(firstHashes.documentHash, renamedHashes.documentHash, "document hash includes provenance metadata");
+  const reidentified = buildCanonicalResumeDocument(RESUME, {
+    documentId: "00000000-0000-4000-8000-000000000099",
+    originalName: "Yash Resume.pdf",
+    importedAt: "2026-07-12T00:00:00.000Z",
+  });
+  const reidentifiedHashes = hashCanonicalResume(reidentified.document);
+  assert.equal(firstHashes.contentHash, reidentifiedHashes.contentHash, "content hash ignores document identity and evidence IDs");
+  assert.notEqual(firstHashes.documentHash, reidentifiedHashes.documentHash, "document hash keeps version identity and provenance");
 
   assert.throws(
     () => validateResumeUploadDeclaration({ originalName: "resume.exe", declaredMime: "application/pdf", byteSize: 100 }),
@@ -95,6 +104,11 @@ async function main() {
     () => validateResumeUpload({ originalName: "resume.pdf", declaredMime: "application/pdf" }, activePdf),
     (error) => error instanceof ResumeUploadError && error.code === "UPLOAD_SECURITY_REJECTED",
   );
+  await assert.rejects(
+    () => extractResumeBytes(activePdf),
+    (error) => error instanceof ResumeUploadError && error.code === "UPLOAD_SECURITY_REJECTED",
+    "legacy resume extraction uses the same active-content validation",
+  );
 
   const docx = await validDocx();
   const validWord = validateResumeUpload({
@@ -106,6 +120,11 @@ async function main() {
   assert.throws(
     () => validateResumeUpload({ originalName: "resume.docx", declaredMime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }, macroDocx),
     (error) => error instanceof ResumeUploadError && error.code === "UPLOAD_SECURITY_REJECTED",
+  );
+  await assert.rejects(
+    () => extractResumeBytes(macroDocx),
+    (error) => error instanceof ResumeUploadError && error.code === "UPLOAD_SECURITY_REJECTED",
+    "legacy resume extraction rejects macro-enabled archives",
   );
 
   const cursor = encodeTimelineCursor({ occurredAt: "2026-07-10T00:00:00.000Z", id: "00000000-0000-4000-8000-000000000001" });

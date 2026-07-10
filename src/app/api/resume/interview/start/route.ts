@@ -6,8 +6,10 @@ import { createResumeInterviewSession, ResumeInterviewError } from "@/lib/resume
 import { MAX_TEXT_CHARS } from "@/lib/limits";
 import { requireFeature } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
+import { handleResumeApiError, isResumeUuid, readResumeJson } from "@/lib/resume-api";
 
 export const runtime = "nodejs";
+const MAX_INTERVIEW_START_BYTES = 1_000_000;
 
 function readMetadataTargetRole(metadata: unknown): string | null {
   if (!metadata || typeof metadata !== "object") return null;
@@ -18,7 +20,12 @@ function readMetadataTargetRole(metadata: unknown): string | null {
 function isResumeReport(value: unknown): value is ResumeReport {
   if (!value || typeof value !== "object") return false;
   const report = value as Partial<ResumeReport>;
-  return typeof report.overallScore === "number" && Array.isArray(report.categories) && Boolean(report.summary);
+  return Number.isFinite(report.overallScore) &&
+    Array.isArray(report.categories) &&
+    report.categories.length <= 20 &&
+    report.categories.every((category) => Array.isArray(category.checks) && category.checks.length <= 100) &&
+    report.categories.reduce((count, category) => count + category.checks.length, 0) <= 300 &&
+    Boolean(report.summary);
 }
 
 export async function POST(req: Request) {
@@ -26,8 +33,16 @@ export async function POST(req: Request) {
   if (gate.response) return gate.response;
   const userId = gate.user.id;
 
-  const body = await req.json().catch(() => ({}));
+  let body: Record<string, unknown>;
+  try {
+    body = await readResumeJson(req, MAX_INTERVIEW_START_BYTES);
+  } catch (error) {
+    return handleResumeApiError(req, error);
+  }
   const requestedReportId = typeof body?.reportId === "string" && body.reportId.trim() ? body.reportId.trim() : null;
+  if (requestedReportId && !isResumeUuid(requestedReportId)) {
+    return NextResponse.json({ error: "Invalid checker report ID." }, { status: 400 });
+  }
   let targetRole = normalizeTargetRole(typeof body?.targetRole === "string" ? body.targetRole : "");
   let resumeText = typeof body?.resumeText === "string" ? body.resumeText.trim() : "";
   let report = isResumeReport(body?.report) ? body.report : null;

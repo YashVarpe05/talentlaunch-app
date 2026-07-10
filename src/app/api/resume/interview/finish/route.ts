@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { finishResumeInterviewSession, ResumeInterviewError } from "@/lib/resume-interview";
 import { getAuthUserId } from "@/lib/server-auth";
+import { handleResumeApiError, isResumeUuid, readResumeJson } from "@/lib/resume-api";
 
 export const runtime = "nodejs";
 
@@ -8,9 +9,14 @@ export async function POST(req: Request) {
   const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const body = await req.json().catch(() => ({}));
+  let body: Record<string, unknown>;
+  try {
+    body = await readResumeJson(req, 2_048);
+  } catch (error) {
+    return handleResumeApiError(req, error);
+  }
   const sessionId = typeof body?.sessionId === "string" ? body.sessionId.trim() : "";
-  if (!sessionId) return NextResponse.json({ error: "sessionId required" }, { status: 400 });
+  if (!isResumeUuid(sessionId)) return NextResponse.json({ error: "A valid sessionId is required." }, { status: 400 });
 
   try {
     const session = await finishResumeInterviewSession(userId, sessionId);

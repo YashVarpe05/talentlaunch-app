@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { SectionKind } from "./resume-parse";
 import {
   parseResumeTextDocument,
@@ -8,6 +7,13 @@ import {
 } from "./resume-parser";
 import type { StructuredResume } from "./resume-structured";
 import type { ResumeParserConfidence, ResumeParserRoute, ResumeParserValidation } from "./resume-parser-types";
+
+export {
+  hashCanonicalResume,
+  sha256Hex,
+  stableResumeJson,
+  type ResumeDocumentHashes,
+} from "./resume-hash";
 
 export const RESUME_DOCUMENT_SCHEMA_VERSION = "1.0";
 export { RESUME_NORMALIZER_VERSION, RESUME_PARSER_NAME, RESUME_PARSER_VERSION };
@@ -195,29 +201,6 @@ export type CanonicalResumeDocument = {
   };
 };
 
-export type ResumeDocumentHashes = {
-  documentHash: string;
-  contentHash: string;
-};
-
-function stableValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stableValue);
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, nested]) => [key, stableValue(nested)]),
-  );
-}
-
-export function stableResumeJson(value: unknown): string {
-  return JSON.stringify(stableValue(value));
-}
-
-export function sha256Hex(value: string | Uint8Array): string {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 export function buildCanonicalResumeDocument(
   text: string,
   input: {
@@ -233,29 +216,6 @@ export function buildCanonicalResumeDocument(
     document: parsed.document,
     documentText: parsed.documentText,
     structured: parsed.document.extensions["talentlaunch:structured"],
-  };
-}
-
-export function hashCanonicalResume(document: CanonicalResumeDocument): ResumeDocumentHashes {
-  const contentProjection = {
-    schemaVersion: document.schemaVersion,
-    basics: document.basics,
-    summary: document.summary,
-    experience: document.experience,
-    education: document.education,
-    skills: document.skills,
-    projects: document.projects,
-    certifications: document.certifications,
-    awards: document.awards,
-    publications: document.publications,
-    languages: document.languages,
-    volunteering: document.volunteering,
-    customSections: document.customSections,
-    sections: document.sections,
-  };
-  return {
-    documentHash: sha256Hex(stableResumeJson(document)),
-    contentHash: sha256Hex(stableResumeJson(contentProjection)),
   };
 }
 

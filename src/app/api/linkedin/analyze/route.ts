@@ -18,7 +18,12 @@ export async function POST(req: Request) {
   const gate = await requireFeature("linkedin");
   if (gate.response) return gate.response;
 
-  const form = await req.formData();
+  const declaredLength = Number(req.headers.get("content-length") ?? 0);
+  if (declaredLength > MAX_LINKEDIN_ARCHIVE_BYTES + 1024 * 1024) {
+    return NextResponse.json({ error: "LinkedIn analysis request too large." }, { status: 413 });
+  }
+  const form = await req.formData().catch(() => null);
+  if (!form) return NextResponse.json({ error: "Expected a multipart LinkedIn analysis request." }, { status: 400 });
   const file = form.get("profile");
   const jdText = String(form.get("jd") ?? "").trim();
   const profileUrlRaw = String(form.get("profileUrl") ?? "").trim();
@@ -37,8 +42,8 @@ export async function POST(req: Request) {
   if (file.size > maxBytes) {
     return NextResponse.json({ error: `File too large (max ${archiveUpload ? 20 : 5} MB).` }, { status: 400 });
   }
-  if (jdText.length < 30 || jdText.length > MAX_TEXT_CHARS) {
-    return NextResponse.json({ error: "Paste the target job description." }, { status: 400 });
+  if (jdText.length > MAX_TEXT_CHARS) {
+    return NextResponse.json({ error: "Target job description too large." }, { status: 400 });
   }
 
   const profileUrl = profileUrlRaw ? normalizeLinkedInUrl(profileUrlRaw) : null;

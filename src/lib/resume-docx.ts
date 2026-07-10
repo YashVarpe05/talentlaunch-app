@@ -91,6 +91,7 @@ function pushListItems(
 
 function clean(md: string): string {
   return md
+    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)/gi, "$1 ($2)")
     .replace(/\*\*/g, "")
     .replace(/[*_`]/g, "")
     .replace(/\s*\n\s*/g, " ") // collapse soft-wrapped lines into spaces

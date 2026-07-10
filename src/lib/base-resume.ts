@@ -56,6 +56,7 @@ type BaseResumeRow = {
   resume_text: string | null;
   links: ResumeProfileLinks | null;
   github_scan: GithubPublicScan | null;
+  linkedin_scan: LinkedinUrlScan | null;
 };
 
 type SavedBaseResumeRow = {
@@ -109,21 +110,17 @@ export async function validateLinkedInUrl(value?: string | null): Promise<Linked
     return { url, reachable: null, status: "unknown", lastCheckedAt };
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3500);
   try {
     const res = await fetch(`https://${url}`, {
       method: "HEAD",
-      redirect: "follow",
-      signal: controller.signal,
+      redirect: "manual",
+      signal: AbortSignal.timeout(3500),
       headers: { "User-Agent": "TalentLaunchResumeLinkValidator/1.0" },
     });
     const reachable = res.status >= 200 && res.status < 500;
     return { url, reachable, status: reachable ? "reachable" : "unreachable", lastCheckedAt };
   } catch {
     return { url, reachable: false, status: "unreachable", lastCheckedAt };
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -321,7 +318,7 @@ export async function getCurrentBaseResume(userId: string): Promise<BaseResumeRo
   if (!supabase) return null;
   const { data, error } = await supabase
     .from("base_resumes")
-    .select("id, version, uploaded_at, file_path, resume_text, links, github_scan")
+    .select("id, version, uploaded_at, file_path, resume_text, links, github_scan, linkedin_scan")
     .eq("user_id", userId)
     .eq("is_current", true)
     .maybeSingle();
@@ -330,6 +327,33 @@ export async function getCurrentBaseResume(userId: string): Promise<BaseResumeRo
     return null;
   }
   return (data as BaseResumeRow | null) ?? null;
+}
+
+export async function updateBaseResumeAnalysisProjection(input: {
+  userId: string;
+  versionId: string;
+  overallScore: number | null;
+  report?: ResumeReport;
+}): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return false;
+  const values: Record<string, unknown> = {
+    overall_score: input.overallScore,
+    updated_at: new Date().toISOString(),
+  };
+  if (input.report) values.report = input.report;
+  const { data, error } = await supabase
+    .from("base_resumes")
+    .update(values)
+    .eq("id", input.versionId)
+    .eq("user_id", input.userId)
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    if (!isMissingBaseResumeSchema(error)) console.error("[base-resume] analysis projection update failed:", error.message);
+    return false;
+  }
+  return Boolean(data?.id);
 }
 
 export async function getCurrentBaseResumeLinkedInUrl(userId: string): Promise<string | null> {
@@ -397,7 +421,7 @@ export async function refreshCurrentBaseGithubScan(userId: string): Promise<{
       contentHash: null,
       links,
       githubScan,
-      linkedinScan: links.linkedin ? await validateLinkedInUrl(links.linkedin.url) : null,
+      linkedinScan: current.linkedin_scan,
       filePath: current.file_path,
     },
   };

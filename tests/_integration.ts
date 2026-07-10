@@ -4,6 +4,7 @@
 // everything it creates. Run: npm run qa:db
 // (Not part of `npm test` — it touches the real database.)
 import { readFileSync } from "fs";
+import { randomUUID } from "node:crypto";
 
 for (const line of readFileSync(".env.local", "utf8").split("\n")) {
   const m = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(line.trim());
@@ -15,53 +16,49 @@ import { storeResumeFile, signResumeUrl } from "../src/lib/resume-storage";
 import { enforceDailyLimit } from "../src/lib/usage";
 
 async function main() {
-  const supabase = getSupabaseAdmin()!;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) throw new Error("Supabase admin client is not configured.");
 
-  // 1. Real user present? (from the first sign-in)
-  const { data: users } = await supabase.from("app_users").select("id, email, current_plan").limit(3);
-  console.log("app_users:", users?.length ? users : "EMPTY — sign-in hasn't created a row yet");
-  const userId = users?.[0]?.id ?? "test_user_integration";
-  let createdFakeUser = false;
-  if (!users?.length) {
-    await supabase.from("app_users").insert({ id: userId, email: "test@integration.local" });
-    createdFakeUser = true;
-  }
+  const userId = `test_integration_${randomUUID()}`;
+  const { error: userError } = await supabase
+    .from("app_users")
+    .insert({ id: userId, email: `${userId}@integration.local` });
+  if (userError) throw new Error(`Integration user setup failed: ${userError.message}`);
 
-  // 2. Storage round-trip
-  const payload = new TextEncoder().encode("integration-test-resume-bytes");
-  const path = await storeResumeFile(userId, "integration test résumé.pdf", payload, "application/pdf");
-  console.log("storage path:", path ?? "FAILED");
-  if (path) {
-    const url = await signResumeUrl(path, 120);
-    if (url) {
-      const res = await fetch(url);
-      const body = new Uint8Array(await res.arrayBuffer());
-      const match = res.ok && Buffer.from(body).equals(Buffer.from(payload));
-      console.log(`signed URL fetch: ${res.status}, bytes match: ${match}`);
-    } else {
-      console.log("signed URL: FAILED");
+  let storagePath: string | null = null;
+  try {
+    const payload = new TextEncoder().encode("integration-test-resume-bytes");
+    storagePath = await storeResumeFile(userId, "integration-test-resume.pdf", payload, "application/pdf");
+    if (!storagePath) throw new Error("Resume storage upload failed.");
+    console.log("storage path:", storagePath);
+
+    const url = await signResumeUrl(storagePath, 120);
+    if (!url) throw new Error("Signed resume URL creation failed.");
+    const response = await fetch(url);
+    const body = new Uint8Array(await response.arrayBuffer());
+    const bytesMatch = response.ok && Buffer.from(body).equals(Buffer.from(payload));
+    if (!bytesMatch) throw new Error(`Signed URL verification failed with status ${response.status}.`);
+    console.log(`signed URL fetch: ${response.status}, bytes match: true`);
+
+    const results: ("429" | null)[] = [];
+    for (let index = 0; index < 6; index += 1) {
+      const result = await enforceDailyLimit(userId, "free", "resume_match");
+      results.push(result ? "429" : null);
     }
-    await supabase.storage.from("resumes").remove([path]);
-    console.log("storage cleanup: done");
-  }
+    console.log("limiter calls 1-6:", results.map((result) => result ?? "ok").join(", "));
+  } finally {
+    if (storagePath) {
+      const { error } = await supabase.storage.from("resumes").remove([storagePath]);
+      console.log("storage cleanup:", error?.message ?? "done");
+    }
+    const { error: usageError, count } = await supabase
+      .from("usage_events")
+      .delete({ count: "exact" })
+      .eq("user_id", userId);
+    console.log("usage cleanup:", usageError?.message ?? `${count ?? 0} rows deleted`);
 
-  // 3. Rate limiter (free plan: 5/day on resume_match)
-  const results: (string | null)[] = [];
-  for (let i = 0; i < 6; i++) {
-    const r = await enforceDailyLimit(userId, "free", "resume_match");
-    results.push(r ? `429` : null);
-  }
-  console.log("limiter calls 1-6:", results.map((r) => r ?? "ok").join(", "));
-  const { error: cleanupErr, count } = await supabase
-    .from("usage_events")
-    .delete({ count: "exact" })
-    .eq("user_id", userId)
-    .eq("feature", "resume_match");
-  console.log("usage cleanup:", cleanupErr ? cleanupErr.message : `${count} rows deleted`);
-
-  if (createdFakeUser) {
-    await supabase.from("app_users").delete().eq("id", userId);
-    console.log("fake user cleanup: done");
+    const { error: userCleanupError } = await supabase.from("app_users").delete().eq("id", userId);
+    console.log("integration user cleanup:", userCleanupError?.message ?? "done");
   }
 }
 

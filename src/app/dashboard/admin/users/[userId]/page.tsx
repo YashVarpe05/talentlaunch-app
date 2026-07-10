@@ -83,6 +83,10 @@ export default async function AdminUserDetailPage({
   const revenue = detail.payments
     .filter((payment) => ["paid", "captured", "completed", "success", "successful"].includes(String(payment.status).toLowerCase()) && !payment.refund_id)
     .reduce((sum, payment) => sum + Number(payment.amount ?? 0), 0);
+  const aiTokens = detail.aiUsage.metrics.tokensIn + detail.aiUsage.metrics.tokensOut;
+  const aiSuccessRate = detail.aiUsage.metrics.attempts
+    ? Math.round((detail.aiUsage.metrics.successes / detail.aiUsage.metrics.attempts) * 100)
+    : 0;
 
   return (
     <div className="mx-auto max-w-[1500px]">
@@ -333,6 +337,46 @@ export default async function AdminUserDetailPage({
         <p className="mt-4 text-xs text-foreground/40">
           Password resets stay in Clerk&apos;s verified recovery flow. Admins can force logout all sessions but never receive or expose a user password.
         </p>
+      </Section>
+
+      <Section id="ai-usage" title="AI and API usage" description="Thirty-day provider-reported token consumption and recorded Talent Launch feature usage for this user.">
+        {!detail.aiUsage.ready && (
+          <p className="border-y border-amber-400/25 bg-amber-400/[0.06] px-4 py-3 text-sm text-amber-100">
+            {detail.aiUsage.error}
+          </p>
+        )}
+        <div className="grid gap-3 border-y border-white/10 py-4 sm:grid-cols-2 lg:grid-cols-6">
+          <Metric label="AI requests" value={detail.aiUsage.metrics.requests.toLocaleString()} />
+          <Metric label="AI attempts" value={detail.aiUsage.metrics.attempts.toLocaleString()} />
+          <Metric label="Input tokens" value={detail.aiUsage.metrics.tokensIn.toLocaleString()} />
+          <Metric label="Output tokens" value={detail.aiUsage.metrics.tokensOut.toLocaleString()} />
+          <Metric label="Total tokens" value={aiTokens.toLocaleString()} />
+          <Metric label="Estimated cost" value={`$${detail.aiUsage.metrics.estimatedCost.toFixed(6)}`} />
+          <Metric label="Success rate" value={`${aiSuccessRate}%`} />
+          <Metric label="Average latency" value={detail.aiUsage.metrics.averageLatencyMs == null ? "-" : `${detail.aiUsage.metrics.averageLatencyMs} ms`} />
+          <Metric label="Fallback attempts" value={detail.aiUsage.metrics.fallbacks.toLocaleString()} />
+          <Metric label="Product events" value={(detail.aiUsage.user?.productEvents ?? detail.aiUsage.metrics.productEvents).toLocaleString()} />
+          <Metric label="Features used" value={(detail.aiUsage.user?.featuresUsed ?? 0).toLocaleString()} />
+          <Metric label="Last AI request" value={detail.aiUsage.user?.lastRequestAt ? shortDate(detail.aiUsage.user.lastRequestAt) : "Never"} />
+        </div>
+        <div className="mt-5 flex items-center justify-between gap-3">
+          <h3 className="text-sm font-medium">Recent AI attempts</h3>
+          <Link href={`/dashboard/admin/ai?window=30d&user=${encodeURIComponent(profile.id)}`} className="text-xs text-sky-300 hover:underline">Open filtered AI dashboard</Link>
+        </div>
+        <div className="mt-3 overflow-x-auto border border-white/10">
+          <table className="w-full min-w-[1050px] text-left text-xs">
+            <thead className="bg-white/[0.03] text-foreground/45"><tr><th className="px-3 py-2">Time</th><th>Feature</th><th>Provider / model</th><th>Status</th><th>Input</th><th>Output</th><th>Cost</th><th>Latency</th><th>Attempt</th></tr></thead>
+            <tbody>
+              {detail.aiUsage.recentRequests.map((request) => <tr key={request.id} className="border-t border-white/10"><td className="whitespace-nowrap px-3 py-2">{dateTime(request.createdAt)}</td><td>{request.feature}</td><td>{request.providerSlug} / {request.modelName}</td><td>{request.status}</td><td>{(request.tokensIn ?? 0).toLocaleString()}</td><td>{(request.tokensOut ?? 0).toLocaleString()}</td><td>${(request.estimatedCost ?? 0).toFixed(6)}</td><td>{request.latencyMs == null ? "-" : `${request.latencyMs} ms`}</td><td>{request.attemptNumber}{request.fallbackFrom ? " fallback" : ""}</td></tr>)}
+              {detail.aiUsage.recentRequests.length === 0 && <tr><td colSpan={9} className="px-3 py-6 text-center text-foreground/40">No AI attempts in this window.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        {detail.aiUsage.productFeatures.length > 0 && (
+          <div className="mt-4 flex flex-wrap gap-2 text-xs">
+            {detail.aiUsage.productFeatures.map((feature) => <span key={feature.feature} className="border border-white/10 px-2 py-1 text-foreground/55">{feature.feature.replaceAll("_", " ")}: {feature.events}</span>)}
+          </div>
+        )}
       </Section>
 
       <Section id="activity" title="Login and activity" description={`${detail.sessions.length} recent Clerk session(s), ${detail.totals.usageEvents} recorded product usage event(s).`}>

@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { ScoreGauge } from "@/components/score-gauge";
 import type { Category } from "@/lib/ai";
 import { loadRazorpayCheckout } from "@/lib/razorpay-client";
+import { useAuthenticatedFetch, type AuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import { ProfileReadmeCard } from "./profile-readme-card";
 
 /** Client-safe template metadata — the file contents stay server-side. */
@@ -62,7 +62,7 @@ export function GithubFlow({
   initialError?: string;
   initialTrack?: Category;
 }) {
-  const { getToken, isLoaded, isSignedIn } = useAuth();
+  const { authenticatedFetch, isLoaded, isSignedIn } = useAuthenticatedFetch();
   const [status, setStatus] = useState<GhStatus | null>(null);
   const [statusError, setStatusError] = useState("");
   const [banner, setBanner] = useState(initialError ?? "");
@@ -76,16 +76,7 @@ export function GithubFlow({
   const loadStatus = useCallback(async (refresh = false) => {
     if (!isLoaded || !isSignedIn) return;
     try {
-      const token = await getToken();
-      if (!token) {
-        setStatusError("Your session expired. Sign in again to continue.");
-        return;
-      }
-      const res = await fetch(`/api/github/status${refresh ? "?refresh=1" : ""}`, {
-        cache: "no-store",
-        credentials: "same-origin",
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await authenticatedFetch(`/api/github/status${refresh ? "?refresh=1" : ""}`);
       const data = await res.json();
       if (!res.ok) {
         setStatusError(
@@ -102,7 +93,7 @@ export function GithubFlow({
     } finally {
       setRefreshing(false);
     }
-  }, [getToken, isLoaded, isSignedIn]);
+  }, [authenticatedFetch, isLoaded, isSignedIn]);
 
   useEffect(() => {
     if (!isLoaded || !isSignedIn || initialStatusRequest.current) return;
@@ -181,13 +172,15 @@ export function GithubFlow({
                 {refreshing ? "Re-auditing…" : "Refresh audit"}
               </button>
               <DisconnectButton
+                apiFetch={authenticatedFetch}
                 onDone={() => setStatus({ connected: false, configured: status.configured })}
+                onError={setStatusError}
               />
             </div>
           </div>
 
           {/* Profile README generator */}
-          <ProfileReadmeCard username={status.username} />
+          <ProfileReadmeCard username={status.username} apiFetch={authenticatedFetch} />
 
           {/* Project recommendations */}
           <div>
@@ -213,7 +206,7 @@ export function GithubFlow({
               {templates
                 .filter((t) => t.category === track)
                 .map((t) => (
-                  <ProjectCard key={t.id} template={t} />
+                  <ProjectCard key={t.id} template={t} apiFetch={authenticatedFetch} />
                 ))}
             </div>
           </div>
@@ -280,14 +273,14 @@ type PushState =
 
 const PUSH_STEPS = ["Creating repository…", "Generating README…", "Pushing files…"];
 
-function ProjectCard({ template }: { template: TemplateMeta }) {
+function ProjectCard({ template, apiFetch }: { template: TemplateMeta; apiFetch: AuthenticatedFetch }) {
   const [state, setState] = useState<PushState>({ phase: "idle" });
   const [unlocked, setUnlocked] = useState(!template.unlock.requiresUnlock || template.unlock.unlocked);
 
   async function unlock(continueToPush = false) {
     setState({ phase: "unlocking" });
     try {
-      const res = await fetch("/api/payments/create-order", {
+      const res = await apiFetch("/api/payments/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ itemType: "project_unlock", templateId: template.id }),
@@ -320,7 +313,7 @@ function ProjectCard({ template }: { template: TemplateMeta }) {
         description: data.itemLabel ?? template.title,
         theme: { color: "#3d81e3" },
         handler: async (result) => {
-          const verify = await fetch("/api/payments/verify", {
+          const verify = await apiFetch("/api/payments/verify", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(result),
@@ -354,7 +347,7 @@ function ProjectCard({ template }: { template: TemplateMeta }) {
       900,
     );
     try {
-      const res = await fetch("/api/github/push-project", {
+      const res = await apiFetch("/api/github/push-project", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ templateId: template.id }),
@@ -468,14 +461,21 @@ function ProjectCard({ template }: { template: TemplateMeta }) {
   );
 }
 
-function DisconnectButton({ onDone }: { onDone: () => void }) {
+function DisconnectButton({ apiFetch, onDone, onError }: { apiFetch: AuthenticatedFetch; onDone: () => void; onError: (message: string) => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <button
       onClick={async () => {
         setBusy(true);
-        await fetch("/api/github/disconnect", { method: "POST" });
-        onDone();
+        try {
+          const response = await apiFetch("/api/github/disconnect", { method: "POST" });
+          if (response.ok) onDone();
+          else onError("GitHub could not be disconnected. Try again.");
+        } catch {
+          onError("Network error while disconnecting GitHub.");
+        } finally {
+          setBusy(false);
+        }
       }}
       disabled={busy}
       className="rounded-full border border-white/15 px-4 py-2 text-xs text-foreground/60 hover:bg-white/5 disabled:opacity-50"

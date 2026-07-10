@@ -1,3 +1,4 @@
+import "server-only";
 // ─────────────────────────────────────────────────────────────────────
 // AI service contract (the seam between full-stack and the Python agent).
 //
@@ -57,6 +58,7 @@ export type MatchInput = {
 import { getIntegrationRuntimeConfig } from "./admin-config";
 import { generateJSON, generateText, isLlmConfigured } from "./llm";
 import { hasSection, parseResume } from "./resume-parse";
+import { REFERENCE_SKILLS, detectTrack } from "./peer-benchmark";
 import {
   auditLinkedIn,
   type LinkedInBreakdownRow,
@@ -126,9 +128,13 @@ export class AiBusyError extends Error {
   }
 }
 
+function developmentFallbackAllowed(): boolean {
+  return process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_TEST === "true";
+}
+
 export async function matchResume(input: MatchInput): Promise<MatchResult> {
   if (process.env.PLAYWRIGHT_TEST === "true") {
-    return mockMatch(input);
+    return scoreResumeMatch(input);
   }
   const serviceResult = await requestAiService<MatchResult>(
     "/match",
@@ -140,11 +146,11 @@ export async function matchResume(input: MatchInput): Promise<MatchResult> {
     "/match",
   );
   if (serviceResult) return serviceResult;
-  return mockMatch(input);
+  return scoreResumeMatch(input);
 }
 
 export function matchResumeDeterministic(input: MatchInput): MatchResult {
-  return mockMatch(input);
+  return scoreResumeMatch(input);
 }
 
 // ── Deterministic skill vocabulary ──────────────────────────────────
@@ -196,7 +202,7 @@ function jdRecall(resumeText: string, jdText: string): number {
   return hit / jd.size;
 }
 
-function mockMatch(input: MatchInput): MatchResult {
+function scoreResumeMatch(input: MatchInput): MatchResult {
   const { resumeText, jdText } = input;
   const required = findSkills(jdText);
   const candidate = findSkills(resumeText);
@@ -380,7 +386,7 @@ export async function optimizeResume(input: OptimizeInput): Promise<OptimizeResu
   );
   if (serviceResult) return serviceResult;
   // Fail LOUD when the real LLM errors: silently handing a paying user the
-  // mock template (because of a rate limit blip) is worse than asking them
+  // development template (because of a rate limit blip) is worse than asking them
   // to retry — routes turn AiBusyError into a friendly 503.
   if (await isLlmConfigured()) {
     try {
@@ -390,10 +396,11 @@ export async function optimizeResume(input: OptimizeInput): Promise<OptimizeResu
       throw new AiBusyError();
     }
   }
-  return mockOptimize(input);
+  if (!developmentFallbackAllowed()) throw new AiBusyError();
+  return buildDevelopmentResumeDraft(input);
 }
 
-function mockOptimize(input: OptimizeInput): OptimizeResult {
+function buildDevelopmentResumeDraft(input: OptimizeInput): OptimizeResult {
   const { resumeText, jdText } = input;
   const required = findSkills(jdText);
   const candidate = findSkills(resumeText);
@@ -483,7 +490,7 @@ const lowerFirst = (s: string) => (s ? s[0].toLowerCase() + s.slice(1) : s);
 
 export type LinkedInInput = {
   profileText: string;
-  jdText: string;
+  jdText?: string;
   category?: Category;
 };
 
@@ -509,17 +516,20 @@ export type LinkedInResult = {
 };
 
 export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInResult> {
+  const category = input.category ?? detectTrack(input.profileText);
+  const jdSkills = input.jdText?.trim() ? findSkills(input.jdText) : REFERENCE_SKILLS[category];
+
   // Structural scoring is deterministic in every mode. AI only enriches the
   // wording, so provider changes cannot alter the audit itself.
-  const audit = auditLinkedIn(input.profileText, findSkills(input.jdText));
+  const audit = auditLinkedIn(input.profileText, jdSkills);
   if (process.env.PLAYWRIGHT_TEST === "true") {
-    return { ...mockLinkedIn(input), score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
+    return { ...buildDevelopmentLinkedInResult(input), score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
   }
   const serviceResult = await requestAiService<LinkedInResult>(
     "/linkedin/analyze",
     {
       profile_text: input.profileText,
-      jd_text: input.jdText,
+      jd_text: input.jdText ?? "",
       category: input.category,
     },
     "/linkedin/analyze",
@@ -536,23 +546,25 @@ export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInRes
       return { ...llm, score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
     } catch (e) {
       console.error("[ai] LLM LinkedIn analysis failed:", e);
-      throw new AiBusyError(); // paid feature: retry beats silent mock output
+      throw new AiBusyError(); // paid feature: retry beats placeholder output
     }
   }
-  const mock = mockLinkedIn(input);
-  return { ...mock, score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
+  if (!developmentFallbackAllowed()) throw new AiBusyError();
+  const fallback = buildDevelopmentLinkedInResult(input);
+  return { ...fallback, score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
 }
 
-function mockLinkedIn(input: LinkedInInput): LinkedInResult {
+function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
   const { profileText, jdText } = input;
-  const required = findSkills(jdText);
+  const category = input.category ?? detectTrack(profileText);
+  const required = jdText ? findSkills(jdText) : REFERENCE_SKILLS[category];
   const profileSkills = findSkills(profileText);
   const profSet = new Set(profileSkills);
   const missing = required.filter((s) => !profSet.has(s));
-  const title = firstLine(jdText) || "your target role";
+  const title = jdText ? (firstLine(jdText) || "your target role") : (category === "web_dev" ? "Web Developer" : category === "ai_ml" ? "AI/ML Engineer" : "Software Engineer");
 
   const skillRatio = required.length ? (required.length - missing.length) / required.length : 0.5;
-  const kw = jaccard(tokens(profileText), tokens(jdText));
+  const kw = jdText ? jaccard(tokens(profileText), tokens(jdText)) : jaccard(tokens(profileText), new Set(required.map((s) => s.toLowerCase())));
   const hasAbout = /\b(about|summary)\b/i.test(profileText);
   const titleWords = title.split(/\s+/).filter((w) => w.length > 3);
   const headlineHasRole = titleWords.some((w) => profileText.toLowerCase().includes(w.toLowerCase()));
@@ -562,7 +574,9 @@ function mockLinkedIn(input: LinkedInInput): LinkedInResult {
   );
 
   const profTok = tokens(profileText);
-  const missingKw = [...tokens(jdText)].filter((t) => !profTok.has(t) && t.length > 3).slice(0, 8);
+  const missingKw = jdText
+    ? [...tokens(jdText)].filter((t) => !profTok.has(t) && t.length > 3).slice(0, 8)
+    : required.filter((s) => !profSet.has(s)).slice(0, 8);
   const topSkills = unique([...profileSkills, ...missing]).slice(0, 5);
 
   const suggested_headline = `${title} | ${topSkills.slice(0, 3).join(" · ")} | Open to opportunities`;
@@ -639,26 +653,31 @@ export async function generateReadme(input: ReadmeInput): Promise<string> {
       console.error("[ai] LLM README generation failed — falling back to template:", e);
     }
   }
-  return mockReadme(input);
+  return buildTemplateReadme(input);
 }
 
-function mockReadme({ name, title, description, skills, fileTree }: ReadmeInput): string {
+function buildTemplateReadme({ name, title, description, skills, fileTree }: ReadmeInput): string {
   const badges = skills
     .slice(0, 5)
     .map((s) => `![${s}](https://img.shields.io/badge/-${encodeURIComponent(s)}-3d81e3?style=flat-square)`)
     .join(" ");
-  const stackRows = skills.map((s) => `| ${s} | Core ${s} usage throughout the project |`).join("\n");
+  const stackRows = skills.length
+    ? skills.map((s) => `| ${s} | Listed project technology |`).join("\n")
+    : "| Project source | Review the repository files for implementation details |";
   const tree = fileTree.map((f) => `├── ${f}`).join("\n");
-  const runner = fileTree.some((f) => f.endsWith(".py"))
+  const hasTests = fileTree.some((file) => /(^|\/)(__tests__|tests?)(\/|$)|\.(?:test|spec)\.[^.]+$/i.test(file));
+  const runner = fileTree.some((f) => /(^|\/)requirements\.txt$/i.test(f))
     ? "pip install -r requirements.txt"
-    : "npm install";
-  const start = fileTree.some((f) => f === "app.py")
-    ? fileTree.some((f) => f.includes("streamlit") || name.includes("dashboard"))
-      ? "streamlit run app.py"
-      : "uvicorn app:app --reload"
+    : fileTree.some((f) => /(^|\/)package\.json$/i.test(f))
+      ? "npm install"
+      : "# No dependency manifest detected";
+  const start = fileTree.some((f) => /(^|\/)app\.py$/i.test(f))
+    ? "python app.py"
     : fileTree.some((f) => f.endsWith(".html"))
-      ? "open index.html in your browser"
-      : "npm start";
+      ? "# Open index.html in your browser"
+      : fileTree.some((f) => /(^|\/)package\.json$/i.test(f))
+        ? "npm run"
+        : "# Inspect the source tree for the project entry point";
 
   return `# ${title}
 
@@ -670,9 +689,9 @@ ${description}
 
 ## Features
 
-- Clean, well-documented implementation designed for readability
-- Tests included — run them to see the behavior end to end
-- Zero-bloat dependency footprint; easy to set up locally
+- ${fileTree.length} project file${fileTree.length === 1 ? "" : "s"} included in this repository
+- ${skills.length ? `Built with ${skills.slice(0, 5).join(", ")}` : "Implementation details are visible in the source tree"}
+${hasTests ? "- Automated test files are included" : "- Review the source and usage instructions before running locally"}
 
 ## Tech Stack
 
@@ -701,20 +720,6 @@ ${name}/
 ${tree}
 \`\`\`
 
-## Interview Q&A
-
-**Q: Why did you structure the project this way?**
-A: Separation of concerns — core logic is isolated from the interface layer, which makes it independently testable.
-
-**Q: What was the hardest part?**
-A: Getting the core algorithm right with edge cases; the tests document those cases.
-
-**Q: How would you scale this?**
-A: Swap the in-memory layer for a persistent store, add caching for hot paths, and containerize for horizontal scaling.
-
-## License
-
-MIT
 `;
 }
 
@@ -731,7 +736,7 @@ const HONESTY_RULES = `HARD RULES — NEVER VIOLATE:
 - You may reframe, reorder and strengthen wording of real experience, and add missing JD keywords ONLY where the candidate plausibly has that exposure (e.g. in Skills) — never as claimed work history.`;
 
 async function llmOptimizeResume(input: OptimizeInput): Promise<OptimizeResult> {
-  const gaps = mockMatch(input); // deterministic gap analysis feeds the prompt
+  const gaps = scoreResumeMatch(input); // deterministic gap analysis feeds the prompt
   return generateJSON<OptimizeResult>({
     feature: "resume_optimize",
     agent: "resume",
@@ -779,10 +784,7 @@ async function llmAnalyzeLinkedIn(
 Produce a prioritized, concrete checklist — every suggestion must be copy-paste ready, not generic advice. Also produce 3 LinkedIn post ideas grounded ONLY in the candidate's real projects/experience (consistent posting about projects and learning is how students earn recruiter visibility). If the profile shows no projects, frame each idea as a build-and-share plan ("Build a small X this week, then post what you learned…") — never word an idea as if existing work exists when it doesn't.
 
 ${HONESTY_RULES}`,
-    prompt: `TARGET JOB DESCRIPTION:
-${input.jdText}
-
-CANDIDATE'S LINKEDIN PROFILE (extracted from their profile PDF):
+    prompt: `${input.jdText ? `TARGET JOB DESCRIPTION:\n${input.jdText}\n\n` : ""}${input.category ? `TARGET TRACK:\n${input.category}\n\n` : ""}CANDIDATE'S LINKEDIN PROFILE (extracted from their profile PDF):
 ${input.profileText}
 
 STRUCTURAL AUDIT (deterministic scan — address every failed item in your checklist):
@@ -902,17 +904,18 @@ export async function generateApplicationKit(input: ApplicationKitInput): Promis
       return await llmGenerateApplicationKit(input);
     } catch (e) {
       console.error("[ai] LLM application kit failed:", e);
-      throw new AiBusyError(); // paid feature: retry beats silent mock output
+      throw new AiBusyError(); // paid feature: retry beats placeholder output
     }
   }
-  return mockApplicationKit(input);
+  if (!developmentFallbackAllowed()) throw new AiBusyError();
+  return buildDevelopmentApplicationKit(input);
 }
 
-function mockApplicationKit(input: ApplicationKitInput): ApplicationKit {
+function buildDevelopmentApplicationKit(input: ApplicationKitInput): ApplicationKit {
   const { resumeText, jdText } = input;
   const company = input.company?.trim() || "your company";
   const role = input.roleTitle?.trim() || firstLine(jdText) || "the role";
-  const gaps = mockMatch({ resumeText, jdText, category: input.category });
+  const gaps = scoreResumeMatch({ resumeText, jdText, category: input.category });
   const strengths = gaps.matched_skills.slice(0, 4);
   const growth = gaps.missing_skills.slice(0, 3);
   const name = guessName(resumeText);
@@ -958,7 +961,7 @@ ${name}`;
     ...(growth.length ? [`Honest growth story: actively learning ${growth.join(", ")} for this exact role.`] : []),
   ].slice(0, 5);
 
-  const resume_markdown = mockOptimize({ resumeText, jdText, category: input.category }).markdown;
+  const resume_markdown = buildDevelopmentResumeDraft({ resumeText, jdText, category: input.category }).markdown;
 
   return { cover_letter, form_answers, resume_markdown, highlights };
 }
@@ -1015,17 +1018,18 @@ export async function generateInterviewPrep(input: InterviewPrepInput): Promise<
       return await llmGenerateInterviewPrep(input);
     } catch (e) {
       console.error("[ai] LLM interview prep failed:", e);
-      throw new AiBusyError(); // paid feature: retry beats silent mock output
+      throw new AiBusyError(); // paid feature: retry beats placeholder output
     }
   }
-  return mockInterviewPrep(input);
+  if (!developmentFallbackAllowed()) throw new AiBusyError();
+  return buildDevelopmentInterviewPrep(input);
 }
 
-function mockInterviewPrep(input: InterviewPrepInput): InterviewPrep {
+function buildDevelopmentInterviewPrep(input: InterviewPrepInput): InterviewPrep {
   const { resumeText, jdText } = input;
   const company = input.company?.trim() || "the company";
   const role = input.roleTitle?.trim() || firstLine(jdText) || "the role";
-  const gaps = mockMatch({ resumeText, jdText, category: input.category });
+  const gaps = scoreResumeMatch({ resumeText, jdText, category: input.category });
   const strengths = gaps.matched_skills.slice(0, 4);
   const growth = gaps.missing_skills.slice(0, 2);
 
@@ -1086,7 +1090,7 @@ function mockInterviewPrep(input: InterviewPrepInput): InterviewPrep {
 }
 
 async function llmGenerateInterviewPrep(input: InterviewPrepInput): Promise<InterviewPrep> {
-  const gaps = mockMatch(input); // deterministic gap analysis feeds the prompt
+  const gaps = scoreResumeMatch(input); // deterministic gap analysis feeds the prompt
   const company = input.company?.trim() || "";
   const role = input.roleTitle?.trim() || firstLine(input.jdText) || "the advertised role";
   return generateJSON<InterviewPrep>({
@@ -1139,7 +1143,7 @@ Produce the full Interview Prep for this exact job.`,
 }
 
 async function llmGenerateApplicationKit(input: ApplicationKitInput): Promise<ApplicationKit> {
-  const gaps = mockMatch(input); // deterministic gap analysis feeds the prompt
+  const gaps = scoreResumeMatch(input); // deterministic gap analysis feeds the prompt
   const company = input.company?.trim() || "";
   const role = input.roleTitle?.trim() || firstLine(input.jdText) || "the advertised role";
   return generateJSON<ApplicationKit>({
@@ -1350,7 +1354,10 @@ export type ImproveInput = {
 export async function improveResumeLine(input: ImproveInput): Promise<string> {
   const clean = input.text.trim();
   if (!clean) return clean;
-  if (!(await isLlmConfigured())) return mockImproveLine(input);
+  if (!(await isLlmConfigured())) {
+    if (!developmentFallbackAllowed()) throw new AiBusyError();
+    return buildDevelopmentLineImprovement(input);
+  }
   try {
     const out = await generateJSON<{ improved: string }>({
       feature: "resume_optimize",
@@ -1380,7 +1387,7 @@ Return only the rewritten text as JSON { "improved": "..." } — no preamble, no
   }
 }
 
-function mockImproveLine(input: ImproveInput): string {
+function buildDevelopmentLineImprovement(input: ImproveInput): string {
   // Deterministic dev-mode improvement: ensure a strong verb + placeholder
   // metric on bullets, honest (no fabricated numbers).
   const t = input.text.trim().replace(/\.$/, "");
@@ -1410,8 +1417,11 @@ type ResumeImprovementRaw = {
 export async function generateResumeImprovement(
   input: ResumeImprovementRequest,
 ): Promise<ResumeImprovementSuggestion> {
-  if (process.env.PLAYWRIGHT_TEST === "true") return mockResumeImprovement(input);
-  if (!(await isLlmConfigured())) return mockResumeImprovement(input);
+  if (process.env.PLAYWRIGHT_TEST === "true") return buildDevelopmentResumeImprovement(input);
+  if (!(await isLlmConfigured())) {
+    if (!developmentFallbackAllowed()) throw new AiBusyError();
+    return buildDevelopmentResumeImprovement(input);
+  }
   try {
     const raw = await generateJSON<ResumeImprovementRaw>({
       feature: "resume_optimize",
@@ -1474,7 +1484,7 @@ Return the problem, why it matters, suggestedContent, expectedImprovement, confi
   }
 }
 
-function mockResumeImprovement(input: ResumeImprovementRequest): ResumeImprovementSuggestion {
+function buildDevelopmentResumeImprovement(input: ResumeImprovementRequest): ResumeImprovementSuggestion {
   const current = input.target.currentContent.trim();
   let suggestedContent = current;
   if (current) {
@@ -1484,7 +1494,7 @@ function mockResumeImprovement(input: ResumeImprovementRequest): ResumeImproveme
     } else if (input.kind === "skills") {
       suggestedContent = current.split(/[,|;]/).map((skill) => skill.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b)).join(" | ");
     } else {
-      suggestedContent = mockImproveLine({ text: current, kind: input.kind === "summary" ? "summary" : "bullet", jdText: input.jobDescription ?? undefined });
+      suggestedContent = buildDevelopmentLineImprovement({ text: current, kind: input.kind === "summary" ? "summary" : "bullet", jdText: input.jobDescription ?? undefined });
     }
   }
   if (

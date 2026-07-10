@@ -5,6 +5,7 @@ import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
 import { withAiRequestContext } from "@/lib/llm";
 import { parseResumeImprovementRequest } from "@/lib/resume-improvement";
+import { handleResumeApiError, readResumeJson } from "@/lib/resume-api";
 
 export const runtime = "nodejs";
 
@@ -16,11 +17,12 @@ export async function POST(req: Request) {
   const gate = await requireFeature("resume_optimize");
   if (gate.response) return gate.response;
 
-  const declaredLength = Number(req.headers.get("content-length") ?? 0);
-  if (declaredLength > MAX_TEXT_CHARS * 2) {
-    return NextResponse.json({ error: "Improvement request too large." }, { status: 413 });
+  let body: Record<string, unknown>;
+  try {
+    body = await readResumeJson(req, MAX_TEXT_CHARS * 2);
+  } catch (error) {
+    return handleResumeApiError(req, error);
   }
-  const body = await req.json().catch(() => ({}));
 
   if (body?.mode === "suggestion") {
     const parsed = parseResumeImprovementRequest(body);

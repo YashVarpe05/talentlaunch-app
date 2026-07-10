@@ -2,7 +2,7 @@ import "server-only";
 import type { BaseResumeSummary } from "./base-resume";
 import type { GithubPublicScan } from "./github-public-scan";
 import type { ResumeReport } from "./resume-checker";
-import type { ResumeProfileLinks } from "./resume-links";
+import { normalizeResumeProfileLinks, type ResumeProfileLinks } from "./resume-links";
 import { signResumeUrl } from "./resume-storage";
 import { getSupabaseAdmin } from "./supabase/admin";
 import {
@@ -25,6 +25,16 @@ export type CheckerReportHistoryRow = {
   builderSettings: ResumeBuilderSettings;
   targetRole: string | null;
   jobDescription: string | null;
+  baseResume: {
+    id: string;
+    resumeId: string | null;
+    versionId: string;
+    version: number;
+    uploadedAt: string;
+    links: ResumeProfileLinks;
+    githubScan: GithubPublicScan | null;
+  } | null;
+  githubScan: GithubPublicScan | null;
 };
 
 export type SaveCheckerReportInput = {
@@ -96,6 +106,38 @@ function readJobDescription(metadata: unknown): string | null {
   if (typeof raw !== "string") return null;
   const cleaned = raw.replace(/\s+/g, " ").trim();
   return cleaned || null;
+}
+
+function readMetadataObject(metadata: unknown, key: string): Record<string, unknown> | null {
+  if (!metadata || typeof metadata !== "object") return null;
+  const value = (metadata as Record<string, unknown>)[key];
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function readGithubScan(metadata: unknown): GithubPublicScan | null {
+  const value = readMetadataObject(metadata, "githubScan");
+  return value && typeof value.username === "string" && typeof value.profileUrl === "string"
+    ? value as GithubPublicScan
+    : null;
+}
+
+function readBaseResume(metadata: unknown) {
+  const value = readMetadataObject(metadata, "baseResume");
+  if (!value || typeof value.id !== "string" || typeof value.versionId !== "string") return null;
+  const version = Number(value.version);
+  const uploadedAt = typeof value.uploadedAt === "string" ? value.uploadedAt : "";
+  if (!Number.isInteger(version) || version < 1 || Number.isNaN(Date.parse(uploadedAt))) return null;
+  const links = readMetadataObject(metadata, "links") as ResumeProfileLinks | null;
+  const githubScan = readGithubScan(metadata);
+  return {
+    id: value.id,
+    resumeId: typeof value.resumeId === "string" ? value.resumeId : null,
+    versionId: value.versionId,
+    version,
+    uploadedAt,
+    links: normalizeResumeProfileLinks(links),
+    githubScan,
+  };
 }
 
 export async function saveCheckerReport(input: SaveCheckerReportInput): Promise<string | null> {
@@ -275,6 +317,8 @@ export async function listCheckerReports(userId: string, limit = 20): Promise<Ch
       builderSettings: readBuilderSettings(row.metadata),
       targetRole: readTargetRole(row.metadata),
       jobDescription: readJobDescription(row.metadata),
+      baseResume: readBaseResume(row.metadata),
+      githubScan: readGithubScan(row.metadata),
     })),
   );
 }

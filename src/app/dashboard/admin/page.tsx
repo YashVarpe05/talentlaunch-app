@@ -11,18 +11,20 @@ import {
 import { getCheckerPersistenceStatus } from "@/lib/resume-checker-persistence";
 import { getAdminResumeAnalytics, type AdminResumeAnalytics } from "@/lib/admin-resume-analytics";
 import { getAdminCareerAnalytics, type AdminCareerAnalytics } from "@/lib/admin-career-analytics";
+import { getAiUsageOverview, type AiUsageOverview } from "@/lib/admin-ai";
 
 export default async function AdminOverviewPage() {
   const admin = await getCurrentAdmin();
   if (!admin) return null;
 
-  const [overview, pricing, integrations, checkerPersistence, resumeAnalytics, careerAnalytics] = await Promise.all([
+  const [overview, pricing, integrations, checkerPersistence, resumeAnalytics, careerAnalytics, aiUsage] = await Promise.all([
     getAdminOverview(),
     getProjectUnlockPricing(),
     listIntegrationAdminViews(),
     getCheckerPersistenceStatus(),
     getAdminResumeAnalytics(),
     getAdminCareerAnalytics(),
+    getAiUsageOverview("24h"),
   ]);
 
   const configuredIntegrations = integrations.filter((item) =>
@@ -167,6 +169,7 @@ export default async function AdminOverviewPage() {
 
       <ResumeIntelligencePanel analytics={resumeAnalytics} />
       <CareerAnalyticsPanel analytics={careerAnalytics} />
+      <AiUsageOverviewPanel usage={aiUsage} />
 
       {/* Analytics Trend & Live Telemetry Layout */}
       <div className="grid gap-6 lg:grid-cols-3">
@@ -318,6 +321,23 @@ function CareerAnalyticsPanel({ analytics }: { analytics: AdminCareerAnalytics }
         <AnalyticsList title="Recommended skills" items={analytics.recommendedSkills} />
       </div>
       <div className="mt-4 flex flex-wrap gap-2 text-xs text-foreground/50">{analytics.projectTrends.map((item) => <span key={item.id} className="rounded-lg border border-white/10 px-3 py-1.5">{item.label}: {item.count}</span>)}{!analytics.projectTrends.length && <span>No project recommendation trend yet.</span>}</div>
+    </section>
+  );
+}
+
+function AiUsageOverviewPanel({ usage }: { usage: AiUsageOverview }) {
+  const tokens = usage.metrics.tokensIn + usage.metrics.tokensOut;
+  const successRate = usage.metrics.attempts ? Math.round(usage.metrics.successes / usage.metrics.attempts * 100) : 0;
+  const maxTokens = Math.max(1, ...usage.timeline.map((point) => point.tokensIn + point.tokensOut));
+  return (
+    <section className="border-t border-white/10 pt-6">
+      <div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="text-lg font-semibold">AI and API usage</h3><p className="mt-1 text-sm text-foreground/45">Last 24 hours of provider requests, token consumption, cost, and Talent Launch feature events.</p></div><Link href="/dashboard/admin/ai" className="rounded-lg border border-white/10 px-3 py-2 text-xs text-foreground/60 hover:bg-white/5">Open AI dashboard</Link></div>
+      {!usage.ready && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-sm text-amber-200">{usage.error}</p>}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-6"><ResumeMetric label="AI requests" value={usage.metrics.requests} /><ResumeMetric label="Active AI users" value={usage.metrics.activeUsers} /><ResumeMetric label="Total tokens" value={tokens.toLocaleString()} /><ResumeMetric label="Success rate" value={`${successRate}%`} /><ResumeMetric label="Product events" value={usage.metrics.productEvents} /><ResumeMetric label="Estimated cost" value={`$${usage.metrics.estimatedCost.toFixed(4)}`} /></div>
+      <div className="mt-4 grid gap-4 xl:grid-cols-[1.4fr_1fr]">
+        <div className="border-y border-white/10 py-4"><div className="flex items-center justify-between"><h4 className="text-sm font-medium">Token timeline</h4><span className="text-xs text-foreground/40">Input + output</span></div><div className="mt-4 flex h-28 items-end gap-1">{usage.timeline.map((point) => { const pointTokens = point.tokensIn + point.tokensOut; return <div key={point.bucket} className="flex h-full min-w-0 flex-1 items-end" title={`${new Date(point.bucket).toLocaleString()}: ${pointTokens} tokens`}><div className="w-full bg-sky-400" style={{ height: `${Math.max(pointTokens ? 4 : 1, pointTokens / maxTokens * 100)}%` }} /></div>; })}{!usage.timeline.length && <p className="m-auto text-xs text-foreground/40">No token activity.</p>}</div></div>
+        <div className="border-y border-white/10 py-4"><h4 className="text-sm font-medium">Highest token users</h4><div className="mt-3 divide-y divide-white/10">{usage.users.slice(0, 5).map((user) => <div key={user.userId ?? "system"} className="flex items-center justify-between gap-3 py-2 text-xs"><div className="min-w-0"><p className="truncate">{user.userId ? <Link href={`/dashboard/admin/users/${encodeURIComponent(user.userId)}`} className="text-sky-300 hover:underline">{user.email ?? user.name}</Link> : "System"}</p><p className="text-[10px] text-foreground/35">{user.requests} requests | {user.productEvents} events</p></div><span className="font-medium tabular-nums">{user.totalTokens.toLocaleString()}</span></div>)}{!usage.users.length && <p className="py-5 text-xs text-foreground/40">No user usage yet.</p>}</div></div>
+      </div>
     </section>
   );
 }

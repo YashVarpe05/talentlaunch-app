@@ -132,6 +132,7 @@ export async function moveResumeFile(fromPath: string, toPath: string): Promise<
 
 export async function removeResumeFiles(paths: string[]): Promise<boolean> {
   if (!paths.length) return true;
+  if (paths.some((path) => !isSafeObjectPath(path))) return false;
   const supabase = getSupabaseAdmin();
   if (!supabase) return false;
   const { error } = await supabase.storage.from(BUCKET).remove(paths);
@@ -189,7 +190,7 @@ export async function deleteResumeFilesForUser(userId: string): Promise<boolean>
 /** Time-limited download URL for a stored resume file (private bucket). */
 export async function signResumeUrl(path: string, expiresIn = 3600, downloadName?: string): Promise<string | null> {
   const supabase = getSupabaseAdmin();
-  if (!supabase) return null;
+  if (!supabase || !isSafeObjectPath(path)) return null;
   const safeDownloadName = downloadName ? sanitize(downloadName) || "resume" : undefined;
   const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, expiresIn, safeDownloadName ? { download: safeDownloadName } : undefined);
   if (error) {

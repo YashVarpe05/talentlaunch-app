@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -59,6 +58,7 @@ import {
   type ResumePdfTemplate,
   type ResumeTemplateConfig,
 } from "@/lib/resume-templates";
+import { useAuthenticatedFetch, type AuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 type Status = "idle" | "loading" | "done" | "error";
 
@@ -76,6 +76,8 @@ type CheckerHistoryItem = {
   builderSettings: ResumeBuilderSettings;
   targetRole: string | null;
   jobDescription: string | null;
+  baseResume: BaseResumeView | null;
+  githubScan: GithubScanView | null;
 };
 
 type ResumeInterviewQuestion = {
@@ -163,7 +165,7 @@ export function CheckerFlow({
 }: {
   persistence?: CheckerPersistenceStatus;
 }) {
-  const { getToken, isLoaded, isSignedIn } = useAuth();
+  const { authenticatedFetch, isLoaded, isSignedIn } = useAuthenticatedFetch();
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
@@ -187,15 +189,6 @@ export function CheckerFlow({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const MAX_FILE_BYTES = 5 * 1024 * 1024;
-
-  const authenticatedFetch = useCallback(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!isLoaded || !isSignedIn) throw new Error("Your session expired. Sign in again to continue.");
-    const token = await getToken();
-    if (!token) throw new Error("Your session expired. Sign in again to continue.");
-    const headers = new Headers(init?.headers);
-    headers.set("Authorization", `Bearer ${token}`);
-    return fetch(input, { ...init, headers, credentials: "same-origin", cache: "no-store" });
-  }, [getToken, isLoaded, isSignedIn]);
 
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
@@ -231,8 +224,8 @@ export function CheckerFlow({
     setOriginalName(item.originalName);
     setTargetRole(item.targetRole ?? item.report.targetRole ?? "");
     setJobDescription(item.jobDescription ?? "");
-    setBaseResume(null);
-    setGithubScan(null);
+    setBaseResume(item.baseResume);
+    setGithubScan(item.githubScan ?? item.baseResume?.githubScan ?? null);
     setNote(undefined);
     setStatus("done");
   }
@@ -333,6 +326,7 @@ export function CheckerFlow({
         initialBaseResume={baseResume}
         initialGithubScan={githubScan}
         history={history}
+        apiFetch={authenticatedFetch}
       />
     );
   }
@@ -665,6 +659,7 @@ function Report({
   initialBaseResume,
   initialGithubScan,
   history,
+  apiFetch,
 }: {
   report: ResumeReport;
   onReportChange: (report: ResumeReport) => void;
@@ -683,6 +678,7 @@ function Report({
   initialBaseResume: BaseResumeView | null;
   initialGithubScan: GithubScanView | null;
   history: CheckerHistoryItem[];
+  apiFetch: AuthenticatedFetch;
 }) {
   const active = report.categories.filter((c) => c.checks.length > 0);
   const initialSettings = normalizeBuilderSettings(initialBuilderSettings);
@@ -718,18 +714,20 @@ function Report({
   const [versioning, setVersioning] = useState(false);
   const [draftBaseline, setDraftBaseline] = useState(initialMarkdown || resumeTextToMarkdown(resumeText));
   const autosaveStarted = useRef(false);
+  const draftSaveQueue = useRef<Promise<void>>(Promise.resolve());
   const displayRole = targetRole || report.targetRole || "";
 
   const visibleMarkdown = filterMarkdownSections(builderMarkdown, hiddenSections);
   const filteredCategories = useMemo(
     () =>
-      active
+      report.categories
+        .filter((category) => category.checks.length > 0)
         .map((cat) => ({
           ...cat,
           checks: severityFilter === "all" ? cat.checks : cat.checks.filter((check) => check.status === severityFilter),
         }))
         .filter((cat) => cat.checks.length > 0),
-    [active, severityFilter],
+    [report.categories, severityFilter],
   );
   const builderSettings: ResumeBuilderSettings = {
     templateId: selectedPreset,
@@ -745,6 +743,22 @@ function Report({
   };
   const builderSettingsKey = JSON.stringify(builderSettings);
 
+  const persistCheckerDraft = useCallback((markdown: string, settings: ResumeBuilderSettings) => {
+    const save = async () => {
+      if (!reportId) throw new Error("This checker report is not saved yet.");
+      const response = await apiFetch("/api/resume/check/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reportId, builderMarkdown: markdown, builderSettings: settings }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error ?? "Could not save the draft.");
+    };
+    const queued = draftSaveQueue.current.then(save, save);
+    draftSaveQueue.current = queued.then(() => undefined, () => undefined);
+    return queued;
+  }, [apiFetch, reportId]);
+
   useEffect(() => {
     if (!reportId || !historyAvailable) return;
     if (!autosaveStarted.current) {
@@ -755,23 +769,15 @@ function Report({
     const timer = window.setTimeout(async () => {
       setSaveState("saving");
       try {
-        const res = await fetch("/api/resume/check/save", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            reportId,
-            builderMarkdown,
-            builderSettings: JSON.parse(builderSettingsKey),
-          }),
-        });
-        setSaveState(res.ok ? "saved" : "error");
+        await persistCheckerDraft(builderMarkdown, JSON.parse(builderSettingsKey) as ResumeBuilderSettings);
+        setSaveState("saved");
       } catch {
         setSaveState("error");
       }
     }, 1200);
 
     return () => window.clearTimeout(timer);
-  }, [builderMarkdown, builderSettingsKey, historyAvailable, reportId]);
+  }, [builderMarkdown, builderSettingsKey, historyAvailable, persistCheckerDraft, reportId]);
 
   function changeBuilderMarkdown(next: string) {
     setBuilderMarkdown(next);
@@ -806,13 +812,12 @@ function Report({
     setVersioning(true);
     setMessage("");
     try {
-      const response = await fetch("/api/resume/check/create-version", {
+      const response = await apiFetch("/api/resume/check/create-version", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           builderMarkdown,
           reportId: reportId ?? undefined,
-          overallScore: report.overallScore,
           targetRole: displayRole || undefined,
           jobDescription: jobDescription || undefined,
         }),
@@ -889,7 +894,7 @@ function Report({
     if (jobDescription.trim().length >= 20) form.append("jobDescription", jobDescription.trim());
 
     try {
-      const res = await fetch("/api/resume/check", { method: "POST", body: form });
+      const res = await apiFetch("/api/resume/check", { method: "POST", body: form });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.report) {
         setMessage(data.error ?? "The edited draft could not be re-analyzed.");
@@ -941,20 +946,13 @@ function Report({
     setSaveState("saving");
     setMessage("");
     try {
-      const res = await fetch("/api/resume/check/save", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reportId, builderMarkdown, builderSettings }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setSaveState("error");
-        setMessage(data.error ?? "Could not save the draft.");
-        return;
-      }
+      await persistCheckerDraft(builderMarkdown, builderSettings);
       setSaveState("saved");
       setMessage("Draft saved to checker history.");
       await onSaved();
+    } catch (error) {
+      setSaveState("error");
+      setMessage(error instanceof Error ? error.message : "Could not save the draft.");
     } finally {
       setSaving(false);
     }
@@ -964,7 +962,7 @@ function Report({
     setExportingReport(true);
     setMessage("");
     try {
-      const res = await fetch("/api/resume/check/export-report", {
+      const res = await apiFetch("/api/resume/check/export-report", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reportId: reportId ?? undefined, report, filename: "resume-checker-report" }),
@@ -975,6 +973,8 @@ function Report({
       }
       await downloadBlob(res, "resume-checker-report.pdf");
       await onSaved();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Report PDF export failed.");
     } finally {
       setExportingReport(false);
     }
@@ -984,7 +984,7 @@ function Report({
     setResumeExporting(true);
     setMessage("");
     try {
-      const res = await fetch(`/api/resume/export?format=${format}&template=${pdfTemplate}`, {
+      const res = await apiFetch(`/api/resume/export?format=${format}&template=${pdfTemplate}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1009,6 +1009,8 @@ function Report({
         return;
       }
       await downloadBlob(res, `fixed-resume.${format}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : `Resume ${format.toUpperCase()} export failed.`);
     } finally {
       setResumeExporting(false);
     }
@@ -1018,7 +1020,7 @@ function Report({
     setGithubRefreshing(true);
     setMessage("");
     try {
-      const res = await fetch("/api/resume/base/github-scan", { method: "POST" });
+      const res = await apiFetch("/api/resume/base/github-scan", { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMessage(data.error ?? "GitHub scan could not refresh.");
@@ -1042,7 +1044,7 @@ function Report({
     setInterviewLoading(true);
     setMessage("");
     try {
-      const res = await fetch("/api/resume/interview/start", {
+      const res = await apiFetch("/api/resume/interview/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1059,6 +1061,8 @@ function Report({
       }
       setInterviewSession(data.session ?? null);
       setMessage("Interview simulation started.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Interview simulation could not start.");
     } finally {
       setInterviewLoading(false);
     }
@@ -1069,7 +1073,7 @@ function Report({
     setInterviewAnswering(true);
     setMessage("");
     try {
-      const res = await fetch("/api/resume/interview/answer", {
+      const res = await apiFetch("/api/resume/interview/answer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId: interviewSession.id, questionId, answer }),
@@ -1080,6 +1084,8 @@ function Report({
         return;
       }
       setInterviewSession(data.session ?? interviewSession);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save that answer.");
     } finally {
       setInterviewAnswering(false);
     }
@@ -1090,7 +1096,7 @@ function Report({
     setInterviewLoading(true);
     setMessage("");
     try {
-      const res = await fetch("/api/resume/interview/finish", {
+      const res = await apiFetch("/api/resume/interview/finish", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId: interviewSession.id }),
@@ -1102,6 +1108,8 @@ function Report({
       }
       setInterviewSession(data.session ?? interviewSession);
       setMessage("Interview readiness report generated.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not finish interview simulation.");
     } finally {
       setInterviewLoading(false);
     }

@@ -9,13 +9,18 @@ import {
   Route,
   Save,
   Trash2,
+  Users,
 } from "lucide-react";
+import Link from "next/link";
 import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
 import { getCurrentAdmin } from "@/lib/admin";
 import {
   getAiAdminDashboard,
+  type AiAdminDashboard,
+  type AiDashboardFilters,
   type AiModelAdminView,
   type AiProviderAdminView,
+  type AiUsageWindow,
 } from "@/lib/admin-ai";
 import {
   addProviderKeyAction,
@@ -31,18 +36,48 @@ import {
 const ADAPTERS = ["openai_responses", "openai_compatible", "anthropic", "gemini", "custom"];
 const AGENTS = ["resume", "github", "linkedin", "job_description", "career", "template", "project"];
 const MODES = ["auto", "manual", "priority", "cost", "performance", "latency", "fallback"];
+const WINDOWS: { value: AiUsageWindow; label: string }[] = [
+  { value: "24h", label: "24 hours" },
+  { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" },
+  { value: "90d", label: "90 days" },
+];
+
+type AiPageSearchParams = {
+  updated?: string;
+  error?: string;
+  window?: AiUsageWindow;
+  user?: string;
+  feature?: string;
+  provider?: string;
+  status?: AiDashboardFilters["status"];
+  page?: string;
+};
 
 export default async function AdminAiPage({
   searchParams,
 }: {
-  searchParams: Promise<{ updated?: string; error?: string }>;
+  searchParams: Promise<AiPageSearchParams>;
 }) {
   const admin = await getCurrentAdmin();
   if (!admin) return null;
-  const [dashboard, params] = await Promise.all([getAiAdminDashboard(), searchParams]);
+  const params = await searchParams;
+  const dashboard = await getAiAdminDashboard({
+    window: params.window,
+    userId: params.user,
+    feature: params.feature,
+    provider: params.provider,
+    status: params.status,
+    page: Number(params.page) || 1,
+  });
   const successRate = dashboard.metrics.attempts
     ? Math.round((dashboard.metrics.successes / dashboard.metrics.attempts) * 100)
     : 0;
+  const totalTokens = dashboard.metrics.tokensIn + dashboard.metrics.tokensOut;
+  const maxTimelineTokens = Math.max(1, ...dashboard.timeline.map((point) => point.tokensIn + point.tokensOut));
+  const currentPage = Math.max(1, Number(params.page) || 1);
+  const totalPages = Math.max(1, Math.ceil(dashboard.recentRequestCount / 50));
+  const usersById = new Map(dashboard.users.filter((user) => user.userId).map((user) => [user.userId!, user]));
 
   return (
     <div className="space-y-8">
@@ -56,9 +91,18 @@ export default async function AdminAiPage({
             Provider routing, encrypted credentials, model health, and request observability.
           </p>
         </div>
-        <span className="rounded-full border border-white/10 px-3 py-1 text-xs text-foreground/55">
-          24 hour window
-        </span>
+        <div className="flex border border-white/10" aria-label="Usage window">
+          {WINDOWS.map((option) => (
+            <Link
+              key={option.value}
+              href={aiUsageHref(params, { window: option.value, page: undefined })}
+              aria-current={dashboard.window === option.value ? "page" : undefined}
+              className={`px-3 py-2 text-xs ${dashboard.window === option.value ? "bg-white/10 text-white" : "text-foreground/45 hover:bg-white/5"}`}
+            >
+              {option.label}
+            </Link>
+          ))}
+        </div>
       </header>
 
       {(params.updated || params.error) && (
@@ -75,15 +119,30 @@ export default async function AdminAiPage({
           </p>
         </div>
       )}
+      {dashboard.ready && !dashboard.analyticsReady && (
+        <p className="rounded-lg border border-amber-400/25 bg-amber-400/[0.07] px-4 py-3 text-sm text-amber-100">
+          {dashboard.analyticsError}
+        </p>
+      )}
 
-      <section aria-label="AI summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-        <Metric label="Requests" value={dashboard.metrics.requests.toLocaleString()} icon={<Activity />} />
+      <section aria-label="AI summary" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
+        <Metric label="AI requests" value={dashboard.metrics.requests.toLocaleString()} icon={<Activity />} />
+        <Metric label="AI attempts" value={dashboard.metrics.attempts.toLocaleString()} icon={<Route />} />
+        <Metric label="Total tokens" value={totalTokens.toLocaleString()} icon={<BrainCircuit />} />
         <Metric label="Success rate" value={`${successRate}%`} icon={<Gauge />} />
-        <Metric label="Fallbacks" value={dashboard.metrics.fallbacks.toLocaleString()} icon={<Route />} />
-        <Metric label="Active" value={dashboard.metrics.active.toLocaleString()} icon={<Activity />} />
+        <Metric label="AI users" value={dashboard.metrics.activeUsers.toLocaleString()} icon={<Users />} />
+        <Metric label="Product events" value={dashboard.metrics.productEvents.toLocaleString()} icon={<Activity />} />
         <Metric label="Avg. latency" value={dashboard.metrics.averageLatencyMs == null ? "-" : `${dashboard.metrics.averageLatencyMs} ms`} icon={<Gauge />} />
         <Metric label="Est. cost" value={`$${dashboard.metrics.estimatedCost.toFixed(4)}`} icon={<CircleDollarSign />} />
       </section>
+
+      <UsageTimeline points={dashboard.timeline} maxTokens={maxTimelineTokens} />
+      <UserUsageTable users={dashboard.users} />
+      <UsageBreakdowns
+        aiFeatures={dashboard.metrics.features}
+        productFeatures={dashboard.productFeatures}
+        models={dashboard.models}
+      />
 
       <section id="providers">
         <div className="flex items-end justify-between gap-4">
@@ -183,9 +242,22 @@ export default async function AdminAiPage({
       </section>
 
       <section id="requests">
-        <h3 className="font-semibold">Recent attempts</h3>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h3 className="font-semibold">Recent attempts</h3>
+            <p className="mt-1 text-xs text-foreground/45">{dashboard.recentRequestCount.toLocaleString()} matching provider attempt(s).</p>
+          </div>
+          <form method="get" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+            <input type="hidden" name="window" value={dashboard.window} />
+            <FilterSelect name="user" label="User" value={params.user ?? ""} options={dashboard.users.filter((user) => user.userId).map((user) => ({ value: user.userId!, label: user.email ?? user.name }))} />
+            <FilterSelect name="feature" label="Feature" value={params.feature ?? ""} options={dashboard.routes.map((route) => ({ value: route.feature, label: route.feature.replaceAll("_", " ") }))} />
+            <FilterSelect name="provider" label="Provider" value={params.provider ?? ""} options={dashboard.providers.map((provider) => ({ value: provider.slug, label: provider.name }))} />
+            <FilterSelect name="status" label="Status" value={params.status ?? ""} options={["running", "success", "failed"].map((value) => ({ value, label: value }))} />
+            <button className="h-9 border border-white/15 px-3 text-xs font-medium hover:bg-white/5">Apply filters</button>
+          </form>
+        </div>
         <div className="mt-4 overflow-x-auto rounded-lg border border-white/10">
-          <table className="w-full min-w-[1050px] text-left text-xs">
+          <table className="w-full min-w-[1280px] text-left text-xs">
             <thead className="border-b border-white/10 bg-white/[0.03] text-foreground/45">
               <tr>
                 <th className="px-3 py-2 font-medium">Time</th>
@@ -193,7 +265,9 @@ export default async function AdminAiPage({
                 <th className="px-3 py-2 font-medium">Provider / Model</th>
                 <th className="px-3 py-2 font-medium">Status</th>
                 <th className="px-3 py-2 font-medium">Latency</th>
-                <th className="px-3 py-2 font-medium">Tokens</th>
+                <th className="px-3 py-2 font-medium">Input</th>
+                <th className="px-3 py-2 font-medium">Output</th>
+                <th className="px-3 py-2 font-medium">Cost</th>
                 <th className="px-3 py-2 font-medium">Attempt</th>
                 <th className="px-3 py-2 font-medium">User</th>
                 <th className="px-3 py-2 font-medium">Error</th>
@@ -207,21 +281,133 @@ export default async function AdminAiPage({
                   <td className="px-3 py-2"><p>{request.providerSlug}</p><p className="text-foreground/40">{request.modelName}</p></td>
                   <td className="px-3 py-2"><Status status={request.status} /></td>
                   <td className="px-3 py-2 text-foreground/55">{request.latencyMs == null ? "-" : `${request.latencyMs} ms`}</td>
-                  <td className="px-3 py-2 text-foreground/55">{(request.tokensIn ?? 0) + (request.tokensOut ?? 0)}</td>
+                  <td className="px-3 py-2 text-foreground/55">{(request.tokensIn ?? 0).toLocaleString()}</td>
+                  <td className="px-3 py-2 text-foreground/55">{(request.tokensOut ?? 0).toLocaleString()}</td>
+                  <td className="px-3 py-2 text-foreground/55">${(request.estimatedCost ?? 0).toFixed(6)}</td>
                   <td className="px-3 py-2 text-foreground/55">{request.attemptNumber}{request.fallbackFrom ? " fallback" : ""}</td>
-                  <td className="max-w-36 truncate px-3 py-2 font-mono text-[11px] text-foreground/40">{request.userId ?? "-"}</td>
+                  <td className="max-w-48 px-3 py-2 text-[11px]">{request.userId ? <Link href={`/dashboard/admin/users/${encodeURIComponent(request.userId)}`} className="block truncate text-sky-300 hover:underline">{usersById.get(request.userId)?.email ?? usersById.get(request.userId)?.name ?? request.userId}</Link> : <span className="text-foreground/40">System</span>}</td>
                   <td className="max-w-48 truncate px-3 py-2 text-rose-200/70">{request.errorCode ?? "-"}</td>
                 </tr>
               ))}
               {!dashboard.recentRequests.length && (
-                <tr><td colSpan={9} className="px-3 py-8 text-center text-foreground/40">No request metadata recorded yet.</td></tr>
+                <tr><td colSpan={11} className="px-3 py-8 text-center text-foreground/40">No request metadata recorded yet.</td></tr>
               )}
             </tbody>
           </table>
         </div>
+        {totalPages > 1 && (
+          <div className="mt-3 flex items-center justify-end gap-2 text-xs">
+            <Link aria-disabled={currentPage <= 1} href={aiUsageHref(params, { page: String(Math.max(1, currentPage - 1)) })} className={`border border-white/10 px-3 py-2 ${currentPage <= 1 ? "pointer-events-none opacity-40" : "hover:bg-white/5"}`}>Previous</Link>
+            <span className="text-foreground/45">Page {currentPage} of {totalPages}</span>
+            <Link aria-disabled={currentPage >= totalPages} href={aiUsageHref(params, { page: String(Math.min(totalPages, currentPage + 1)) })} className={`border border-white/10 px-3 py-2 ${currentPage >= totalPages ? "pointer-events-none opacity-40" : "hover:bg-white/5"}`}>Next</Link>
+          </div>
+        )}
       </section>
     </div>
   );
+}
+
+function UsageTimeline({ points, maxTokens }: { points: AiAdminDashboard["timeline"]; maxTokens: number }) {
+  return (
+    <section id="timeline">
+      <h3 className="font-semibold">Token usage over time</h3>
+      <p className="mt-1 text-xs text-foreground/45">Provider-reported input and output tokens. Short windows use hourly buckets; longer windows use daily buckets.</p>
+      <div className="mt-4 border-y border-white/10">
+        {points.map((point) => {
+          const tokens = point.tokensIn + point.tokensOut;
+          return (
+            <div key={point.bucket} className="grid items-center gap-3 border-b border-white/10 px-3 py-2 last:border-b-0 md:grid-cols-[150px_minmax(180px,1fr)_110px_90px_90px]">
+              <span className="text-xs text-foreground/50">{formatBucket(point.bucket)}</span>
+              <div className="h-2 overflow-hidden bg-white/8" aria-label={`${tokens} tokens`}>
+                <div className="h-full bg-sky-400" style={{ width: `${Math.max(tokens ? 2 : 0, (tokens / maxTokens) * 100)}%` }} />
+              </div>
+              <span className="text-right text-xs tabular-nums">{tokens.toLocaleString()} tokens</span>
+              <span className="text-right text-xs text-foreground/45">{point.requests} requests</span>
+              <span className="text-right text-xs text-foreground/45">${point.estimatedCost.toFixed(4)}</span>
+            </div>
+          );
+        })}
+        {!points.length && <p className="px-4 py-8 text-center text-xs text-foreground/40">No AI token activity in this window.</p>}
+      </div>
+    </section>
+  );
+}
+
+function UserUsageTable({ users }: { users: AiAdminDashboard["users"] }) {
+  return (
+    <section id="users">
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <h3 className="font-semibold">Usage by user</h3>
+          <p className="mt-1 text-xs text-foreground/45">AI tokens and product feature events are tied to the same application user ID.</p>
+        </div>
+        <span className="text-xs text-foreground/40">{users.length} user(s)</span>
+      </div>
+      <div className="mt-4 overflow-x-auto border border-white/10">
+        <table className="w-full min-w-[1250px] text-left text-xs">
+          <thead className="bg-white/[0.03] text-foreground/45">
+            <tr><th className="px-3 py-2">User</th><th>Plan</th><th>Product events</th><th>AI requests</th><th>Attempts</th><th>Success</th><th>Input tokens</th><th>Output tokens</th><th>Total tokens</th><th>Cost</th><th>Avg. latency</th><th>Last activity</th></tr>
+          </thead>
+          <tbody>
+            {users.map((user) => {
+              const rate = user.attempts ? Math.round((user.successes / user.attempts) * 100) : 0;
+              return (
+                <tr key={user.userId ?? "system"} className="border-t border-white/10">
+                  <td className="px-3 py-2"><p className="font-medium">{user.userId ? <Link href={`/dashboard/admin/users/${encodeURIComponent(user.userId)}`} className="text-sky-300 hover:underline">{user.name}</Link> : "System"}</p><p className="max-w-64 truncate text-[10px] text-foreground/40">{user.email ?? user.userId ?? "Unattributed server requests"}</p></td>
+                  <td>{user.currentPlan ?? "-"}</td><td>{user.productEvents.toLocaleString()}</td><td>{user.requests.toLocaleString()}</td><td>{user.attempts.toLocaleString()}</td><td>{rate}%</td><td>{user.tokensIn.toLocaleString()}</td><td>{user.tokensOut.toLocaleString()}</td><td className="font-medium">{user.totalTokens.toLocaleString()}</td><td>${user.estimatedCost.toFixed(6)}</td><td>{user.averageLatencyMs == null ? "-" : `${user.averageLatencyMs} ms`}</td><td className="whitespace-nowrap text-foreground/45">{user.lastRequestAt ? formatDate(user.lastRequestAt) : "-"}</td>
+                </tr>
+              );
+            })}
+            {!users.length && <tr><td colSpan={12} className="px-3 py-8 text-center text-foreground/40">No user usage recorded in this window.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function UsageBreakdowns({ aiFeatures, productFeatures, models }: { aiFeatures: AiAdminDashboard["metrics"]["features"]; productFeatures: AiAdminDashboard["productFeatures"]; models: AiAdminDashboard["models"] }) {
+  return (
+    <section id="breakdowns">
+      <h3 className="font-semibold">Usage breakdown</h3>
+      <div className="mt-4 grid gap-6 xl:grid-cols-3">
+        <UsageList title="AI features" rows={aiFeatures.map((feature) => ({ label: feature.feature ?? "unknown", primary: `${feature.requests} requests`, secondary: `${(feature.tokens_in + feature.tokens_out).toLocaleString()} tokens` }))} />
+        <UsageList title="Product features" rows={productFeatures.map((feature) => ({ label: feature.feature, primary: `${feature.events} events`, secondary: `${feature.users} users` }))} />
+        <UsageList title="Models" rows={models.map((model) => ({ label: `${model.provider_slug} / ${model.model_name}`, primary: `${model.requests} requests`, secondary: `${(model.tokens_in + model.tokens_out).toLocaleString()} tokens` }))} />
+      </div>
+    </section>
+  );
+}
+
+function UsageList({ title, rows }: { title: string; rows: { label: string; primary: string; secondary: string }[] }) {
+  return (
+    <div>
+      <h4 className="text-xs font-semibold uppercase text-foreground/50">{title}</h4>
+      <div className="mt-2 border-y border-white/10">
+        {rows.map((row) => <div key={row.label} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b border-white/10 px-3 py-2 text-xs last:border-b-0"><span className="truncate">{row.label.replaceAll("_", " ")}</span><span className="text-right text-foreground/45">{row.primary}<br /><span className="text-[10px]">{row.secondary}</span></span></div>)}
+        {!rows.length && <p className="px-3 py-6 text-center text-xs text-foreground/35">No usage.</p>}
+      </div>
+    </div>
+  );
+}
+
+function FilterSelect({ name, label, value, options }: { name: string; label: string; value: string; options: { value: string; label: string }[] }) {
+  return <label className="text-[10px] uppercase text-foreground/40">{label}<select name={name} defaultValue={value} className="field mt-1 h-9 min-w-36 text-xs normal-case"><option value="">All</option>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>;
+}
+
+function aiUsageHref(params: AiPageSearchParams, overrides: Partial<AiPageSearchParams>): string {
+  const values = { ...params, ...overrides };
+  const query = new URLSearchParams();
+  for (const key of ["window", "user", "feature", "provider", "status", "page"] as const) {
+    const value = values[key];
+    if (value) query.set(key, value);
+  }
+  return `/dashboard/admin/ai?${query.toString()}`;
+}
+
+function formatBucket(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
 function ProviderPanel({ provider }: { provider: AiProviderAdminView }) {
@@ -334,7 +520,7 @@ function ProviderForm({ provider, className = "" }: { provider?: AiProviderAdmin
         <label className="flex h-10 items-center gap-2 text-xs text-foreground/60"><input name="enabled" type="checkbox" defaultChecked={provider?.enabled ?? false} className="accent-emerald-400" /> Enabled</label>
         <button className="flex h-10 items-center gap-2 rounded-lg bg-brand px-3 text-sm font-medium text-white hover:bg-brand/90"><Save className="h-4 w-4" /> Save</button>
         {provider && (
-          <button formAction={testProviderAction} name="providerId" value={provider.id} className="flex h-10 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm text-foreground/65 hover:bg-white/5"><FlaskConical className="h-4 w-4" /> Test</button>
+          <button formAction={testProviderAction} className="flex h-10 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm text-foreground/65 hover:bg-white/5"><FlaskConical className="h-4 w-4" /> Test</button>
         )}
       </div>
     </form>
@@ -371,8 +557,6 @@ function ModelForm({ providerId, model }: { providerId: string; model?: AiModelA
           {model && (
             <ConfirmSubmitButton
               formAction={deleteModelAction}
-              name="modelId"
-              value={model.id}
               message={`Remove ${model.name}?`}
               className="flex h-9 items-center gap-2 rounded-lg border border-rose-500/20 px-3 text-xs text-rose-200"
             >

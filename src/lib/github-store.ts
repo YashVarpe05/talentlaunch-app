@@ -13,17 +13,22 @@ export async function saveIntegration(userId: string, username: string, token: s
       { user_id: userId, github_username: username, access_token_encrypted: encryptToken(token) },
       { onConflict: "user_id" },
     );
+  if (error) console.error("[github-store] integration save failed:", error.message);
   return !error;
 }
 
 export async function getIntegration(userId: string): Promise<GithubIntegration | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("github_integrations")
     .select("github_username, access_token_encrypted")
     .eq("user_id", userId)
     .maybeSingle();
+  if (error) {
+    console.error("[github-store] integration read failed:", error.message);
+    return null;
+  }
   if (!data?.access_token_encrypted) return null;
   try {
     return { username: data.github_username as string, token: decryptToken(data.access_token_encrypted) };
@@ -35,7 +40,8 @@ export async function getIntegration(userId: string): Promise<GithubIntegration 
 export async function deleteIntegration(userId: string): Promise<void> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return;
-  await supabase.from("github_integrations").delete().eq("user_id", userId);
+  const { error } = await supabase.from("github_integrations").delete().eq("user_id", userId);
+  if (error) console.error("[github-store] integration delete failed:", error.message);
 }
 
 export type CachedAudit = {
@@ -51,7 +57,7 @@ export async function saveAudit(
 ): Promise<void> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return;
-  await supabase
+  const { error } = await supabase
     .from("github_integrations")
     .update({
       profile_score: audit.score,
@@ -60,6 +66,7 @@ export async function saveAudit(
       audited_at: new Date().toISOString(),
     })
     .eq("user_id", userId);
+  if (error) console.error("[github-store] audit save failed:", error.message);
 }
 
 /** Cached audit if it exists and is younger than maxAgeMs. */
@@ -69,11 +76,15 @@ export async function getCachedAudit(
 ): Promise<CachedAudit | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("github_integrations")
     .select("profile_score, repo_count, audit_gaps, audited_at")
     .eq("user_id", userId)
     .maybeSingle();
+  if (error) {
+    console.error("[github-store] cached audit read failed:", error.message);
+    return null;
+  }
   if (!data?.audited_at || data.profile_score == null) return null;
   if (Date.now() - Date.parse(data.audited_at) > maxAgeMs) return null;
   return {
@@ -99,7 +110,7 @@ export async function recordProject(row: {
 }): Promise<void> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return;
-  await supabase.from("generated_projects").insert({
+  const { error } = await supabase.from("generated_projects").insert({
     user_id: row.userId,
     repo_name: row.repoName,
     repo_url: row.repoUrl,
@@ -112,4 +123,5 @@ export async function recordProject(row: {
     commit_sha: row.commitSha ?? null,
     mock: row.mock ?? false,
   });
+  if (error) console.error("[github-store] project tracking failed:", error.message);
 }

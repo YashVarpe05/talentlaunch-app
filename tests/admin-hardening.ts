@@ -28,6 +28,8 @@ const adminProjects = source("src/lib/admin-projects.ts");
 const projectFiles = source("src/lib/project-files.ts");
 const projectUploadPanel = source("src/components/admin/project-upload-panel.tsx");
 const adminOverviewPage = source("src/app/dashboard/admin/page.tsx");
+const adminAiPage = source("src/app/dashboard/admin/ai/page.tsx");
+const adminLayout = source("src/app/dashboard/admin/layout.tsx");
 const adminPaymentsPage = source("src/app/dashboard/admin/payments/page.tsx");
 const checkerDbReadiness = source("src/lib/checker-db-readiness.ts");
 const checkerHistory = source("src/lib/resume-checker-history.ts");
@@ -88,6 +90,8 @@ check("admin payment analytics sums successful revenue only", adminPayments.incl
 check("admin overview uses payment analytics helper", adminUsers.includes("getAdminPaymentAnalytics()"));
 check("admin overview shows successful payment count", adminOverviewPage.includes("overview.successfulPayments"));
 check("admin overview shows ARPU", adminOverviewPage.includes("averageRevenuePerUserPaise"));
+check("admin overview shows live AI usage", adminOverviewPage.includes('getAiUsageOverview("24h")'));
+check("AI dashboard shows per-user token consumption", adminAiPage.includes("Usage by user") && adminAiPage.includes("Input tokens") && adminAiPage.includes("Output tokens"));
 check("admin payments page uses normalized payment rows", adminPaymentsPage.includes("listAdminPayments"));
 check("admin payments page exposes search filters", adminPaymentsPage.includes("Search user, invoice, transaction, order"));
 check("integration clear mutation exists", adminConfig.includes("clearIntegrationConfigField"));
@@ -98,6 +102,9 @@ check("legacy account schema preserves Clerk authentication", serverAuth.include
 check("mock Clerk server test bypass is localhost-only", mockClerkServer.includes("allowMockAuth") && mockClerkServer.includes('headers()') && mockClerkServer.includes('"localhost"'));
 check("proxy Playwright shortcut is localhost-only", proxy.includes("isLocalPlaywrightRequest") && proxy.includes("req.nextUrl.hostname") && proxy.includes("mock_user"));
 check("admin health helper reports missing schema", adminHealth.includes("getAdminSchemaHealth"));
+check("admin health maps AI tables to their migration", adminHealth.includes('ai_providers: "20260709204154_ai_orchestration.sql"'));
+check("admin health probes AI usage analytics", adminHealth.includes('get_ai_usage_analytics: "20260710165256_ai_usage_analytics.sql"'));
+check("admin schema banner renders exact pending migrations", adminLayout.includes("schemaHealth.pendingMigrations"));
 check("admin health uses runtime-like select probe", !adminHealth.includes("head: true"));
 check("admin overview reads checker persistence status", adminOverviewPage.includes("getCheckerPersistenceStatus()"));
 check("admin overview shows checker history readiness", adminOverviewPage.includes("Checker History"));
@@ -106,6 +113,7 @@ check("admin overview shows PostgREST reload command", adminOverviewPage.include
 check("admin overview distinguishes missing Supabase env", adminOverviewPage.includes("persistence.configured"));
 check("checker db readiness uses runtime-like select probe", !checkerDbReadiness.includes("head: true"));
 check("checker history reads are user scoped", checkerHistory.includes('.eq("user_id", userId)'));
+check("checker history restores Base Resume and GitHub context", checkerHistory.includes("baseResume: readBaseResume(row.metadata)") && checkerFlow.includes("setBaseResume(item.baseResume)"));
 check("checker history save fails when row missing", checkerHistory.includes("if (!existing) return false"));
 check("checker export loads saved report by owner", checkerExportRoute.includes("getCheckerReport(userId, reportId)"));
 check("checker page reads persistence status server-side", checkerPage.includes("getCheckerPersistenceStatus()"));

@@ -213,6 +213,7 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: s
 async function extractPdf(bytes: Uint8Array, fileHash: string): Promise<ExtractedResumeDocument> {
   const { extractLinks, extractTextItems, getDocumentProxy, renderPageAsImage } = await import("unpdf");
   const pdf = await getDocumentProxy(bytes);
+  try {
   if (pdf.numPages > MAX_PDF_PAGES) throw new Error(`Resume PDFs can contain at most ${MAX_PDF_PAGES} pages.`);
   const [{ items }, linkResult] = await Promise.all([
     extractTextItems(pdf),
@@ -335,6 +336,7 @@ async function extractPdf(bytes: Uint8Array, fileHash: string): Promise<Extracte
           const message = error instanceof Error ? error.message : "OCR failed.";
           page.warnings.push(message);
           routes[target.pageNumber - 1].reason = `${target.reason}; OCR failed and native text was retained`;
+          if (/timed out/i.test(message)) break;
         }
       }
     } finally {
@@ -361,6 +363,9 @@ async function extractPdf(bytes: Uint8Array, fileHash: string): Promise<Extracte
       pages,
     },
   };
+  } finally {
+    await pdf.destroy().catch(() => undefined);
+  }
 }
 
 function getAttribute(element: XmlElement, name: string): string | null {
@@ -374,6 +379,7 @@ function descendants(element: XmlElement, name: string): XmlElement[] {
 function parseRelationships(xml: string | null): Map<string, string> {
   const relationships = new Map<string, string>();
   if (!xml) return relationships;
+  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error("Unsafe XML declarations are not supported in DOCX files.");
   const doc = new DOMParser().parseFromString(xml, "application/xml");
   const root = doc.documentElement;
   if (!root) return relationships;

@@ -12,6 +12,7 @@ import {
   RESUME_SKILL_TAXONOMY_VERSION,
   resumeSkillCategory,
 } from "./resume-skill-taxonomy";
+import { hashCanonicalResume } from "./resume-hash";
 import { structureResume } from "./resume-structured";
 import type {
   CanonicalBullet,
@@ -41,7 +42,7 @@ import type {
 
 export const RESUME_PARSER_NAME = "talentlaunch-resume-parser";
 export const RESUME_PARSER_VERSION = "2.0.0";
-export const RESUME_NORMALIZER_VERSION = "2.0.0";
+export const RESUME_NORMALIZER_VERSION = "2.1.0";
 
 type ParserInput = {
   documentId?: string;
@@ -104,18 +105,6 @@ function stableUuid(seed: string): string {
   hash[16] = ["8", "9", "a", "b"][Number.parseInt(hash[16], 16) % 4];
   const value = hash.join("");
   return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20, 32)}`;
-}
-
-function stableValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stableValue);
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, nested]) => [key, stableValue(nested)]));
-}
-
-function stableJson(value: unknown): string {
-  return JSON.stringify(stableValue(value));
 }
 
 function sanitizeFilename(value?: string | null): string | null {
@@ -664,14 +653,7 @@ export function normalizeResumeDocument(extracted: ExtractedResumeDocument, inpu
   const fieldProvenance = Object.fromEntries(Object.entries(provenance).map(([path, value]) => [path, {
     sourceLineIds: value.sourceRefs.map((ref) => ref.lineId), confidence: value.confidence, confirmationStatus: value.confirmationStatus,
   }]));
-  const documentHash = sha256(stableJson(document));
-  const contentHash = sha256(stableJson({
-    schemaVersion: document.schemaVersion, basics: document.basics, summary: document.summary,
-    experience: document.experience, education: document.education, skills: document.skills,
-    projects: document.projects, certifications: document.certifications, awards: document.awards,
-    publications: document.publications, languages: document.languages, volunteering: document.volunteering,
-    customSections: document.customSections, sections: document.sections,
-  }));
+  const { documentHash, contentHash } = hashCanonicalResume(document);
   return {
     parseResultId,
     parserSchemaVersion: "1.0.0",

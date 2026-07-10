@@ -1,3 +1,4 @@
+import "server-only";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { ResumeFoundationUnavailableError, ResumeRepositoryError } from "./resume-repository";
@@ -44,6 +45,7 @@ export function resumeProblem(
       detail,
       instance: new URL(request.url).pathname,
       code,
+      error: detail,
       requestId,
       retryable,
       ...(fieldErrors ? { fieldErrors } : {}),

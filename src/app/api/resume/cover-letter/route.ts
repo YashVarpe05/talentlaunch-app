@@ -4,6 +4,7 @@ import { requireFeature } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
 import { withAiRequestContext } from "@/lib/llm";
+import { handleResumeApiError, readResumeJson } from "@/lib/resume-api";
 
 export const runtime = "nodejs";
 
@@ -13,10 +14,12 @@ export async function POST(req: Request) {
   const gate = await requireFeature("cover_letter");
   if (gate.response) return gate.response;
 
-  const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "cover_letter");
-  if (limited) return limited;
-
-  const body = await req.json().catch(() => ({}));
+  let body: Record<string, unknown>;
+  try {
+    body = await readResumeJson(req, MAX_TEXT_CHARS * 2 + 8_192);
+  } catch (error) {
+    return handleResumeApiError(req, error);
+  }
   const resumeText = String(body.resumeText ?? "").trim();
   const jdText = String(body.jdText ?? "").trim();
   if (resumeText.length < 100) {
@@ -28,6 +31,9 @@ export async function POST(req: Request) {
   if (resumeText.length > MAX_TEXT_CHARS || jdText.length > MAX_TEXT_CHARS) {
     return NextResponse.json({ error: "Input too large." }, { status: 400 });
   }
+
+  const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "cover_letter");
+  if (limited) return limited;
 
   try {
     const coverLetter = await withAiRequestContext(gate.user.id, () =>

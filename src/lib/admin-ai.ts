@@ -138,12 +138,62 @@ export type AiMetricGroup = {
   fallbacks?: number;
 };
 
+export type AiUserUsageAdminView = {
+  userId: string | null;
+  name: string;
+  email: string | null;
+  currentPlan: string | null;
+  requests: number;
+  attempts: number;
+  successes: number;
+  failures: number;
+  tokensIn: number;
+  tokensOut: number;
+  totalTokens: number;
+  estimatedCost: number;
+  averageLatencyMs: number | null;
+  featuresUsed: number;
+  productEvents: number;
+  lastRequestAt: string | null;
+};
+
+export type AiModelUsageAdminView = AiMetricGroup & {
+  provider_slug: string;
+  model_name: string;
+};
+
+export type AiUsageTimelinePoint = {
+  bucket: string;
+  requests: number;
+  attempts: number;
+  successes: number;
+  failures: number;
+  tokensIn: number;
+  tokensOut: number;
+  estimatedCost: number;
+};
+
+export type ProductFeatureUsage = { feature: string; events: number; users: number };
+export type AiUsageWindow = "24h" | "7d" | "30d" | "90d";
+export type AiDashboardFilters = {
+  window?: AiUsageWindow;
+  userId?: string;
+  feature?: string;
+  provider?: string;
+  status?: "running" | "success" | "failed";
+  page?: number;
+};
+
 export type AiAdminMetrics = {
   requests: number;
   attempts: number;
   successes: number;
   failures: number;
   active: number;
+  activeUsers: number;
+  productActiveUsers: number;
+  productEvents: number;
+  systemRequests: number;
   tokensIn: number;
   tokensOut: number;
   estimatedCost: number;
@@ -159,7 +209,31 @@ export type AiAdminDashboard = {
   providers: AiProviderAdminView[];
   routes: AiFeatureRouteAdminView[];
   recentRequests: AiRequestLogAdminView[];
+  recentRequestCount: number;
   metrics: AiAdminMetrics;
+  analyticsReady: boolean;
+  analyticsError: string | null;
+  window: AiUsageWindow;
+  users: AiUserUsageAdminView[];
+  models: AiModelUsageAdminView[];
+  timeline: AiUsageTimelinePoint[];
+  productFeatures: ProductFeatureUsage[];
+};
+
+export type AiUserUsageDetail = {
+  ready: boolean;
+  error: string | null;
+  window: AiUsageWindow;
+  metrics: AiAdminMetrics;
+  user: AiUserUsageAdminView | null;
+  models: AiModelUsageAdminView[];
+  timeline: AiUsageTimelinePoint[];
+  productFeatures: ProductFeatureUsage[];
+  recentRequests: AiRequestLogAdminView[];
+};
+
+export type AiUsageOverview = Omit<AiUserUsageDetail, "user" | "recentRequests"> & {
+  users: AiUserUsageAdminView[];
 };
 
 type MutationResult = { ok: true } | { ok: false; error: string };
@@ -191,6 +265,10 @@ function emptyMetrics(): AiAdminMetrics {
     successes: 0,
     failures: 0,
     active: 0,
+    activeUsers: 0,
+    productActiveUsers: 0,
+    productEvents: 0,
+    systemRequests: 0,
     tokensIn: 0,
     tokensOut: 0,
     estimatedCost: 0,
@@ -209,6 +287,10 @@ function normalizeMetrics(value: unknown): AiAdminMetrics {
     successes: Number(data.successes) || 0,
     failures: Number(data.failures) || 0,
     active: Number(data.active) || 0,
+    activeUsers: Number(data.active_users) || 0,
+    productActiveUsers: Number(data.product_active_users) || 0,
+    productEvents: Number(data.product_events) || 0,
+    systemRequests: Number(data.system_requests) || 0,
     tokensIn: Number(data.tokens_in) || 0,
     tokensOut: Number(data.tokens_out) || 0,
     estimatedCost: Number(data.estimated_cost) || 0,
@@ -219,25 +301,372 @@ function normalizeMetrics(value: unknown): AiAdminMetrics {
   };
 }
 
-export async function getAiAdminDashboard(): Promise<AiAdminDashboard> {
+function records(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.map(record) : [];
+}
+
+function metricGroup(value: unknown): AiMetricGroup {
+  const data = record(value);
+  return {
+    ...(typeof data.provider_slug === "string" ? { provider_slug: data.provider_slug } : {}),
+    ...(typeof data.feature === "string" ? { feature: data.feature } : {}),
+    requests: Number(data.requests) || 0,
+    attempts: Number(data.attempts) || 0,
+    successes: Number(data.successes) || 0,
+    failures: Number(data.failures) || 0,
+    avg_latency_ms: data.avg_latency_ms == null ? null : Number(data.avg_latency_ms),
+    tokens_in: Number(data.tokens_in) || 0,
+    tokens_out: Number(data.tokens_out) || 0,
+    estimated_cost: Number(data.estimated_cost) || 0,
+    ...(data.fallbacks == null ? {} : { fallbacks: Number(data.fallbacks) || 0 }),
+  };
+}
+
+export function normalizeAiUsageAnalytics(value: unknown) {
+  const data = record(value);
+  const summary = record(data.summary);
+  const productUsers = new Map(
+    records(data.product_users).map((row) => [String(row.user_id), Number(row.events) || 0]),
+  );
+  const users = records(data.users).map((row): AiUserUsageAdminView => ({
+    userId: row.user_id ? String(row.user_id) : null,
+    name: String(row.name ?? (row.user_id ? "Unknown user" : "System")),
+    email: row.email ? String(row.email) : null,
+    currentPlan: row.current_plan ? String(row.current_plan) : null,
+    requests: Number(row.requests) || 0,
+    attempts: Number(row.attempts) || 0,
+    successes: Number(row.successes) || 0,
+    failures: Number(row.failures) || 0,
+    tokensIn: Number(row.tokens_in) || 0,
+    tokensOut: Number(row.tokens_out) || 0,
+    totalTokens: Number(row.total_tokens) || 0,
+    estimatedCost: Number(row.estimated_cost) || 0,
+    averageLatencyMs: row.avg_latency_ms == null ? null : Number(row.avg_latency_ms),
+    featuresUsed: Number(row.features_used) || 0,
+    productEvents: row.user_id ? productUsers.get(String(row.user_id)) ?? 0 : 0,
+    lastRequestAt: row.last_request_at ? String(row.last_request_at) : null,
+  }));
+  const knownUsers = new Set(users.map((user) => user.userId).filter(Boolean));
+  for (const row of records(data.product_users)) {
+    const userId = row.user_id ? String(row.user_id) : null;
+    if (!userId || knownUsers.has(userId)) continue;
+    users.push({
+      userId,
+      name: String(row.name ?? "Unknown user"),
+      email: row.email ? String(row.email) : null,
+      currentPlan: row.current_plan ? String(row.current_plan) : null,
+      requests: 0,
+      attempts: 0,
+      successes: 0,
+      failures: 0,
+      tokensIn: 0,
+      tokensOut: 0,
+      totalTokens: 0,
+      estimatedCost: 0,
+      averageLatencyMs: null,
+      featuresUsed: Number(row.features_used) || 0,
+      productEvents: Number(row.events) || 0,
+      lastRequestAt: row.last_event_at ? String(row.last_event_at) : null,
+    });
+  }
+  users.sort((left, right) => right.totalTokens - left.totalTokens || right.productEvents - left.productEvents);
+  return {
+    metrics: normalizeMetrics({
+      ...summary,
+      providers: records(data.providers).map(metricGroup),
+      features: records(data.features).map(metricGroup),
+    }),
+    users,
+    models: records(data.models).map((row) => ({
+      ...metricGroup(row),
+      provider_slug: String(row.provider_slug ?? "unknown"),
+      model_name: String(row.model_name ?? "unknown"),
+    })),
+    timeline: records(data.timeline).map((row) => ({
+      bucket: String(row.bucket),
+      requests: Number(row.requests) || 0,
+      attempts: Number(row.attempts) || 0,
+      successes: Number(row.successes) || 0,
+      failures: Number(row.failures) || 0,
+      tokensIn: Number(row.tokens_in) || 0,
+      tokensOut: Number(row.tokens_out) || 0,
+      estimatedCost: Number(row.estimated_cost) || 0,
+    })),
+    productFeatures: records(data.product_features).map((row) => ({
+      feature: String(row.feature),
+      events: Number(row.events) || 0,
+      users: Number(row.users) || 0,
+    })),
+  };
+}
+
+function normalizeWindow(value: unknown): AiUsageWindow {
+  return value === "7d" || value === "30d" || value === "90d" ? value : "24h";
+}
+
+function windowStart(window: AiUsageWindow): string {
+  const milliseconds = window === "90d" ? 90 * 86_400_000 : window === "30d" ? 30 * 86_400_000 : window === "7d" ? 7 * 86_400_000 : 86_400_000;
+  return new Date(Date.now() - milliseconds).toISOString();
+}
+
+function normalizeRequestLog(row: Record<string, unknown>): AiRequestLogAdminView {
+  return {
+    id: String(row.id),
+    requestId: String(row.request_id),
+    userId: row.user_id ? String(row.user_id) : null,
+    feature: String(row.feature),
+    agent: String(row.agent),
+    providerSlug: String(row.provider_slug),
+    modelName: String(row.model_name),
+    status: String(row.status),
+    latencyMs: row.latency_ms == null ? null : Number(row.latency_ms),
+    tokensIn: row.tokens_in == null ? null : Number(row.tokens_in),
+    tokensOut: row.tokens_out == null ? null : Number(row.tokens_out),
+    estimatedCost: row.estimated_cost == null ? null : Number(row.estimated_cost),
+    attemptNumber: Number(row.attempt_number) || 1,
+    retryCount: Number(row.retry_count) || 0,
+    fallbackFrom: row.fallback_from ? String(row.fallback_from) : null,
+    errorCode: row.error_code ? String(row.error_code) : null,
+    errorMessage: row.error_message ? String(row.error_message) : null,
+    createdAt: String(row.created_at),
+  };
+}
+
+type AiUsageRowsInput = {
+  logs: Record<string, unknown>[];
+  productEvents?: Record<string, unknown>[];
+  profiles?: Record<string, unknown>[];
+  window?: AiUsageWindow;
+  userLimit?: number;
+};
+
+function groupRows(rows: Record<string, unknown>[], key: (row: Record<string, unknown>) => string) {
+  const groups = new Map<string, Record<string, unknown>[]>();
+  for (const row of rows) {
+    const value = key(row);
+    const group = groups.get(value);
+    if (group) group.push(row);
+    else groups.set(value, [row]);
+  }
+  return groups;
+}
+
+function aggregateLogRows(rows: Record<string, unknown>[]) {
+  const successfulLatencies = rows
+    .filter((row) => row.status === "success")
+    .map((row) => Number(row.latency_ms))
+    .filter(Number.isFinite);
+  return {
+    requests: new Set(rows.map((row) => String(row.request_id))).size,
+    attempts: rows.length,
+    successes: rows.filter((row) => row.status === "success").length,
+    failures: rows.filter((row) => row.status === "failed").length,
+    tokens_in: rows.reduce((sum, row) => sum + (Number(row.tokens_in) || 0), 0),
+    tokens_out: rows.reduce((sum, row) => sum + (Number(row.tokens_out) || 0), 0),
+    estimated_cost: rows.reduce((sum, row) => sum + (Number(row.estimated_cost) || 0), 0),
+    avg_latency_ms: successfulLatencies.length
+      ? Math.round(successfulLatencies.reduce((sum, value) => sum + value, 0) / successfulLatencies.length)
+      : null,
+  };
+}
+
+function usageBucket(createdAt: unknown, window: AiUsageWindow): string {
+  const date = new Date(String(createdAt));
+  if (window === "24h") date.setUTCMinutes(0, 0, 0);
+  else date.setUTCHours(0, 0, 0, 0);
+  return date.toISOString();
+}
+
+export function aggregateAiUsageRows(input: AiUsageRowsInput) {
+  const logs = input.logs;
+  const productEvents = input.productEvents ?? [];
+  const window = normalizeWindow(input.window);
+  const userLimit = integer(input.userLimit, 100, 1, 500);
+  const profiles = new Map(
+    (input.profiles ?? []).map((profile) => [String(profile.id), profile]),
+  );
+  const users = [...groupRows(logs, (row) => (row.user_id ? String(row.user_id) : "__system__"))]
+    .map(([key, rows]) => {
+      const userId = key === "__system__" ? null : key;
+      const profile = userId ? profiles.get(userId) : null;
+      const totals = aggregateLogRows(rows);
+      return {
+        user_id: userId,
+        name: profile?.name ?? (userId ? "Unknown user" : "System"),
+        email: profile?.email ?? null,
+        current_plan: profile?.current_plan ?? null,
+        ...totals,
+        total_tokens: totals.tokens_in + totals.tokens_out,
+        features_used: new Set(rows.map((row) => String(row.feature))).size,
+        last_request_at: rows.reduce<string | null>((latest, row) => {
+          const value = String(row.created_at);
+          return !latest || value > latest ? value : latest;
+        }, null),
+      };
+    })
+    .sort((left, right) => right.total_tokens - left.total_tokens || right.attempts - left.attempts)
+    .slice(0, userLimit);
+  const productUsers = [...groupRows(productEvents, (row) => String(row.user_id))].map(([userId, rows]) => {
+    const profile = profiles.get(userId);
+    return {
+      user_id: userId,
+      name: profile?.name ?? "Unknown user",
+      email: profile?.email ?? null,
+      current_plan: profile?.current_plan ?? null,
+      events: rows.length,
+      features_used: new Set(rows.map((row) => String(row.feature))).size,
+      last_event_at: rows.reduce<string | null>((latest, row) => {
+        const value = String(row.created_at);
+        return !latest || value > latest ? value : latest;
+      }, null),
+    };
+  });
+  const groups = (field: "feature" | "provider_slug") =>
+    [...groupRows(logs, (row) => String(row[field]))].map(([value, rows]) => ({
+      [field]: value,
+      ...aggregateLogRows(rows),
+      ...(field === "provider_slug"
+        ? { fallbacks: rows.filter((row) => Boolean(row.fallback_from)).length }
+        : {}),
+    }));
+  const modelGroups = [...groupRows(logs, (row) => `${String(row.provider_slug)}\u0000${String(row.model_name)}`)]
+    .map(([, rows]) => ({
+      provider_slug: String(rows[0]?.provider_slug ?? "unknown"),
+      model_name: String(rows[0]?.model_name ?? "unknown"),
+      ...aggregateLogRows(rows),
+    }));
+  const timeline = [...groupRows(logs, (row) => usageBucket(row.created_at, window))]
+    .map(([bucket, rows]) => ({ bucket, ...aggregateLogRows(rows) }))
+    .sort((left, right) => left.bucket.localeCompare(right.bucket));
+  const now = Date.now();
+  const summary = aggregateLogRows(logs);
+
+  return normalizeAiUsageAnalytics({
+    summary: {
+      ...summary,
+      active: logs.filter((row) => row.status === "running" && now - Date.parse(String(row.created_at)) <= 600_000).length,
+      active_users: new Set(logs.map((row) => row.user_id).filter(Boolean).map(String)).size,
+      product_active_users: new Set(productEvents.map((row) => String(row.user_id))).size,
+      product_events: productEvents.length,
+      system_requests: new Set(logs.filter((row) => !row.user_id).map((row) => String(row.request_id))).size,
+      average_latency_ms: summary.avg_latency_ms,
+      fallbacks: logs.filter((row) => Boolean(row.fallback_from)).length,
+    },
+    users,
+    product_users: productUsers,
+    features: groups("feature"),
+    providers: groups("provider_slug"),
+    models: modelGroups,
+    timeline,
+    product_features: [...groupRows(productEvents, (row) => String(row.feature))].map(([feature, rows]) => ({
+      feature,
+      events: rows.length,
+      users: new Set(rows.map((row) => String(row.user_id))).size,
+    })),
+  });
+}
+
+type AdminSupabase = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
+
+async function loadAiUsageFallback(
+  supabase: AdminSupabase,
+  startedAt: string,
+  window: AiUsageWindow,
+  userId: string | null,
+  userLimit: number,
+  existingLogs?: Record<string, unknown>[],
+) {
+  let logs = existingLogs;
+  if (!logs) {
+    let query = supabase
+      .from("ai_request_logs")
+      .select("request_id, user_id, feature, provider_slug, model_name, status, latency_ms, tokens_in, tokens_out, estimated_cost, fallback_from, created_at")
+      .gte("created_at", startedAt)
+      .order("created_at", { ascending: false })
+      .limit(1_000);
+    if (userId) query = query.eq("user_id", userId);
+    const result = await query;
+    if (result.error) return null;
+    logs = result.data ?? [];
+  }
+
+  let eventsQuery = supabase
+    .from("usage_events")
+    .select("user_id, feature, created_at")
+    .gte("created_at", startedAt)
+    .order("created_at", { ascending: false })
+    .limit(1_000);
+  if (userId) eventsQuery = eventsQuery.eq("user_id", userId);
+  const eventsResult = await eventsQuery;
+  const userIds = [...new Set([
+    ...logs.map((row) => row.user_id).filter(Boolean).map(String),
+    ...(eventsResult.data ?? []).map((row) => String(row.user_id)),
+  ])];
+  const profilesResult = userIds.length
+    ? await supabase.from("app_users").select("id, name, email, current_plan").in("id", userIds.slice(0, 500))
+    : { data: [] };
+
+  return aggregateAiUsageRows({
+    logs,
+    productEvents: eventsResult.error ? [] : eventsResult.data ?? [],
+    profiles: profilesResult.data ?? [],
+    window,
+    userLimit,
+  });
+}
+
+export async function getAiAdminDashboard(filters: AiDashboardFilters = {}): Promise<AiAdminDashboard> {
+  const window = normalizeWindow(filters.window);
   const fallback: AiAdminDashboard = {
     ready: false,
     error: "Apply the AI orchestration migration before configuring providers.",
     providers: [],
     routes: [],
     recentRequests: [],
+    recentRequestCount: 0,
     metrics: emptyMetrics(),
+    analyticsReady: false,
+    analyticsError: "Apply the AI usage analytics migration.",
+    window,
+    users: [],
+    models: [],
+    timeline: [],
+    productFeatures: [],
   };
   const supabase = getSupabaseAdmin();
   if (!supabase) return { ...fallback, error: "Supabase bootstrap configuration is missing." };
 
-  const [providersResult, keysResult, modelsResult, routesResult, logsResult, metricsResult] = await Promise.all([
+  const startedAt = windowStart(window);
+  const userId = typeof filters.userId === "string" && /^[a-zA-Z0-9_:\-|]{3,200}$/.test(filters.userId) ? filters.userId : null;
+  const feature = typeof filters.feature === "string" && /^[a-z0-9_-]{1,80}$/i.test(filters.feature) ? filters.feature : null;
+  const provider = typeof filters.provider === "string" && /^[a-z0-9_-]{1,80}$/i.test(filters.provider) ? filters.provider : null;
+  const status = filters.status === "running" || filters.status === "success" || filters.status === "failed" ? filters.status : null;
+  const page = integer(filters.page, 1, 1, 10_000);
+  const pageSize = 50;
+  let logsQuery = supabase
+    .from("ai_request_logs")
+    .select("id, request_id, user_id, feature, agent, provider_slug, model_name, status, latency_ms, tokens_in, tokens_out, estimated_cost, attempt_number, retry_count, fallback_from, error_code, error_message, created_at", { count: "exact" })
+    .gte("created_at", startedAt)
+    .order("created_at", { ascending: false })
+    .range((page - 1) * pageSize, page * pageSize - 1);
+  if (userId) logsQuery = logsQuery.eq("user_id", userId);
+  if (feature) logsQuery = logsQuery.eq("feature", feature);
+  if (provider) logsQuery = logsQuery.eq("provider_slug", provider);
+  if (status) logsQuery = logsQuery.eq("status", status);
+
+  const [providersResult, keysResult, modelsResult, routesResult, logsResult, metricsResult, analyticsResult] = await Promise.all([
     supabase.from("ai_providers").select("*").order("priority"),
     supabase.from("ai_provider_keys").select("id, provider_id, label, masked_value, enabled, priority, consecutive_failures, circuit_open_until, last_success_at, last_error_at, last_error").order("priority"),
     supabase.from("ai_models").select("*").order("priority"),
     supabase.from("ai_feature_routes").select("*").order("feature"),
-    supabase.from("ai_request_logs").select("id, request_id, user_id, feature, agent, provider_slug, model_name, status, latency_ms, tokens_in, tokens_out, estimated_cost, attempt_number, retry_count, fallback_from, error_code, error_message, created_at").order("created_at", { ascending: false }).limit(100),
-    supabase.rpc("get_ai_admin_metrics", { window_start: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString() }),
+    logsQuery,
+    supabase.rpc("get_ai_admin_metrics", { window_start: startedAt }),
+    supabase.rpc("get_ai_usage_analytics", {
+      p_window_start: startedAt,
+      p_window_end: new Date().toISOString(),
+      p_user_id: null,
+      p_user_limit: 200,
+    }),
   ]);
   const firstError = providersResult.error ?? keysResult.error ?? modelsResult.error ?? routesResult.error ?? logsResult.error ?? metricsResult.error;
   if (firstError) {
@@ -310,26 +739,14 @@ export async function getAiAdminDashboard(): Promise<AiAdminDashboard> {
     timeoutMs: row.timeout_ms == null ? null : Number(row.timeout_ms),
   }));
 
-  const recentRequests: AiRequestLogAdminView[] = (logsResult.data ?? []).map((row) => ({
-    id: String(row.id),
-    requestId: String(row.request_id),
-    userId: row.user_id ? String(row.user_id) : null,
-    feature: String(row.feature),
-    agent: String(row.agent),
-    providerSlug: String(row.provider_slug),
-    modelName: String(row.model_name),
-    status: String(row.status),
-    latencyMs: row.latency_ms == null ? null : Number(row.latency_ms),
-    tokensIn: row.tokens_in == null ? null : Number(row.tokens_in),
-    tokensOut: row.tokens_out == null ? null : Number(row.tokens_out),
-    estimatedCost: row.estimated_cost == null ? null : Number(row.estimated_cost),
-    attemptNumber: Number(row.attempt_number) || 1,
-    retryCount: Number(row.retry_count) || 0,
-    fallbackFrom: row.fallback_from ? String(row.fallback_from) : null,
-    errorCode: row.error_code ? String(row.error_code) : null,
-    errorMessage: row.error_message ? String(row.error_message) : null,
-    createdAt: String(row.created_at),
-  }));
+  const recentRequests = (logsResult.data ?? []).map((row) => normalizeRequestLog(row));
+  const analytics = analyticsResult.error ? null : normalizeAiUsageAnalytics(analyticsResult.data);
+  const fallbackAnalytics = analytics
+    ? null
+    : await loadAiUsageFallback(supabase, startedAt, window, null, 200);
+  if (analyticsResult.error && !isMissingSchemaError(analyticsResult.error)) {
+    console.error("[admin-ai] usage analytics read failed:", analyticsResult.error.message);
+  }
 
   return {
     ready: true,
@@ -337,7 +754,109 @@ export async function getAiAdminDashboard(): Promise<AiAdminDashboard> {
     providers,
     routes,
     recentRequests,
-    metrics: normalizeMetrics(metricsResult.data),
+    recentRequestCount: logsResult.count ?? recentRequests.length,
+    metrics: analytics?.metrics ?? fallbackAnalytics?.metrics ?? normalizeMetrics(metricsResult.data),
+    analyticsReady: Boolean(analytics),
+    analyticsError: analytics ? null : "Apply 20260710165256_ai_usage_analytics.sql for scalable database aggregation; current values use a bounded server fallback.",
+    window,
+    users: analytics?.users ?? fallbackAnalytics?.users ?? [],
+    models: analytics?.models ?? fallbackAnalytics?.models ?? [],
+    timeline: analytics?.timeline ?? fallbackAnalytics?.timeline ?? [],
+    productFeatures: analytics?.productFeatures ?? fallbackAnalytics?.productFeatures ?? [],
+  };
+}
+
+export async function getAiUsageOverview(requestedWindow: AiUsageWindow = "24h"): Promise<AiUsageOverview> {
+  const window = normalizeWindow(requestedWindow);
+  const fallback: AiUsageOverview = {
+    ready: false,
+    error: "Apply 20260710165256_ai_usage_analytics.sql to enable AI usage analytics.",
+    window,
+    metrics: emptyMetrics(),
+    users: [],
+    models: [],
+    timeline: [],
+    productFeatures: [],
+  };
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return { ...fallback, error: "Supabase bootstrap configuration is missing." };
+  const { data, error } = await supabase.rpc("get_ai_usage_analytics", {
+    p_window_start: windowStart(window),
+    p_window_end: new Date().toISOString(),
+    p_user_id: null,
+    p_user_limit: 10,
+  });
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("[admin-ai] usage overview failed:", error.message);
+    const analytics = await loadAiUsageFallback(supabase, windowStart(window), window, null, 10);
+    return analytics
+      ? { ...fallback, ...analytics, error: "Apply 20260710165256_ai_usage_analytics.sql for scalable database aggregation; current values use a bounded server fallback." }
+      : { ...fallback, error: isMissingSchemaError(error) ? fallback.error : "AI usage analytics could not be loaded." };
+  }
+  const analytics = normalizeAiUsageAnalytics(data);
+  return { ready: true, error: null, window, ...analytics };
+}
+
+export async function getAiUserUsage(userId: string, requestedWindow: AiUsageWindow = "30d"): Promise<AiUserUsageDetail> {
+  const window = normalizeWindow(requestedWindow);
+  const fallback: AiUserUsageDetail = {
+    ready: false,
+    error: "Apply 20260710165256_ai_usage_analytics.sql to enable per-user AI usage.",
+    window,
+    metrics: emptyMetrics(),
+    user: null,
+    models: [],
+    timeline: [],
+    productFeatures: [],
+    recentRequests: [],
+  };
+  if (!/^[a-zA-Z0-9_:\-|]{3,200}$/.test(userId)) return { ...fallback, error: "Invalid user id." };
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return { ...fallback, error: "Supabase bootstrap configuration is missing." };
+  const startedAt = windowStart(window);
+  const [analyticsResult, logsResult] = await Promise.all([
+    supabase.rpc("get_ai_usage_analytics", {
+      p_window_start: startedAt,
+      p_window_end: new Date().toISOString(),
+      p_user_id: userId,
+      p_user_limit: 1,
+    }),
+    supabase
+      .from("ai_request_logs")
+      .select("id, request_id, user_id, feature, agent, provider_slug, model_name, status, latency_ms, tokens_in, tokens_out, estimated_cost, attempt_number, retry_count, fallback_from, error_code, error_message, created_at")
+      .eq("user_id", userId)
+      .gte("created_at", startedAt)
+      .order("created_at", { ascending: false })
+      .limit(1_000),
+  ]);
+  if (logsResult.error) {
+    if (!isMissingSchemaError(logsResult.error)) console.error("[admin-ai] user usage read failed:", logsResult.error.message);
+    return { ...fallback, error: isMissingSchemaError(logsResult.error) ? fallback.error : "User AI usage could not be loaded." };
+  }
+  if (analyticsResult.error) {
+    if (!isMissingSchemaError(analyticsResult.error)) console.error("[admin-ai] user usage read failed:", analyticsResult.error.message);
+    const analytics = await loadAiUsageFallback(supabase, startedAt, window, userId, 1, logsResult.data ?? []);
+    return {
+      ...fallback,
+      ...(analytics ?? {}),
+      error: analytics
+        ? "Apply 20260710165256_ai_usage_analytics.sql for scalable database aggregation; current values use a bounded server fallback."
+        : fallback.error,
+      user: analytics?.users.find((user) => user.userId === userId) ?? null,
+      recentRequests: (logsResult.data ?? []).slice(0, 100).map((row) => normalizeRequestLog(row)),
+    };
+  }
+  const analytics = normalizeAiUsageAnalytics(analyticsResult.data);
+  return {
+    ready: true,
+    error: null,
+    window,
+    metrics: analytics.metrics,
+    user: analytics.users.find((user) => user.userId === userId) ?? null,
+    models: analytics.models,
+    timeline: analytics.timeline,
+    productFeatures: analytics.productFeatures,
+    recentRequests: (logsResult.data ?? []).slice(0, 100).map((row) => normalizeRequestLog(row)),
   };
 }
 

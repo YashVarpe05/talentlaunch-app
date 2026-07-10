@@ -326,7 +326,7 @@ function ReportDocument({ report, filename }: { report: ResumeReport; filename?:
           <View style={styles.titleRow}>
             <View style={styles.scoreBox}>
               <Text style={styles.score}>{report.overallScore}</Text>
-              <Text style={styles.scoreLabel}>ATS score</Text>
+              <Text style={styles.scoreLabel}>Resume quality</Text>
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.headline}>{report.summary.headline}</Text>

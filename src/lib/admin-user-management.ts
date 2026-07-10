@@ -3,6 +3,7 @@ import "server-only";
 import { clerkClient } from "@clerk/nextjs/server";
 import type { AdminUser } from "./admin";
 import { hasBootstrapAdminAccess } from "./admin";
+import { getAiUserUsage, type AiUserUsageDetail } from "./admin-ai";
 import { recordAdminAudit } from "./admin-config";
 import { saveBaseResume, validateLinkedInUrl } from "./base-resume";
 import { scanGithubPublicProfile } from "./github-public-scan";
@@ -163,6 +164,7 @@ export type AdminUserDetail = {
   projectUnlocks: Record<string, unknown>[];
   payments: Record<string, unknown>[];
   usageEvents: Record<string, unknown>[];
+  aiUsage: AiUserUsageDetail;
   auditLogs: Record<string, unknown>[];
 };
 
@@ -360,7 +362,7 @@ export async function getAdminUserDetail(
     };
   }
 
-  const [clerk, base, checker, legacy, applications, jds, github, linkedin, projects, templates, unlocks, payments, usage, audits] =
+  const [clerk, base, checker, legacy, applications, jds, github, linkedin, projects, templates, unlocks, payments, usage, aiUsage, audits] =
     await Promise.all([
       loadClerkUser(userId),
       supabase.from("base_resumes").select("id, version, original_name, file_path, file_mime, file_size, parsed_data, report, overall_score, target_role, links, github_scan, linkedin_scan, is_current, uploaded_at, updated_at", { count: "exact" }).eq("user_id", userId).order("version", { ascending: false }).limit(50),
@@ -375,6 +377,7 @@ export async function getAdminUserDetail(
       supabase.from("project_unlocks").select("id, template_ref, admin_template_id, payment_id, amount, currency, source, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
       supabase.from("payments").select("id, plan_id, item_type, item_id, amount, currency, status, provider, razorpay_order_id, razorpay_payment_id, refund_id, refunded_at, metadata, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
       supabase.from("usage_events").select("id, feature, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
+      getAiUserUsage(userId, "30d"),
       supabase.from("admin_audit_logs").select("id, admin_user_id, action, target_type, target_id, metadata, created_at", { count: "exact" }).eq("target_id", userId).order("created_at", { ascending: false }).limit(100),
     ]);
 
@@ -424,6 +427,7 @@ export async function getAdminUserDetail(
       projectUnlocks: rows(unlocks as QueryResult),
       payments: rows(payments as QueryResult),
       usageEvents: rows(usage as QueryResult),
+      aiUsage,
       auditLogs: rows(audits as QueryResult),
     },
   };

@@ -1,6 +1,6 @@
 import { blocksToMarkdown, markdownToBlocks, type Block } from "./resume-blocks";
 
-export type TiptapMark = { type: "bold" | "italic" };
+export type TiptapMark = { type: "bold" | "italic" | "link"; attrs?: { href?: string } };
 export type TiptapNode = {
   type: string;
   text?: string;
@@ -24,14 +24,17 @@ function plainNode(text: string, marks?: TiptapMark[]): TiptapNode {
 
 export function inlineMarkdownToTiptapContent(text: string): TiptapNode[] {
   const nodes: TiptapNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  const pattern = /(\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)\s]+\)|\*\*[^*]+\*\*|\*[^*]+\*)/gi;
   let lastIndex = 0;
 
   for (const match of text.matchAll(pattern)) {
     const index = match.index ?? 0;
     if (index > lastIndex) nodes.push(plainNode(text.slice(lastIndex, index)));
     const token = match[0];
-    if (token.startsWith("**")) {
+    const link = /^\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)$/i.exec(token);
+    if (link) {
+      nodes.push(plainNode(link[1], [{ type: "link", attrs: { href: link[2] } }]));
+    } else if (token.startsWith("**")) {
       nodes.push(plainNode(token.slice(2, -2), [{ type: "bold" }]));
     } else {
       nodes.push(plainNode(token.slice(1, -1), [{ type: "italic" }]));
@@ -49,10 +52,12 @@ function inlineContentToMarkdown(content: TiptapNode[] | undefined): string {
       if (node.type === "hardBreak") return " ";
       if (node.type !== "text") return inlineContentToMarkdown(node.content);
       const raw = node.text ?? "";
-      const marks = node.marks?.map((mark) => mark.type) ?? [];
-      if (marks.includes("bold")) return `**${raw}**`;
-      if (marks.includes("italic")) return `*${raw}*`;
-      return raw;
+      const marks = node.marks ?? [];
+      let formatted = raw;
+      if (marks.some((mark) => mark.type === "bold")) formatted = `**${formatted}**`;
+      if (marks.some((mark) => mark.type === "italic")) formatted = `*${formatted}*`;
+      const href = marks.find((mark) => mark.type === "link")?.attrs?.href;
+      return href && /^(?:https?:\/\/|mailto:)/i.test(href) ? `[${formatted}](${href})` : formatted;
     })
     .join("")
     .replace(/\s+/g, " ")

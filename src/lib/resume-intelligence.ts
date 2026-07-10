@@ -241,7 +241,9 @@ function runContentEngine(input: IntelligenceInput, bullets: BulletObservation[]
   const clear = bullets.filter((item) => item.action && item.words >= 7 && item.words <= 32).length;
   const specific = bullets.filter((item) => item.depth || item.scope || findKnownResumeSkills(item.bullet.text).length > 0).length;
   const agency = bullets.filter((item) => item.action).length;
-  const normalized = bullets.map((item) => new Set(item.bullet.text.toLowerCase().split(/[^a-z0-9+#.]+/).filter((word) => word.length > 3)));
+  const normalized = bullets
+    .slice(0, 300)
+    .map((item) => new Set(item.bullet.text.toLowerCase().split(/[^a-z0-9+#.]+/).filter((word) => word.length > 3)));
   let duplicatePairs = 0;
   for (let left = 0; left < normalized.length; left += 1) for (let right = left + 1; right < normalized.length; right += 1) {
     const overlap = [...normalized[left]].filter((token) => normalized[right].has(token)).length;

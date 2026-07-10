@@ -110,8 +110,10 @@ export async function getResumeBuilderState(userId: string) {
   };
 }
 
-export async function saveResumeBuilderDraft(input: { userId: string; baseVersionId: string; title: string; markdown: string; settings: unknown; hiddenSections: unknown }): Promise<ResumeBuilderDraft> {
-  const base = await currentBase(input.userId);
+async function saveResumeBuilderDraftForBase(
+  input: { userId: string; baseVersionId: string; title: string; markdown: string; settings: unknown; hiddenSections: unknown },
+  base: Awaited<ReturnType<typeof currentBase>>,
+): Promise<ResumeBuilderDraft> {
   if (base.version.id !== input.baseVersionId) throw new ResumeBuilderError("STALE_BASE_VERSION", "The Base Resume changed. Reload before saving this draft.", 409);
   const markdown = input.markdown.replace(/\r\n/g, "\n").trim();
   if (markdown.length < 50 || markdown.length > 120_000) throw new ResumeBuilderError("DRAFT_INVALID", "The draft must contain 50 to 120,000 characters.", 400);
@@ -125,6 +127,10 @@ export async function saveResumeBuilderDraft(input: { userId: string; baseVersio
   }, { onConflict: "user_id,base_resume_id" }).select("id, base_resume_id, base_version_id, title, builder_markdown, builder_settings, hidden_sections, updated_at").single();
   if (error || !data) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The draft could not be saved.", 503);
   return { id: String(data.id), baseResumeId: String(data.base_resume_id), baseVersionId: String(data.base_version_id), title: String(data.title), markdown: String(data.builder_markdown), settings: normalizeBuilderSettings(data.builder_settings), hiddenSections: hiddenSections(data.hidden_sections), updatedAt: String(data.updated_at) };
+}
+
+export async function saveResumeBuilderDraft(input: { userId: string; baseVersionId: string; title: string; markdown: string; settings: unknown; hiddenSections: unknown }): Promise<ResumeBuilderDraft> {
+  return saveResumeBuilderDraftForBase(input, await currentBase(input.userId));
 }
 
 export async function discardResumeBuilderDraft(userId: string): Promise<void> {
@@ -142,6 +148,7 @@ export async function createResumeVariant(input: { userId: string; name: string;
   const supabase = client();
   if (input.applicationId) {
     const owned = await supabase.from("applications").select("id").eq("id", input.applicationId).eq("user_id", input.userId).maybeSingle();
+    if (owned.error) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The selected application could not be verified.", 503);
     if (!owned.data) throw new ResumeBuilderError("APPLICATION_NOT_FOUND", "The selected application was not found.", 404);
   }
   const settings = normalizeBuilderSettings(input.settings);
@@ -153,11 +160,23 @@ export async function createResumeVariant(input: { userId: string; name: string;
     tailoring_report: input.tailoringReport ?? null, status: "ready",
   }).select("id, name, variant_type, target_role, company, base_version_id, application_id, status, updated_at").single();
   if (error || !data) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The Resume Variant could not be created.", 503);
-  if (input.applicationId) await supabase.from("applications").update({ resume_variant_id: data.id, tailoring_report: input.tailoringReport ?? null, updated_at: new Date().toISOString() }).eq("id", input.applicationId).eq("user_id", input.userId);
+  if (input.applicationId) {
+    const linked = await supabase
+      .from("applications")
+      .update({ resume_variant_id: data.id, tailoring_report: input.tailoringReport ?? null, updated_at: new Date().toISOString() })
+      .eq("id", input.applicationId)
+      .eq("user_id", input.userId)
+      .select("id")
+      .maybeSingle();
+    if (linked.error || !linked.data) {
+      await supabase.from("resume_variants").delete().eq("id", data.id).eq("user_id", input.userId);
+      throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The Resume Variant could not be linked to the selected application.", 503);
+    }
+  }
   return variantSummary(data);
 }
 
-export async function getResumeVariant(userId: string, variantId: string) {
+async function loadResumeVariant(userId: string, variantId: string) {
   const supabase = client();
   const { data, error } = await supabase.from("resume_variants").select("id, name, variant_type, target_role, company, base_resume_id, base_version_id, application_id, content_patch, presentation_patch, tailoring_report, status, created_at, updated_at").eq("id", variantId).eq("user_id", userId).maybeSingle();
   if (error || !data) throw new ResumeBuilderError("VARIANT_NOT_FOUND", "Resume Variant not found.", 404);
@@ -165,22 +184,24 @@ export async function getResumeVariant(userId: string, variantId: string) {
   if (!version) throw new ResumeBuilderError("VARIANT_NOT_FOUND", "The variant's Base Resume version is unavailable.", 404);
   const baseMarkdown = resumeTextToMarkdown(version.documentText);
   const patch = data.content_patch as ResumeVariantPatch;
-  return {
+  const variant = {
     ...variantSummary(data), baseResumeId: String(data.base_resume_id), baseVersionNumber: version.versionNumber,
     markdown: applyResumeVariantPatch(baseMarkdown, patch), settings: normalizeBuilderSettings({ ...DEFAULT_BUILDER_SETTINGS, ...(data.presentation_patch as object) }),
     comparison: compareResumeVariant(baseMarkdown, patch), tailoringReport: data.tailoring_report ?? null, createdAt: String(data.created_at),
   };
+  return { variant, sourceMarkdown: baseMarkdown };
+}
+
+export async function getResumeVariant(userId: string, variantId: string) {
+  return (await loadResumeVariant(userId, variantId)).variant;
 }
 
 export async function restoreResumeVariantToDraft(userId: string, variantId: string): Promise<ResumeBuilderDraft> {
-  const variant = await getResumeVariant(userId, variantId);
+  const { variant, sourceMarkdown } = await loadResumeVariant(userId, variantId);
   const current = await currentBase(userId);
-  const source = await getResumeVersion(userId, variant.baseVersionId);
-  if (!source) throw new ResumeBuilderError("VARIANT_NOT_FOUND", "The variant's source version is unavailable.", 404);
-  const sourceMarkdown = resumeTextToMarkdown(source.documentText);
   const patch = buildResumeVariantPatch(sourceMarkdown, variant.markdown);
   const merged = applyResumeVariantPatch(current.markdown, patch);
-  return saveResumeBuilderDraft({ userId, baseVersionId: current.version.id, title: `${variant.name} Draft`, markdown: merged, settings: variant.settings, hiddenSections: {} });
+  return saveResumeBuilderDraftForBase({ userId, baseVersionId: current.version.id, title: `${variant.name} Draft`, markdown: merged, settings: variant.settings, hiddenSections: {} }, current);
 }
 
 export async function archiveResumeVariant(userId: string, variantId: string): Promise<void> {

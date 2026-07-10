@@ -6,6 +6,7 @@ import type { MatchResult } from "@/lib/ai";
 import type { ProjectSuggestion } from "@/lib/project-gap";
 import { ScoreGauge } from "@/components/score-gauge";
 import { OptimizerEditor } from "./optimizer-editor";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 const categories = [
   { id: "dsa", label: "DSA / Core" },
@@ -16,6 +17,7 @@ const categories = [
 type Status = "idle" | "loading" | "done" | "error";
 
 export function MatchFlow({ canOptimize, canGithub }: { canOptimize: boolean; canGithub: boolean }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [category, setCategory] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [jd, setJd] = useState("");
@@ -54,7 +56,7 @@ export function MatchFlow({ canOptimize, canGithub }: { canOptimize: boolean; ca
     fd.append("jd", jd);
     if (category) fd.append("category", category);
     try {
-      const res = await fetch("/api/resume/match", { method: "POST", body: fd });
+      const res = await authenticatedFetch("/api/resume/match", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) {
         setError(data.error ?? "Something went wrong.");
@@ -84,7 +86,7 @@ export function MatchFlow({ canOptimize, canGithub }: { canOptimize: boolean; ca
     if (category) fd.append("category", category);
     if (resumeId) fd.append("resumeId", resumeId);
     try {
-      const res = await fetch("/api/resume/optimize", { method: "POST", body: fd });
+      const res = await authenticatedFetch("/api/resume/optimize", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) {
         setError(data.error ?? "Could not optimize the resume.");

@@ -1,5 +1,6 @@
 import { MAX_UPLOAD_BYTES } from "./limits";
-import { detectResumeFileKind, type ResumeFileKind } from "./extract";
+import { detectResumeFileKind } from "./resume-file-kind";
+import type { ResumeFileKind } from "./resume-parser-types";
 import { safeResumeFilename, sanitizeResumeFilename, sha256Hex } from "./resume-foundation";
 
 const PDF_MIMES = new Set(["application/pdf", "application/octet-stream", ""]);

@@ -65,6 +65,7 @@ assert.ok(management.includes("client.users.banUser"));
 assert.ok(management.includes("client.users.lockUser"));
 assert.ok(management.includes("You cannot deactivate, suspend, or ban your own account"));
 assert.ok(management.includes('select("id, github_username, profile_score, repo_count, audit_gaps, audited_at, created_at")'));
+assert.ok(management.includes('getAiUserUsage(userId, "30d")'), "user detail loads per-user AI token usage");
 assert.ok(!management.includes("access_token_encrypted\""), "admin detail never selects the GitHub OAuth token");
 assert.ok(management.includes("changes"), "field mutations write previous/next audit changes");
 assert.ok(actions.includes("getCurrentAdmin()"), "every user action is protected server-side");
@@ -73,6 +74,7 @@ assert.ok(serverAuth.includes('.select("account_status")'), "shared API auth che
 assert.ok(users.includes('.select("id, email, name, current_plan, is_admin")'), "paid plans survive the migration transition");
 assert.ok(admin.includes('.select("is_admin")'), "database admins survive the migration transition");
 assert.ok(detailPage.includes("Password resets stay in Clerk"));
+assert.ok(detailPage.includes('id="ai-usage"') && detailPage.includes("Total tokens"), "user detail renders AI and API usage");
 assert.ok(!detailPage.includes('name="password"'), "admin UI never handles plaintext passwords");
 
 console.log("admin user management tests passed");

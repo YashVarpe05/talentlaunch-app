@@ -149,6 +149,8 @@ React, Next.js`);
   check("tiptap doc roundtrip keeps name", tiptapRoundtrip.startsWith("# Yash Varpe"), tiptapRoundtrip);
   check("tiptap doc roundtrip keeps bullets", tiptapRoundtrip.includes("- I built dashboard") && tiptapRoundtrip.includes("- Worked on APIs"), tiptapRoundtrip);
   check("tiptap doc roundtrip stays neutral", !/IIT Patna|roll no|signature/i.test(tiptapRoundtrip), tiptapRoundtrip);
+  const linkedRoundtrip = tiptapDocToMarkdown(markdownToTiptapDoc("# Yash Varpe\n\n[Portfolio](https://example.com)\n"));
+  check("tiptap doc roundtrip preserves safe links", linkedRoundtrip.includes("[Portfolio](https://example.com)"), linkedRoundtrip);
 
   const templateSettings = normalizeBuilderSettings({
     templateId: "tech-modern",

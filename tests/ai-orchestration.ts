@@ -8,6 +8,8 @@ import {
   type AiRoutingCandidate,
 } from "../src/lib/ai-routing";
 import {
+  aggregateAiUsageRows,
+  normalizeAiUsageAnalytics,
   validateAiFeatureRouteInput,
   validateAiModelInput,
   validateAiProviderInput,
@@ -94,6 +96,54 @@ assert.match(validateAiFeatureRouteInput({
   maxAttempts: 3,
 }) ?? "", /requires at least one/i);
 
+const usage = normalizeAiUsageAnalytics({
+  summary: { requests: 3, attempts: 4, successes: 3, failures: 1, tokens_in: 120, tokens_out: 30, estimated_cost: 0.002, active_users: 1, product_events: 8, product_active_users: 2 },
+  users: [{ user_id: "user_1", name: "One", email: "one@example.com", current_plan: "full_package", requests: 3, attempts: 4, successes: 3, failures: 1, tokens_in: 120, tokens_out: 30, total_tokens: 150, estimated_cost: 0.002, avg_latency_ms: 400, features_used: 2, last_request_at: "2026-07-10T10:00:00Z" }],
+  product_users: [{ user_id: "user_1", name: "One", events: 5, features_used: 2 }, { user_id: "user_2", name: "Two", events: 3, features_used: 1 }],
+  features: [{ feature: "resume_check", requests: 3, attempts: 4, successes: 3, failures: 1, tokens_in: 120, tokens_out: 30, estimated_cost: 0.002 }],
+  providers: [{ provider_slug: "openai", requests: 3, attempts: 4, successes: 3, failures: 1, tokens_in: 120, tokens_out: 30, estimated_cost: 0.002 }],
+  models: [{ provider_slug: "openai", model_name: "model", requests: 3, attempts: 4, successes: 3, failures: 1, tokens_in: 120, tokens_out: 30, estimated_cost: 0.002 }],
+  timeline: [{ bucket: "2026-07-10T10:00:00Z", requests: 3, attempts: 4, successes: 3, failures: 1, tokens_in: 120, tokens_out: 30, estimated_cost: 0.002 }],
+  product_features: [{ feature: "resume_check", events: 5, users: 1 }],
+});
+assert.equal(usage.metrics.tokensIn + usage.metrics.tokensOut, 150);
+assert.equal(usage.users.find((user) => user.userId === "user_1")?.productEvents, 5, "AI and product usage merge by user id");
+assert.equal(usage.users.find((user) => user.userId === "user_2")?.totalTokens, 0, "product-only users remain visible");
+assert.equal(usage.models[0]?.model_name, "model");
+assert.equal(usage.timeline[0]?.tokensOut, 30);
+
+const fallbackUsage = aggregateAiUsageRows({
+  window: "30d",
+  logs: [
+    { request_id: "request_1", user_id: "user_1", feature: "resume_check", provider_slug: "gemini", model_name: "flash", status: "failed", latency_ms: 200, tokens_in: 10, tokens_out: 0, estimated_cost: 0, fallback_from: null, created_at: "2026-07-10T10:00:00Z" },
+    { request_id: "request_1", user_id: "user_1", feature: "resume_check", provider_slug: "openai", model_name: "mini", status: "success", latency_ms: 400, tokens_in: 20, tokens_out: 30, estimated_cost: 0.002, fallback_from: "gemini:flash", created_at: "2026-07-10T10:00:01Z" },
+    { request_id: "request_2", user_id: "user_2", feature: "github_readme", provider_slug: "gemini", model_name: "flash", status: "success", latency_ms: 100, tokens_in: 5, tokens_out: 15, estimated_cost: 0.001, fallback_from: null, created_at: "2026-07-10T11:00:00Z" },
+  ],
+  productEvents: [
+    { user_id: "user_1", feature: "resume_check", created_at: "2026-07-10T10:00:00Z" },
+    { user_id: "user_1", feature: "resume_export", created_at: "2026-07-10T10:10:00Z" },
+  ],
+  profiles: [
+    { id: "user_1", name: "One", email: "one@example.com", current_plan: "full_package" },
+    { id: "user_2", name: "Two", email: "two@example.com", current_plan: "free" },
+  ],
+});
+assert.equal(fallbackUsage.metrics.requests, 2, "fallback deduplicates provider attempts into requests");
+assert.equal(fallbackUsage.metrics.attempts, 3);
+assert.equal(fallbackUsage.metrics.fallbacks, 1);
+assert.equal(fallbackUsage.users.find((user) => user.userId === "user_1")?.totalTokens, 60);
+assert.equal(fallbackUsage.users.find((user) => user.userId === "user_1")?.productEvents, 2);
+assert.equal(fallbackUsage.models.length, 2);
+
+const aiAdminPage = fs.readFileSync(
+  path.join(process.cwd(), "src/app/dashboard/admin/ai/page.tsx"),
+  "utf8",
+);
+assert.ok(
+  !/formAction=\{[^}]+\}[^>]*\bname=/.test(aiAdminPage),
+  "server-action buttons do not override React's action name",
+);
+
 const migration = fs.readFileSync(
   path.join(process.cwd(), "supabase/migrations/20260709204154_ai_orchestration.sql"),
   "utf8",
@@ -108,6 +158,15 @@ assert.ok(!/ai_request_logs[\s\S]{0,800}\b(prompt|system_prompt|response_text)\b
 for (const slug of ["openai", "gemini", "anthropic", "xai", "mistral", "groq", "together", "openrouter", "cohere", "deepseek", "ollama", "azure_openai", "aws_bedrock", "vertex_ai"]) {
   assert.ok(migration.includes(`('${slug}'`), `${slug} provider is seeded`);
 }
+const usageMigration = fs.readFileSync(
+  path.join(process.cwd(), "supabase/migrations/20260710165256_ai_usage_analytics.sql"),
+  "utf8",
+);
+assert.ok(usageMigration.includes("create or replace function public.get_ai_usage_analytics"));
+assert.ok(usageMigration.includes("security invoker"), "usage analytics does not bypass RLS");
+assert.ok(usageMigration.includes("from public, anon, authenticated"), "usage analytics is unavailable to browser roles");
+assert.ok(usageMigration.includes("to service_role"), "usage analytics is server-only");
+assert.ok(!/\b(prompt|response_text|system_prompt)\b/i.test(usageMigration), "usage analytics never stores or returns AI content");
 
 async function checkFailover() {
   const savedEnv = { ...process.env };

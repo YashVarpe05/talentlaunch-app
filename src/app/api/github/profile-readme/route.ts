@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getAuthUserId } from "@/lib/server-auth";
 import { ensureProfileRepo, isGithubConfigured, isGithubDevModeAllowed, listRepos, pushFiles } from "@/lib/github";
 import { getIntegration } from "@/lib/github-store";
-import { generateProfileReadme } from "@/lib/ai";
+import { AiBusyError, generateProfileReadme } from "@/lib/ai";
 import { ensureAppUser } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
@@ -22,7 +22,9 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const action = body.action === "push" ? "push" : "generate";
 
-  const integration = await getIntegration(userId);
+  const configured = await isGithubConfigured();
+  const devMode = !configured && isGithubDevModeAllowed();
+  const integration = await getIntegration(userId) ?? (devMode ? { username: "dev-user", token: "" } : null);
   if (!integration) {
     return NextResponse.json({ error: "Connect your GitHub account first." }, { status: 400 });
   }
@@ -31,7 +33,12 @@ export async function POST(req: Request) {
     const limited = await enforceDailyLimit(userId, user?.current_plan ?? "free", "github_readme");
     if (limited) return limited;
     try {
-      const repos = (await listRepos(integration.token)).filter((r) => !r.fork);
+      const repos = devMode
+        ? [
+            { name: "resume-workbench", description: "Resume analysis workspace", language: "TypeScript", fork: false },
+            { name: "application-tracker", description: "Job application tracker", language: "JavaScript", fork: false },
+          ]
+        : (await listRepos(integration.token)).filter((repo) => !repo.fork);
       const languages = [...new Set(repos.map((r) => r.language).filter(Boolean) as string[])];
       const markdown = await withAiRequestContext(userId, () =>
         generateProfileReadme({
@@ -47,8 +54,9 @@ export async function POST(req: Request) {
         );
       }
       return NextResponse.json({ markdown, username: integration.username });
-    } catch (e) {
-      console.error("[github/profile-readme] generate failed:", e);
+    } catch (error) {
+      if (error instanceof AiBusyError) return NextResponse.json({ error: error.message }, { status: 503 });
+      console.error("[github/profile-readme] generate failed:", error);
       return NextResponse.json({ error: "Couldn't read your repos — try again shortly." }, { status: 502 });
     }
   }
@@ -58,8 +66,8 @@ export async function POST(req: Request) {
   if (!markdown.trim()) return NextResponse.json({ error: "Nothing to push." }, { status: 400 });
   if (markdown.length > MAX_TEXT_CHARS) return NextResponse.json({ error: "README too large." }, { status: 400 });
 
-  if (!(await isGithubConfigured())) {
-    if (!isGithubDevModeAllowed()) {
+  if (!configured) {
+    if (!devMode) {
       return NextResponse.json({ error: "GitHub OAuth is not configured." }, { status: 503 });
     }
     await new Promise((r) => setTimeout(r, 900));

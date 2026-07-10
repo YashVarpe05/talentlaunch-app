@@ -35,6 +35,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     );
   }
   const schemaHealth = await getAdminSchemaHealth();
+  const coreSchemaIssue = schemaHealth.missingTables.length > 0 || schemaHealth.inaccessibleTables.length > 0;
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -59,11 +60,21 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       </nav>
       {!schemaHealth.ok && (
         <div className="mt-5 rounded-xl border border-amber-400/25 bg-amber-400/[0.07] p-4 text-sm text-amber-100">
-          <p className="font-medium">Admin database is not fully ready.</p>
-          <p className="mt-1 text-amber-100/75">
-            {schemaHealth.message} Apply pending files in <code>supabase/migrations</code>, including{" "}
-            <code>20260709200629_admin_user_management.sql</code>, in Supabase SQL editor.
+          <p className="font-medium">
+            {coreSchemaIssue ? "Admin database is not fully ready." : "Analytics database upgrade pending."}
           </p>
+          <p className="mt-1 text-amber-100/75">
+            {coreSchemaIssue
+              ? schemaHealth.message
+              : "Core admin data is ready. Current AI usage uses a bounded server fallback until the aggregate function is installed."}
+          </p>
+          {schemaHealth.pendingMigrations.length > 0 && (
+            <p className="mt-2 text-xs text-amber-100/80">
+              Apply in Supabase SQL Editor: {schemaHealth.pendingMigrations.map((migration, index) => (
+                <span key={migration}>{index > 0 ? ", " : ""}<code>{migration}</code></span>
+              ))}
+            </p>
+          )}
           {schemaHealth.missingTables.length > 0 && (
             <p className="mt-2 text-xs text-amber-100/70">
               Missing table or required columns: {schemaHealth.missingTables.join(", ")}
@@ -72,6 +83,16 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           {schemaHealth.inaccessibleTables.length > 0 && (
             <p className="mt-2 text-xs text-amber-100/70">
               Check grants/RLS: {schemaHealth.inaccessibleTables.join(", ")}
+            </p>
+          )}
+          {schemaHealth.missingFunctions.length > 0 && (
+            <p className="mt-2 text-xs text-amber-100/70">
+              Missing database function: {schemaHealth.missingFunctions.join(", ")}
+            </p>
+          )}
+          {schemaHealth.inaccessibleFunctions.length > 0 && (
+            <p className="mt-2 text-xs text-amber-100/70">
+              Check function grants: {schemaHealth.inaccessibleFunctions.join(", ")}
             </p>
           )}
         </div>

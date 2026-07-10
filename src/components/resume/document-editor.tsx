@@ -36,6 +36,7 @@ import type {
   EditorRulePosition,
 } from "@/lib/resume-templates";
 import type { ResumeImprovementKind, ResumeImprovementTechnique } from "@/lib/resume-improvement";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 export type EditorAiPreset = { label: string; kind: ResumeImprovementKind; technique: ResumeImprovementTechnique };
 
@@ -91,7 +92,7 @@ export function DocumentEditor({
   accentColor?: string;
   aiPreset?: EditorAiPreset;
 }) {
-  const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const lastRevision = useRef(revision);
   const [busy, setBusy] = useState(false);
   const [pendingLine, setPendingLine] = useState<{
@@ -105,10 +106,7 @@ export function DocumentEditor({
 
   const commit = useCallback(
     (editor: Editor) => {
-      if (commitTimer.current) clearTimeout(commitTimer.current);
-      commitTimer.current = setTimeout(() => {
-        onChange(tiptapDocToMarkdown(editor.getJSON()));
-      }, 250);
+      onChange(tiptapDocToMarkdown(editor.getJSON()));
     },
     [onChange],
   );
@@ -183,12 +181,6 @@ export function DocumentEditor({
     });
   }, [bulletStyle, centerBlock, contactLines, density, editor, font, headingCase, headingStyle, lineHeight, rulePosition]);
 
-  useEffect(() => {
-    return () => {
-      if (commitTimer.current) clearTimeout(commitTimer.current);
-    };
-  }, []);
-
   async function improveCurrentLine() {
     if (!editor || busy) return;
     const selection = editor.state.selection;
@@ -205,7 +197,7 @@ export function DocumentEditor({
     setBusy(true);
     onError("");
     try {
-      const res = await fetch("/api/resume/improve", {
+      const res = await authenticatedFetch("/api/resume/improve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

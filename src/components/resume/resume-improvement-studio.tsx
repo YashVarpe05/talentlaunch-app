@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import type { IntelligenceRecommendation } from "@/lib/resume-intelligence-types";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import {
   RESUME_IMPROVEMENT_KINDS,
   RESUME_IMPROVEMENT_TECHNIQUES,
@@ -76,6 +77,7 @@ export function ResumeImprovementStudio({
   onCreateVersion: () => void;
   onDiscard: () => void;
 }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const recommendation = selectedRecommendation ?? recommendations[0] ?? null;
   const [kind, setKind] = useState<ResumeImprovementKind>(recommendation ? improvementKindForRecommendation(recommendation) : "bullet");
   const [technique, setTechnique] = useState<ResumeImprovementTechnique>("direct");
@@ -135,7 +137,7 @@ export function ResumeImprovementStudio({
     setStatus("loading");
     setError("");
     try {
-      const response = await fetch("/api/resume/improve", {
+      const response = await authenticatedFetch("/api/resume/improve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request),

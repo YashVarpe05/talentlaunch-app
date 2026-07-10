@@ -116,13 +116,19 @@ function githubHeaders(token: string): Record<string, string> {
 }
 
 function readRateLimit(res: Response, authenticated: boolean): GithubPublicScan["rateLimit"] {
-  const limit = Number(res.headers.get("x-ratelimit-limit"));
-  const remaining = Number(res.headers.get("x-ratelimit-remaining"));
-  const reset = Number(res.headers.get("x-ratelimit-reset"));
+  const readNumber = (name: string) => {
+    const value = res.headers.get(name);
+    if (!value) return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const limit = readNumber("x-ratelimit-limit");
+  const remaining = readNumber("x-ratelimit-remaining");
+  const reset = readNumber("x-ratelimit-reset");
   return {
-    limit: Number.isFinite(limit) ? limit : null,
-    remaining: Number.isFinite(remaining) ? remaining : null,
-    resetAt: Number.isFinite(reset) ? new Date(reset * 1000).toISOString() : null,
+    limit,
+    remaining,
+    resetAt: reset === null ? null : new Date(reset * 1000).toISOString(),
     authenticated,
   };
 }
@@ -133,6 +139,7 @@ async function githubGet<T>(path: string): Promise<{ data: T; rateLimit: GithubP
   const res = await fetch(`${API}${path}`, {
     headers: githubHeaders(token),
     next: { revalidate: 300 },
+    signal: AbortSignal.timeout(8_000),
   });
   const rateLimit = readRateLimit(res, authenticated);
   if (!res.ok) {

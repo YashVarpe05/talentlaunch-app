@@ -18,7 +18,12 @@ export async function POST(req: Request) {
   }
   const user = await ensureAppUser();
 
-  const form = await req.formData();
+  const declaredLength = Number(req.headers.get("content-length") ?? 0);
+  if (declaredLength > MAX_UPLOAD_BYTES + 512 * 1024) {
+    return NextResponse.json({ error: "Resume request too large." }, { status: 413 });
+  }
+  const form = await req.formData().catch(() => null);
+  if (!form) return NextResponse.json({ error: "Expected a multipart resume request." }, { status: 400 });
   const file = form.get("resume");
   const jdText = String(form.get("jd") ?? "").trim();
   const category = parseCategory(form.get("category"));

@@ -5,6 +5,7 @@ import Markdown from "react-markdown";
 import { ScoreGauge } from "@/components/score-gauge";
 import { DocumentEditor } from "./document-editor";
 import { CoverLetterCard } from "./cover-letter-card";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 export function OptimizerEditor({
   initialMarkdown,
@@ -23,6 +24,7 @@ export function OptimizerEditor({
   resumeId?: string | null;
   onBack: () => void;
 }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [md, setMd] = useState(initialMarkdown);
   const [afterScore, setAfterScore] = useState<number | null>(null);
   const [scoring, setScoring] = useState(false);
@@ -44,7 +46,7 @@ export function OptimizerEditor({
     timer.current = setTimeout(async () => {
       setScoring(true);
       try {
-        const res = await fetch("/api/resume/score", {
+        const res = await authenticatedFetch("/api/resume/score", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ resumeText: md, jdText, category }),
@@ -65,14 +67,14 @@ export function OptimizerEditor({
       if (timer.current) clearTimeout(timer.current);
       controller.abort();
     };
-  }, [md, jdText, category]);
+  }, [authenticatedFetch, md, jdText, category]);
 
   async function download(format?: "md" | "pdf", template?: "classic" | "modern") {
     setExporting(true);
     setError("");
     const query = format === "md" ? "?format=md" : format === "pdf" ? `?format=pdf&template=${template ?? "classic"}` : "";
     try {
-      const res = await fetch(`/api/resume/export${query}`, {
+      const res = await authenticatedFetch(`/api/resume/export${query}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

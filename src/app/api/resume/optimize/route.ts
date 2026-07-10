@@ -13,10 +13,12 @@ export async function POST(req: Request) {
   const gate = await requireFeature("resume_optimize");
   if (gate.response) return gate.response;
 
-  const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "resume_optimize");
-  if (limited) return limited;
-
-  const form = await req.formData();
+  const declaredLength = Number(req.headers.get("content-length") ?? 0);
+  if (declaredLength > MAX_UPLOAD_BYTES + 512 * 1024) {
+    return NextResponse.json({ error: "Resume request too large." }, { status: 413 });
+  }
+  const form = await req.formData().catch(() => null);
+  if (!form) return NextResponse.json({ error: "Expected a multipart resume request." }, { status: 400 });
   const file = form.get("resume");
   const resumeTextField = String(form.get("resumeText") ?? "").trim();
   const jdText = String(form.get("jd") ?? "").trim();
@@ -55,6 +57,9 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
+
+  const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "resume_optimize");
+  if (limited) return limited;
 
   try {
     const result = await withAiRequestContext(gate.user.id, () =>

@@ -96,9 +96,10 @@ type Block =
   | { type: "para"; text: string }
   | { type: "bullet"; text: string; depth: number };
 
-const stripInline = (s: string) => s.replace(/[*_`]/g, "").replace(/\s*\n\s*/g, " ").trim();
+const visibleLinks = (value: string) => value.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)/gi, "$1 ($2)");
+const stripInline = (s: string) => visibleLinks(s).replace(/[*_`]/g, "").replace(/\s*\n\s*/g, " ").trim();
 // Keep ** pairs (rendered bold below), drop other markdown markers.
-const normalize = (s: string) => s.replace(/[_`]/g, "").replace(/\s*\n\s*/g, " ").trim();
+const normalize = (s: string) => visibleLinks(s).replace(/[_`]/g, "").replace(/\s*\n\s*/g, " ").trim();
 
 /** Flatten a (possibly nested) markdown list into bullet blocks with depth.
  *  LLM output regularly nests: project title bullet → achievement sub-bullets. */

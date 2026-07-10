@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Archive, FileText, Plus, Trash2 } from "lucide-react";
+import { Archive, FileText } from "lucide-react";
 import type { LinkedInResult, LinkedInChecklistItem } from "@/lib/ai";
 import { ScoreGauge } from "@/components/score-gauge";
 
@@ -28,7 +28,6 @@ type LinkedInAnalysisResult = LinkedInResult & {
 export function LinkedInFlow({ initialProfileUrl = "" }: { initialProfileUrl?: string }) {
   const [category, setCategory] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [jobDescriptions, setJobDescriptions] = useState([""]);
   const [profileUrl, setProfileUrl] = useState(initialProfileUrl);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
@@ -36,8 +35,7 @@ export function LinkedInFlow({ initialProfileUrl = "" }: { initialProfileUrl?: s
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const validJobDescriptions = jobDescriptions.map((value) => value.trim()).filter((value) => value.length >= 30);
-  const canSubmit = !!file && validJobDescriptions.length > 0 && status !== "loading";
+  const canSubmit = !!file && status !== "loading";
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -46,11 +44,6 @@ export function LinkedInFlow({ initialProfileUrl = "" }: { initialProfileUrl?: s
     setError("");
     const fd = new FormData();
     fd.append("profile", file);
-    fd.append(
-      "jd",
-      validJobDescriptions.map((value, index) => `Target job ${index + 1}\n${value}`).join("\n\n---\n\n"),
-    );
-    fd.append("targetCount", String(validJobDescriptions.length));
     if (profileUrl.trim()) fd.append("profileUrl", profileUrl.trim());
     if (category) fd.append("category", category);
     try {
@@ -74,7 +67,6 @@ export function LinkedInFlow({ initialProfileUrl = "" }: { initialProfileUrl?: s
     setResult(null);
     setError("");
     setFile(null);
-    setJobDescriptions([""]);
   }
 
   if (status === "done" && result) {
@@ -187,54 +179,6 @@ export function LinkedInFlow({ initialProfileUrl = "" }: { initialProfileUrl?: s
         </div>
       </div>
 
-      <div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="text-sm font-medium text-foreground/70">Target job descriptions</label>
-          {jobDescriptions.length < 3 && (
-            <button
-              type="button"
-              onClick={() => setJobDescriptions((current) => [...current, ""])}
-              className="inline-flex items-center gap-1.5 text-xs text-brand-light hover:text-white"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add another target
-            </button>
-          )}
-        </div>
-        <p className="mt-1 text-xs text-foreground/40">
-          Add up to three similar roles so one LinkedIn profile stays useful across your search.
-        </p>
-        <div className="mt-3 space-y-3">
-          {jobDescriptions.map((description, index) => (
-            <div key={index} className="flex items-start gap-2">
-              <textarea
-                value={description}
-                onChange={(event) =>
-                  setJobDescriptions((current) =>
-                    current.map((value, itemIndex) => (itemIndex === index ? event.target.value : value)),
-                  )
-                }
-                rows={5}
-                aria-label={`Target job description ${index + 1}`}
-                placeholder={index === 0 ? "Paste the role you're targeting…" : "Paste another similar role…"}
-                className="w-full resize-y rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm outline-none placeholder:text-foreground/30 focus:border-brand/50"
-              />
-              {jobDescriptions.length > 1 && (
-                <button
-                  type="button"
-                  title={`Remove target ${index + 1}`}
-                  aria-label={`Remove target ${index + 1}`}
-                  onClick={() => setJobDescriptions((current) => current.filter((_, itemIndex) => itemIndex !== index))}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 text-foreground/45 hover:bg-white/5 hover:text-rose-300"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-
       {error && status === "error" && (
         <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
           {error}
@@ -263,9 +207,6 @@ function Results({ result, onReset }: { result: LinkedInAnalysisResult; onReset:
           <div className="mt-2 flex flex-wrap justify-center gap-2 text-xs sm:justify-start">
             <span className="rounded-full border border-brand/20 bg-brand/10 px-2.5 py-1 text-brand-light">
               {result.source === "data_export" ? "LinkedIn data export" : "Profile PDF"}
-            </span>
-            <span className="rounded-full border border-white/10 px-2.5 py-1 text-foreground/55">
-              {result.targetCount ?? 1} target role{(result.targetCount ?? 1) === 1 ? "" : "s"}
             </span>
           </div>
           {result.sourceDetails && (

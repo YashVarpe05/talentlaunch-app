@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 /** Generate a tailored cover letter from the (optimized) resume + JD.
  *  Self-contained; the optimizer editor just mounts it with its data. */
 export function CoverLetterCard({ resumeText, jdText }: { resumeText: string; jdText: string }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [letter, setLetter] = useState("");
@@ -16,7 +18,7 @@ export function CoverLetterCard({ resumeText, jdText }: { resumeText: string; jd
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/resume/cover-letter", {
+      const res = await authenticatedFetch("/api/resume/cover-letter", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resumeText, jdText }),
@@ -35,7 +37,7 @@ export function CoverLetterCard({ resumeText, jdText }: { resumeText: string; jd
   }
 
   async function download() {
-    const res = await fetch("/api/resume/export", {
+    const res = await authenticatedFetch("/api/resume/export", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ markdown: letter, filename: "cover-letter" }),

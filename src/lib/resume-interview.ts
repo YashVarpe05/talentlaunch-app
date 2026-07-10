@@ -88,6 +88,10 @@ type SessionRecord = {
 
 const memorySessions = new Map<string, ResumeInterviewSession & { userId: string }>();
 
+function memoryStoreAllowed(): boolean {
+  return process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_TEST === "true";
+}
+
 function compactText(value: string, max = 220): string {
   const cleaned = value.replace(/\s+/g, " ").trim();
   return cleaned.length > max ? `${cleaned.slice(0, max - 1).trim()}...` : cleaned;
@@ -389,6 +393,7 @@ export async function createResumeInterviewSession(input: CreateSessionInput): P
   const supabase = getSupabaseAdmin();
 
   if (!supabase) {
+    if (!memoryStoreAllowed()) throw new ResumeInterviewError("Interview session storage is unavailable.", 503);
     const id = randomUUID();
     const session: ResumeInterviewSession & { userId: string } = {
       id,
@@ -434,6 +439,7 @@ export async function getResumeInterviewSession(
 ): Promise<ResumeInterviewSession | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
+    if (!memoryStoreAllowed()) throw new ResumeInterviewError("Interview session storage is unavailable.", 503);
     const session = memorySessions.get(sessionId);
     return session?.userId === userId ? session : null;
   }
@@ -469,6 +475,7 @@ export async function answerResumeInterviewQuestion(input: {
   const supabase = getSupabaseAdmin();
 
   if (!supabase) {
+    if (!memoryStoreAllowed()) throw new ResumeInterviewError("Interview session storage is unavailable.", 503);
     const existing = memorySessions.get(session.id);
     if (!existing) throw new ResumeInterviewError("Interview session not found.", 404);
     const updated = { ...existing, answers, updatedAt };
@@ -490,6 +497,7 @@ export async function answerResumeInterviewQuestion(input: {
 export async function finishResumeInterviewSession(userId: string, sessionId: string): Promise<ResumeInterviewSession> {
   const session = await getResumeInterviewSession(userId, sessionId);
   if (!session) throw new ResumeInterviewError("Interview session not found.", 404);
+  if (session.status === "completed" && session.finalReport) return session;
   const finalReport = buildFinalInterviewReport({
     targetRole: session.targetRole,
     questions: session.questions,
@@ -499,6 +507,7 @@ export async function finishResumeInterviewSession(userId: string, sessionId: st
   const supabase = getSupabaseAdmin();
 
   if (!supabase) {
+    if (!memoryStoreAllowed()) throw new ResumeInterviewError("Interview session storage is unavailable.", 503);
     const existing = memorySessions.get(session.id);
     if (!existing) throw new ResumeInterviewError("Interview session not found.", 404);
     const updated = {

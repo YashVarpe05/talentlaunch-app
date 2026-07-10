@@ -17,6 +17,7 @@ import {
   failResumeUploadSession,
   getBaseResumeResource,
   getOrCreateBaseResumeLineage,
+  reclaimResumeUploadSession,
   getResumeUploadSession,
   getResumeVersion,
   publishBaseResumeVersion,
@@ -41,6 +42,9 @@ import {
   type ValidatedResumeUpload,
 } from "./resume-upload-security";
 import { getSupabaseAdmin } from "./supabase/admin";
+
+// OCR can take several minutes. Reclaim only after a worker is very likely gone.
+const UPLOAD_PROCESSING_LEASE_MS = 10 * 60 * 1000;
 
 export type SaveResumeFoundationInput = {
   userId: string;
@@ -100,6 +104,19 @@ function mapUploadError(error: ResumeUploadError): ResumeServiceError {
 
 function finalObjectPath(userId: string, resumeId: string, versionId: string, fileId: string, extension: string): string {
   return `users/${userId}/resumes/${resumeId}/versions/${versionId}/source/${fileId}.${extension}`;
+}
+
+function expectedSessionExtension(session: ResumeUploadSession): "pdf" | "docx" {
+  return session.expectedMime === "application/pdf" || session.expectedName.toLowerCase().endsWith(".pdf") ? "pdf" : "docx";
+}
+
+async function findCommittedVersion(userId: string, resumeId: string, versionId: string) {
+  try {
+    return await getResumeVersion(userId, versionId);
+  } catch {
+    safeLog("publish_verification_failed", { resumeId, versionId });
+    throw new ResumeServiceError("DEPENDENCY_UNAVAILABLE", "The resume publish result could not be verified. Retry shortly.", 503, true);
+  }
 }
 
 async function parseFoundationResume(input: SaveResumeFoundationInput, documentId: string, executionId: string, upload: ValidatedResumeUpload | null): Promise<ResumeParseEnvelope<CanonicalResumeDocument>> {
@@ -197,7 +214,7 @@ export async function saveResumeFoundation(input: SaveResumeFoundationInput): Pr
     return { ...published, filePath, upload, parserResult: parsed };
   } catch (error) {
     if (filePath && documentHash && contentHash) {
-      const committed = await getResumeVersion(input.userId, versionId).catch(() => null);
+      const committed = await findCommittedVersion(input.userId, lineage.id, versionId);
       if (committed) {
         return {
           resumeId: committed.resumeId,
@@ -300,10 +317,7 @@ export async function completeResumeUploadSession(input: {
   if (session.status === "rejected" || session.status === "expired") {
     throw new ResumeServiceError(session.errorCode || "UPLOAD_EXPIRED", session.errorSummary || "This upload session cannot be completed.", 409);
   }
-  if (session.status === "processing") {
-    throw new ResumeServiceError("RESUME_VERSION_CONFLICT", "This upload is already being processed.", 409, true);
-  }
-  if (Date.parse(session.expiresAt) <= Date.now()) {
+  if (session.status !== "processing" && Date.parse(session.expiresAt) <= Date.now()) {
     await failResumeUploadSession(input.userId, session.id, "expired", "UPLOAD_EXPIRED", "The upload session expired.");
     await removeResumeFiles([session.objectPath]);
     throw new ResumeServiceError("UPLOAD_EXPIRED", "The upload session expired. Start a new upload.", 410);
@@ -311,14 +325,37 @@ export async function completeResumeUploadSession(input: {
   if (session.completionIdempotencyKey && session.completionIdempotencyKey !== key) {
     throw new ResumeServiceError("RESUME_VERSION_CONFLICT", "This upload is already being completed by another request.", 409, true);
   }
-  if (!(await claimResumeUploadSession(input.userId, session.id, key))) {
+  let claimed = false;
+  if (session.status === "processing") {
+    const staleBefore = new Date(Date.now() - UPLOAD_PROCESSING_LEASE_MS).toISOString();
+    if (Date.parse(session.updatedAt) >= Date.parse(staleBefore)) {
+      throw new ResumeServiceError("RESUME_VERSION_CONFLICT", "This upload is already being processed.", 409, true);
+    }
+    claimed = await reclaimResumeUploadSession(input.userId, session.id, key, staleBefore);
+  } else {
+    claimed = await claimResumeUploadSession(input.userId, session.id, key);
+  }
+  if (!claimed) {
     throw new ResumeServiceError("RESUME_VERSION_CONFLICT", "This upload is already being processed.", 409, true);
   }
 
   let finalPath: string | null = null;
   let validatedUpload: ValidatedResumeUpload | null = null;
   try {
-    const bytes = await downloadResumeFile(session.objectPath);
+    const recoveryPath = finalObjectPath(
+      input.userId,
+      session.resumeId,
+      session.versionId,
+      session.fileId,
+      expectedSessionExtension(session),
+    );
+    let sourceAtFinalPath = false;
+    let bytes = await downloadResumeFile(session.objectPath);
+    if (!bytes && session.status === "processing") {
+      bytes = await downloadResumeFile(recoveryPath);
+      sourceAtFinalPath = Boolean(bytes);
+      if (sourceAtFinalPath) finalPath = recoveryPath;
+    }
     if (!bytes) throw new ResumeServiceError("UPLOAD_SECURITY_REJECTED", "The uploaded object could not be verified.", 400);
     if (bytes.length !== session.expectedBytes) {
       throw new ResumeUploadError("UPLOAD_SECURITY_REJECTED", "The uploaded byte size does not match the upload session.");
@@ -339,7 +376,10 @@ export async function completeResumeUploadSession(input: {
     parsed.documentHash = hashes.documentHash;
     parsed.contentHash = hashes.contentHash;
     finalPath = finalObjectPath(input.userId, session.resumeId, session.versionId, session.fileId, upload.extension);
-    if (!(await moveResumeFile(session.objectPath, finalPath))) {
+    if (sourceAtFinalPath && finalPath !== recoveryPath) {
+      throw new ResumeUploadError("UPLOAD_SECURITY_REJECTED", "The promoted resume file type does not match the upload session.");
+    }
+    if (!sourceAtFinalPath && !(await moveResumeFile(session.objectPath, finalPath))) {
       throw new ResumeServiceError("DEPENDENCY_UNAVAILABLE", "The verified resume could not be promoted from quarantine.", 503, true);
     }
     const published = await publishBaseResumeVersion({
@@ -377,7 +417,7 @@ export async function completeResumeUploadSession(input: {
     return { ...published, filePath: finalPath, upload, parserResult: parsed };
   } catch (error) {
     if (finalPath) {
-      const committed = await getResumeVersion(input.userId, session.versionId).catch(() => null);
+      const committed = await findCommittedVersion(input.userId, session.resumeId, session.versionId);
       if (committed) {
         return {
           resumeId: committed.resumeId,

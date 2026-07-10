@@ -26,6 +26,7 @@ import {
 import { DocumentEditor, type EditorAiPreset } from "./document-editor";
 import { DEFAULT_BUILDER_SETTINGS, RESUME_TEMPLATES, getResumeTemplate, normalizeBuilderSettings, type ResumeBuilderSettings } from "@/lib/resume-templates";
 import { joinResumeMarkdown, splitResumeMarkdown, type ResumeMarkdownSection } from "@/lib/resume-variants";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 type Variant = { id: string; name: string; type: string; targetRole: string | null; company: string | null; baseVersionId: string; applicationId: string | null; status: string; updatedAt: string };
 type Version = { id: string; versionNumber: number; creationReason: string; createdAt: string; readyAt: string | null; contentHash: string };
@@ -43,6 +44,16 @@ type BuilderState = {
 
 type ApiEnvelope<T> = { data?: T; detail?: string; error?: string };
 
+function draftFingerprint(input: {
+  baseVersionId: string;
+  markdown: string;
+  settings: ResumeBuilderSettings;
+  hiddenSections: Record<string, string>;
+  title: string;
+}): string {
+  return JSON.stringify(input);
+}
+
 const SECTION_TYPES = ["Summary", "Experience", "Projects", "Education", "Skills", "Certificates", "Awards", "Volunteer", "Research", "Leadership", "Languages", "References", "Custom Section"];
 const AI_PRESETS: EditorAiPreset[] = [
   { label: "Rewrite summary", kind: "summary", technique: "direct" },
@@ -57,6 +68,7 @@ const AI_PRESETS: EditorAiPreset[] = [
 ];
 
 export function BuilderWorkspace({ initialState, canAi, canExport }: { initialState: BuilderState; canAi: boolean; canExport: boolean }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [baseVersionId, setBaseVersionId] = useState(initialState.baseVersionId);
   const [baseVersionNumber, setBaseVersionNumber] = useState(initialState.baseVersionNumber);
   const [baseMarkdown, setBaseMarkdown] = useState(initialState.baseMarkdown);
@@ -79,20 +91,35 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
   const [variantType, setVariantType] = useState("custom");
   const [variantDetail, setVariantDetail] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
-  const latestSave = useRef(JSON.stringify({ markdown, settings, hiddenSections, title }));
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const latestSave = useRef(draftFingerprint({ baseVersionId, markdown, settings, hiddenSections, title }));
   const sections = useMemo(() => splitResumeMarkdown(markdown).sections, [markdown]);
 
+  const persistDraft = useCallback(async () => {
+    const response = await authenticatedFetch("/api/v1/resume-builder", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseVersionId, title, markdown, settings, hiddenSections }),
+    });
+    const payload = await response.json().catch(() => ({})) as ApiEnvelope<unknown>;
+    if (!response.ok) throw new Error(payload.detail ?? payload.error ?? "Save failed.");
+    latestSave.current = draftFingerprint({ baseVersionId, markdown, settings, hiddenSections, title });
+  }, [authenticatedFetch, baseVersionId, hiddenSections, markdown, settings, title]);
+
+  const queueDraftSave = useCallback(() => {
+    const queued = saveQueue.current.then(persistDraft, persistDraft);
+    saveQueue.current = queued.then(() => undefined, () => undefined);
+    return queued;
+  }, [persistDraft]);
+
   useEffect(() => {
-    const fingerprint = JSON.stringify({ markdown, settings, hiddenSections, title });
+    const fingerprint = draftFingerprint({ baseVersionId, markdown, settings, hiddenSections, title });
     if (fingerprint === latestSave.current) return;
     setSaveState("unsaved");
     const timer = window.setTimeout(async () => {
       setSaveState("saving");
       try {
-        const response = await fetch("/api/v1/resume-builder", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ baseVersionId, title, markdown, settings, hiddenSections }) });
-        const payload = await response.json() as ApiEnvelope<{ updatedAt: string }>;
-        if (!response.ok) throw new Error(payload.detail ?? payload.error ?? "Autosave failed.");
-        latestSave.current = fingerprint;
+        await queueDraftSave();
         setSaveState("saved");
       } catch (error) {
         setSaveState("error");
@@ -100,7 +127,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
       }
     }, 1_200);
     return () => window.clearTimeout(timer);
-  }, [baseVersionId, hiddenSections, markdown, settings, title]);
+  }, [baseVersionId, hiddenSections, markdown, queueDraftSave, settings, title]);
 
   function replaceMarkdown(next: string, note?: string) {
     setMarkdown(next);
@@ -166,15 +193,12 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
     setBusy(true);
     setSaveState("saving");
     try {
-      const response = await fetch("/api/v1/resume-builder", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ baseVersionId, title, markdown, settings, hiddenSections }) });
-      const payload = await response.json() as ApiEnvelope<unknown>;
-      if (!response.ok) throw new Error(payload.detail ?? "Save failed.");
-      latestSave.current = JSON.stringify({ markdown, settings, hiddenSections, title });
+      await queueDraftSave();
       setSaveState("saved");
       setMessage("Draft saved.");
     } catch (error) { setSaveState("error"); setMessage(error instanceof Error ? error.message : "Save failed."); }
     finally { setBusy(false); }
-  }, [baseVersionId, hiddenSections, markdown, settings, title]);
+  }, [queueDraftSave]);
 
   useEffect(() => {
     function handleKeyboardSave(event: KeyboardEvent) {
@@ -189,16 +213,25 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
 
   async function discardDraft() {
     if (!window.confirm("Discard this draft and return to the current Base Resume?")) return;
-    await fetch("/api/v1/resume-builder", { method: "DELETE" });
-    setMarkdown(baseMarkdown); setSettings(DEFAULT_BUILDER_SETTINGS); setHiddenSections({}); setRevision((value) => value + 1);
-    latestSave.current = JSON.stringify({ markdown: baseMarkdown, settings: DEFAULT_BUILDER_SETTINGS, hiddenSections: {}, title });
-    setSaveState("unsaved"); setMessage("Draft discarded.");
+    setBusy(true);
+    try {
+      const response = await authenticatedFetch("/api/v1/resume-builder", { method: "DELETE" });
+      const payload = await response.json().catch(() => ({})) as ApiEnvelope<unknown>;
+      if (!response.ok) throw new Error(payload.detail ?? payload.error ?? "Draft could not be discarded.");
+      setMarkdown(baseMarkdown); setSettings(DEFAULT_BUILDER_SETTINGS); setHiddenSections({}); setRevision((value) => value + 1);
+      latestSave.current = draftFingerprint({ baseVersionId, markdown: baseMarkdown, settings: DEFAULT_BUILDER_SETTINGS, hiddenSections: {}, title });
+      setSaveState("unsaved"); setMessage("Draft discarded.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Draft could not be discarded.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function publishVersion() {
     setBusy(true); setMessage("");
     try {
-      const response = await fetch("/api/resume/check/create-version", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ builderMarkdown: markdown }) });
+      const response = await authenticatedFetch("/api/resume/check/create-version", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ builderMarkdown: markdown }) });
       const payload = await response.json() as ApiEnvelope<{ versionId: string; versionNumber: number; createdAt: string }>;
       if (!response.ok || !payload.data) throw new Error(payload.detail ?? "Version creation failed.");
       setBaseVersionId(payload.data.versionId); setBaseVersionNumber(payload.data.versionNumber); setBaseMarkdown(markdown);
@@ -211,7 +244,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
   async function createVariant() {
     setBusy(true); setMessage("");
     try {
-      const response = await fetch("/api/v1/resume-variants", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: variantName, type: variantType, markdown, settings }) });
+      const response = await authenticatedFetch("/api/v1/resume-variants", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: variantName, type: variantType, markdown, settings }) });
       const payload = await response.json() as ApiEnvelope<Variant>;
       if (!response.ok || !payload.data) throw new Error(payload.detail ?? "Variant creation failed.");
       setVariants((current) => [payload.data!, ...current]); setMessage(`${payload.data.name} created.`);
@@ -220,36 +253,64 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
   }
 
   async function inspectVariant(id: string) {
-    const response = await fetch(`/api/v1/resume-variants/${id}`);
-    const payload = await response.json() as ApiEnvelope<Record<string, unknown>>;
-    if (response.ok && payload.data) setVariantDetail(payload.data); else setMessage(payload.detail ?? "Variant could not be loaded.");
+    try {
+      const response = await authenticatedFetch(`/api/v1/resume-variants/${id}`);
+      const payload = await response.json().catch(() => ({})) as ApiEnvelope<Record<string, unknown>>;
+      if (response.ok && payload.data) setVariantDetail(payload.data);
+      else setMessage(payload.detail ?? payload.error ?? "Variant could not be loaded.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Variant could not be loaded.");
+    }
   }
 
   async function restoreVariant(id: string) {
-    const response = await fetch(`/api/v1/resume-variants/${id}/restore`, { method: "POST" });
-    const payload = await response.json() as ApiEnvelope<{ markdown: string; settings: ResumeBuilderSettings }>;
-    if (!response.ok || !payload.data) { setMessage(payload.detail ?? "Variant restore failed."); return; }
-    setMarkdown(payload.data.markdown); setSettings(normalizeBuilderSettings(payload.data.settings)); setRevision((value) => value + 1); setMessage("Variant merged into the working draft.");
+    try {
+      const response = await authenticatedFetch(`/api/v1/resume-variants/${id}/restore`, { method: "POST" });
+      const payload = await response.json().catch(() => ({})) as ApiEnvelope<{ markdown: string; settings: ResumeBuilderSettings }>;
+      if (!response.ok || !payload.data) { setMessage(payload.detail ?? payload.error ?? "Variant restore failed."); return; }
+      setMarkdown(payload.data.markdown); setSettings(normalizeBuilderSettings(payload.data.settings)); setRevision((value) => value + 1); setMessage("Variant merged into the working draft.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Variant restore failed.");
+    }
   }
 
   async function archiveVariant(id: string) {
     if (!window.confirm("Archive this Resume Variant?")) return;
-    const response = await fetch(`/api/v1/resume-variants/${id}`, { method: "DELETE" });
-    if (response.ok) setVariants((current) => current.filter((variant) => variant.id !== id));
+    try {
+      const response = await authenticatedFetch(`/api/v1/resume-variants/${id}`, { method: "DELETE" });
+      if (response.ok) setVariants((current) => current.filter((variant) => variant.id !== id));
+      else {
+        const payload = await response.json().catch(() => ({})) as ApiEnvelope<unknown>;
+        setMessage(payload.detail ?? payload.error ?? "Variant could not be archived.");
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Variant could not be archived.");
+    }
   }
 
   async function restoreVersion(versionId: string) {
     if (!window.confirm("Restore this version as a new Base Resume version?")) return;
-    const response = await fetch(`/api/v1/resume-versions/${versionId}/restore`, { method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() } });
-    if (response.ok) window.location.reload(); else setMessage("Version restore failed.");
+    try {
+      const response = await authenticatedFetch(`/api/v1/resume-versions/${versionId}/restore`, { method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() } });
+      if (response.ok) window.location.reload();
+      else {
+        const payload = await response.json().catch(() => ({})) as ApiEnvelope<unknown>;
+        setMessage(payload.detail ?? payload.error ?? "Version restore failed.");
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Version restore failed.");
+    }
   }
 
   async function exportResume(format: "pdf" | "docx" | "md" | "json" | "txt") {
     if (!canExport) { setMessage("Resume export is available on a configured paid plan."); return; }
     setBusy(true);
     try {
-      const response = await fetch(`/api/resume/export?format=${format}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ markdown, filename: title || "resume", options: settings }) });
-      if (!response.ok) throw new Error("Export failed.");
+      const response = await authenticatedFetch(`/api/resume/export?format=${format}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ markdown, filename: title || "resume", options: settings }) });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({})) as ApiEnvelope<unknown>;
+        throw new Error(payload.detail ?? payload.error ?? "Export failed.");
+      }
       const blob = await response.blob(); const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = `${(title || "resume").replace(/[^\w.-]+/g, "_")}.${format}`; document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Export failed."); }
     finally { setBusy(false); }
