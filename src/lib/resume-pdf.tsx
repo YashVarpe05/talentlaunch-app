@@ -35,6 +35,7 @@ export type ResumePdfOptions = {
   headingCase?: EditorHeadingCase;
   headingStyle?: EditorHeadingStyle;
   rulePosition?: EditorRulePosition;
+  accentColor?: string;
 };
 
 type ResolvedPdfOptions = ResumeBuilderSettings;
@@ -47,7 +48,7 @@ export function parseResumePdfOptions(raw: unknown): Partial<ResumePdfOptions> {
   if (!raw || typeof raw !== "object") return {};
   const input = raw as Record<string, unknown>;
   const parsed: Partial<ResumePdfOptions> = {};
-  const templateId = oneOf(input.templateId, ["ats-clean", "tech-modern", "compact-impact", "executive-polished", "product-focused"]);
+  const templateId = oneOf(input.templateId, ["ats-clean", "tech-modern", "compact-impact", "executive-polished", "product-focused", "classic", "engineering", "student", "academic", "designer"]);
   const template = oneOf(input.template ?? input.pdfTemplate, ["classic", "modern"]);
   const density = oneOf(input.density, ["compact", "comfortable", "spacious"]);
   const font = oneOf(input.font, ["verdanaSans", "verdanaSerif", "roboto", "droid"]);
@@ -68,6 +69,7 @@ export function parseResumePdfOptions(raw: unknown): Partial<ResumePdfOptions> {
   if (headingCase) parsed.headingCase = headingCase;
   if (headingStyle) parsed.headingStyle = headingStyle;
   if (rulePosition) parsed.rulePosition = rulePosition;
+  if (typeof input.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(input.accentColor)) parsed.accentColor = input.accentColor;
   return parsed;
 }
 
@@ -187,7 +189,7 @@ function bulletGlyphFor(style: ResolvedPdfOptions["bulletStyle"], depth: number,
 function makeStyles(options: ResolvedPdfOptions) {
   const template = getResumeTemplate(options.templateId);
   const modern = options.pdfTemplate === "modern";
-  const accent = template.accent;
+  const accent = options.accentColor ?? template.accent;
   const font = fontFamilyFor(options.font);
   const padding = pagePaddingFor(options);
   const lineHeight = lineHeightFor(options.lineHeight);

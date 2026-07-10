@@ -8,7 +8,9 @@ import { ensureAppUser } from "@/lib/users";
 
 const baseNav: NavItem[] = [
   { href: "/dashboard", label: "Overview" },
+  { href: "/dashboard/career", label: "Career" },
   { href: "/dashboard/resume", label: "Resume" },
+  { href: "/dashboard/builder", label: "Builder" },
   { href: "/dashboard/checker", label: "Resume Checker" },
   { href: "/dashboard/linkedin", label: "LinkedIn" },
   { href: "/dashboard/github", label: "GitHub" },

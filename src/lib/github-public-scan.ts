@@ -220,6 +220,64 @@ function personalizedSummary(resumeText: string, scan: GithubPublicScan): string
   return `Nice work, ${firstName} - your GitHub profile is linked, but the resume will be stronger with more public project proof.`;
 }
 
+function mockGithubScan(username: string, resumeText: string): GithubPublicScan {
+  const lastScannedAt = new Date().toISOString();
+  const featuredRepos: GithubPublicRepoSummary[] = [
+    {
+      name: "resume-workbench",
+      url: `https://github.com/${username}/resume-workbench`,
+      description: "Resume analysis and editing workbench",
+      language: "TypeScript",
+      stars: 4,
+      forks: 1,
+      updatedAt: lastScannedAt,
+      pushedAt: lastScannedAt,
+    },
+    {
+      name: "application-tracker",
+      url: `https://github.com/${username}/application-tracker`,
+      description: "Job application tracking dashboard",
+      language: "JavaScript",
+      stars: 2,
+      forks: 0,
+      updatedAt: lastScannedAt,
+      pushedAt: lastScannedAt,
+    },
+  ];
+  const scan: GithubPublicScan = {
+    username,
+    profileUrl: `https://github.com/${username}`,
+    name: firstNameFromText(resumeText),
+    bio: "Product engineer building web applications.",
+    company: null,
+    location: null,
+    blog: null,
+    followers: 8,
+    following: 5,
+    repoCount: featuredRepos.length,
+    topLanguages: [
+      { name: "TypeScript", lang: "TypeScript", repos: 1, pct: 50 },
+      { name: "JavaScript", lang: "JavaScript", repos: 1, pct: 50 },
+    ],
+    pinnedRepos: featuredRepos,
+    featuredRepos,
+    contributionStats: {
+      publicEvents: 12,
+      pushesLast90Days: 6,
+      activeReposLast90Days: 2,
+      totalCommitsLastYear: 36,
+      activeMonths: 6,
+      lastEventAt: lastScannedAt,
+    },
+    lastScannedAt,
+    rateLimit: { limit: 5000, remaining: 4999, resetAt: null, authenticated: true },
+    sourceNote: "Deterministic Playwright fixture for public GitHub profile analysis.",
+    personalizedSummary: "",
+  };
+  scan.personalizedSummary = personalizedSummary(resumeText, scan);
+  return scan;
+}
+
 export async function scanGithubPublicProfile(input: {
   githubUrl?: string | null;
   username?: string | null;
@@ -227,6 +285,7 @@ export async function scanGithubPublicProfile(input: {
 }): Promise<GithubPublicScan | null> {
   const username = input.username ?? githubUsernameFromUrl(input.githubUrl);
   if (!username) return null;
+  if (process.env.PLAYWRIGHT_TEST === "true") return mockGithubScan(username, input.resumeText);
 
   const [userResult, repoResult] = await Promise.all([
     githubGet<GithubUserPayload>(`/users/${encodeURIComponent(username)}`),

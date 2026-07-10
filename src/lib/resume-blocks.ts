@@ -3,8 +3,7 @@
 //
 // One parser shared by the live document editor and the PDF exporter, so
 // what you edit is exactly what exports. Blocks carry markdown inline
-// syntax (**bold**) in `text`; the editor converts inline md ↔ HTML at
-// its contentEditable boundary with the helpers below.
+// syntax (**bold**) in `text`.
 // ─────────────────────────────────────────────────────────────────────
 
 import { marked } from "marked";
@@ -100,32 +99,4 @@ export function blocksToMarkdown(blocks: Block[]): string {
   }
   // Bullets don't push their own trailing blank line — add one at the end.
   return `${lines.join("\n").replace(/\n{3,}/g, "\n\n").trim()}\n`;
-}
-
-// ── Inline markdown ↔ HTML (contentEditable boundary) ────────────────
-// Only bold/italic — everything else is plain text in a resume line.
-
-const escapeHtml = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-/** Inline markdown → safe HTML for a contentEditable block. */
-export function inlineMdToHtml(md: string): string {
-  return escapeHtml(md)
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>");
-}
-
-/** contentEditable innerHTML → inline markdown (strips unknown tags). */
-export function inlineHtmlToMd(html: string): string {
-  return html
-    .replace(/<(strong|b)>(.*?)<\/\1>/gi, "**$2**")
-    .replace(/<(em|i)>(.*?)<\/\1>/gi, "*$2*")
-    .replace(/<br\s*\/?>/gi, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/<[^>]+>/g, "") // strip any other tag pasted in
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/\s+/g, " ")
-    .trim();
 }

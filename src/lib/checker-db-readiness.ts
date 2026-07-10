@@ -10,6 +10,12 @@ export const RESUME_INTERVIEW_MIGRATION_PATH =
   "supabase/migrations/20260709130000_resume_interview_sessions.sql";
 export const BASE_RESUME_MIGRATION_PATH =
   "supabase/migrations/20260709143000_base_resume_enrichment.sql";
+export const RESUME_FOUNDATION_MIGRATION_PATH =
+  "supabase/migrations/20260710070847_resume_foundation.sql";
+export const RESUME_PARSER_MIGRATION_PATH =
+  "supabase/migrations/20260710081235_resume_parser_engine.sql";
+export const RESUME_INTELLIGENCE_MIGRATION_PATH =
+  "supabase/migrations/20260710091415_resume_intelligence_engine.sql";
 
 export const POSTGREST_SCHEMA_RELOAD_SQL = "notify pgrst, 'reload schema';";
 export const POSTGREST_NOTIFICATION_QUEUE_SQL = "select pg_notification_queue_usage();";
@@ -34,6 +40,46 @@ const REQUIRED_CHECKER_TABLES = [
     table: "resume_interview_sessions",
     column: "id",
     purpose: "stores typed interview simulation sessions and final readiness reports",
+  },
+  {
+    table: "resume_versions",
+    column: "id",
+    purpose: "stores immutable canonical Resume JSON versions",
+  },
+  {
+    table: "resume_files",
+    column: "id",
+    purpose: "stores private source-file metadata and security status",
+  },
+  {
+    table: "resume_upload_sessions",
+    column: "id",
+    purpose: "stores bounded, expiring resume upload sessions",
+  },
+  {
+    table: "career_timeline_events",
+    column: "id",
+    purpose: "stores the user-visible resume timeline",
+  },
+  {
+    table: "domain_event_outbox",
+    column: "id",
+    purpose: "stores transactional Resume domain events",
+  },
+  {
+    table: "resume_audit_log",
+    column: "id",
+    purpose: "stores security-sensitive Resume actions without document content",
+  },
+  {
+    table: "resume_parse_results",
+    column: "id",
+    purpose: "stores immutable parser confidence, provenance, entities, timeline, and DIR artifacts",
+  },
+  {
+    table: "resume_intelligence_analyses",
+    column: "analysis_id",
+    purpose: "stores immutable fixed-methodology scores, factors, findings, and recommendations",
   },
 ] as const;
 
@@ -159,7 +205,7 @@ export function formatResumeCheckerReadiness(
 
   if (!readiness.ok) {
     lines.push(
-      `Next: run ${migrationPath}, ${BASE_RESUME_MIGRATION_PATH}, and ${RESUME_INTERVIEW_MIGRATION_PATH} in the Supabase SQL editor, confirm the resumes bucket exists, then re-run ${command}.`,
+      `Next: run ${migrationPath}, ${BASE_RESUME_MIGRATION_PATH}, ${RESUME_INTERVIEW_MIGRATION_PATH}, ${RESUME_FOUNDATION_MIGRATION_PATH}, ${RESUME_PARSER_MIGRATION_PATH}, and ${RESUME_INTELLIGENCE_MIGRATION_PATH} in the Supabase SQL editor, confirm the resumes bucket exists, then re-run ${command}.`,
     );
     if (readiness.missingTables.length > 0) {
       lines.push(

@@ -1,37 +1,13 @@
 import { CheckerFlow } from "@/components/resume/checker-flow";
 import { isUsingMockAi } from "@/lib/ai";
-import { getApplication, listApplications } from "@/lib/applications";
 import { getCheckerPersistenceStatus } from "@/lib/resume-checker-persistence";
-import { getAuthUserId } from "@/lib/server-auth";
 
 export const metadata = {
   title: "Resume Checker",
   description: "20+ checks across content, ATS readiness, HR red flags, bias signals, and seniority.",
 };
 
-export default async function CheckerPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ applicationId?: string }>;
-}) {
-  const [userId, params] = await Promise.all([getAuthUserId(), searchParams]);
-  const applicationId = typeof params.applicationId === "string" ? params.applicationId : "";
-  const application = userId
-    ? applicationId
-      ? await getApplication(userId, applicationId)
-      : (await listApplications(userId))[0] ?? null
-    : null;
-  const applicationJd =
-    application && application.jd_text.trim().length >= 30
-      ? {
-          id: application.id,
-          company: application.company,
-          roleTitle: application.role_title,
-          jdText: application.jd_text,
-          uploadedAt: application.created_at,
-        }
-      : null;
-
+export default async function CheckerPage() {
   const [usingMockAi, persistence] = await Promise.all([
     isUsingMockAi(),
     getCheckerPersistenceStatus(),
@@ -56,7 +32,7 @@ export default async function CheckerPage({
       )}
 
       <div className="mt-8 min-w-0">
-        <CheckerFlow persistence={persistence} applicationJd={applicationJd} />
+        <CheckerFlow persistence={persistence} />
       </div>
     </div>
   );

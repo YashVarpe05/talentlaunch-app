@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { AiBusyError, improveResumeLine } from "@/lib/ai";
+import { AiBusyError, generateResumeImprovement, improveResumeLine } from "@/lib/ai";
 import { requireFeature } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
 import { withAiRequestContext } from "@/lib/llm";
+import { parseResumeImprovementRequest } from "@/lib/resume-improvement";
 
 export const runtime = "nodejs";
 
@@ -15,7 +16,27 @@ export async function POST(req: Request) {
   const gate = await requireFeature("resume_optimize");
   if (gate.response) return gate.response;
 
+  const declaredLength = Number(req.headers.get("content-length") ?? 0);
+  if (declaredLength > MAX_TEXT_CHARS * 2) {
+    return NextResponse.json({ error: "Improvement request too large." }, { status: 413 });
+  }
   const body = await req.json().catch(() => ({}));
+
+  if (body?.mode === "suggestion") {
+    const parsed = parseResumeImprovementRequest(body);
+    if (!parsed.value) return NextResponse.json({ error: parsed.error }, { status: 400 });
+    const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "resume_optimize");
+    if (limited) return limited;
+    try {
+      const suggestion = await withAiRequestContext(gate.user.id, () => generateResumeImprovement(parsed.value!));
+      return NextResponse.json({ suggestion });
+    } catch (error) {
+      if (error instanceof AiBusyError) return NextResponse.json({ error: error.message }, { status: 503 });
+      console.error("[resume/improve] suggestion failed:", error);
+      return NextResponse.json({ error: "Couldn't generate that suggestion. Try again." }, { status: 502 });
+    }
+  }
+
   const text = String(body?.text ?? "").trim();
   const kind = String(body?.kind ?? "bullet");
   const jdText = typeof body?.jdText === "string" ? body.jdText : undefined;

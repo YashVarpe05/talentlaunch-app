@@ -62,13 +62,6 @@ export const PLAN_LABEL: Record<string, string> = {
   ) as Record<BuiltInPaidPlanId, string>),
 };
 
-const PLAN_RANK: Record<string, number> = {
-  free: 0,
-  resume_ats: 1,
-  resume_linkedin: 2,
-  full_package: 3,
-};
-
 /** Does this plan unlock a given feature? Used to gate paid routes. */
 export function planAllows(plan: Plan, feature: Feature): boolean {
   if (plan === "free") return false;
@@ -76,14 +69,6 @@ export function planAllows(plan: Plan, feature: Feature): boolean {
   if (!builtIn) return false;
   if (feature === "linkedin") return builtIn.features.includes("linkedin");
   return true;
-}
-
-export function planRank(plan: Plan): number {
-  return PLAN_RANK[plan] ?? 0;
-}
-
-export function isPaidPlanId(id: unknown): id is BuiltInPaidPlanId {
-  return id === "resume_ats" || id === "resume_linkedin" || id === "full_package";
 }
 
 export const DEFAULT_DAILY_LIMITS: Record<string, Record<string, number>> = {

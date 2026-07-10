@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 import path from "path";
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ["@napi-rs/canvas", "tesseract.js"],
   experimental: {
     serverActions: {
       bodySizeLimit: "25mb",

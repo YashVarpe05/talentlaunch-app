@@ -10,17 +10,19 @@ import {
 } from "@/lib/checker-db-readiness";
 import { getCheckerPersistenceStatus } from "@/lib/resume-checker-persistence";
 import { getAdminResumeAnalytics, type AdminResumeAnalytics } from "@/lib/admin-resume-analytics";
+import { getAdminCareerAnalytics, type AdminCareerAnalytics } from "@/lib/admin-career-analytics";
 
 export default async function AdminOverviewPage() {
   const admin = await getCurrentAdmin();
   if (!admin) return null;
 
-  const [overview, pricing, integrations, checkerPersistence, resumeAnalytics] = await Promise.all([
+  const [overview, pricing, integrations, checkerPersistence, resumeAnalytics, careerAnalytics] = await Promise.all([
     getAdminOverview(),
     getProjectUnlockPricing(),
     listIntegrationAdminViews(),
     getCheckerPersistenceStatus(),
     getAdminResumeAnalytics(),
+    getAdminCareerAnalytics(),
   ]);
 
   const configuredIntegrations = integrations.filter((item) =>
@@ -164,6 +166,7 @@ export default async function AdminOverviewPage() {
       </div>
 
       <ResumeIntelligencePanel analytics={resumeAnalytics} />
+      <CareerAnalyticsPanel analytics={careerAnalytics} />
 
       {/* Analytics Trend & Live Telemetry Layout */}
       <div className="grid gap-6 lg:grid-cols-3">
@@ -300,6 +303,27 @@ function ResumeIntelligencePanel({ analytics }: { analytics: AdminResumeAnalytic
 
 function ResumeMetric({ label, value }: { label: string; value: string | number }) {
   return <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4"><p className="text-xs text-foreground/40">{label}</p><p className="mt-1 text-xl font-semibold">{value}</p></div>;
+}
+
+function CareerAnalyticsPanel({ analytics }: { analytics: AdminCareerAnalytics }) {
+  const maxGap = Math.max(...analytics.commonGaps.map((item) => item.count), 1);
+  return (
+    <section className="border-t border-white/10 pt-6">
+      <div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="text-lg font-semibold">Career intelligence</h3><p className="mt-1 text-sm text-foreground/45">Role demand, evidence gaps, recommendations, and profile progress from saved snapshots.</p></div><Link href="/dashboard/career" className="rounded-lg border border-white/10 px-3 py-2 text-xs text-foreground/60 hover:bg-white/5">Open career dashboard</Link></div>
+      {!analytics.ready && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-sm text-amber-200">Apply the Career Intelligence migration to enable these analytics.</p>}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><ResumeMetric label="Snapshots" value={analytics.totalSnapshots} /><ResumeMetric label="Users analyzed" value={analytics.usersAnalyzed} /><ResumeMetric label="Average career score" value={`${analytics.averageCareerScore}%`} /><ResumeMetric label="Average progress" value={`${analytics.averageProgress >= 0 ? "+" : ""}${analytics.averageProgress} pts`} /></div>
+      <div className="mt-4 grid gap-4 xl:grid-cols-3">
+        <div className="rounded-lg border border-white/10 bg-white/[0.02] p-5"><h4 className="text-sm font-medium">Most common gaps</h4><div className="mt-4 space-y-3">{analytics.commonGaps.map((item) => <div key={item.id}><div className="flex justify-between text-xs"><span>{item.label}</span><span className="text-foreground/40">{item.count}</span></div><div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full bg-amber-300" style={{ width: `${Math.max(4, item.count / maxGap * 100)}%` }} /></div></div>)}{!analytics.commonGaps.length && <p className="text-xs text-foreground/40">No gap data yet.</p>}</div></div>
+        <AnalyticsList title="Target roles" items={analytics.requestedRoles} />
+        <AnalyticsList title="Recommended skills" items={analytics.recommendedSkills} />
+      </div>
+      <div className="mt-4 flex flex-wrap gap-2 text-xs text-foreground/50">{analytics.projectTrends.map((item) => <span key={item.id} className="rounded-lg border border-white/10 px-3 py-1.5">{item.label}: {item.count}</span>)}{!analytics.projectTrends.length && <span>No project recommendation trend yet.</span>}</div>
+    </section>
+  );
+}
+
+function AnalyticsList({ title, items }: { title: string; items: AdminCareerAnalytics["requestedRoles"] }) {
+  return <div className="rounded-lg border border-white/10 bg-white/[0.02] p-5"><h4 className="text-sm font-medium">{title}</h4><div className="mt-4 divide-y divide-white/10">{items.map((item) => <div key={item.id} className="flex items-center justify-between py-2 text-xs"><span>{item.label}</span><span className="text-foreground/40">{item.count}</span></div>)}{!items.length && <p className="text-xs text-foreground/40">No data yet.</p>}</div></div>;
 }
 
 function CheckerHistoryPanel({

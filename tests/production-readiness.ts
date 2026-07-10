@@ -58,6 +58,11 @@ const githubPush = source("src/app/api/github/push-project/route.ts");
 const applications = source("src/lib/applications.ts");
 const checkerRoute = source("src/app/api/resume/check/route.ts");
 const checkerFlow = source("src/components/resume/checker-flow.tsx");
+const improvementRoute = source("src/app/api/resume/improve/route.ts");
+const createVersionRoute = source("src/app/api/resume/check/create-version/route.ts");
+const documentEditor = source("src/components/resume/document-editor.tsx");
+const careerRoute = source("src/app/api/v1/career-profile/route.ts");
+const careerMigration = source("supabase/migrations/20260710124404_career_intelligence_engine.sql");
 assert.ok(
   serverAuth.includes('process.env.NODE_ENV === "production" ? null : userId'),
   "account status lookup fails closed in production",
@@ -70,5 +75,13 @@ assert.ok(
   "edited-draft reanalysis updates history without creating another Base Resume",
 );
 assert.ok(!checkerFlow.includes(".txt,text/plain"), "resume upload UI does not promise unsupported plain-text files");
+assert.ok(improvementRoute.indexOf('requireFeature("resume_optimize")') < improvementRoute.indexOf("generateResumeImprovement(parsed.value"), "structured AI suggestions remain behind the optimize feature gate");
+assert.ok(createVersionRoute.indexOf("getAuthUserId()") < createVersionRoute.indexOf("await saveResumeFoundation"), "Resume Version creation verifies ownership before persistence");
+assert.ok(createVersionRoute.indexOf("await getCheckerReport(userId, reportId)") < createVersionRoute.indexOf("await saveResumeFoundation"), "Resume Version metadata accepts only an owned checker report");
+assert.ok(documentEditor.includes("setPendingLine") && documentEditor.includes("acceptPendingLine"), "editor AI rewrites require explicit approval");
+assert.ok(careerRoute.indexOf("getAuthUserId()") < careerRoute.indexOf("getCareerIntelligence(userId"), "Career Intelligence authenticates before reading profile evidence");
+assert.ok(careerMigration.includes("enable row level security"), "Career Intelligence snapshots enable RLS");
+assert.ok(careerMigration.includes("revoke all on table public.career_intelligence_snapshots from anon, authenticated"), "Career Intelligence snapshots deny browser roles");
+assert.ok(careerMigration.includes("grant select, insert, delete on table public.career_intelligence_snapshots to service_role"), "Career Intelligence snapshots explicitly grant the server role");
 
 console.log("production readiness tests passed");

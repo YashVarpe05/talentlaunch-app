@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { extractResumeText } from "@/lib/extract";
+import { extractResumeDocument } from "@/lib/resume-document-extractors";
+import type { ExtractedResumeDocument } from "@/lib/resume-parser-types";
+import { normalizeResumeDocument, parseResumeTextDocument } from "@/lib/resume-parser";
+import { runResumeIntelligence } from "@/lib/resume-intelligence";
+import { saveResumeIntelligenceAnalysis } from "@/lib/resume-intelligence-repository";
+import { applyResumeIntelligence } from "@/lib/resume-intelligence-legacy";
 import { AiBusyError, generateResumeRedFlags, matchResumeDeterministic } from "@/lib/ai";
 import { saveBaseResume } from "@/lib/base-resume";
 import { buildGithubEnrichmentChecks, computeGithubJdMatchScore, scanGithubPublicProfile } from "@/lib/github-public-scan";
@@ -9,8 +14,10 @@ import { buildJobMatchChecks, buildJobMatchIntelligence } from "@/lib/resume-job
 import { saveCheckerReport, updateCheckerReportAnalysis } from "@/lib/resume-checker-history";
 import { unsavedCheckerHistoryWarning } from "@/lib/resume-checker-persistence";
 import { extractResumeProfileLinks } from "@/lib/resume-links";
+import { buildResumeReportSnapshot } from "@/lib/resume-report-view-model";
 import { getAuthUserId } from "@/lib/server-auth";
 import { DEFAULT_BUILDER_SETTINGS } from "@/lib/resume-templates";
+import { ResumeUploadError, validateResumeUpload } from "@/lib/resume-upload-security";
 import { ensureAppUser } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
@@ -34,13 +41,10 @@ export async function POST(req: Request) {
   const targetRole = normalizeTargetRole(String(form.get("targetRole") ?? ""));
   const jobDescription = String(form.get("jobDescription") ?? "").replace(/\s+/g, " ").trim().slice(0, 6000) || null;
 
-  if (!targetRole) {
-    return NextResponse.json({ error: "Choose the target role you want this resume evaluated for." }, { status: 400 });
-  }
-
   let resumeText: string;
   let fileMeta: { filename?: string; sizeBytes?: number; mime?: string } | undefined;
   let fileBytes: Uint8Array | null = null;
+  let extractedDocument: ExtractedResumeDocument | null = null;
 
   if (resumeTextField) {
     if (resumeTextField.length > MAX_TEXT_CHARS) {
@@ -63,12 +67,24 @@ export async function POST(req: Request) {
     if (file.size > MAX_UPLOAD_BYTES) {
       return NextResponse.json({ error: "File too large (max 5 MB)." }, { status: 400 });
     }
-    fileMeta = { filename: file.name, sizeBytes: file.size, mime: file.type };
     try {
-      resumeText = await extractResumeText(file);
       fileBytes = new Uint8Array(await file.arrayBuffer());
-    } catch {
-      return NextResponse.json({ error: "Couldn't read that file. Upload a text-based PDF or DOCX." }, { status: 400 });
+      const upload = validateResumeUpload(
+        { originalName: file.name, declaredMime: file.type },
+        fileBytes,
+      );
+      fileMeta = {
+        filename: upload.originalName,
+        sizeBytes: upload.byteSize,
+        mime: upload.detectedMime,
+      };
+      extractedDocument = await extractResumeDocument(fileBytes, upload.kind);
+      resumeText = extractedDocument.text;
+    } catch (error) {
+      const message = error instanceof ResumeUploadError
+        ? error.message
+        : "Couldn't read that file. Upload a text-based PDF or DOCX.";
+      return NextResponse.json({ error: message }, { status: error instanceof ResumeUploadError && error.code === "UPLOAD_TOO_LARGE" ? 413 : 400 });
     }
   } else {
     return NextResponse.json({ error: "Attach your resume (PDF or DOCX)." }, { status: 400 });
@@ -79,6 +95,13 @@ export async function POST(req: Request) {
       { error: "Your resume looks empty or image-based - ATS can't read it. Upload a text PDF/DOCX." },
       { status: 400 },
     );
+  }
+
+  const parserResult = extractedDocument
+    ? normalizeResumeDocument(extractedDocument, { originalName: fileMeta?.filename ?? null, source: "upload" })
+    : parseResumeTextDocument(resumeText, { originalName: fileMeta?.filename ?? null, source: draftOnly ? "builder" : "upload" });
+  if (parserResult.validation.status === "failed") {
+    return NextResponse.json({ error: parserResult.validation.issues.find((issue) => issue.severity === "error")?.message ?? "The resume could not be normalized safely." }, { status: 422 });
   }
 
   const ruleReport = buildRuleReport({ resumeText, file: fileMeta, targetRole });
@@ -126,11 +149,16 @@ export async function POST(req: Request) {
   }
 
   const jdMatchScore = jobMatch?.score ?? computeGithubJdMatchScore(resumeText, githubScan, jobDescription);
-  const report = {
+  const legacyReport = {
     ...withExtraChecks(ruleReport, extra),
     jdMatchScore,
     jobMatch,
   };
+  let report = applyResumeIntelligence(
+    legacyReport,
+    runResumeIntelligence({ parserResult, targetRole, jobDescription, file: fileMeta }),
+  );
+  report = { ...report, resumeSnapshot: buildResumeReportSnapshot(parserResult) };
   const builderMarkdown = draftOnly ? resumeText : resumeTextToMarkdown(resumeText);
   let baseResume: Awaited<ReturnType<typeof saveBaseResume>> | null = null;
   let reportId: string | null = null;
@@ -152,7 +180,23 @@ export async function POST(req: Request) {
       targetRole,
       links,
       githubScan,
+      extractedDocument,
     });
+    if (baseResume?.parserResult) {
+      const exactIntelligence = runResumeIntelligence({ parserResult: baseResume.parserResult, targetRole, jobDescription, file: fileMeta });
+      report = applyResumeIntelligence(
+        report,
+        exactIntelligence,
+      );
+      if (baseResume.resumeId) {
+        await saveResumeIntelligenceAnalysis({
+          userId,
+          resumeId: baseResume.resumeId,
+          resumeVersionId: baseResume.versionId,
+          report: exactIntelligence,
+        });
+      }
+    }
     reportId = await saveCheckerReport({
       userId,
       originalName: fileMeta?.filename ?? null,
@@ -171,6 +215,7 @@ export async function POST(req: Request) {
 
   return NextResponse.json({
     report,
+    intelligence: report.intelligence,
     redFlagsNote,
     resumeText,
     builderMarkdown,

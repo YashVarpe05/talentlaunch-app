@@ -219,32 +219,6 @@ export async function saveSubscriptionPlan(adminUserId: string, input: PlanMutat
   return { ok: true, message: previous ? "Plan updated." : "Plan created." };
 }
 
-export async function setSubscriptionPlanStatus(
-  adminUserId: string,
-  planId: string,
-  status: PlanStatus,
-  reason: string,
-): Promise<MutationResult> {
-  if (!isPlanStatus(status)) return { ok: false, error: "Invalid plan status." };
-  const plan = await getDatabasePlan(planId);
-  if (!plan) return { ok: false, error: "Plan not found in the database." };
-  if (planId === "free" && status !== "active") return { ok: false, error: "The Free plan must remain active." };
-  const supabase = getSupabaseAdmin();
-  if (!supabase) return { ok: false, error: "Supabase is not configured." };
-  const { error } = await supabase.from("subscription_plans").update({
-    status,
-    updated_by: adminUserId,
-    updated_at: new Date().toISOString(),
-  }).eq("id", planId);
-  if (error) return { ok: false, error: "Could not change the plan status." };
-  await recordAdminAudit(adminUserId, "pricing.plan.status_changed", "subscription_plan", planId, {
-    previous: { status: plan.status },
-    next: { status },
-    reason: reason.trim(),
-  });
-  return { ok: true, message: `Plan marked ${status}.` };
-}
-
 export async function duplicateSubscriptionPlan(
   adminUserId: string,
   sourceId: string,

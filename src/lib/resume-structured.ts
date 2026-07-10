@@ -69,7 +69,7 @@ export function parseDateToken(token: string): YearMonth | null {
 // One "date range" span: two date tokens joined by a dash/"to", the second
 // possibly "Present". Kept permissive because extraction spacing is noisy.
 const RANGE_RE =
-  /((?:\d{1,2}[/\-.]\d{4})|(?:[A-Za-z]{3,9}\.?\s+\d{4})|(?:(?:19|20)\d{2}))\s*(?:-|–|—|to|until|\bthrough\b)\s*((?:\d{1,2}[/\-.]\d{4})|(?:[A-Za-z]{3,9}\.?\s+\d{4})|(?:present|current|now|ongoing)|(?:(?:19|20)\d{2}))/gi;
+  /((?:\d{1,2}[/\-.]\d{4})|(?:[A-Za-z]{3,9}\.?\s+\d{4})|(?:(?:19|20)\d{2}))\s*(?:-|\u2013|\u2014|to|until|\bthrough\b)\s*((?:\d{1,2}[/\-.]\d{4})|(?:[A-Za-z]{3,9}\.?\s+\d{4})|(?:present|current|now|ongoing)|(?:(?:19|20)\d{2}))/gi;
 
 export function extractDateRanges(text: string): DateRange[] {
   const ranges: DateRange[] = [];
@@ -109,7 +109,7 @@ function entriesFromSection(section: ResumeSection): ExperienceEntry[] {
       entries.push(current);
       pendingHeader = [];
     } else if (isBullet) {
-      const text = line.replace(/^\s*[•\-*–▪◦●·]\s+/, "").trim();
+      const text = line.replace(/^\s*(?:[-*]|\u2022|\u2013|\u25AA|\u25E6|\u25CF|\u00B7)\s+/, "").trim();
       if (current) current.bullets.push(text);
     } else {
       // Non-dated, non-bullet line: buffer as a potential header for the
@@ -133,7 +133,7 @@ export function structureResume(text: string): StructuredResume {
   // Skills: split the Skills section on commas / bullets / pipes.
   const skillsRaw = sectionText("skills");
   const skills = skillsRaw
-    .split(/[,•|·\n]+/)
+    .split(/[,\u2022|\u00B7\n]+/)
     .map((s) => s.replace(/^\s*[-*]\s*/, "").trim())
     .filter((s) => s.length > 0 && s.length < 40);
 

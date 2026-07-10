@@ -59,15 +59,20 @@ import { generateJSON, generateText, isLlmConfigured } from "./llm";
 import { hasSection, parseResume } from "./resume-parse";
 import {
   auditLinkedIn,
-  parseLinkedIn,
   type LinkedInBreakdownRow,
   type LinkedInCheck,
 } from "./linkedin-parse";
 import { countSkill, textHasSkill } from "./skill-match";
+import { RESUME_SKILL_NAMES } from "./resume-skill-taxonomy";
 import { structureResume, analyzeTimeline } from "./resume-structured";
 import type { CheckResult } from "./resume-checker";
 import { guessName } from "./profile-personalization";
 import { allowPrivateAiEndpoints, assertSafeOutboundUrl } from "./network-security";
+import {
+  sanitizeResumeImprovementSuggestion,
+  type ResumeImprovementRequest,
+  type ResumeImprovementSuggestion,
+} from "./resume-improvement";
 
 async function getAiServiceRuntimeConfig(): Promise<{ url: string; token: string }> {
   const config = await getIntegrationRuntimeConfig("ai_service");
@@ -147,53 +152,6 @@ export function matchResumeDeterministic(input: MatchInput): MatchResult {
 // this list — breadth here IS report quality (Jobscan's moat is keyword
 // coverage). Grouped for maintenance; matching is case-insensitive
 // containment, so keep multi-word forms that appear verbatim in JDs.
-const SKILLS = [
-  // Languages
-  "Python", "JavaScript", "TypeScript", "Java", "C++", "C#", "Go", "Rust",
-  "Kotlin", "Swift", "PHP", "Ruby", "Scala", "R", "MATLAB", "Dart", "Bash",
-  // Frontend
-  "React", "Next.js", "Angular", "Vue", "Nuxt", "Svelte", "Redux", "Zustand",
-  "HTML", "CSS", "Sass", "Tailwind", "Bootstrap", "Material UI", "jQuery",
-  "Vite", "Webpack", "Responsive Design", "Web Accessibility", "Figma",
-  // Backend
-  "Node.js", "Express", "NestJS", "FastAPI", "Flask", "Django", "Spring Boot",
-  "Spring", "Laravel", "Ruby on Rails", ".NET", "ASP.NET", "Hibernate",
-  "REST APIs", "GraphQL", "gRPC", "WebSockets", "Microservices", "OAuth",
-  "JWT", "API Design", "System Design", "Message Queues", "Kafka", "RabbitMQ",
-  // Mobile
-  "React Native", "Flutter", "Android", "iOS", "SwiftUI", "Jetpack Compose",
-  // Databases
-  "SQL", "PostgreSQL", "MySQL", "MongoDB", "Redis", "SQLite", "DynamoDB",
-  "Cassandra", "Elasticsearch", "Firebase", "Supabase", "Oracle", "NoSQL",
-  "Database Design",
-  // Cloud & DevOps
-  "AWS", "Azure", "GCP", "Google Cloud", "Docker", "Kubernetes", "Terraform",
-  "CI/CD", "Jenkins", "GitHub Actions", "Linux", "Nginx", "Serverless",
-  "Lambda", "EC2", "S3", "CloudFormation", "Ansible", "Prometheus", "Grafana",
-  "Vercel", "Netlify", "Heroku", "DevOps", "Site Reliability",
-  // Data & AI/ML
-  "Machine Learning", "Deep Learning", "NLP", "Computer Vision", "LLM",
-  "Generative AI", "Prompt Engineering", "RAG", "LangChain", "TensorFlow",
-  "PyTorch", "Keras", "scikit-learn", "pandas", "NumPy", "Matplotlib",
-  "Data Analysis", "Data Science", "Data Engineering", "ETL", "Spark",
-  "Hadoop", "Airflow", "Power BI", "Tableau", "Excel", "Statistics",
-  "A/B Testing", "Data Visualization", "OpenCV", "Hugging Face", "MLOps",
-  "Feature Engineering", "Reinforcement Learning", "Time Series",
-  // CS fundamentals
-  "Data Structures", "Algorithms", "OOP", "Object-Oriented Programming",
-  "Operating Systems", "Computer Networks", "DBMS", "Distributed Systems",
-  "Multithreading", "Concurrency", "Design Patterns",
-  // Testing & quality
-  "Unit Testing", "Jest", "Cypress", "Playwright", "Selenium", "Pytest",
-  "JUnit", "Test Automation", "TDD", "Code Review", "Debugging",
-  // Tools & practices
-  "Git", "GitHub", "GitLab", "Jira", "Agile", "Scrum", "Postman", "VS Code",
-  "Streamlit", "Web Scraping", "Chrome Extensions", "Performance Optimization",
-  "Security", "Cryptography", "Blockchain", "Solidity", "Web3",
-  // Keep in sync with skills used by project templates (src/lib/projects.ts)
-  // so pushed portfolio projects count toward match scores.
-];
-
 const STOP = new Set([
   "the","and","for","with","you","your","this","that","are","our","will","have",
   "from","they","their","has","was","but","not","all","can","who","what","when",
@@ -203,7 +161,7 @@ const STOP = new Set([
 function findSkills(text: string): string[] {
   // Word-boundary matching (skill-match.ts) — substring containment would
   // let "R" match everything and "Java" match "JavaScript".
-  return SKILLS.filter((s) => textHasSkill(text, s));
+  return RESUME_SKILL_NAMES.filter((s) => textHasSkill(text, s));
 }
 
 function tokens(text: string): Set<string> {
@@ -1435,105 +1393,125 @@ function mockImproveLine(input: ImproveInput): string {
   return `${out}.`;
 }
 
-// ─────────────────────────────────────────────────────────────────────
-// Resume Checker — LinkedIn Compatibility cross-check.
-//   Diffs the resume against the candidate's LinkedIn PDF export: title
-//   wording, tenure/end-dates, roles present on one profile but not the
-//   other, name/education mismatches. Recruiters cross-check both during
-//   screening, so silent mismatches create doubt. LLM-based (two messy PDF
-//   layouts) with a deterministic profile summary for grounding.
-// ─────────────────────────────────────────────────────────────────────
-
-type LinkedInDiffRaw = {
-  verdict: string;
-  experience_signal: string;
-  differences: { aspect: string; resume_value: string; linkedin_value: string; fix: string }[];
+type ResumeImprovementRaw = {
+  problem?: string;
+  whyItMatters?: string;
+  suggestedContent?: string;
+  expectedImprovement?: string;
+  confidenceAfterEstimate?: number;
+  confidenceRationale?: string;
+  factsUsed?: string[];
+  suggestedKeywords?: string[];
+  needsClarification?: boolean;
+  clarificationQuestion?: string | null;
+  alternatives?: { style: string; content: string }[];
 };
 
-export async function generateLinkedInDiff(input: {
-  resumeText: string;
-  linkedinText: string;
-}): Promise<CheckResult[]> {
-  if (!(await isLlmConfigured())) return [];
-  const li = parseLinkedIn(input.linkedinText);
-  const grounding = [
-    li.name && `LinkedIn name: ${li.name}`,
-    li.headline && `LinkedIn headline: ${li.headline}`,
-    li.topSkills.length && `LinkedIn top skills: ${li.topSkills.join(", ")}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
-
-  let out: LinkedInDiffRaw;
+export async function generateResumeImprovement(
+  input: ResumeImprovementRequest,
+): Promise<ResumeImprovementSuggestion> {
+  if (process.env.PLAYWRIGHT_TEST === "true") return mockResumeImprovement(input);
+  if (!(await isLlmConfigured())) return mockResumeImprovement(input);
   try {
-    out = await generateJSON<LinkedInDiffRaw>({
-      feature: "resume_check",
+    const raw = await generateJSON<ResumeImprovementRaw>({
+      feature: "resume_optimize",
       agent: "resume",
-      system: `You are a recruiter cross-checking a candidate's resume against their LinkedIn profile during screening. Find differences that create doubt: job-title wording, employment dates/tenure (especially end-dates and "Present" vs a fixed date), roles listed on one profile but missing from the other, and name/education mismatches.
+      system: `You are TalentLaunch's evidence-bound resume improvement engine. Improve only the requested resume content. The user must review the result before it is applied.
 
-For each difference give the exact resume value, the exact LinkedIn value, and a one-line fix (usually: make them match). Also give a short overall verdict and an "experience signal" (does LinkedIn make the candidate look more or less experienced than the resume?).
+Technique: ${input.technique}. Improvement kind: ${input.kind}. Summary style: ${input.summaryStyle}.
+
+For bullets and experience, strengthen the action, task, context, and result. Use STAR or XYZ structure only when the source supports it. For projects, clarify the problem, implementation, technologies, architecture, and result using visible evidence. For skills, group and order supported skills; place target-role skills that are not supported in suggestedKeywords, never in suggestedContent. For grammar and tone, preserve meaning. For ATS keywords, recommend only terms visible in the job description. For completeness issues without enough content, ask one precise clarification question.
 
 ${HONESTY_RULES}
-Only report differences actually supported by the two documents — never invent a mismatch. Quote real values from each source.`,
-      prompt: `RESUME:
-${input.resumeText}
+Never invent employers, dates, education, certifications, technologies, responsibilities, achievements, or numbers. If a useful metric is missing, use a bracketed placeholder such as [users], [time saved], or [X%], set needsClarification to true, and ask for that fact. Keep suggestedContent concise and ready to paste. Return 3 to 5 alternatives only for summary improvements, each with a supported style.`,
+      prompt: `RECOMMENDATION
+Problem: ${input.recommendation.problem}
+Why it matters: ${input.recommendation.whyItMatters}
+Requested action: ${input.recommendation.action}
 
-LINKEDIN PROFILE (from their PDF export):
-${input.linkedinText}
-${grounding ? `\nPARSED LINKEDIN FACTS:\n${grounding}` : ""}
+CURRENT CONTENT
+${input.target.currentContent || "No current content was detected."}
 
-Return a verdict (max 10 words), an experience_signal sentence, and up to 6 differences.`,
+RESUME CONTEXT
+${input.resumeContext}
+${input.targetRole ? `\nTARGET ROLE\n${input.targetRole}` : ""}
+${input.jobDescription ? `\nJOB DESCRIPTION\n${input.jobDescription}` : ""}
+${input.missingDetails ? `\nUSER-CONFIRMED DETAILS\n${input.missingDetails}` : ""}
+
+Return the problem, why it matters, suggestedContent, expectedImprovement, confidenceAfterEstimate (0-1), confidenceRationale, factsUsed, suggestedKeywords, needsClarification, clarificationQuestion, and summary alternatives.`,
       schema: {
         type: "object",
         properties: {
-          verdict: { type: "string" },
-          experience_signal: { type: "string" },
-          differences: {
+          problem: { type: "string" },
+          whyItMatters: { type: "string" },
+          suggestedContent: { type: "string" },
+          expectedImprovement: { type: "string" },
+          confidenceAfterEstimate: { type: "number" },
+          confidenceRationale: { type: "string" },
+          factsUsed: { type: "array", items: { type: "string" } },
+          suggestedKeywords: { type: "array", items: { type: "string" } },
+          needsClarification: { type: "boolean" },
+          clarificationQuestion: { type: "string" },
+          alternatives: {
             type: "array",
             items: {
               type: "object",
-              properties: {
-                aspect: { type: "string" },
-                resume_value: { type: "string" },
-                linkedin_value: { type: "string" },
-                fix: { type: "string" },
-              },
-              required: ["aspect", "resume_value", "linkedin_value", "fix"],
+              properties: { style: { type: "string" }, content: { type: "string" } },
+              required: ["style", "content"],
               additionalProperties: false,
             },
           },
         },
-        required: ["verdict", "experience_signal", "differences"],
+        required: ["suggestedContent", "expectedImprovement", "needsClarification"],
         additionalProperties: false,
       },
+      maxTokens: input.kind === "summary" ? 1_600 : 900,
     });
-  } catch (e) {
-    console.error("[ai] linkedin diff failed:", e);
+    return sanitizeResumeImprovementSuggestion(raw, input);
+  } catch (error) {
+    console.error("[ai] generateResumeImprovement failed:", error);
     throw new AiBusyError();
   }
+}
 
-  const n = out.differences.length;
-  const check: CheckResult = {
-    id: "linkedin_compatibility",
-    category: "linkedin_compat",
-    title: "LinkedIn Compatibility",
-    status: n === 0 ? "pass" : n >= 4 ? "fail" : "warning",
-    engine: "llm",
-    summary: out.verdict || (n ? `${n} mismatch(es) between your resume and LinkedIn.` : "Your resume and LinkedIn align."),
-    detail: out.experience_signal || "Recruiters cross-check your resume against LinkedIn — mismatches in titles, dates or roles create doubt.",
-    items: out.differences.map((d) => ({
-      title: d.aspect,
-      compare: { resume: d.resume_value, linkedin: d.linkedin_value },
-      fix: d.fix,
-      status: "warning" as const,
-    })),
-    faqs: [
-      { q: "Why does LinkedIn need to match my resume?", a: "Recruiters open both during screening. Different titles, dates, or roles read as inconsistency and invite doubt during background checks." },
-      { q: "Which should I change?", a: "Usually make LinkedIn match your resume's exact titles and dates — the resume is what you tailored for the role." },
-    ],
-    weight: 5,
-  };
-  return [check];
+function mockResumeImprovement(input: ResumeImprovementRequest): ResumeImprovementSuggestion {
+  const current = input.target.currentContent.trim();
+  let suggestedContent = current;
+  if (current) {
+    if (input.kind === "grammar" || input.technique === "grammar") {
+      suggestedContent = `${current.charAt(0).toUpperCase()}${current.slice(1)}`.replace(/\s+/g, " ").replace(/\s+([,.;:])/g, "$1");
+      if (!/[.!?]$/.test(suggestedContent)) suggestedContent += ".";
+    } else if (input.kind === "skills") {
+      suggestedContent = current.split(/[,|;]/).map((skill) => skill.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b)).join(" | ");
+    } else {
+      suggestedContent = mockImproveLine({ text: current, kind: input.kind === "summary" ? "summary" : "bullet", jdText: input.jobDescription ?? undefined });
+    }
+  }
+  if (
+    suggestedContent.replace(/\s+/g, " ").trim().toLowerCase() === current.replace(/\s+/g, " ").trim().toLowerCase() &&
+    ["bullet", "experience", "project", "achievement", "tone"].includes(input.kind)
+  ) {
+    suggestedContent = current.replace(/^(built|developed|created|implemented|delivered)\b/i, (verb) => verb.toLowerCase() === "built" ? "Developed" : "Built");
+  }
+  if (input.missingDetails && /\[[^\]]+\]/.test(suggestedContent)) {
+    suggestedContent = `${current.replace(/[.;\s]+$/, "")}, with ${input.missingDetails.replace(/[.;\s]+$/, "")}.`;
+  }
+  const needsClarification = !current || /\[[^\]]+\]/.test(suggestedContent) || input.target.operation === "manual";
+  return sanitizeResumeImprovementSuggestion({
+    problem: input.recommendation.problem,
+    whyItMatters: input.recommendation.whyItMatters,
+    suggestedContent,
+    expectedImprovement: input.recommendation.action,
+    confidenceAfterEstimate: input.recommendation.confidence + (needsClarification ? 0 : 0.08),
+    confidenceRationale: needsClarification
+      ? "The draft needs one confirmed result or metric before confidence can improve."
+      : "The rewrite keeps the original facts while improving structure and recruiter readability.",
+    factsUsed: current ? [current] : [],
+    suggestedKeywords: [],
+    needsClarification,
+    clarificationQuestion: needsClarification ? "What truthful result, scale, or metric can you add for this work?" : null,
+    alternatives: [],
+  }, input);
 }
 
 // ─────────────────────────────────────────────────────────────────────

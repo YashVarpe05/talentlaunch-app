@@ -14,6 +14,11 @@ export type SectionKind =
   | "skills"
   | "projects"
   | "certifications"
+  | "awards"
+  | "publications"
+  | "languages"
+  | "volunteering"
+  | "custom"
   | "achievements"
   | "other";
 
@@ -48,10 +53,14 @@ const SECTION_PATTERNS: [RegExp, SectionKind][] = [
   [/skills|technologies|technical\s+proficienc|tech\s+stack/i, "skills"],
   [/projects/i, "projects"],
   [/certification|licen[cs]e|courses/i, "certifications"],
+  [/^awards?$|honou?rs?/i, "awards"],
+  [/publications?|patents?|research\s+papers?/i, "publications"],
+  [/^languages?$|language\s+proficien/i, "languages"],
+  [/volunteer|community\s+service/i, "volunteering"],
   [/achievement|award|honor|accomplishment/i, "achievements"],
 ];
 
-const BULLET_RE = /^\s*[•\-*–▪◦●·]\s+/;
+const BULLET_RE = /^\s*(?:[-*]|\u2022|\u2013|\u25AA|\u25E6|\u25CF|\u00B7)\s+/;
 
 // Strong opening verbs recruiters/ATS guides look for at bullet starts.
 const ACTION_VERBS = new Set([

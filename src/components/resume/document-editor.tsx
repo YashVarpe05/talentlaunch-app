@@ -1,20 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import {
   Bold,
+  Check,
   Heading1,
   Heading2,
   Indent,
   Italic,
   List,
   ListPlus,
+  Link2,
   Outdent,
+  Redo2,
   Sparkles,
   Undo2,
+  X,
 } from "lucide-react";
 import {
   inlineMarkdownToTiptapContent,
@@ -31,6 +35,9 @@ import type {
   EditorMargin,
   EditorRulePosition,
 } from "@/lib/resume-templates";
+import type { ResumeImprovementKind, ResumeImprovementTechnique } from "@/lib/resume-improvement";
+
+export type EditorAiPreset = { label: string; kind: ResumeImprovementKind; technique: ResumeImprovementTechnique };
 
 export type {
   EditorBulletStyle,
@@ -61,6 +68,8 @@ export function DocumentEditor({
   contactLines = "4",
   centerBlock = "2",
   canvasZoom = "fit",
+  accentColor = "#1a5aa8",
+  aiPreset = { label: "Improve line", kind: "bullet", technique: "direct" },
 }: {
   markdown: string;
   onChange: (md: string) => void;
@@ -79,10 +88,20 @@ export function DocumentEditor({
   contactLines?: string;
   centerBlock?: string;
   canvasZoom?: "fit" | "100";
+  accentColor?: string;
+  aiPreset?: EditorAiPreset;
 }) {
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRevision = useRef(revision);
   const [busy, setBusy] = useState(false);
+  const [pendingLine, setPendingLine] = useState<{
+    from: number;
+    to: number;
+    nodeType: string;
+    attrs: Record<string, unknown>;
+    before: string;
+    after: string;
+  } | null>(null);
 
   const commit = useCallback(
     (editor: Editor) => {
@@ -189,26 +208,32 @@ export function DocumentEditor({
       const res = await fetch("/api/resume/improve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, kind, jdText }),
+        body: JSON.stringify({
+          mode: "suggestion",
+          kind: aiPreset.kind === "summary" ? "summary" : aiPreset.kind,
+          technique: aiPreset.technique,
+          summaryStyle: "professional",
+          target: { operation: "replace", section: parent.type.name === "heading" ? "Heading" : "Selected content", currentContent: text, evidence: text },
+          recommendation: { id: `builder-${aiPreset.kind}`, title: aiPreset.label, problem: `Improve the selected ${kind}.`, whyItMatters: "Clear, evidence-grounded writing improves recruiter comprehension.", action: aiPreset.label, categoryId: "content_writing", confidence: 0.7, expectedScoreIncrease: { min: 1, max: 4 } },
+          resumeContext: markdown,
+          targetRole: null,
+          jobDescription: jdText || null,
+          missingDetails: null,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
         onError(data.error ?? "Couldn't improve that line.");
         return;
       }
-      editor
-        .chain()
-        .focus()
-        .insertContentAt(
-          { from, to },
-          {
-            type: parent.type.name,
-            attrs: parent.attrs,
-            content: inlineMarkdownToTiptapContent(String(data.improved ?? text)),
-          },
-        )
-        .run();
-      onChange(tiptapDocToMarkdown(editor.getJSON()));
+      setPendingLine({
+        from,
+        to,
+        nodeType: parent.type.name,
+        attrs: parent.attrs,
+        before: text,
+        after: String(data.suggestion?.suggestedContent ?? data.improved ?? text),
+      });
     } catch {
       onError("Network error while improving that line.");
     } finally {
@@ -216,12 +241,46 @@ export function DocumentEditor({
     }
   }
 
+  function acceptPendingLine() {
+    if (!editor || !pendingLine) return;
+    const current = editor.state.doc.textBetween(pendingLine.from, pendingLine.to, " ").trim();
+    if (!current.includes(pendingLine.before)) {
+      setPendingLine(null);
+      onError("That line changed after the suggestion was generated. Generate it again.");
+      return;
+    }
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(
+        { from: pendingLine.from, to: pendingLine.to },
+        {
+          type: pendingLine.nodeType,
+          attrs: pendingLine.attrs,
+          content: inlineMarkdownToTiptapContent(pendingLine.after),
+        },
+      )
+      .run();
+    onChange(tiptapDocToMarkdown(editor.getJSON()));
+    setPendingLine(null);
+  }
+
   return (
     <div
       className="w-full max-w-full overflow-hidden rounded-[18px] border border-white/10 bg-[#f4f7fb] p-3 shadow-[0_24px_70px_rgba(0,0,0,0.28)]"
       data-testid="resume-document-editor"
     >
-      <EditorToolbar editor={editor} busy={busy} canAi={canAi} onImprove={improveCurrentLine} />
+      <EditorToolbar editor={editor} busy={busy} canAi={canAi} aiLabel={aiPreset.label} onImprove={improveCurrentLine} onError={onError} />
+      {pendingLine && (
+        <div className="mb-3 grid gap-2 rounded-xl border border-blue-200 bg-white p-3 text-slate-700 sm:grid-cols-2" data-testid="editor-line-suggestion">
+          <div><p className="text-[10px] font-semibold uppercase tracking-wider text-rose-600">Current</p><p className="mt-1 text-xs leading-relaxed">{pendingLine.before}</p></div>
+          <div><p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">Suggested</p><p className="mt-1 text-xs leading-relaxed">{pendingLine.after}</p></div>
+          <div className="flex justify-end gap-2 sm:col-span-2">
+            <button type="button" onClick={() => setPendingLine(null)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs hover:bg-slate-50"><X className="h-3.5 w-3.5" />Reject</button>
+            <button type="button" onClick={acceptPendingLine} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"><Check className="h-3.5 w-3.5" />Accept</button>
+          </div>
+        </div>
+      )}
       <div className={canvasZoom === "100" ? "overflow-x-auto pb-2" : "overflow-hidden"}>
         <div
           className={`resume-doc mx-auto min-h-[760px] max-w-[820px] overflow-hidden bg-[#fdfdfc] text-[#1a1a1a] shadow-[0_12px_38px_rgba(15,23,42,0.18)] ${
@@ -232,7 +291,8 @@ export function DocumentEditor({
           style={{
             fontFamily: fontFamilyFor(font),
             padding: paddingFor(margin, density),
-          }}
+            "--resume-accent": /^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor : "#1a5aa8",
+          } as CSSProperties}
         >
           <EditorContent editor={editor} />
         </div>
@@ -245,12 +305,16 @@ function EditorToolbar({
   editor,
   busy,
   canAi,
+  aiLabel,
   onImprove,
+  onError,
 }: {
   editor: Editor | null;
   busy: boolean;
   canAi: boolean;
+  aiLabel: string;
   onImprove: () => void;
+  onError: (message: string) => void;
 }) {
   const disabled = !editor;
   return (
@@ -289,6 +353,22 @@ function EditorToolbar({
           <Italic className="h-4 w-4" />
         </ToolbarButton>
         <ToolbarButton
+          label="Link"
+          disabled={disabled}
+          active={editor?.isActive("link")}
+          onClick={() => {
+            if (!editor) return;
+            const current = String(editor.getAttributes("link").href ?? "");
+            const href = window.prompt("Link URL", current)?.trim();
+            if (href === undefined) return;
+            if (!href) { editor.chain().focus().unsetLink().run(); return; }
+            if (!/^(https?:\/\/|mailto:)/i.test(href)) { onError("Use an https:// or mailto: link."); return; }
+            editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
+          }}
+        >
+          <Link2 className="h-4 w-4" />
+        </ToolbarButton>
+        <ToolbarButton
           label="Bullet list"
           disabled={disabled}
           active={editor?.isActive("bulletList")}
@@ -324,6 +404,9 @@ function EditorToolbar({
         >
           <Undo2 className="h-4 w-4" />
         </ToolbarButton>
+        <ToolbarButton label="Redo" disabled={disabled} onClick={() => editor?.chain().focus().redo().run()}>
+          <Redo2 className="h-4 w-4" />
+        </ToolbarButton>
       </div>
       <button
         type="button"
@@ -332,7 +415,7 @@ function EditorToolbar({
         className="inline-flex items-center gap-2 rounded-full border border-blue-500/20 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-45"
       >
         <Sparkles className="h-3.5 w-3.5" />
-        {busy ? "Improving..." : "Improve line"}
+        {busy ? "Improving..." : aiLabel}
       </button>
     </div>
   );

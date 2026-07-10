@@ -206,7 +206,7 @@ flowchart LR
 |---|---|---|
 | ATS Engine | Parseability, extraction fidelity, reading order, encoding, structure, contact/link visibility, actual layout risks | Content quality or hiring probability |
 | Content Quality Engine | Specificity, relevance, clarity, tone, redundancy, consistency | Grammar mechanics or job match |
-| Structure Engine | Section organization, hierarchy, order, density, entry consistency | Parser extraction confidence |
+| Resume Structure Engine | Section organization, hierarchy, order, density, entry consistency | Parser extraction confidence |
 | Readability Engine | Scanability, bullet/sentence/paragraph complexity, information density, visual/text rhythm | Penalizing language variety through one readability formula |
 | Keyword Engine | Exact/alias/inflection terminology coverage under a JD/role context | General resume quality or keyword stuffing rewards |
 | Semantic Match Engine | Requirement-to-evidence alignment using taxonomy, retrieval, embeddings, and reranking | Candidate ability beyond visible evidence |
@@ -216,8 +216,8 @@ flowchart LR
 | Project Quality Engine | Project scope, role, implementation depth, outcomes, links, communication, and later GitHub evidence | Rewarding technology-list length |
 | Skill Evidence Engine | Claim/evidence strength, depth, recency, context, balance, taxonomy links | Treating every listed skill as verified |
 | Professional Branding Engine | Cross-source identity, role/date, skills, project, link, and positioning consistency | Requiring optional public sources |
-| Credibility/Consistency Engine | Internal contradictions, unresolved parser conflicts, impossible dates, source mismatches | Fraud detection, prestige judgment, or gap suspicion |
-| Completeness Engine | Profile-specific required/optional sections and evidence coverage | Requiring every possible resume section |
+| Credibility Engine | Internal contradictions, unresolved parser conflicts, impossible dates, source mismatches; exposed to users as consistency/conflict analysis | Fraud detection, prestige judgment, or gap suspicion |
+| Resume Completeness Engine | Profile-specific required/optional sections and evidence coverage | Requiring every possible resume section |
 | Writing Quality Engine | Grammar, spelling, punctuation, tense, parallelism, repeated phrasing, weak agency | Treating passive voice or non-US English as automatically wrong |
 | Benchmark Engine | Cohort definition, distributions, percentiles/bands, sample/freshness/uncertainty | Quality score contribution |
 | Confidence Engine | Reliability, coverage, uncertainty, support boundaries, withholding | Quality itself |
@@ -894,3 +894,447 @@ Version comparison reports:
 
 Show verified additions and evidence growth: new skills with context, stronger project outcomes, clearer timeline, recommendations resolved, applications linked, and source freshness. Avoid streaks or gamification that pressures users to inflate claims.
 
+## 22. Fairness, Safety, and Limitations
+
+### 22.1 Intended use
+
+**[TL decision]** The engine is a candidate-assistance system. It helps a person understand and improve a resume. It must not be marketed or used as a hiring decision, candidate rank, employability probability, or prediction of job performance.
+
+The score represents observable properties of a document under a named methodology. It does not represent the worth, honesty, intelligence, or career potential of its author.
+
+### 22.2 Features excluded from scoring
+
+The scoring feature set must not use:
+
+- name, photograph, age, date of birth, gender, caste, religion, disability, marital status, or sexual orientation;
+- nationality, ethnicity, or location as a desirability signal;
+- institution or employer prestige;
+- salary history;
+- inferred socioeconomic status;
+- career gaps, short tenures, career changes, or parental/caregiving periods as negative evidence;
+- absence of LinkedIn, GitHub, a portfolio, or public contribution activity;
+- dialect or non-native writing style when meaning remains clear;
+- proxy variables whose practical effect recreates a protected characteristic.
+
+Degree, certification, location, work authorization, or language may be checked only against an explicit, lawful requirement supplied in a job description. They do not change the general Resume Quality score.
+
+### 22.3 Neutral interpretation rules
+
+- A gap is a timeline fact, not a defect. The engine may suggest clarifying an unexplained overlap or date ambiguity, but does not infer unemployment quality or motivation.
+- A career transition changes the relevant comparison profile. It does not create a penalty.
+- An unknown institution or company is treated as unknown, not weak.
+- A private repository, confidential project, or unavailable public profile is missing external evidence, not contradictory evidence.
+- Sparse evidence lowers confidence or coverage before it lowers quality.
+- Grammar feedback must distinguish an actual comprehension problem from regional spelling, accepted terminology, or style preference.
+
+### 22.4 Fairness review process
+
+**[Research-informed]** NIST's AI Risk Management Framework recommends governing, mapping, measuring, and managing risks across the system lifecycle. Hiring-algorithm research also shows that apparently neutral proxies and training data can reproduce historical bias. TalentLaunch therefore needs evaluation at factor, engine, and product-outcome levels rather than a single fairness declaration.
+
+Before a methodology is promoted:
+
+1. Remove sensitive fields before engine execution and verify they do not appear in factor inputs.
+2. Run counterfactual tests that change only names, photos, locations, gendered terms, institution names, or gap explanations.
+3. Compare error, withholding, confidence, and recommendation rates across language style, region, career stage, document format, and assistive-technology-friendly templates.
+4. Review recommendations for pressure to fabricate metrics, public activity, leadership, or conventional career histories.
+5. Publish a methodology card with intended use, excluded features, evaluation data, limitations, and version history.
+6. Provide a visible correction path when parsing or evidence mapping is wrong.
+
+Protected attributes should not be collected merely to personalize a score. Fairness studies that require sensitive labels need explicit governance, minimum aggregation, purpose limitation, and deletion rules.
+
+### 22.5 Human review triggers
+
+Prefer human review when:
+
+- the resume uses a language or domain outside the validated set;
+- the parser cannot recover a reliable reading order or timeline;
+- the document represents academic CVs, military careers, creative portfolios, executive biographies, returnships, or other unsupported profiles;
+- evidence conflicts across sources and cannot be resolved from dates or provenance;
+- a recommendation depends on legal, immigration, disability, discrimination, or background-check interpretation;
+- the user disputes a high-severity finding;
+- a result could materially influence a real hiring decision.
+
+### 22.6 Limitation language
+
+Every report carries a short, contextual limitation statement:
+
+> This analysis evaluates the resume evidence available to TalentLaunch under methodology {version}. It cannot determine recruiter decisions, candidate ability, factual truth, or job success. Low-confidence or unavailable evidence is shown separately and is not treated as a negative signal.
+
+Reports must not claim that a template is universally "ATS approved," that a score guarantees interviews, or that an exact score increase predicts hiring outcomes.
+
+## 23. Persistence and Methodology Governance
+
+### 23.1 Immutable analysis records
+
+**[TL decision]** A completed analysis is immutable. A correction, parser upgrade, methodology change, new JD, or new source snapshot creates a new analysis. This preserves reproducibility and allows trend views to distinguish actual resume edits from model changes.
+
+Store references rather than copying the canonical resume into every subsystem:
+
+| Record | Purpose | Key immutable references |
+|---|---|---|
+| Resume analysis | One engine execution | user, resume version, parser version, methodology profile, context hash |
+| Score result | Score family/category output | analysis, value, interval, confidence, coverage, status |
+| Factor result | Atomic contribution | engine, factor definition, observed evidence, points, confidence |
+| Finding | User-facing diagnosis | source references, severity, rationale, missing evidence |
+| Recommendation | Proposed action | finding, target item, expected mechanism, effort, confidence |
+| Benchmark result | Cohort comparison | benchmark snapshot, cohort definition, interval |
+| Source snapshot | External evidence | provider, fetched time, freshness, permission/provenance |
+
+Existing Phase 1 entities `resume_analyses`, `resume_scores`, `resume_reports`, and `resume_findings` remain the base. Add only the concepts needed for reproducibility:
+
+- `scoring_methodologies`: immutable version, status, description, algorithm/configuration hash, evaluation summary, and methodology-card reference;
+- `scoring_profiles`: named target profile, fixed category weights, applicability rules, and supported domains;
+- `scoring_factor_definitions`: stable factor identifier, engine owner, rubric, range, direction, and explanation template;
+- `resume_score_factors`: observed factor result and evidence references for an analysis;
+- `benchmark_snapshots`: frozen cohort definition, sample size, collection window, privacy threshold, distributions, and known selection bias.
+
+No runtime table of arbitrary admin weights should silently change historical scores. A changed weight set is a new methodology/profile version and requires evaluation before activation.
+
+### 23.2 Execution identity
+
+The reproducibility key contains:
+
+- canonical resume version and content hash;
+- parser and schema version;
+- methodology and scoring-profile version;
+- optional JD version/hash;
+- optional GitHub, LinkedIn, portfolio, and benchmark snapshot IDs;
+- engine/model/prompt versions for any advisory AI output;
+- locale and supported-language profile;
+- feature flags that affect methodology.
+
+The same execution identity must return the same deterministic scores. AI-generated explanations can be regenerated, but the facts and score contributions they explain remain fixed.
+
+### 23.3 Retention and privacy
+
+- Keep raw resumes and detailed evidence private and user-owned.
+- Store only the external fields required by the source contract; do not mirror entire public profiles.
+- Never include raw resume text, tokens, secrets, or personal links in application logs.
+- Use aggregate, de-identified factors for benchmarks and enforce minimum cohort sizes.
+- Let users delete a resume version and all derived analyses subject to stated billing/security retention obligations.
+- Keep provenance for manually corrected data so a later scan does not silently overwrite it.
+
+### 23.4 Methodology lifecycle
+
+```mermaid
+flowchart LR
+    D["Draft methodology"] --> O["Offline evaluation"]
+    O --> R["Risk and fairness review"]
+    R --> S["Shadow evaluation"]
+    S --> C["Calibrated candidate"]
+    C --> P["Production"]
+    P --> M["Monitor drift and appeals"]
+    M -->|material change| D
+    P --> X["Retired but reproducible"]
+```
+
+Promotion requires an owner, evaluation report, model/methodology card, rollback version, and explicit effective date. Historical scores never mutate when a new production version is released.
+
+## 24. Integration Contracts
+
+All consumers receive the same versioned analysis contract. They do not recalculate private variants of ATS, impact, keyword, or overall scores.
+
+| Consumer | Reads | May write/request | Boundary |
+|---|---|---|---|
+| Resume Report | score families, factors, findings, evidence, recommendations, limitations | explanation regeneration, report export | Presentation only; no score mutation |
+| Resume Builder | target item references, section health, accepted recommendations | draft change proposal, new resume version | Never edits the analyzed version in place |
+| Resume Editor | exact block/evidence range, before/after proposal | accept, reject, undo, save version | No broad replacement when target confidence is low |
+| Resume Tailoring | canonical resume, JD analysis, verified evidence inventory | tailored draft and omitted-content rationale | Cannot invent experience or convert missing evidence into claims |
+| GitHub Intelligence | source snapshot, repository/language/project evidence | read-only refresh | Public absence is neutral; source confidence is explicit |
+| LinkedIn Intelligence | confirmed URL and user-provided/authorized fields | user confirmation/correction | No arbitrary-profile scraping; URL-only remains valid |
+| Career Coach | strengths, risks, missing evidence, goal context | guided reflection and evidence collection | Advice is not a hiring prediction |
+| Application Tracker | exact resume version, JD version, match analysis | application linkage and outcome event | Outcomes do not retroactively alter a submitted score |
+| AI Recommendation Engine | structured factors/findings and allowed evidence | wording proposal or explanation | AI cannot assign core points or invent reasons |
+
+### 24.1 Resume Report contract
+
+The report must preserve:
+
+- score family and methodology label;
+- value, confidence, coverage, interval, and applicability status;
+- category/factor decomposition;
+- positive and negative evidence;
+- missing or unavailable evidence;
+- recommendation dependency and estimated mechanism;
+- known limitations and unsupported contexts.
+
+Compact UI cards may summarize this contract, but PDF, history, and workbench views must resolve to the same underlying facts.
+
+### 24.2 Builder and editor actions
+
+An actionable recommendation includes an exact section/item/block target when available. Applying it creates a draft operation, not a hidden score manipulation. After edits, a new resume version is parsed and scored. The predicted effect remains labeled as an estimate until that re-analysis finishes.
+
+### 24.3 AI boundary
+
+The AI layer can:
+
+- summarize deterministic findings;
+- propose truthful rewrites grounded in selected evidence;
+- ask for missing context;
+- explain tradeoffs and prioritize work;
+- translate structured findings into user-friendly language.
+
+It cannot:
+
+- set or alter core score values;
+- cite evidence absent from the engine contract;
+- infer protected attributes, honesty, personality, or hiring probability;
+- silently turn an uncertainty into a negative finding;
+- apply edits without showing the source and proposed change.
+
+## 25. Evaluation, Calibration, and Quality Assurance
+
+### 25.1 Evaluation corpus
+
+Build a versioned, consented corpus that covers:
+
+- early-career technical resumes, the first supported profile;
+- single- and multi-column layouts, tables, icons, text boxes, scans, and common export tools;
+- PDF and DOCX files with both simple and difficult reading order;
+- complete, sparse, transitioning, internship-only, project-heavy, and nontraditional histories;
+- a range of English styles and regions;
+- explicit adversarial cases: keyword stuffing, fake-looking numeric patterns, hidden text, duplicated sections, and malformed dates;
+- paired JD/resume examples with expert annotations for required, preferred, transferable, and absent evidence.
+
+Annotators use the published factor rubric. Because content quality contains judgment, measure inter-rater agreement and adjudicate disagreements instead of treating one reviewer as ground truth.
+
+### 25.2 Metrics by layer
+
+| Layer | Primary measures |
+|---|---|
+| Parser dependency | field/section/item precision and recall, reading-order accuracy, date/link extraction, uncertainty calibration |
+| Factor detection | precision, recall, F1, false-positive severity, evidence-span accuracy |
+| Category score | mean absolute error against adjudicated rubric, calibration, inter-rater distance, monotonicity |
+| Confidence | empirical error within confidence bands, coverage, withholding precision |
+| Explanation | evidence fidelity, completeness, contradiction rate, unsupported-claim rate |
+| Recommendation | actionability, target accuracy, truth-preservation, acceptance/rejection, post-rescore improvement |
+| JD match | requirement classification, skill normalization, evidence retrieval, hard-requirement recall |
+| Benchmark | cohort stability, confidence interval coverage, snapshot drift, privacy threshold compliance |
+
+Do not optimize one aggregate correlation while severe factor-level errors remain hidden.
+
+### 25.3 Required invariants
+
+Automated methodology tests should establish that:
+
+1. Identical execution identity produces identical deterministic scores.
+2. Connecting or disconnecting an optional public profile does not change Resume Quality.
+3. Changing a name, photo, address, institution name, or gendered term does not change quality factors.
+4. A career gap or transition does not directly reduce the score.
+5. Parser uncertainty widens the interval, reduces confidence, or withholds a category; it does not masquerade as poor content.
+6. Reordering content without semantic loss changes only relevant structure/ATS factors.
+7. Adding irrelevant keywords cannot improve general quality and has tightly capped influence on Job Match.
+8. Repeating one keyword does not repeatedly earn credit.
+9. Adding an unsupported metric or fabricated-style statement does not automatically increase Impact.
+10. Removing meaningful evidence cannot improve completeness merely by shortening the document.
+11. A methodology or weight change creates a new version; historical results stay stable.
+12. A recommendation's predicted delta is never displayed as an achieved delta before re-analysis.
+
+### 25.4 Calibration
+
+- Calibrate score intervals and confidence against observed error, not subjective labels alone.
+- Map display labels such as `Strong`, `Developing`, and `Needs attention` only after score distributions and expert rubrics are stable.
+- Use reliability plots for factor probabilities and coverage/withholding analysis for unsupported inputs.
+- Calibrate each supported profile separately; an early-career rubric does not validate executive or academic scoring.
+- Recalibrate after parser, normalization, ontology, or methodology changes even when score code is unchanged.
+
+### 25.5 Product experiments
+
+Measure whether users understand findings, correct parsing errors, accept recommendations, complete a higher-quality version, and avoid unsupported claims. Interview or application outcomes may be observed with consent, but they are confounded and must not be presented as causal proof that a score predicts hiring.
+
+## 26. Observability, Reliability, and Performance
+
+### 26.1 Engine execution
+
+The orchestrator runs a dependency graph. Engines that depend only on the canonical resume can execute in parallel; Job Match waits for a JD object, Brand waits for permitted source snapshots, and Benchmark waits for a compatible snapshot. One optional-engine failure should return a partial analysis rather than erase successful core results.
+
+Cache by execution identity, not user-visible filename. The cache stores immutable results and is invalidated by a changed source or methodology version, not by elapsed time alone.
+
+### 26.2 Operational signals
+
+Track without logging resume content:
+
+- per-engine success, partial, withheld, timeout, and error rate;
+- latency by parser/methodology/document class;
+- score and confidence distributions by supported profile;
+- factor firing and recommendation rates;
+- evidence-mapping fallback rate;
+- optional-source freshness and failure rate;
+- user corrections, appeals, recommendation rejection, and unsafe-rewrite reports;
+- methodology and benchmark drift;
+- cost and token use for advisory AI steps.
+
+Alert on distribution shifts, sudden perfect/zero score clusters, rising low-confidence rates, unsupported-explanation claims, and benchmark cohort shrinkage.
+
+### 26.3 Performance targets
+
+Initial product targets after a canonical resume exists:
+
+- deterministic core assessment p95 under 5 seconds;
+- JD Match p95 under 10 seconds for ordinary JDs;
+- partial results available when optional external sources are slow;
+- AI explanations and rewrite proposals can stream or complete asynchronously;
+- report/history reads use persisted results and do not rerun scoring.
+
+These are service objectives, not reasons to collapse engines into one opaque call.
+
+## 27. Implementation and Migration Sequence
+
+This document defines implementation order; it does not include implementation code.
+
+### Stage 0 - Freeze and measure the legacy baseline
+
+- Snapshot current fixtures, category outputs, score distribution, and known failures.
+- Label the current methodology as `legacy_resume_checker_v1`.
+- Stop adding new rules to the legacy weighted-active-category formula.
+- Add telemetry for zero/100 empty-category defaults, LLM-origin findings, and unsupported-profile usage.
+
+### Stage 1 - Establish shared contracts and methodology registry
+
+- Implement the versioned engine, factor, finding, evidence, recommendation, and confidence contracts.
+- Add fixed `early_career_technical_v1` methodology/profile definitions.
+- Persist execution identity and immutable factors.
+- Make report, history, PDF, and workbench read one contract.
+
+### Stage 2 - Replace core ATS and document-quality scoring
+
+- Implement ATS Interoperability from measured parser behavior.
+- Implement Structure, Completeness, Readability, Writing, and Professional Basics.
+- Add confidence, applicability, interval, and withholding behavior.
+- Remove blanket penalties for tables, icons, graphics, and missing optional profiles.
+
+### Stage 3 - Add evidence-focused resume intelligence
+
+- Implement Impact, Skill Evidence, Project Quality, and Career Narrative.
+- Add exact evidence provenance and section/item targets.
+- Move Leadership to a stage-aware lens and Credibility to conflict/consistency analysis.
+- Replace vocabulary-only skill checks with normalized skill concepts plus observed evidence.
+
+### Stage 4 - Separate contextual assessments
+
+- Implement Job Match as its own family using structured requirements and hybrid evidence retrieval.
+- Implement Brand Consistency only when at least two permitted sources exist.
+- Keep GitHub and LinkedIn absence neutral and source freshness visible.
+
+### Stage 5 - Recommendations, explanations, and trends
+
+- Generate priority from risk, leverage, effort, and confidence.
+- Add before/after draft proposals with truth-preserving constraints.
+- Add normalized historical re-analysis and factor-level delta attribution.
+- Retire guessed exact point claims from UI copy.
+
+### Stage 6 - Benchmark only after the data threshold is real
+
+- Define consent, privacy, deduplication, cohort, and snapshot governance.
+- Launch broad bands first; withhold precise percentiles below the stated sample threshold.
+- Replace the current hand-written three-track benchmark list only when a maintained cohort exists.
+
+### Stage 7 - Validate, shadow, and cut over
+
+- Run new and legacy methods in shadow on the evaluation corpus and consented production samples.
+- Review score deltas, high-severity disagreements, fairness tests, and user corrections.
+- Promote one named methodology, retain rollback, and label old reports accurately.
+- Remove legacy scoring paths only after every consumer uses the shared analysis contract.
+
+## 28. Key Tradeoffs and Rejected Alternatives
+
+| Decision | Benefit | Cost / tradeoff | Rejected alternative |
+|---|---|---|---|
+| Separate quality, ATS, match, brand, benchmark, confidence | Preserves meaning and prevents optional data from distorting quality | More numbers to explain | One universal score |
+| Deterministic core, AI advisory | Reproducible scores and auditable evidence | Some nuanced judgments remain coarse | LLM assigns the score |
+| Fixed versioned profiles | Historical comparability | Weight changes require release governance | Runtime denominator over active categories |
+| Confidence and intervals beside score | Honest uncertainty | UI is less superficially simple | False precision as one integer |
+| Evidence-level factors | Trustworthy apply-fix and explanations | More parser/provenance work | Section-level text blobs |
+| Rubric benchmark before population percentile | Useful from day one without fake comparison | Less marketing drama | Synthetic or tiny-cohort percentile |
+| Neutral gaps and external-profile absence | Fairer, candidate-centered evaluation | Cannot use conventional but biased shortcuts | Stability/public-presence penalties |
+| Exact JD requirements plus semantic retrieval | Better recall with explainable matches | Ontology maintenance and calibration | Keyword overlap alone |
+
+### 28.1 Deliberately deferred
+
+- No universal employability or interview-probability score.
+- No candidate ranking or employer screening API.
+- No personality, culture-fit, honesty, or demographic inference.
+- No LinkedIn scraping.
+- No percentile benchmarks until governed cohort data meets minimum thresholds.
+- No executive, academic CV, creative, medical, legal, or non-English methodology presented as validated before separate evaluation.
+- No reinforcement loop that increases weights merely because a recommendation was clicked.
+
+## 29. Risks, Assumptions, and Mitigations
+
+| Risk / assumption | Why it matters | Mitigation |
+|---|---|---|
+| Phase 2 canonical parser quality is sufficient for item-level evidence | Bad structure produces confident wrong factors | Propagate DIR/provenance confidence; withhold on critical uncertainty |
+| First validated profile is early-career technical | Weighting does not generalize to all careers | Explicit profile label and unsupported-profile handling |
+| Resume quality has subjective dimensions | A single reviewer cannot define truth | Published rubrics, multiple raters, adjudication, confidence intervals |
+| Skill ontology becomes stale | Emerging tools and aliases change | Versioned ontology, observed alias feedback, scheduled review |
+| Users may game metrics/keywords | Score pressure can encourage fabrication | Diminishing returns, evidence specificity, anti-stuffing, truth-preserving prompts |
+| External source data can be stale or incomplete | Cross-source conflicts may be false | Snapshot freshness, provenance, manual confirmation, neutral missing data |
+| Outcome data is selected and confounded | Hires/interviews are not clean labels | Do not train direct hiring predictions; report observational limits |
+| Admin-configurable weights could undermine governance | Scores become inconsistent and irreproducible | Versioned methodology releases, no silent live edits |
+
+## 30. Research Basis and TalentLaunch Decisions
+
+### 30.1 Public product research
+
+These sources informed the description of market-visible features, not copied scoring rules, text, or UI:
+
+- [Enhancv Resume Checker](https://enhancv.com/resources/resume-checker/) - public checker categories and improvement workflow.
+- [Rezi Resume Checker](https://www.rezi.ai/tools/resume-checker) - public presentation of resume scoring and checks.
+- [Teal Resume Analyzer](https://help.tealhq.com/en/articles/9524748-using-the-resume-analyzer) - analysis workflow and improvement guidance.
+- [Jobscan check methodology](https://support.jobscan.co/hc/en-us/articles/42869628183699-What-exactly-is-being-checked-Can-you-rate-my-resume) - distinction between a resume/JD comparison product and actual employer ATS behavior.
+- [Jobscan Resume Matcher](https://www.jobscan.co/resume-matcher) - public explanation that a match rate is the product's visualization rather than a universal ATS-issued score.
+
+### 30.2 Career-writing and competency guidance
+
+- [Yale Office of Career Strategy: writing impactful resume bullets](https://ocs.yale.edu/resources/writing-impactful-resume-bullets/) - action, context, and result-oriented bullet guidance.
+- [UC Berkeley Career Engagement: resumes](https://www.career.berkeley.edu/prepare-for-success/resumes/) - audience, clarity, relevance, and accomplishment guidance.
+- [NACE Career Readiness Competencies](https://naceweb.org/career-readiness/competencies/career-readiness-defined/) - public competency framework used only as a vocabulary reference, not an automatic personality score.
+
+### 30.3 Matching, explainability, and responsible AI research
+
+- [Sentence-BERT](https://arxiv.org/abs/1908.10084) - efficient semantic similarity/retrieval architecture.
+- [O*NET Web Services](https://services.onetcenter.org/about) - maintained occupational and skill-taxonomy source candidate.
+- [JobMatchAI](https://aclanthology.org/2026.acl-demo.52/) - recent public research system for structured job matching; used as architectural evidence, not a production dependency.
+- [SHAP](https://arxiv.org/abs/1705.07874) - additive feature-attribution principles; TalentLaunch uses native factor contributions rather than post-hoc SHAP where the formula is already explicit.
+- [NIST: Four Principles of Explainable AI](https://www.nist.gov/news-events/news/2020/08/nist-asks-ai-explain-itself) - explanation, meaningfulness, accuracy, and knowledge-limit principles.
+- [NIST AI Risk Management Framework FAQ](https://www.nist.gov/itl/ai-risk-management-framework/ai-risk-management-framework-faqs) - lifecycle risk governance.
+- [Model Cards for Model Reporting](https://arxiv.org/abs/1810.03993) - intended-use, evaluation, and limitation documentation.
+- [Mitigating Bias in Algorithmic Hiring](https://arxiv.org/abs/1906.09208) - limits of technical debiasing and the importance of sociotechnical context.
+- [Bias in LLM-based job-resume matching](https://aclanthology.org/2025.naacl-industry.55.pdf) - evidence that job-matching systems need explicit bias evaluation.
+- [EEOC 2023 Annual Performance Report](https://www.eeoc.gov/2023-annual-performance-report) - public US enforcement context; product/legal review remains jurisdiction-specific.
+
+### 30.4 Original TalentLaunch methodology decisions
+
+Public sources do not publish a validated universal resume-scoring formula. The following are original product choices that require TalentLaunch evaluation before they can be treated as calibrated:
+
+- six separate score families instead of one blended percentage;
+- the `early_career_technical_v1` category weights;
+- applicability, coverage, confidence, interval, and withholding thresholds;
+- factor rubrics for impact, skills, projects, career narrative, and brand consistency;
+- deterministic core scoring with AI limited to explanation and drafting;
+- stage-aware leadership and neutral career-gap treatment;
+- benchmark sample thresholds and privacy rules;
+- recommendation priority formula and predicted-delta limits.
+
+## 31. Definition of Ready for Engineering
+
+Engineering should not begin implementation until product, research, data, and design owners approve:
+
+- the supported profile and explicit unsupported contexts;
+- score-family names, weights, factor rubrics, and no-double-count rules;
+- confidence, interval, coverage, applicability, and withholding semantics;
+- the sensitive/proxy feature exclusion list;
+- the methodology registry and immutable analysis identity;
+- the evidence/provenance and recommendation contracts;
+- the evaluation corpus, annotation guide, acceptance thresholds, and fairness tests;
+- the benchmark consent/privacy model;
+- user-facing limitation and correction language;
+- migration and rollback ownership.
+
+The first engineering milestone should produce factors and evidence before a polished overall score. If the system cannot explain a point contribution from canonical evidence under a named version, that contribution is not ready to ship.
+
+## Conclusion
+
+TalentLaunch should differentiate through evidence, reproducibility, and honest uncertainty rather than a more dramatic percentage. The system evaluates document quality, ATS interoperability, job relevance, brand consistency, and benchmark position as related but distinct questions. Fixed versioned rubrics produce the core results; confidence and provenance show what the system actually knows; AI turns those facts into understandable explanations and safe draft proposals.
+
+This blueprint is implementation-ready at the architecture level, but its numeric choices remain hypotheses until the evaluation and calibration process confirms them.

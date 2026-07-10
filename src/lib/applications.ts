@@ -98,7 +98,8 @@ export async function createApplication(
       created_at: now,
       updated_at: now,
     };
-    devRows(userId).unshift(row);
+    const rows = devRows(userId);
+    rows.unshift(row);
     return row;
   }
   const { data, error } = await supabase
@@ -123,7 +124,8 @@ export async function updateApplication(
   const supabase = getSupabaseAdmin();
   if (!supabase) {
     if (!devStoreAllowed()) return null;
-    const row = devRows(userId).find((a) => a.id === id);
+    const rows = devRows(userId);
+    const row = rows.find((a) => a.id === id);
     if (!row) return null;
     Object.assign(row, patch, { updated_at: new Date().toISOString() });
     return row;

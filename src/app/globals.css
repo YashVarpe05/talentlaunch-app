@@ -128,7 +128,7 @@ body {
   line-height: 1.25;
   font-weight: 800;
   letter-spacing: 0.08em;
-  color: #1a5aa8;
+  color: var(--resume-accent, #1a5aa8);
 }
 
 .resume-heading-case-uppercase h2 {
@@ -222,4 +222,30 @@ body {
 
 .resume-tiptap em {
   font-style: italic;
+}
+
+.resume-tiptap a {
+  color: var(--resume-accent, #1a5aa8);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.icon-command {
+  align-items: center;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 6px;
+  color: rgb(255 255 255 / 0.55);
+  display: inline-flex;
+  height: 36px;
+  justify-content: center;
+  width: 36px;
+}
+.icon-command:hover { background: rgb(255 255 255 / 0.05); color: rgb(255 255 255 / 0.85); }
+.icon-command:disabled { cursor: not-allowed; opacity: 0.3; }
+.property-input { height: 34px; min-width: 0; width: 100%; border: 1px solid rgb(255 255 255 / 0.1); border-radius: 6px; background: var(--background); padding: 0 8px; color: var(--foreground); }
+
+@media print {
+  body * { visibility: hidden; }
+  [data-testid="resume-document-page"], [data-testid="resume-document-page"] * { visibility: visible; }
+  [data-testid="resume-document-page"] { position: absolute; inset: 0; width: 210mm !important; min-height: 297mm; box-shadow: none !important; }
 }

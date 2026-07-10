@@ -14,6 +14,9 @@ import { structureResume, analyzeTimeline, type StructuredResume } from "./resum
 import { textHasSkill } from "./skill-match";
 import { benchmarkResume } from "./peer-benchmark";
 import type { JobMatchIntelligence } from "./resume-job-intelligence";
+import type { ResumeIntelligenceReport } from "./resume-intelligence-types";
+import type { ResumeReportSnapshot } from "./resume-report-view-model";
+import { normalizeLinkedInUrl } from "./resume-links";
 
 type CheckStatus = "pass" | "warning" | "fail" | "info";
 
@@ -126,6 +129,8 @@ export type ResumeReport = {
   generatedAt: string;
   targetRole?: string | null;
   jobMatch?: JobMatchIntelligence | null;
+  intelligence?: ResumeIntelligenceReport;
+  resumeSnapshot?: ResumeReportSnapshot;
   methodology: {
     version: string;
     confidence: ScoreConfidence;
@@ -228,14 +233,6 @@ function sentenceCount(text: string): number {
     .split(/[.!?]+/)
     .map((s) => s.trim())
     .filter((s) => s.length > 20).length;
-}
-
-function normalizeLinkedInUrl(value: string | undefined): string | null {
-  if (!value) return null;
-  const cleaned = value.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/[),.;\]]+$/, "");
-  const match = /^linkedin\.com\/in\/([a-z0-9-_%]+)/i.exec(cleaned);
-  if (!match) return null;
-  return `linkedin.com/in/${match[1]}`;
 }
 
 function linkedinProfileChecks(s: StructuredResume, text: string): CheckResult[] {

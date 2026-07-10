@@ -6,6 +6,7 @@ import { MAX_TEXT_CHARS } from "@/lib/limits";
 import { enforceDailyLimit } from "@/lib/usage";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { storeResumeFile } from "@/lib/resume-storage";
+import { markdownToBlocks } from "@/lib/resume-blocks";
 
 export const runtime = "nodejs";
 
@@ -40,6 +41,15 @@ export async function POST(req: Request) {
         "Content-Disposition": `attachment; filename="${base}.md"`,
       },
     });
+  }
+  if (format === "json") {
+    return new Response(JSON.stringify({ schemaVersion: "1.0", markdown, blocks: markdownToBlocks(markdown) }, null, 2), {
+      headers: { "Content-Type": "application/json; charset=utf-8", "Content-Disposition": `attachment; filename="${base}.json"` },
+    });
+  }
+  if (format === "txt") {
+    const text = markdownToBlocks(markdown).map((block) => block.text.replace(/[*_`]/g, "")).join("\n");
+    return new Response(text, { headers: { "Content-Type": "text/plain; charset=utf-8", "Content-Disposition": `attachment; filename="${base}.txt"` } });
   }
 
   const isPdf = format === "pdf";

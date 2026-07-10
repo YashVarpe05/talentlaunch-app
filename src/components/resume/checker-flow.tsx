@@ -1,12 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
-  Briefcase,
-  ClipboardCheck,
   Copy,
   Download,
   FileUp,
@@ -23,10 +22,7 @@ import {
   Save,
   Send,
   Sparkles,
-  Target,
-  TrendingUp,
   Trophy,
-  Zap,
 } from "lucide-react";
 import type { CategoryReport, CheckResult, ReportAction, ResumeReport } from "@/lib/resume-checker";
 import {
@@ -35,11 +31,17 @@ import {
   findBlockForEvidence,
   getMarkdownSections,
   moveMarkdownSection,
-  replaceResumeEvidenceText,
   resumeTextToMarkdown,
 } from "@/lib/resume-checker-builder";
 import { ScoreGauge } from "@/components/score-gauge";
+import { ResumeIntelligenceDashboard } from "./resume-intelligence-dashboard";
+import { ResumeImprovementStudio } from "./resume-improvement-studio";
 import { DocumentEditor } from "./document-editor";
+import type { IntelligenceRecommendation } from "@/lib/resume-intelligence-types";
+import {
+  applyResumeImprovementSuggestion,
+  type ResumeImprovementSuggestion,
+} from "@/lib/resume-improvement";
 import {
   DEFAULT_BUILDER_SETTINGS,
   RESUME_TEMPLATES,
@@ -141,20 +143,14 @@ type BaseResumeView = {
     github: { username: string; url: string } | null;
   };
   githubScan: GithubScanView | null;
+  parserResult?: {
+    document?: {
+      basics?: {
+        links?: { type: string; url: string }[];
+      };
+    };
+  };
 };
-
-export type ApplicationJdOption = {
-  id: string;
-  company: string;
-  roleTitle: string;
-  jdText: string;
-  uploadedAt: string;
-};
-
-type SelectedJdSource = {
-  kind: "application" | "custom";
-  label: string;
-} | null;
 
 const DEFAULT_PERSISTENCE: CheckerPersistenceStatus = {
   available: true,
@@ -163,10 +159,8 @@ const DEFAULT_PERSISTENCE: CheckerPersistenceStatus = {
 
 export function CheckerFlow({
   persistence = DEFAULT_PERSISTENCE,
-  applicationJd = null,
 }: {
   persistence?: CheckerPersistenceStatus;
-  applicationJd?: ApplicationJdOption | null;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<Status>("idle");
@@ -178,22 +172,22 @@ export function CheckerFlow({
   const [originalName, setOriginalName] = useState<string | null>(null);
   const [targetRole, setTargetRole] = useState("");
   const [jobDescription, setJobDescription] = useState("");
-  const [selectedJdSource, setSelectedJdSource] = useState<SelectedJdSource>(null);
   const [baseResume, setBaseResume] = useState<BaseResumeView | null>(null);
   const [githubScan, setGithubScan] = useState<GithubScanView | null>(null);
   const [builderSettings, setBuilderSettings] = useState<ResumeBuilderSettings>(DEFAULT_BUILDER_SETTINGS);
   const [history, setHistory] = useState<CheckerHistoryItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [historyAvailable, setHistoryAvailable] = useState(persistence.available);
   const [historyWarning, setHistoryWarning] = useState(persistence.warning ?? "");
   const [note, setNote] = useState<string | undefined>();
   const [dragging, setDragging] = useState(false);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const jdRef = useRef<HTMLTextAreaElement>(null);
 
   const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
   async function loadHistory() {
+    setHistoryLoading(true);
     try {
       const res = await fetch("/api/resume/check/history");
       if (!res.ok) return;
@@ -205,6 +199,8 @@ export function CheckerFlow({
       }
     } catch {
       // History is optional in local/dev mode.
+    } finally {
+      setHistoryLoading(false);
     }
   }
 
@@ -212,19 +208,6 @@ export function CheckerFlow({
     const id = window.setTimeout(() => void loadHistory(), 0);
     return () => window.clearTimeout(id);
   }, []);
-
-  function useApplicationJd() {
-    if (!applicationJd) return;
-    setJobDescription(applicationJd.jdText);
-    setSelectedJdSource({ kind: "application", label: `${applicationJd.roleTitle} at ${applicationJd.company}` });
-    if (!targetRole.trim()) setTargetRole(applicationJd.roleTitle);
-  }
-
-  function uploadDifferentJd() {
-    setJobDescription("");
-    setSelectedJdSource({ kind: "custom", label: "Pasted job description" });
-    window.requestAnimationFrame(() => jdRef.current?.focus());
-  }
 
   function openHistoryItem(item: CheckerHistoryItem) {
     if (!item.report) return;
@@ -236,7 +219,6 @@ export function CheckerFlow({
     setOriginalName(item.originalName);
     setTargetRole(item.targetRole ?? item.report.targetRole ?? "");
     setJobDescription(item.jobDescription ?? "");
-    setSelectedJdSource(item.jobDescription ? { kind: "custom", label: "Saved checker JD" } : null);
     setBaseResume(null);
     setGithubScan(null);
     setNote(undefined);
@@ -256,12 +238,12 @@ export function CheckerFlow({
 
   async function runCheck() {
     const cleanTargetRole = targetRole.replace(/\s+/g, " ").trim();
-    if (!file || cleanTargetRole.length < 2) return;
+    if (!file) return;
     setStatus("loading");
     setError("");
     const fd = new FormData();
     fd.append("resume", file);
-    fd.append("targetRole", cleanTargetRole);
+    if (cleanTargetRole.length >= 2) fd.append("targetRole", cleanTargetRole);
     const cleanJobDescription = jobDescription.replace(/\s+/g, " ").trim();
     if (cleanJobDescription.length >= 20) fd.append("jobDescription", cleanJobDescription);
     try {
@@ -330,14 +312,14 @@ export function CheckerFlow({
         historyWarning={historyWarning}
         targetRole={targetRole}
         jobDescription={jobDescription}
-        selectedJdSource={selectedJdSource}
         initialBaseResume={baseResume}
         initialGithubScan={githubScan}
+        history={history}
       />
     );
   }
 
-  const canRun = Boolean(file) && targetRole.replace(/\s+/g, " ").trim().length >= 2 && status !== "loading";
+  const canRun = Boolean(file) && status !== "loading";
 
   return (
     <div className="space-y-8">
@@ -357,62 +339,11 @@ export function CheckerFlow({
         </button>
       </div>
       <h2 className="mt-5 max-w-3xl text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-        Drop your resume and get a role-specific readiness report.
+        Upload once. Build your Base Resume.
       </h2>
       <p className="mt-3 max-w-2xl text-sm leading-6 text-foreground/58">
-        Upload your resume, choose the role you are targeting, then review fixes, edit the resume, and practice interview answers from the same evidence.
+        Talent Launch will parse your resume, build its structured profile, run the complete intelligence report, and save the first version automatically.
       </p>
-      <label className="mt-6 block max-w-md">
-        <span className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-foreground/45">
-          <Briefcase className="h-4 w-4 text-brand-light" />
-          Target role
-        </span>
-        <input
-          value={targetRole}
-          onChange={(e) => setTargetRole(e.target.value)}
-          data-testid="checker-target-role"
-          placeholder="Full Stack Developer"
-          className="h-12 w-full rounded-xl border border-white/10 bg-black/20 px-4 text-sm text-white outline-none transition-colors placeholder:text-foreground/28 focus:border-brand/60 focus:bg-black/30"
-        />
-      </label>
-      <section className="mt-6 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label htmlFor="checker-job-description" className="text-sm font-medium text-foreground/70">
-            Job Description
-          </label>
-          {selectedJdSource && (
-            <span className="rounded-full border border-emerald-400/20 bg-emerald-400/[0.08] px-3 py-1 text-xs text-emerald-200">
-              Using {selectedJdSource.kind === "application" ? "Application JD" : selectedJdSource.label}
-            </span>
-          )}
-        </div>
-        {applicationJd && (
-          <ApplicationJdCard
-            applicationJd={applicationJd}
-            selected={selectedJdSource?.kind === "application"}
-            onUse={useApplicationJd}
-            onUseDifferent={uploadDifferentJd}
-          />
-        )}
-        <textarea
-          id="checker-job-description"
-          ref={jdRef}
-          value={jobDescription}
-          onChange={(e) => {
-            setJobDescription(e.target.value);
-            setSelectedJdSource(e.target.value.trim() ? { kind: "custom", label: "Pasted job description" } : null);
-          }}
-          data-testid="checker-job-description"
-          rows={5}
-          placeholder="Paste a different job description to compare against another role..."
-          className="w-full resize-y rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm leading-6 text-white outline-none transition-colors placeholder:text-foreground/28 focus:border-brand/60 focus:bg-black/30"
-        />
-        <p className="text-xs text-foreground/40">
-          {selectedJdSource
-            ? `${selectedJdSource.label} will be used for ATS analysis, keyword matching, scoring, and rewrite context.`
-            : "Optional, but recommended. Use the application JD or paste another JD for role-specific scoring."}
-        </p>
-      </section>
       <div className="mt-6">
         <label className="mb-2 block text-sm font-medium text-foreground/70">Your resume</label>
         <div
@@ -429,7 +360,7 @@ export function CheckerFlow({
             if (f) pickFile(f);
           }}
           onClick={() => inputRef.current?.click()}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-10 text-center transition-colors ${
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-14 text-center transition-colors ${
             dragging ? "border-brand bg-brand/5" : "border-white/15 hover:border-white/25"
           }`}
         >
@@ -456,10 +387,6 @@ export function CheckerFlow({
         </div>
       </div>
 
-      <div className="rounded-xl border border-sky-400/15 bg-sky-400/[0.06] px-4 py-3 text-sm text-sky-100/80">
-        LinkedIn is scanned automatically from the visible URL in your resume header. No LinkedIn PDF upload is needed.
-      </div>
-
       {error && status === "error" && (
         <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
           {error}
@@ -475,11 +402,12 @@ export function CheckerFlow({
         disabled={!canRun}
         className="inline-flex items-center gap-2 rounded-full bg-brand px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {status === "loading" ? "Running checks…" : "Check my resume"}
+        {status === "loading" ? "Building Base Resume..." : "Build my Base Resume"}
       </button>
       {!canRun && status !== "loading" && (
-        <span className="ml-3 align-middle text-xs text-foreground/38">Add a target role and resume to begin.</span>
+        <span className="ml-3 align-middle text-xs text-foreground/38">Upload a PDF or DOCX to begin.</span>
       )}
+      {status === "loading" && <CheckerLoadingState />}
     </form>
     {showHowItWorks && <HowItWorksModal onClose={() => setShowHowItWorks(false)} />}
     <HistoryPanel
@@ -487,6 +415,7 @@ export function CheckerFlow({
       onOpen={openHistoryItem}
       available={historyAvailable}
       warning={historyWarning}
+      loading={historyLoading}
     />
     </div>
   );
@@ -517,64 +446,57 @@ async function downloadBlob(res: Response, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-function relativeDate(value: string): string {
-  const then = Date.parse(value);
-  if (!Number.isFinite(then)) return "recently";
-  const diffDays = Math.max(0, Math.round((Date.now() - then) / 86_400_000));
-  if (diffDays === 0) return "today";
-  if (diffDays === 1) return "1 day ago";
-  if (diffDays < 30) return `${diffDays} days ago`;
-  const diffMonths = Math.round(diffDays / 30);
-  return diffMonths === 1 ? "1 month ago" : `${diffMonths} months ago`;
-}
+function CheckerLoadingState() {
+  const steps = [
+    "Resume uploaded",
+    "Validating file",
+    "Reading resume",
+    "Extracting sections",
+    "Identifying skills",
+    "Building Base Resume",
+    "Running ATS analysis",
+    "Evaluating content",
+    "Generating suggestions",
+    "Creating resume report",
+    "Saving resume version",
+    "Complete",
+  ];
+  const [activeStep, setActiveStep] = useState(1);
 
-function ApplicationJdCard({
-  applicationJd,
-  selected,
-  onUse,
-  onUseDifferent,
-}: {
-  applicationJd: ApplicationJdOption;
-  selected: boolean;
-  onUse: () => void;
-  onUseDifferent: () => void;
-}) {
+  useEffect(() => {
+    const timer = window.setInterval(
+      () => setActiveStep((current) => Math.min(current + 1, steps.length - 2)),
+      650,
+    );
+    return () => window.clearInterval(timer);
+  }, [steps.length]);
+
+  const progress = Math.round(((activeStep + 1) / steps.length) * 100);
   return (
-    <div
-      data-testid="checker-application-jd-card"
-      className={`rounded-2xl border p-4 transition-colors ${
-        selected ? "border-emerald-400/35 bg-emerald-400/[0.08]" : "border-sky-400/20 bg-sky-400/[0.055]"
-      }`}
-    >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <div className="mt-5 rounded-lg border border-sky-400/15 bg-sky-400/[0.045] p-4" role="status" aria-live="polite" aria-label="Base Resume processing in progress">
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-100/80">
-            <CheckCircle2 className="h-4 w-4 text-emerald-300" />
-            Application JD Found
-          </p>
-          <h3 className="mt-2 text-base font-semibold text-white">{applicationJd.roleTitle}</h3>
-          <p className="mt-1 text-sm text-foreground/62">{applicationJd.company}</p>
-          <p className="mt-2 text-xs text-foreground/42">Uploaded: {relativeDate(applicationJd.uploadedAt)}</p>
-          <p className="mt-1 text-xs text-emerald-200/80">Status: Ready to use</p>
+          <p className="text-sm font-medium text-sky-100">Building your Base Resume</p>
+          <p className="mt-0.5 text-xs text-foreground/40">{progress}% complete</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            data-testid="checker-use-application-jd"
-            onClick={onUse}
-            className="rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand/90"
-          >
-            {selected ? "Using This JD" : "Use This JD"}
-          </button>
-          <button
-            type="button"
-            data-testid="checker-upload-different-jd"
-            onClick={onUseDifferent}
-            className="rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-foreground/70 hover:bg-white/[0.05]"
-          >
-            Upload Different JD
-          </button>
-        </div>
+        <RefreshCw className="h-4 w-4 animate-spin text-sky-300" aria-hidden="true" />
+      </div>
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/8">
+        <span className="block h-full rounded-full bg-sky-400 transition-[width] duration-500" style={{ width: `${progress}%` }} />
+      </div>
+      <div className="mt-4 grid gap-x-4 gap-y-2 sm:grid-cols-2">
+        {steps.map((step, index) => (
+          <div key={step} className={`flex min-w-0 items-center gap-2 text-xs ${index <= activeStep ? "text-foreground/78" : "text-foreground/28"}`}>
+            {index < activeStep ? (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
+            ) : index === activeStep ? (
+              <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-300" aria-hidden="true" />
+            ) : (
+              <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/15" aria-hidden="true" />
+            )}
+            <span className="truncate">{step}</span>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -586,8 +508,8 @@ function HowItWorksModal({ onClose }: { onClose: () => void }) {
       <div className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#0f1720] p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-white">How the workbench runs</h2>
-            <p className="mt-1 text-sm text-foreground/55">One resume flow, from evaluation to practice.</p>
+            <h2 className="text-lg font-semibold text-white">How Base Resume works</h2>
+            <p className="mt-1 text-sm text-foreground/55">Upload once, understand the result, then enrich only when useful.</p>
           </div>
           <button
             type="button"
@@ -599,9 +521,9 @@ function HowItWorksModal({ onClose }: { onClose: () => void }) {
         </div>
         <div className="mt-5 grid gap-3">
           {[
-            ["Upload", "The parser extracts readable resume text from PDF or DOCX."],
-            ["Evaluate", "The report scores ATS structure, content, role fit, LinkedIn URL readiness, and interview risks."],
-            ["Practice", "The interview simulation asks typed questions from the same resume evidence and target role."],
+            ["Upload", "A PDF or DOCX becomes your versioned Base Resume and normalized Resume JSON."],
+            ["Evaluate", "The report reviews ATS compatibility, structure, experience, projects, skills, education, and writing."],
+            ["Enrich", "Connect GitHub, add a target job, or complete other career details after the core report is ready."],
           ].map(([title, text], index) => (
             <div key={title} className="rounded-xl border border-white/10 bg-white/[0.025] p-4">
               <p className="text-sm font-semibold text-white">
@@ -621,12 +543,22 @@ function HistoryPanel({
   onOpen,
   available,
   warning,
+  loading,
 }: {
   reports: CheckerHistoryItem[];
   onOpen: (item: CheckerHistoryItem) => void;
   available: boolean;
   warning: string;
+  loading: boolean;
 }) {
+  if (loading) {
+    return (
+      <section className="rounded-2xl border border-white/10 bg-white/[0.025] p-5" aria-busy="true">
+        <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider"><History className="h-4 w-4 text-brand-light" />Recent checker reports</h2>
+        <div className="mt-4 space-y-3">{[0, 1].map((item) => <div key={item} className="h-12 animate-pulse rounded-lg bg-white/[0.04]" />)}</div>
+      </section>
+    );
+  }
   if (!available) {
     return (
       <section className="rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] p-5">
@@ -640,7 +572,14 @@ function HistoryPanel({
       </section>
     );
   }
-  if (reports.length === 0) return null;
+  if (reports.length === 0) {
+    return (
+      <section className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
+        <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider"><History className="h-4 w-4 text-brand-light" />Recent checker reports</h2>
+        <p className="mt-2 text-sm text-foreground/45">Your first saved report and Resume Version will appear here after analysis.</p>
+      </section>
+    );
+  }
   return (
     <section className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
       <div className="flex items-center justify-between gap-3">
@@ -700,9 +639,9 @@ function Report({
   historyWarning,
   targetRole,
   jobDescription,
-  selectedJdSource,
   initialBaseResume,
   initialGithubScan,
+  history,
 }: {
   report: ResumeReport;
   onReportChange: (report: ResumeReport) => void;
@@ -718,9 +657,9 @@ function Report({
   historyWarning: string;
   targetRole: string;
   jobDescription: string;
-  selectedJdSource: SelectedJdSource;
   initialBaseResume: BaseResumeView | null;
   initialGithubScan: GithubScanView | null;
+  history: CheckerHistoryItem[];
 }) {
   const active = report.categories.filter((c) => c.checks.length > 0);
   const initialSettings = normalizeBuilderSettings(initialBuilderSettings);
@@ -752,6 +691,9 @@ function Report({
   const [baseResume, setBaseResume] = useState<BaseResumeView | null>(initialBaseResume);
   const [githubScan, setGithubScan] = useState<GithubScanView | null>(initialGithubScan);
   const [githubRefreshing, setGithubRefreshing] = useState(false);
+  const [selectedRecommendation, setSelectedRecommendation] = useState<IntelligenceRecommendation | null>(null);
+  const [versioning, setVersioning] = useState(false);
+  const [draftBaseline, setDraftBaseline] = useState(initialMarkdown || resumeTextToMarkdown(resumeText));
   const autosaveStarted = useRef(false);
   const displayRole = targetRole || report.targetRole || "";
 
@@ -819,6 +761,56 @@ function Report({
     if (msg) setMessage(msg);
   }
 
+  function openImprovementStudio(recommendation: IntelligenceRecommendation) {
+    setSelectedRecommendation(recommendation);
+    window.requestAnimationFrame(() => document.getElementById("resume-improvement-studio")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+
+  function acceptImprovement(suggestion: ResumeImprovementSuggestion) {
+    const result = applyResumeImprovementSuggestion(builderMarkdown, suggestion);
+    if (result.changed) updateMarkdown(result.markdown, "AI suggestion accepted into the Resume Draft. The Base Resume was not overwritten.");
+    else setMessage(result.message);
+    return { changed: result.changed, message: result.message };
+  }
+
+  function discardDraftChanges() {
+    updateMarkdown(draftBaseline, "Draft changes discarded. The Base Resume is unchanged.");
+    setSelectedRecommendation(null);
+  }
+
+  async function createResumeVersion() {
+    if (builderMarkdown.trim() === draftBaseline.trim()) return;
+    setVersioning(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/resume/check/create-version", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          builderMarkdown,
+          reportId: reportId ?? undefined,
+          overallScore: report.overallScore,
+          targetRole: displayRole || undefined,
+          jobDescription: jobDescription || undefined,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setMessage(payload.detail ?? payload.error ?? "The Resume Version could not be created.");
+        return;
+      }
+      const version = payload.data;
+      setDraftBaseline(builderMarkdown);
+      if (baseResume && version?.versionNumber) setBaseResume({ ...baseResume, version: Number(version.versionNumber) });
+      setMessage(`Resume Version ${version?.versionNumber ?? ""} created from the approved draft.`.trim());
+      await onSaved();
+    } catch {
+      setMessage("Network error while creating the Resume Version.");
+    } finally {
+      setVersioning(false);
+    }
+  }
+
   function applyFix(evidence: string, checkId?: string, fix?: string) {
     const result = applyLocalCheckerFix(builderMarkdown, { evidence, checkId, fix });
     if (result.changed) updateMarkdown(result.markdown, result.message);
@@ -861,13 +853,13 @@ function Report({
   }
 
   async function reanalyzeDraft() {
-    if (!displayRole || builderMarkdown.trim().length < 50) return;
+    if (builderMarkdown.trim().length < 50) return;
     setReanalyzing(true);
     setMessage("");
     const before = report.overallScore;
     const form = new FormData();
     form.append("resumeText", builderMarkdown);
-    form.append("targetRole", displayRole);
+    if (displayRole) form.append("targetRole", displayRole);
     form.append("mode", "draft");
     if (reportId) form.append("reportId", reportId);
     if (originalName) form.append("filename", originalName);
@@ -881,6 +873,7 @@ function Report({
         return;
       }
       onReportChange(data.report);
+      setSelectedRecommendation(null);
       const after = Number(data.report.overallScore ?? before);
       const delta = after - before;
       setMessage(`Draft re-analyzed at ${after}/100${delta === 0 ? "" : ` (${delta > 0 ? "+" : ""}${delta})`}.`);
@@ -893,34 +886,27 @@ function Report({
     }
   }
 
-  async function rewriteWithAi(evidence: string) {
+  function rewriteWithAi(evidence: string) {
     const block = findBlockForEvidence(builderMarkdown, evidence);
-    if (!block) {
-      setMessage("No exact matching line found. Copy the fix and edit it manually.");
-      return;
-    }
-    setMessage("");
-    try {
-      const res = await fetch("/api/resume/improve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: block.text,
-          kind: block.type === "heading" ? "heading" : block.type === "bullet" ? "bullet" : "para",
-          jdText: jobDescription.trim() || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setMessage(data.error ?? "AI rewrite needs a paid optimize plan.");
-        return;
-      }
-      const result = replaceResumeEvidenceText(builderMarkdown, evidence, data.improved);
-      if (result.changed) updateMarkdown(result.markdown, "AI rewrote one matching line.");
-      else setMessage(result.message);
-    } catch {
-      setMessage("Network error while rewriting that line.");
-    }
+    if (!block) return setMessage("No exact matching line found. Copy the fix and edit it manually.");
+    openImprovementStudio({
+      recommendationId: `editor-${block.id}`,
+      version: "1.0.0",
+      priority: 50,
+      severity: "medium",
+      title: "Improve this resume line",
+      action: "Rewrite this line with stronger evidence, readability, and ATS-safe wording while preserving every fact.",
+      categoryId: block.type === "bullet" ? "impact_evidence" : "content_writing",
+      factorIds: [],
+      evidenceTarget: { canonicalPath: "editor", itemId: block.id, sourceLineIds: [], quote: evidence },
+      expectedMechanicalDelta: { min: 1, max: 3 },
+      expectedUserValue: "Clearer evidence helps recruiters understand ownership and impact faster.",
+      confidence: 0.65,
+      effort: "under_5_min",
+      difficulty: "simple_edit",
+      truthConstraints: ["Do not invent facts, employers, dates, skills, or metrics."],
+      resolutionTest: "The approved line preserves the original facts and reads clearly without first-person pronouns.",
+    });
   }
 
   async function saveDraft() {
@@ -1027,7 +1013,7 @@ function Report({
 
   async function startInterviewSimulation() {
     if (!displayRole) {
-      setMessage("Rerun the checker with a target role before starting interview simulation.");
+      setMessage("Add a target job from Applications before starting interview simulation.");
       return;
     }
     setInterviewLoading(true);
@@ -1127,14 +1113,9 @@ function Report({
                 {displayRole}
               </span>
             )}
-            {selectedJdSource && (
-              <span className="rounded-full border border-sky-400/20 bg-sky-400/[0.08] px-2 py-0.5 text-xs text-sky-100">
-                JD: {selectedJdSource.label}
-              </span>
-            )}
           </div>
           <p className="mt-1 text-xs text-foreground/45">
-            {report.summary.headline} · {active.length} active report sections · LinkedIn URL checked · GitHub public scan
+            {report.summary.headline} · {active.length} active report sections · Base Resume version {baseResume?.version ?? 1}
           </p>
           {githubScan && (
             <p className="mt-1 text-xs text-emerald-200/75">
@@ -1145,7 +1126,7 @@ function Report({
         <div className="flex flex-wrap gap-2">
           <button
             onClick={reanalyzeDraft}
-            disabled={reanalyzing || !displayRole}
+            disabled={reanalyzing}
             data-testid="checker-reanalyze-draft"
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -1208,8 +1189,44 @@ function Report({
         </p>
       )}
 
-      <ReportStats report={report} />
-      <RecommendationBoard actions={report.summary.priorityActions} />
+      <ResumeIntelligenceDashboard
+        report={report}
+        versions={history
+          .filter((item): item is CheckerHistoryItem & { report: ResumeReport } => Boolean(item.report))
+          .map((item) => ({
+            id: item.id,
+            label: `${item.originalName || "Resume"}${item.targetRole ? ` for ${item.targetRole}` : ""}`,
+            score: item.overallScore,
+            updatedAt: item.updatedAt,
+            report: item.report,
+          }))}
+        onImproveRecommendation={openImprovementStudio}
+      />
+
+      {report.intelligence && (
+        <ResumeImprovementStudio
+          key={selectedRecommendation?.recommendationId ?? report.intelligence.recommendations[0]?.recommendationId ?? "improvement-studio"}
+          recommendations={report.intelligence.recommendations}
+          selectedRecommendation={selectedRecommendation}
+          markdown={builderMarkdown}
+          targetRole={displayRole}
+          jobDescription={jobDescription}
+          saving={saving}
+          versioning={versioning}
+          hasDraftChanges={builderMarkdown.trim() !== draftBaseline.trim()}
+          onSelectRecommendation={setSelectedRecommendation}
+          onAccept={acceptImprovement}
+          onSaveDraft={() => void saveDraft()}
+          onCreateVersion={() => void createResumeVersion()}
+          onDiscard={discardDraftChanges}
+        />
+      )}
+
+      <CareerProfileCompleteness
+        baseResume={baseResume}
+        githubScan={githubScan}
+        hasTargetJob={Boolean(displayRole || jobDescription.trim())}
+      />
 
       <div className="grid min-w-0 gap-3 2xl:grid-cols-[220px_360px_minmax(0,1fr)]">
         <ReportScoreRail report={report} />
@@ -1274,6 +1291,52 @@ function Report({
       />
 
     </div>
+  );
+}
+
+function CareerProfileCompleteness({
+  baseResume,
+  githubScan,
+  hasTargetJob,
+}: {
+  baseResume: BaseResumeView | null;
+  githubScan: GithubScanView | null;
+  hasTargetJob: boolean;
+}) {
+  const items = [
+    { label: "Base Resume", complete: true, href: "/dashboard/checker", action: "Ready" },
+    { label: "GitHub", complete: Boolean(baseResume?.links.github || githubScan), href: "/dashboard/github", action: "Connect" },
+    { label: "LinkedIn", complete: Boolean(baseResume?.links.linkedin), href: "/dashboard/linkedin", action: "Add profile" },
+    { label: "Portfolio", complete: Boolean(baseResume?.parserResult?.document?.basics?.links?.some((link) => link.type === "portfolio" || link.type === "website")), href: "/dashboard/settings", action: "Add link" },
+    { label: "Target job", complete: hasTargetJob, href: "/dashboard/applications", action: "Add job" },
+  ];
+  const completed = items.filter((item) => item.complete).length;
+  const percentage = Math.round((completed / items.length) * 100);
+
+  return (
+    <section data-testid="career-profile-completeness" className="rounded-xl border border-white/10 bg-[#0f1720]/85 p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Career Profile Completeness</h3>
+          <p className="mt-1 text-xs text-foreground/42">Your Base Resume is ready. Optional signals improve role-specific guidance.</p>
+        </div>
+        <p className="text-2xl font-semibold tabular-nums text-emerald-300">{percentage}%</p>
+      </div>
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
+        <span className="block h-full rounded-full bg-emerald-400" style={{ width: `${percentage}%` }} />
+      </div>
+      <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+        {items.map((item) => (
+          <div key={item.label} className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/10 px-3 py-2.5">
+            <span className="flex min-w-0 items-center gap-2 text-xs text-foreground/70">
+              {item.complete ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-300" /> : <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/20" />}
+              <span className="truncate">{item.label}</span>
+            </span>
+            {item.complete ? <span className="text-[10px] text-emerald-200/70">Ready</span> : <Link href={item.href} className="shrink-0 text-[10px] font-medium text-sky-300 hover:text-sky-200">{item.action}</Link>}
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -1496,109 +1559,6 @@ function FeedbackList({ title, items, tone }: { title: string; items: string[]; 
   );
 }
 
-function ReportStats({ report }: { report: ResumeReport }) {
-  const quickWins = report.summary.quickWins.length;
-  const keywordCategory = report.categories.find((category) => category.id === "seniority");
-  const hasJdMatch = typeof report.jdMatchScore === "number";
-  const estimatedLift = report.summary.estimatedImpactPoints ?? Math.min(24, report.summary.failedChecks * 5 + report.summary.warningChecks * 2);
-  return (
-    <div className="grid min-w-0 gap-3 md:grid-cols-2 2xl:grid-cols-4">
-      <WorkbenchMetric
-        icon={<ClipboardCheck className="h-4 w-4" />}
-        label="Critical fixes"
-        value={report.summary.failedChecks.toString()}
-        detail="high priority issues blocking your score"
-        tone="rose"
-      />
-      <WorkbenchMetric
-        icon={<Zap className="h-4 w-4" />}
-        label="Quick wins"
-        value={quickWins.toString()}
-        detail="easy improvements with high impact"
-        tone="amber"
-      />
-      <WorkbenchMetric
-        icon={<Target className="h-4 w-4" />}
-        label={hasJdMatch ? "JD match" : "Keyword signals"}
-        value={`${hasJdMatch ? report.jdMatchScore : (keywordCategory?.score ?? report.overallScore)}%`}
-        detail={hasJdMatch ? "resume evidence against the selected JD" : "skills, evidence, and role fit"}
-        tone="sky"
-      />
-      <WorkbenchMetric
-        icon={<TrendingUp className="h-4 w-4" />}
-        label="Est. ATS improvement"
-        value={`+${estimatedLift} pts`}
-        detail="after applying all fixes"
-        tone="emerald"
-      />
-    </div>
-  );
-}
-
-function RecommendationBoard({ actions }: { actions: ReportAction[] }) {
-  const groups: { id: ReportAction["priority"]; label: string; tone: string }[] = [
-    { id: "high", label: "High priority", tone: "text-rose-200 border-rose-400/20" },
-    { id: "medium", label: "Medium priority", tone: "text-amber-200 border-amber-400/20" },
-    { id: "low", label: "Nice to have", tone: "text-sky-200 border-sky-400/20" },
-  ];
-  if (!actions.length) return null;
-  return (
-    <section data-testid="checker-recommendations" className="grid gap-3 lg:grid-cols-3" aria-label="Prioritized recommendations">
-      {groups.map((group) => {
-        const rows = actions.filter((action) => (action.priority ?? (action.status === "fail" ? "high" : "medium")) === group.id).slice(0, 3);
-        return (
-          <div key={group.id} className={`rounded-lg border bg-white/[0.02] p-4 ${group.tone}`}>
-            <h3 className="text-xs font-semibold uppercase tracking-wider">{group.label}</h3>
-            <div className="mt-3 space-y-3">
-              {rows.map((action) => (
-                <div key={action.id} className="border-t border-white/8 pt-3 first:border-0 first:pt-0">
-                  <div className="flex items-start justify-between gap-3"><p className="text-sm font-medium text-foreground/85">{action.title}</p><span className="shrink-0 text-[11px] text-emerald-300">{action.expectedImpact?.label ?? "Review"}</span></div>
-                  <p className="mt-1 text-xs leading-relaxed text-foreground/50">{action.why ?? action.detail}</p>
-                  {action.evidence && <p className="mt-1 truncate text-[11px] text-foreground/35">Evidence: {action.evidence}</p>}
-                </div>
-              ))}
-              {rows.length === 0 && <p className="text-xs text-foreground/35">No recommendations in this group.</p>}
-            </div>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
-function WorkbenchMetric({
-  icon,
-  label,
-  value,
-  detail,
-  tone,
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  detail: string;
-  tone: "rose" | "amber" | "sky" | "emerald";
-}) {
-  const toneClass = {
-    rose: "text-rose-300 bg-rose-400/10 border-rose-400/15",
-    amber: "text-amber-300 bg-amber-400/10 border-amber-400/15",
-    sky: "text-sky-300 bg-sky-400/10 border-sky-400/15",
-    emerald: "text-emerald-300 bg-emerald-400/10 border-emerald-400/15",
-  }[tone];
-  return (
-    <div className="min-w-0 overflow-hidden rounded-xl border border-white/10 bg-[#101922]/80 p-4 shadow-[0_16px_44px_rgba(0,0,0,0.16)]">
-      <p className={`inline-flex items-center gap-2 rounded-md border px-2 py-1 text-[10px] font-semibold uppercase tracking-wider ${toneClass}`}>
-        {icon}
-        {label}
-      </p>
-      <div className="mt-3 flex items-end gap-3">
-        <span className="text-3xl font-semibold tabular-nums text-white">{value}</span>
-        <span className="pb-1 text-xs leading-snug text-foreground/48">{detail}</span>
-      </div>
-    </div>
-  );
-}
-
 function DiagnosticPanel({
   report,
   categories,
@@ -1658,7 +1618,7 @@ function ReportScoreRail({ report }: { report: ResumeReport }) {
   return (
     <aside className="min-w-0 self-start overflow-hidden rounded-2xl border border-white/10 bg-[#0f1720]/95 p-3 shadow-[0_20px_70px_rgba(0,0,0,0.24)] 2xl:sticky 2xl:top-20">
       <div className="rounded-xl border border-white/8 bg-black/10 p-3 text-center">
-        <p className="text-xs uppercase tracking-wider text-sky-200/70">ATS score</p>
+        <p className="text-xs uppercase tracking-wider text-sky-200/70">Resume Quality</p>
         <div className="mt-2 flex justify-center">
           <ScoreGauge value={report.overallScore} />
         </div>

@@ -109,12 +109,15 @@ check("checker history save fails when row missing", checkerHistory.includes("if
 check("checker export loads saved report by owner", checkerExportRoute.includes("getCheckerReport(userId, reportId)"));
 check("checker page reads persistence status server-side", checkerPage.includes("getCheckerPersistenceStatus()"));
 check("checker page passes persistence to client flow", checkerPage.includes("persistence={persistence}"));
-check("checker page passes application JD to client flow", checkerPage.includes("applicationJd={applicationJd}"));
+check("checker page uses upload-only client flow", checkerPage.includes("<CheckerFlow persistence={persistence} />"));
 check("checker check response reports history availability", checkerCheckRoute.includes("historyAvailable: Boolean(reportId)"));
 check("checker history route avoids listing when persistence unavailable", checkerHistoryRoute.includes("persistence.available ? await listCheckerReports(userId) : []"));
 check("checker flow shows unavailable history panel", checkerFlow.includes("Saved checker history is temporarily unavailable."));
 check("checker flow disables save when history unavailable", checkerFlow.includes("disabled={saving || !reportId || !historyAvailable}"));
 check("checker flow has expanded neutral builder controls", checkerFlow.includes("onHeadingStyleChange"));
+check("checker onboarding has no mandatory role or JD fields", !checkerFlow.includes('data-testid="checker-target-role"') && !checkerFlow.includes('data-testid="checker-job-description"'));
+check("checker route accepts resume without target role", !checkerCheckRoute.includes("Add a target role before running the checker"));
+check("checker report includes career profile completeness", checkerFlow.includes('data-testid="career-profile-completeness"'));
 check("resume PDF option parsing omits invalid fields", resumePdf.includes("const parsed: Partial<ResumePdfOptions> = {}"));
 check("resume export preserves query template unless options override", resumeExportRoute.includes("pdfOptions.template ?? parsePdfTemplate"));
 check("admin project update verifies affected row", adminProjects.includes(".update({ ...validated.value") && adminProjects.includes(".select(\"id\")"));

@@ -13,7 +13,12 @@ export type ResumeTemplateId =
   | "tech-modern"
   | "compact-impact"
   | "executive-polished"
-  | "product-focused";
+  | "product-focused"
+  | "classic"
+  | "engineering"
+  | "student"
+  | "academic"
+  | "designer";
 
 export type ResumeBuilderSettings = {
   templateId: ResumeTemplateId;
@@ -26,9 +31,10 @@ export type ResumeBuilderSettings = {
   headingCase: EditorHeadingCase;
   headingStyle: EditorHeadingStyle;
   rulePosition: EditorRulePosition;
+  accentColor?: string;
 };
 
-export type ResumeTemplateConfig = ResumeBuilderSettings & {
+export type ResumeTemplateConfig = Omit<ResumeBuilderSettings, "accentColor"> & {
   label: string;
   group: string;
   description: string;
@@ -39,7 +45,7 @@ export type ResumeTemplateConfig = ResumeBuilderSettings & {
 export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
   {
     templateId: "ats-clean",
-    label: "ATS Clean",
+    label: "Professional",
     group: "Single column",
     description: "Conservative layout for internships, campus roles, and ATS-heavy applications.",
     accent: "#1f5fa8",
@@ -56,7 +62,7 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
   },
   {
     templateId: "tech-modern",
-    label: "Tech Modern",
+    label: "Modern",
     group: "Modern",
     description: "Left-aligned header, blue accent, and tighter scanning for tech/product resumes.",
     accent: "#2563eb",
@@ -73,7 +79,7 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
   },
   {
     templateId: "compact-impact",
-    label: "Compact Impact",
+    label: "Minimal",
     group: "One page",
     description: "Narrower spacing for users trying to keep the resume to one strong page.",
     accent: "#0f766e",
@@ -107,7 +113,7 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
   },
   {
     templateId: "product-focused",
-    label: "Product Focused",
+    label: "Startup",
     group: "Hybrid",
     description: "A structured, recruiter-friendly layout for product, design, and startup roles.",
     accent: "#7c3aed",
@@ -122,6 +128,21 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     headingStyle: "shaded",
     rulePosition: "below",
   },
+  {
+    templateId: "classic", label: "Classic", group: "Traditional", description: "A familiar single-column format with restrained typography and clear hierarchy.", accent: "#1f2937", previewSections: ["Summary", "Experience", "Education"], pdfTemplate: "classic", density: "comfortable", font: "verdanaSerif", bulletStyle: "dot", margin: "normal", lineHeight: "normal", headingCase: "normal", headingStyle: "ruled", rulePosition: "below",
+  },
+  {
+    templateId: "engineering", label: "Engineering", group: "Technical", description: "Compact technical evidence, project depth, and stack visibility for engineering roles.", accent: "#0f766e", previewSections: ["Skills", "Projects", "Experience"], pdfTemplate: "modern", density: "compact", font: "roboto", bulletStyle: "dash", margin: "narrow", lineHeight: "tight", headingCase: "uppercase", headingStyle: "ruled", rulePosition: "below",
+  },
+  {
+    templateId: "student", label: "Student", group: "Early career", description: "Education and project-forward hierarchy for internships, placements, and graduate roles.", accent: "#1d4ed8", previewSections: ["Education", "Projects", "Skills"], pdfTemplate: "classic", density: "comfortable", font: "droid", bulletStyle: "dot", margin: "normal", lineHeight: "normal", headingCase: "uppercase", headingStyle: "ruled", rulePosition: "below",
+  },
+  {
+    templateId: "academic", label: "Academic", group: "Research", description: "A spacious research-focused format for publications, education, and technical work.", accent: "#4338ca", previewSections: ["Research", "Publications", "Education"], pdfTemplate: "classic", density: "spacious", font: "verdanaSerif", bulletStyle: "circle", margin: "wide", lineHeight: "relaxed", headingCase: "normal", headingStyle: "ruled", rulePosition: "above",
+  },
+  {
+    templateId: "designer", label: "Designer", group: "Creative", description: "A polished but ATS-safe layout with stronger visual section cues for design portfolios.", accent: "#be185d", previewSections: ["Profile", "Experience", "Portfolio"], pdfTemplate: "modern", density: "comfortable", font: "verdanaSans", bulletStyle: "square", margin: "normal", lineHeight: "normal", headingCase: "normal", headingStyle: "shaded", rulePosition: "below",
+  },
 ];
 
 export const DEFAULT_BUILDER_SETTINGS: ResumeBuilderSettings = {
@@ -135,6 +156,7 @@ export const DEFAULT_BUILDER_SETTINGS: ResumeBuilderSettings = {
   headingCase: "uppercase",
   headingStyle: "ruled",
   rulePosition: "below",
+  accentColor: "#1f5fa8",
 };
 
 const TEMPLATE_IDS = new Set(RESUME_TEMPLATES.map((template) => template.templateId));
@@ -165,21 +187,6 @@ export function normalizeBuilderSettings(raw: unknown): ResumeBuilderSettings {
     headingCase: oneOf(input.headingCase, ["normal", "uppercase"], base.headingCase),
     headingStyle: oneOf(input.headingStyle, ["ruled", "shaded"], base.headingStyle),
     rulePosition: oneOf(input.rulePosition, ["above", "below"], base.rulePosition),
-  };
-}
-
-export function settingsForTemplate(templateId: unknown): ResumeBuilderSettings {
-  const template = getResumeTemplate(templateId);
-  return {
-    templateId: template.templateId,
-    pdfTemplate: template.pdfTemplate,
-    density: template.density,
-    font: template.font,
-    bulletStyle: template.bulletStyle,
-    margin: template.margin,
-    lineHeight: template.lineHeight,
-    headingCase: template.headingCase,
-    headingStyle: template.headingStyle,
-    rulePosition: template.rulePosition,
+    accentColor: typeof input.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(input.accentColor) ? input.accentColor : base.accent,
   };
 }

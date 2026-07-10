@@ -10,6 +10,19 @@ type MockDb = {
   plans?: Record<string, Plan>;
 };
 
+function readMockDb(): MockDb {
+  if (!fs.existsSync(dbPath)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(dbPath, "utf8")) as MockDb;
+  } catch {
+    return {};
+  }
+}
+
+function writeMockDb(data: MockDb): void {
+  fs.writeFileSync(dbPath, JSON.stringify(data, null, 2), "utf8");
+}
+
 export function getMockUserPlan(userId: string): Plan {
   try {
     if (fs.existsSync(dbPath)) {
@@ -24,15 +37,10 @@ export function getMockUserPlan(userId: string): Plan {
 
 export function setMockUserPlan(userId: string, plan: Plan) {
   try {
-    let data: MockDb = {};
-    if (fs.existsSync(dbPath)) {
-      try {
-        data = JSON.parse(fs.readFileSync(dbPath, "utf8"));
-      } catch {}
-    }
+    const data = readMockDb();
     if (!data.plans) data.plans = {};
     data.plans[userId] = plan;
-    fs.writeFileSync(dbPath, JSON.stringify(data, null, 2), "utf8");
+    writeMockDb(data);
   } catch (err) {
     console.error("[setMockUserPlan] write failed:", err);
   }

@@ -60,6 +60,11 @@ function missingTable(error: { code?: string; message?: string } | null | undefi
   return error?.code === "42P01" || msg.includes("resume_checker_reports");
 }
 
+function missingFoundationColumns(error: { code?: string; message?: string } | null | undefined): boolean {
+  const message = error?.message ?? "";
+  return error?.code === "42703" || error?.code === "PGRST204" || /resume_version_id|document_hash|schema_version/.test(message);
+}
+
 function sanitizeReportName(name?: string | null): string | null {
   if (!name) return null;
   return name.replace(/[^\w .-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160) || null;
@@ -112,16 +117,36 @@ export async function saveCheckerReport(input: SaveCheckerReportInput): Promise<
       links: input.links ?? null,
       githubScan: input.githubScan ?? null,
       baseResume: input.baseResume
-        ? { id: input.baseResume.id, version: input.baseResume.version, uploadedAt: input.baseResume.uploadedAt }
+        ? {
+            id: input.baseResume.id,
+            resumeId: input.baseResume.resumeId,
+            versionId: input.baseResume.versionId,
+            fileId: input.baseResume.fileId,
+            version: input.baseResume.version,
+            uploadedAt: input.baseResume.uploadedAt,
+            documentHash: input.baseResume.documentHash,
+            contentHash: input.baseResume.contentHash,
+          }
         : null,
     },
   };
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("resume_checker_reports")
-    .insert(payload)
+    .insert({
+      ...payload,
+      resume_version_id: input.baseResume?.resumeId ? input.baseResume.versionId : null,
+      document_hash: input.baseResume?.documentHash ?? null,
+      schema_version: "checker-v1",
+    })
     .select("id")
     .single();
+
+  if (error && missingFoundationColumns(error)) {
+    const legacy = await supabase.from("resume_checker_reports").insert(payload).select("id").single();
+    data = legacy.data;
+    error = legacy.error;
+  }
 
   if (error) {
     if (!missingTable(error)) console.error("[resume-checker-history] save failed:", error.message);

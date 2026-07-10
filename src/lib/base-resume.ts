@@ -4,17 +4,27 @@ import type { GithubPublicScan } from "./github-public-scan";
 import { scanGithubPublicProfile } from "./github-public-scan";
 import { extractResumeProfileLinks, normalizeLinkedInUrl, normalizeResumeProfileLinks, type ResumeProfileLinks } from "./resume-links";
 import { removeResumeFiles, storeResumeFile } from "./resume-storage";
+import { ResumeFoundationUnavailableError } from "./resume-repository";
+import { saveResumeFoundation } from "./resume-service";
+import type { CanonicalResumeDocument } from "./resume-foundation";
+import type { ExtractedResumeDocument, ResumeParseEnvelope } from "./resume-parser-types";
 import { structureResume } from "./resume-structured";
 import { getSupabaseAdmin } from "./supabase/admin";
 
 export type BaseResumeSummary = {
   id: string;
+  resumeId: string | null;
+  versionId: string;
+  fileId: string | null;
   version: number;
   uploadedAt: string;
+  documentHash: string | null;
+  contentHash: string | null;
   links: ResumeProfileLinks;
   githubScan: GithubPublicScan | null;
   linkedinScan: LinkedinUrlScan | null;
   filePath: string | null;
+  parserResult?: ResumeParseEnvelope<CanonicalResumeDocument>;
 };
 
 export type LinkedinUrlScan = {
@@ -35,6 +45,7 @@ export type SaveBaseResumeInput = {
   targetRole?: string | null;
   links: ResumeProfileLinks;
   githubScan?: GithubPublicScan | null;
+  extractedDocument?: ExtractedResumeDocument | null;
 };
 
 type BaseResumeRow = {
@@ -94,7 +105,7 @@ export async function validateLinkedInUrl(value?: string | null): Promise<Linked
   if (!url) return null;
 
   const lastCheckedAt = new Date().toISOString();
-  if (process.env.NODE_ENV === "test" || process.env.PLAYWRIGHT_TEST === "1") {
+  if (process.env.NODE_ENV === "test" || process.env.PLAYWRIGHT_TEST === "true" || process.env.PLAYWRIGHT_TEST === "1") {
     return { url, reachable: null, status: "unknown", lastCheckedAt };
   }
 
@@ -191,8 +202,13 @@ async function saveBaseResumeCompat(
   await updateUserProfileLinks(input.userId, links, version);
   return {
     id: String(activated.id),
+    resumeId: null,
+    versionId: String(activated.id),
+    fileId: null,
     version: Number(activated.version),
     uploadedAt: String(activated.uploaded_at),
+    documentHash: null,
+    contentHash: null,
     links,
     githubScan: input.githubScan ?? null,
     linkedinScan,
@@ -203,6 +219,47 @@ async function saveBaseResumeCompat(
 export async function saveBaseResume(input: SaveBaseResumeInput): Promise<BaseResumeSummary | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
+  const links = normalizeResumeProfileLinks(input.links);
+  const linkedinScan = links.linkedin ? await validateLinkedInUrl(links.linkedin.url) : null;
+
+  try {
+    const saved = await saveResumeFoundation({
+      userId: input.userId,
+      originalName: input.originalName,
+      fileBytes: input.fileBytes,
+      fileMime: input.fileMime,
+      resumeText: input.resumeText,
+      legacyReport: input.report,
+      overallScore: input.report.overallScore,
+      targetRole: input.targetRole ?? input.report.targetRole ?? null,
+      links,
+      githubScan: input.githubScan ?? null,
+      linkedinScan,
+      extractedDocument: input.extractedDocument ?? null,
+    });
+    const summary: BaseResumeSummary = {
+      id: saved.versionId,
+      resumeId: saved.resumeId,
+      versionId: saved.versionId,
+      fileId: saved.fileId,
+      version: saved.versionNumber,
+      uploadedAt: saved.uploadedAt,
+      documentHash: saved.documentHash,
+      contentHash: saved.contentHash,
+      links,
+      githubScan: input.githubScan ?? null,
+      linkedinScan,
+      filePath: saved.filePath,
+    };
+    if (saved.parserResult) Object.defineProperty(summary, "parserResult", { value: saved.parserResult, enumerable: false });
+    return summary;
+  } catch (error) {
+    if (!(error instanceof ResumeFoundationUnavailableError)) {
+      console.error("[base-resume] foundation save failed:", error instanceof Error ? error.message : "unknown error");
+      return null;
+    }
+  }
+
   const filePath = input.fileBytes
     ? await storeResumeFile(
         input.userId,
@@ -212,8 +269,6 @@ export async function saveBaseResume(input: SaveBaseResumeInput): Promise<BaseRe
       )
     : null;
   if (input.fileBytes && !filePath) return null;
-  const links = normalizeResumeProfileLinks(input.links);
-  const linkedinScan = links.linkedin ? await validateLinkedInUrl(links.linkedin.url) : null;
 
   const { data, error } = await supabase.rpc("replace_base_resume", {
     p_user_id: input.userId,
@@ -247,8 +302,13 @@ export async function saveBaseResume(input: SaveBaseResumeInput): Promise<BaseRe
 
   return {
     id: saved.id,
+    resumeId: null,
+    versionId: saved.id,
+    fileId: null,
     version: saved.version,
     uploadedAt: saved.uploaded_at,
+    documentHash: null,
+    contentHash: null,
     links,
     githubScan: input.githubScan ?? null,
     linkedinScan,
@@ -328,8 +388,13 @@ export async function refreshCurrentBaseGithubScan(userId: string): Promise<{
     githubScan,
     baseResume: {
       id: current.id,
+      resumeId: null,
+      versionId: current.id,
+      fileId: null,
       version: current.version,
       uploadedAt: current.uploaded_at,
+      documentHash: null,
+      contentHash: null,
       links,
       githubScan,
       linkedinScan: links.linkedin ? await validateLinkedInUrl(links.linkedin.url) : null,

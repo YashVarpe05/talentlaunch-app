@@ -36,6 +36,14 @@ const REQUIRED_ADMIN_TABLES: RequiredAdminTable[] = [
   { table: "ai_models", column: "id, provider_id, enabled" },
   { table: "ai_feature_routes", column: "feature, mode" },
   { table: "ai_request_logs", column: "id, request_id, status" },
+  { table: "resume_versions", column: "id, resume_id, version_number, status" },
+  { table: "resume_files", column: "id, security_status" },
+  { table: "resume_upload_sessions", column: "id, status, expires_at" },
+  { table: "career_timeline_events", column: "id, event_type, occurred_at" },
+  { table: "domain_event_outbox", column: "id, event_type, delivery_status" },
+  { table: "resume_audit_log", column: "id, action, result" },
+  { table: "resume_parse_results", column: "id, resume_version_id, status" },
+  { table: "resume_intelligence_analyses", column: "analysis_id, resume_version_id, status" },
 ];
 
 export async function getAdminSchemaHealth(): Promise<AdminSchemaHealth> {

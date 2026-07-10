@@ -5,7 +5,6 @@ import type { AdminUser } from "./admin";
 import { hasBootstrapAdminAccess } from "./admin";
 import { recordAdminAudit } from "./admin-config";
 import { saveBaseResume, validateLinkedInUrl } from "./base-resume";
-import { extractResumeText } from "./extract";
 import { scanGithubPublicProfile } from "./github-public-scan";
 import { MAX_UPLOAD_BYTES } from "./limits";
 import type { Plan } from "./plans";
@@ -13,6 +12,7 @@ import { getSubscriptionPlan, recordSubscriptionEvent } from "./pricing";
 import { buildRuleReport, normalizeTargetRole } from "./resume-checker";
 import { resumeTextToMarkdown } from "./resume-checker-builder";
 import { saveCheckerReport } from "./resume-checker-history";
+import { extractResumeDocument } from "./resume-document-extractors";
 import {
   extractResumeProfileLinks,
   normalizeGithubUrl,
@@ -21,6 +21,7 @@ import {
 } from "./resume-links";
 import { signResumeUrl } from "./resume-storage";
 import { DEFAULT_BUILDER_SETTINGS } from "./resume-templates";
+import { validateResumeUpload } from "./resume-upload-security";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
 
@@ -824,7 +825,10 @@ export async function uploadAdminUserResume(
   if (file.size > MAX_UPLOAD_BYTES) return { ok: false, error: "Resume file is too large (max 5 MB)." };
   const targetRole = normalizeTargetRole(targetRoleInput) ?? "General professional role";
   try {
-    const resumeText = await extractResumeText(file);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const upload = validateResumeUpload({ originalName: file.name, declaredMime: file.type }, bytes);
+    const extractedDocument = await extractResumeDocument(bytes, upload.kind);
+    const resumeText = extractedDocument.text;
     if (resumeText.replace(/\s/g, "").length < 50) return { ok: false, error: "The resume is empty or image-based." };
     const links = extractResumeProfileLinks(resumeText);
     const githubScan = await scanGithubPublicProfile({
@@ -837,7 +841,6 @@ export async function uploadAdminUserResume(
       targetRole,
       file: { filename: file.name, sizeBytes: file.size, mime: file.type },
     });
-    const bytes = new Uint8Array(await file.arrayBuffer());
     const baseResume = await saveBaseResume({
       userId: targetUserId,
       originalName: file.name,
@@ -849,6 +852,7 @@ export async function uploadAdminUserResume(
       targetRole,
       links,
       githubScan,
+      extractedDocument,
     });
     if (!baseResume) return { ok: false, error: "Could not save the resume. Apply the base resume migration first." };
     await saveCheckerReport({
@@ -888,11 +892,44 @@ export async function removeAdminUserResume(
   if (!supabase) return { ok: false, error: "Supabase is not configured." };
   const { data: resume, error: readError } = await supabase
     .from("base_resumes")
-    .select("id, version, file_path, is_current")
+    .select("*")
     .eq("id", resumeId)
     .eq("user_id", targetUserId)
     .maybeSingle();
   if (readError || !resume) return { ok: false, error: "Resume version was not found." };
+
+  if (resume.resume_version_id) {
+    const { data: tombstoned, error: tombstoneError } = await supabase.rpc("tombstone_resume_version", {
+      p_user_id: targetUserId,
+      p_actor_id: admin.id,
+      p_version_id: resume.resume_version_id,
+      p_request_id: null,
+    }).single();
+    if (tombstoneError || !tombstoned) {
+      console.error("[admin-user-management] resume tombstone failed:", tombstoneError?.message ?? "no result");
+      return { ok: false, error: "Could not remove the resume version safely." };
+    }
+    const tombstoneResult = tombstoned as { object_path?: string | null; source_file_id?: string | null };
+    if (tombstoneResult.object_path) {
+      const { error: storageError } = await supabase.storage.from("resumes").remove([String(tombstoneResult.object_path)]);
+      if (!storageError && tombstoneResult.source_file_id) {
+        await supabase
+          .from("resume_files")
+          .update({ security_status: "deleted", deleted_at: new Date().toISOString() })
+          .eq("id", tombstoneResult.source_file_id)
+          .eq("user_id", targetUserId);
+      } else if (storageError) {
+        console.error("[admin-user-management] tombstoned resume file cleanup failed:", storageError.message);
+      }
+    }
+    await recordAdminAudit(admin.id, "user.resume.version_removed", "user", targetUserId, {
+      resumeId,
+      version: Number(resume.version),
+      foundationVersionId: resume.resume_version_id,
+    });
+    return { ok: true };
+  }
+
   const { error } = await supabase.from("base_resumes").delete().eq("id", resumeId).eq("user_id", targetUserId);
   if (error) return { ok: false, error: "Could not remove the resume version." };
   if (resume.file_path) await supabase.storage.from("resumes").remove([String(resume.file_path)]);

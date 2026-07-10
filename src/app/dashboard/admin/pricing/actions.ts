@@ -12,7 +12,6 @@ import {
   savePricingCoupon,
   saveSubscriptionPlan,
   setPricingCouponActive,
-  setSubscriptionPlanStatus,
   type BillingPeriod,
   type PlanFeature,
   type PlanStatus,
@@ -58,17 +57,6 @@ export async function saveSubscriptionPlanAction(formData: FormData) {
     metadata: {},
     reason: text(formData, "reason", 300),
   });
-  finish(result);
-}
-
-export async function setSubscriptionPlanStatusAction(formData: FormData) {
-  const admin = await requireAdmin();
-  const result = await setSubscriptionPlanStatus(
-    admin.id,
-    text(formData, "planId", 50),
-    text(formData, "status", 20) as PlanStatus,
-    text(formData, "reason", 300),
-  );
   finish(result);
 }
 

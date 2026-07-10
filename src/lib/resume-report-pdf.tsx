@@ -1,5 +1,4 @@
 import "server-only";
-import React from "react";
 import { Document, Font, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import type { CheckResult, ResumeReport, ResumeReportSummary } from "./resume-checker";
 

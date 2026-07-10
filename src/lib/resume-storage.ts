@@ -1,5 +1,6 @@
 import "server-only";
 import { randomUUID } from "crypto";
+import { MAX_UPLOAD_BYTES } from "./limits";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { isMissingStorageBucketError } from "./supabase-errors";
 
@@ -10,10 +11,28 @@ async function ensureBucket(): Promise<void> {
   if (bucketEnsured) return;
   const supabase = getSupabaseAdmin();
   if (!supabase) return;
-  const { data } = await supabase.storage.getBucket(BUCKET);
+  const { data, error: lookupError } = await supabase.storage.getBucket(BUCKET);
+  if (lookupError && !isMissingStorageBucketError(lookupError)) throw lookupError;
   if (!data) {
-    // Ignore "already exists" races from concurrent cold starts.
-    await supabase.storage.createBucket(BUCKET, { public: false });
+    const { error } = await supabase.storage.createBucket(BUCKET, {
+      public: false,
+      fileSizeLimit: MAX_UPLOAD_BYTES,
+      allowedMimeTypes: [
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      ],
+    });
+    if (error && !/already exists/i.test(error.message)) throw error;
+  } else {
+    const { error } = await supabase.storage.updateBucket(BUCKET, {
+      public: false,
+      fileSizeLimit: MAX_UPLOAD_BYTES,
+      allowedMimeTypes: [
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      ],
+    });
+    if (error) throw error;
   }
   bucketEnsured = true;
 }
@@ -35,7 +54,12 @@ export async function storeResumeFile(
 ): Promise<string | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
-  await ensureBucket();
+  try {
+    await ensureBucket();
+  } catch (error) {
+    console.error("[resume-storage] bucket setup failed:", error instanceof Error ? error.message : "unknown error");
+    return null;
+  }
 
   const path = `${userId}/${randomUUID()}-${sanitize(filename)}`;
   const { error } = await supabase.storage
@@ -46,6 +70,64 @@ export async function storeResumeFile(
     return null;
   }
   return path;
+}
+
+function isSafeObjectPath(path: string): boolean {
+  return path.length > 0 && path.length <= 900 && !path.startsWith("/") && !path.includes("\\") && !path.split("/").includes("..");
+}
+
+export async function storeResumeFileAtPath(
+  path: string,
+  bytes: Uint8Array,
+  contentType: string,
+): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase || !isSafeObjectPath(path)) return false;
+  try {
+    await ensureBucket();
+  } catch (error) {
+    console.error("[resume-storage] bucket setup failed:", error instanceof Error ? error.message : "unknown error");
+    return false;
+  }
+  const { error } = await supabase.storage.from(BUCKET).upload(path, bytes, { contentType, upsert: false });
+  if (error) console.error("[resume-storage] upload-at-path failed:", error.message);
+  return !error;
+}
+
+export async function createResumeSignedUploadTarget(path: string): Promise<{ signedUrl: string; token: string } | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase || !isSafeObjectPath(path)) return null;
+  try {
+    await ensureBucket();
+  } catch (error) {
+    console.error("[resume-storage] bucket setup failed:", error instanceof Error ? error.message : "unknown error");
+    return null;
+  }
+  const { data, error } = await supabase.storage.from(BUCKET).createSignedUploadUrl(path, { upsert: false });
+  if (error || !data) {
+    if (error) console.error("[resume-storage] signed upload target failed:", error.message);
+    return null;
+  }
+  return { signedUrl: data.signedUrl, token: data.token };
+}
+
+export async function downloadResumeFile(path: string): Promise<Uint8Array | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase || !isSafeObjectPath(path)) return null;
+  const { data, error } = await supabase.storage.from(BUCKET).download(path);
+  if (error || !data) {
+    if (error) console.error("[resume-storage] download failed:", error.message);
+    return null;
+  }
+  return new Uint8Array(await data.arrayBuffer());
+}
+
+export async function moveResumeFile(fromPath: string, toPath: string): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase || !isSafeObjectPath(fromPath) || !isSafeObjectPath(toPath)) return false;
+  const { error } = await supabase.storage.from(BUCKET).move(fromPath, toPath);
+  if (error) console.error("[resume-storage] move failed:", error.message);
+  return !error;
 }
 
 export async function removeResumeFiles(paths: string[]): Promise<boolean> {
@@ -69,18 +151,33 @@ export async function deleteResumeFilesForUser(userId: string): Promise<boolean>
   if (!bucket) return true;
 
   const paths: string[] = [];
-  for (let offset = 0; ; offset += 1000) {
-    const { data, error } = await supabase.storage.from(BUCKET).list(userId, {
-      limit: 1000,
-      offset,
-      sortBy: { column: "name", order: "asc" },
-    });
-    if (error) {
-      console.error("[resume-storage] account cleanup list failed:", error.message);
+  const folders = [userId, `users/${userId}`];
+  const visited = new Set<string>();
+  while (folders.length) {
+    const folder = folders.pop()!;
+    if (visited.has(folder)) continue;
+    if (visited.size >= 10_000) {
+      console.error("[resume-storage] account cleanup exceeded the folder safety limit");
       return false;
     }
-    paths.push(...(data ?? []).filter((entry) => entry.id).map((entry) => `${userId}/${entry.name}`));
-    if (!data || data.length < 1000) break;
+    visited.add(folder);
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await supabase.storage.from(BUCKET).list(folder, {
+        limit: 1000,
+        offset,
+        sortBy: { column: "name", order: "asc" },
+      });
+      if (error) {
+        console.error("[resume-storage] account cleanup list failed:", error.message);
+        return false;
+      }
+      for (const entry of data ?? []) {
+        const path = `${folder}/${entry.name}`;
+        if (entry.id) paths.push(path);
+        else folders.push(path);
+      }
+      if (!data || data.length < 1000) break;
+    }
   }
 
   for (let index = 0; index < paths.length; index += 100) {
@@ -90,10 +187,11 @@ export async function deleteResumeFilesForUser(userId: string): Promise<boolean>
 }
 
 /** Time-limited download URL for a stored resume file (private bucket). */
-export async function signResumeUrl(path: string, expiresIn = 3600): Promise<string | null> {
+export async function signResumeUrl(path: string, expiresIn = 3600, downloadName?: string): Promise<string | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
-  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, expiresIn);
+  const safeDownloadName = downloadName ? sanitize(downloadName) || "resume" : undefined;
+  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, expiresIn, safeDownloadName ? { download: safeDownloadName } : undefined);
   if (error) {
     console.error("[resume-storage] sign failed:", error.message);
     return null;
