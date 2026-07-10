@@ -7,6 +7,7 @@ import { appUserAllowsFeature, type AppUser } from "../src/lib/users";
 const root = process.cwd();
 const source = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
 const migration = source("supabase/migrations/20260709200629_admin_user_management.sql");
+const schema = source("supabase/schema.sql");
 const management = source("src/lib/admin-user-management.ts");
 const actions = source("src/app/dashboard/admin/users/[userId]/actions.ts");
 const detailPage = source("src/app/dashboard/admin/users/[userId]/page.tsx");
@@ -50,6 +51,8 @@ for (const column of [
   assert.ok(migration.includes(`add column if not exists ${column}`), `${column} migration is idempotent`);
 }
 assert.ok(migration.includes("app_users_account_status_check"));
+assert.ok(migration.includes('add column if not exists "current_role" text'), "reserved current_role identifier is quoted in the migration");
+assert.ok(schema.includes('add column if not exists "current_role" text'), "reserved current_role identifier is quoted in the canonical schema");
 assert.ok(migration.includes("app_users_role_check"));
 assert.ok(migration.includes("enable row level security"));
 assert.ok(migration.includes("from anon, authenticated"));

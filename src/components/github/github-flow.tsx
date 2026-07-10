@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "@clerk/nextjs";
+import Link from "next/link";
 import { ScoreGauge } from "@/components/score-gauge";
 import type { Category } from "@/lib/ai";
 import { loadRazorpayCheckout } from "@/lib/razorpay-client";
@@ -60,21 +62,37 @@ export function GithubFlow({
   initialError?: string;
   initialTrack?: Category;
 }) {
+  const { getToken, isLoaded, isSignedIn } = useAuth();
   const [status, setStatus] = useState<GhStatus | null>(null);
   const [statusError, setStatusError] = useState("");
   const [banner, setBanner] = useState(initialError ?? "");
   const [track, setTrack] = useState<Category>(initialTrack ?? "web_dev");
   const [refreshing, setRefreshing] = useState(false);
+  const initialStatusRequest = useRef(false);
 
   // No synchronous setState before the first await — the effect below calls
   // this directly and the react-hooks/set-state-in-effect rule (rightly)
   // requires state updates to happen past an async boundary.
   const loadStatus = useCallback(async (refresh = false) => {
+    if (!isLoaded || !isSignedIn) return;
     try {
-      const res = await fetch(`/api/github/status${refresh ? "?refresh=1" : ""}`);
+      const token = await getToken();
+      if (!token) {
+        setStatusError("Your session expired. Sign in again to continue.");
+        return;
+      }
+      const res = await fetch(`/api/github/status${refresh ? "?refresh=1" : ""}`, {
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: { Authorization: `Bearer ${token}` },
+      });
       const data = await res.json();
       if (!res.ok) {
-        setStatusError(data.error ?? "Couldn't reach GitHub — try again shortly.");
+        setStatusError(
+          res.status === 401
+            ? "Your session expired. Sign in again to continue."
+            : data.error ?? "Couldn't reach GitHub — try again shortly.",
+        );
         return;
       }
       setStatusError("");
@@ -84,17 +102,24 @@ export function GithubFlow({
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [getToken, isLoaded, isSignedIn]);
 
   useEffect(() => {
-    // Initial load — setState only inside promise callbacks (lint-safe).
-    fetch("/api/github/status")
-      .then(async (res) => ({ ok: res.ok, data: await res.json() }))
-      .then(({ ok, data }) =>
-        ok ? setStatus(data) : setStatusError(data.error ?? "Couldn't reach GitHub — try again shortly."),
-      )
-      .catch(() => setStatusError("Network error — try again."));
-  }, []);
+    if (!isLoaded || !isSignedIn || initialStatusRequest.current) return;
+    initialStatusRequest.current = true;
+    void loadStatus();
+  }, [isLoaded, isSignedIn, loadStatus]);
+
+  if (isLoaded && !isSignedIn) {
+    return (
+      <div className="rounded-lg border border-amber-400/25 bg-amber-400/[0.07] p-5 text-sm text-amber-200">
+        <p>Your session has expired.</p>
+        <Link href="/sign-in" className="mt-3 inline-block font-medium text-brand-light underline underline-offset-2">
+          Sign in again
+        </Link>
+      </div>
+    );
+  }
 
   if (!status && !statusError) {
     return <p className="text-sm text-foreground/50">Checking your GitHub connection…</p>;

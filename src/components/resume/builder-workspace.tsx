@@ -52,7 +52,7 @@ const AI_PRESETS: EditorAiPreset[] = [
   { label: "Rewrite project", kind: "project", technique: "direct" },
   { label: "Improve grammar", kind: "grammar", technique: "grammar" },
   { label: "Improve ATS", kind: "ats_keywords", technique: "direct" },
-  { label: "Improve keywords", kind: "keyword", technique: "direct" },
+  { label: "Improve keywords", kind: "ats_keywords", technique: "direct" },
   { label: "Improve readability", kind: "tone", technique: "tone" },
 ];
 

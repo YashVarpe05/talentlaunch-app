@@ -6,6 +6,14 @@ export function ClerkProvider({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+export function useAuth() {
+  return {
+    getToken: async () => "playwright-session-token",
+    isLoaded: true,
+    isSignedIn: true,
+  };
+}
+
 export function SignInButton() {
   const handler = () => {
     document.cookie = "mock_user=test_playwright_user; path=/";

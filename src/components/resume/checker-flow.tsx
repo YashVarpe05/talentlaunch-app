@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useAuth } from "@clerk/nextjs";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -162,6 +163,7 @@ export function CheckerFlow({
 }: {
   persistence?: CheckerPersistenceStatus;
 }) {
+  const { getToken, isLoaded, isSignedIn } = useAuth();
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
@@ -186,10 +188,19 @@ export function CheckerFlow({
 
   const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
-  async function loadHistory() {
+  const authenticatedFetch = useCallback(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!isLoaded || !isSignedIn) throw new Error("Your session expired. Sign in again to continue.");
+    const token = await getToken();
+    if (!token) throw new Error("Your session expired. Sign in again to continue.");
+    const headers = new Headers(init?.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    return fetch(input, { ...init, headers, credentials: "same-origin", cache: "no-store" });
+  }, [getToken, isLoaded, isSignedIn]);
+
+  const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
     try {
-      const res = await fetch("/api/resume/check/history");
+      const res = await authenticatedFetch("/api/resume/check/history");
       if (!res.ok) return;
       const data = await res.json();
       setHistory(Array.isArray(data.reports) ? data.reports : []);
@@ -202,12 +213,13 @@ export function CheckerFlow({
     } finally {
       setHistoryLoading(false);
     }
-  }
+  }, [authenticatedFetch]);
 
   useEffect(() => {
+    if (!isLoaded || !isSignedIn) return;
     const id = window.setTimeout(() => void loadHistory(), 0);
     return () => window.clearTimeout(id);
-  }, []);
+  }, [isLoaded, isSignedIn, loadHistory]);
 
   function openHistoryItem(item: CheckerHistoryItem) {
     if (!item.report) return;
@@ -247,10 +259,16 @@ export function CheckerFlow({
     const cleanJobDescription = jobDescription.replace(/\s+/g, " ").trim();
     if (cleanJobDescription.length >= 20) fd.append("jobDescription", cleanJobDescription);
     try {
-      const res = await fetch("/api/resume/check", { method: "POST", body: fd });
-      const data = await res.json();
+      const res = await authenticatedFetch("/api/resume/check", { method: "POST", body: fd });
+      const payload = await res.json().catch(() => ({}));
+      const data = payload?.data && typeof payload.data === "object" ? payload.data : payload;
       if (!res.ok) {
-        setError(data.error ?? "Something went wrong.");
+        setError(res.status === 401 ? "Your session expired. Sign in again to continue." : data.error ?? "Something went wrong.");
+        setStatus("error");
+        return;
+      }
+      if (!data.report || typeof data.report !== "object") {
+        setError("The analysis completed, but the report response was incomplete. Please retry once.");
         setStatus("error");
         return;
       }
@@ -270,8 +288,8 @@ export function CheckerFlow({
       setNote(data.redFlagsNote);
       setStatus("done");
       void loadHistory();
-    } catch {
-      setError("Network error — please try again.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Network error - please try again.");
       setStatus("error");
     }
   }
@@ -319,7 +337,7 @@ export function CheckerFlow({
     );
   }
 
-  const canRun = Boolean(file) && status !== "loading";
+  const canRun = Boolean(file) && status !== "loading" && isLoaded && isSignedIn;
 
   return (
     <div className="space-y-8">
@@ -390,6 +408,11 @@ export function CheckerFlow({
       {error && status === "error" && (
         <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
           {error}
+        </p>
+      )}
+      {isLoaded && !isSignedIn && (
+        <p className="rounded-lg border border-amber-400/25 bg-amber-400/[0.07] px-4 py-2.5 text-sm text-amber-200">
+          Your session expired. <Link href="/sign-in" className="font-medium text-brand-light underline underline-offset-2">Sign in again</Link>
         </p>
       )}
 

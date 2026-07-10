@@ -41,7 +41,10 @@ export async function getAuthUserId(): Promise<string | null> {
     .eq("id", userId)
     .maybeSingle();
   if (error) {
-    if (!isMissingSchemaError(error)) console.error("[server-auth] account status lookup failed:", error.message);
+    // Legacy databases do not have account_status yet. Clerk authentication
+    // remains authoritative until the account-management migration is applied.
+    if (isMissingSchemaError(error)) return userId;
+    console.error("[server-auth] account status lookup failed:", error.message);
     return process.env.NODE_ENV === "production" ? null : userId;
   }
   return data?.account_status && data.account_status !== "active" ? null : userId;

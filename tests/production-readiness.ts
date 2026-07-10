@@ -54,6 +54,7 @@ assert.ok(aiService.includes("AbortSignal.timeout"), "AI service request has a t
 
 const serverAuth = source("src/lib/server-auth.ts");
 const github = source("src/lib/github.ts");
+const githubFlow = source("src/components/github/github-flow.tsx");
 const githubPush = source("src/app/api/github/push-project/route.ts");
 const applications = source("src/lib/applications.ts");
 const checkerRoute = source("src/app/api/resume/check/route.ts");
@@ -68,6 +69,8 @@ assert.ok(
   "account status lookup fails closed in production",
 );
 assert.ok(github.includes('process.env.NODE_ENV !== "production"'), "GitHub simulation is environment-gated");
+assert.ok(githubFlow.includes("useAuth()") && githubFlow.includes("await getToken()"), "GitHub status waits for a Clerk client session token");
+assert.ok(githubFlow.includes("initialStatusRequest.current"), "GitHub status makes one initial hydration request");
 assert.ok(githubPush.includes("isGithubDevModeAllowed()"), "production GitHub pushes cannot be simulated");
 assert.ok(applications.includes("devStoreAllowed()"), "production applications cannot use ephemeral storage");
 assert.ok(
@@ -75,6 +78,8 @@ assert.ok(
   "edited-draft reanalysis updates history without creating another Base Resume",
 );
 assert.ok(!checkerFlow.includes(".txt,text/plain"), "resume upload UI does not promise unsupported plain-text files");
+assert.ok(checkerFlow.includes("authenticatedFetch(\"/api/resume/check\"") && checkerFlow.includes("await getToken()"), "Resume Checker upload carries the Clerk session token");
+assert.ok(checkerFlow.includes("The analysis completed, but the report response was incomplete"), "Resume Checker rejects an incomplete report payload explicitly");
 assert.ok(improvementRoute.indexOf('requireFeature("resume_optimize")') < improvementRoute.indexOf("generateResumeImprovement(parsed.value"), "structured AI suggestions remain behind the optimize feature gate");
 assert.ok(createVersionRoute.indexOf("getAuthUserId()") < createVersionRoute.indexOf("await saveResumeFoundation"), "Resume Version creation verifies ownership before persistence");
 assert.ok(createVersionRoute.indexOf("await getCheckerReport(userId, reportId)") < createVersionRoute.indexOf("await saveResumeFoundation"), "Resume Version metadata accepts only an owned checker report");

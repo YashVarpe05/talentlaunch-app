@@ -16,7 +16,7 @@ alter table public.app_users add column if not exists role text not null default
 alter table public.app_users add column if not exists email_verified boolean;
 alter table public.app_users add column if not exists last_login_at timestamptz;
 alter table public.app_users add column if not exists last_active_at timestamptz;
-alter table public.app_users add column if not exists current_role text;
+alter table public.app_users add column if not exists "current_role" text;
 alter table public.app_users add column if not exists company text;
 alter table public.app_users add column if not exists college text;
 alter table public.app_users add column if not exists degree text;

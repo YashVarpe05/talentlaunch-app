@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@clerk/nextjs": "^7.5.3",
-    "@napi-rs/canvas": "1.0.2",
+    "@napi-rs/canvas": "0.1.100",
     "@react-pdf/renderer": "^4.5.1",
     "@supabase/supabase-js": "^2.108.2",
     "@tiptap/extension-placeholder": "^3.27.3",

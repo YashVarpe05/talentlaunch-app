@@ -94,6 +94,7 @@ check("integration clear mutation exists", adminConfig.includes("clearIntegratio
 check("integration clear is audited", adminConfig.includes("integration_config.cleared"));
 check("Razorpay client cache includes key secret", razorpay.includes("keySecret: string") && razorpay.includes("client.keySecret !== config.keySecret"));
 check("server auth test bypass is localhost-only", serverAuth.includes("allowPlaywrightAuthBypass") && serverAuth.includes('headers()') && serverAuth.includes('"localhost"'));
+check("legacy account schema preserves Clerk authentication", serverAuth.includes("if (isMissingSchemaError(error)) return userId"));
 check("mock Clerk server test bypass is localhost-only", mockClerkServer.includes("allowMockAuth") && mockClerkServer.includes('headers()') && mockClerkServer.includes('"localhost"'));
 check("proxy Playwright shortcut is localhost-only", proxy.includes("isLocalPlaywrightRequest") && proxy.includes("req.nextUrl.hostname") && proxy.includes("mock_user"));
 check("admin health helper reports missing schema", adminHealth.includes("getAdminSchemaHealth"));
