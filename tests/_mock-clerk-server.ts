@@ -91,3 +91,11 @@ export async function currentUser() {
     },
   };
 }
+
+export async function clerkClient() {
+  return {
+    users: {
+      deleteUser: async () => ({ deleted: true }),
+    },
+  };
+}

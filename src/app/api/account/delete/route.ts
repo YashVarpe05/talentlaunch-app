@@ -1,44 +1,42 @@
 import "server-only";
+import { clerkClient } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { deleteResumeFilesForUser } from "@/lib/resume-storage";
+import { getAuthUserId } from "@/lib/server-auth";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 
-/**
- * DELETE /api/account/delete
- *
- * Permanently deletes the authenticated user's data from Supabase.
- * Most tables CASCADE from app_users, so deleting the app_users row
- * wipes resumes, JDs, payments, applications, github integrations, etc.
- *
- * Does NOT delete the Clerk account itself — Clerk's UserButton already
- * has a "Delete account" option if needed, or the user can do it from
- * Clerk's hosted profile page.
- */
+/** Permanently delete the signed-in user's private files, product data, and Clerk identity. */
 export async function DELETE() {
-  const { userId } = await auth();
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const userId = await getAuthUserId();
+  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const supabase = getSupabaseAdmin();
-  if (!supabase) {
-    // No database configured — nothing to delete.
-    return NextResponse.json({ ok: true });
+  if (!(await deleteResumeFilesForUser(userId))) {
+    return NextResponse.json(
+      { error: "Private files could not be removed. Nothing else was deleted; please try again." },
+      { status: 503 },
+    );
   }
 
-  // Delete the app_users row. Foreign keys with ON DELETE CASCADE will
-  // clean up resumes, job_descriptions, linkedin_audits, github_integrations,
-  // generated_projects, payments, applications, usage_events, etc.
-  const { error } = await supabase
-    .from("app_users")
-    .delete()
-    .eq("id", userId);
+  if (supabase) {
+    const { error } = await supabase.from("app_users").delete().eq("id", userId);
+    if (error) {
+      console.error("[account/delete] database cleanup failed:", error.message);
+      return NextResponse.json(
+        { error: "Failed to delete account data. Please try again." },
+        { status: 500 },
+      );
+    }
+  }
 
-  if (error) {
-    console.error("[account/delete] failed:", error.message);
+  try {
+    const client = await clerkClient();
+    await client.users.deleteUser(userId);
+  } catch (error) {
+    console.error("[account/delete] Clerk deletion failed:", error);
     return NextResponse.json(
-      { error: "Failed to delete account. Please try again." },
-      { status: 500 },
+      { error: "Your product data was deleted, but sign-in removal must be retried." },
+      { status: 502 },
     );
   }
 

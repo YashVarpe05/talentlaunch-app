@@ -26,7 +26,7 @@ export function verifyWebhookSignature(
   return safeEqual(expected, signature);
 }
 
-function safeEqual(a: string, b: string): boolean {
+export function safeEqual(a: string, b: string): boolean {
   const ba = Buffer.from(a);
   const bb = Buffer.from(b);
   if (ba.length !== bb.length) return false;

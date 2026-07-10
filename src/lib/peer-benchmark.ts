@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────
-// Peer Benchmarking (pure, no AI) — Enhancv-style.
+// Peer Benchmarking (pure, no AI).
 //
 // Detects the role the resume is targeting (from its own skills), compares
 // against the core skills peers in that track are expected to show, and

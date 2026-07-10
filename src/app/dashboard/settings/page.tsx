@@ -1,5 +1,5 @@
 import { ensureAppUser } from "@/lib/users";
-import { PLAN_LABEL } from "@/lib/plans";
+import { getSubscriptionPlan } from "@/lib/pricing";
 import { UserProfile } from "@clerk/nextjs";
 import { DeleteAccountButton } from "@/components/delete-account-button";
 
@@ -11,6 +11,7 @@ export const metadata = {
 export default async function SettingsPage() {
   const user = await ensureAppUser();
   const plan = user?.current_plan ?? "free";
+  const configuredPlan = await getSubscriptionPlan(plan);
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -35,7 +36,7 @@ export default async function SettingsPage() {
             <dt className="text-foreground/50">Plan</dt>
             <dd>
               <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-medium text-brand-light">
-                {PLAN_LABEL[plan]}
+                {configuredPlan?.name ?? plan}
               </span>
             </dd>
           </div>

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { getAuthUserId } from "@/lib/server-auth";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { signResumeUrl } from "@/lib/resume-storage";
 
@@ -19,7 +19,7 @@ type Row = {
 // GET → the signed-in user's last 20 resume checks: JD, before/after score,
 // and time-limited download links for the original upload + optimized export.
 export async function GET() {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const supabase = getSupabaseAdmin();

@@ -12,6 +12,7 @@ import {
   type IntegrationService,
 } from "@/lib/admin-config";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { allowPrivateAiEndpoints, assertSafeOutboundUrl } from "@/lib/network-security";
 
 const INTEGRATIONS_PATH = "/dashboard/admin/integrations";
 
@@ -88,8 +89,15 @@ async function testIntegration(service: IntegrationService): Promise<{ status: "
   if (service === "ai_service") {
     if (!config.url) return { status: "warning", message: "External AI service URL is not set." };
     try {
-      const res = await fetch(`${config.url}/health`, {
+      const allowPrivateNetwork = allowPrivateAiEndpoints();
+      const url = await assertSafeOutboundUrl(`${config.url.replace(/\/$/, "")}/health`, {
+        allowHttp: allowPrivateNetwork,
+        allowPrivateNetwork,
+      });
+      const res = await fetch(url, {
         headers: config.token ? { "X-Internal-Token": config.token } : undefined,
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
       });
       return res.ok
         ? { status: "ok", message: "AI service health check succeeded." }

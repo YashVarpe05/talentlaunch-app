@@ -64,6 +64,7 @@ body {
 .resume-tiptap {
   min-height: 700px;
   outline: none;
+  overflow-wrap: anywhere;
 }
 
 .resume-tiptap .is-editor-empty:first-child::before,
@@ -91,6 +92,34 @@ body {
   font-size: 11px;
   line-height: 1.38;
   color: #4b5563;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.resume-contact-lines-3 h1 + p {
+  margin-left: auto;
+  margin-right: auto;
+  max-width: 78%;
+}
+
+.resume-contact-lines-5 h1 + p {
+  max-width: 100%;
+}
+
+.resume-center-block-1 h1,
+.resume-center-block-2 h1,
+.resume-center-block-3 h1,
+.resume-center-block-4 h1 {
+  text-align: center;
+}
+
+.resume-center-block-1 h1 + p {
+  text-align: left;
+}
+
+.resume-center-block-3 h1 + p,
+.resume-center-block-4 h1 + p {
+  text-align: right;
 }
 
 .resume-tiptap h2 {
@@ -128,6 +157,7 @@ body {
   margin: 0 0 6px;
   font-size: 13px;
   line-height: 1.32;
+  overflow-wrap: anywhere;
 }
 
 .resume-density-compact p,
@@ -160,6 +190,7 @@ body {
   padding-left: 2px;
   font-size: 13px;
   line-height: 1.32;
+  overflow-wrap: anywhere;
 }
 
 .resume-tiptap li p {

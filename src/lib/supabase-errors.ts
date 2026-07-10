@@ -8,6 +8,8 @@ export function isMissingSchemaError(error: SupabaseLikeError): boolean {
   const message = (error?.message ?? "").toLowerCase();
   return (
     code === "42P01" ||
+    code === "42703" ||
+    code === "PGRST204" ||
     code === "PGRST116" ||
     code === "PGRST205" ||
     message.includes("could not find the table") ||

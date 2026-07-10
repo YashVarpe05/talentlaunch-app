@@ -4,6 +4,7 @@ import { getApplication, updateApplication } from "@/lib/applications";
 import { requireFeature } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
+import { withAiRequestContext } from "@/lib/llm";
 
 export const runtime = "nodejs";
 
@@ -11,7 +12,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(req: Request, ctx: Ctx) {
   // Kit generation is a paid feature (any paid plan); the tracker itself is free.
-  const gate = await requireFeature("resume_optimize");
+  const gate = await requireFeature("application_kit");
   if (gate.response) return gate.response;
   const userId = gate.user.id;
 
@@ -37,13 +38,15 @@ export async function POST(req: Request, ctx: Ctx) {
   if (limited) return limited;
 
   try {
-    const kit = await generateApplicationKit({
-      resumeText,
-      jdText: application.jd_text,
-      company: application.company,
-      roleTitle: application.role_title,
-      category,
-    });
+    const kit = await withAiRequestContext(userId, () =>
+      generateApplicationKit({
+        resumeText,
+        jdText: application.jd_text,
+        company: application.company,
+        roleTitle: application.role_title,
+        category,
+      }),
+    );
     const updated = await updateApplication(userId, id, { kit });
     return NextResponse.json({ application: updated ?? { ...application, kit } });
   } catch (e) {

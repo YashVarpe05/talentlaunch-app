@@ -1,13 +1,21 @@
 // Plans + entitlements. Pure/client-safe (no server-only imports) so both the
 // billing UI and server routes can use it.
 
-export type Plan = "free" | "resume_ats" | "resume_linkedin" | "full_package";
-export type Feature = "resume_optimize" | "linkedin";
-export type PaidPlanId = Exclude<Plan, "free">;
+export type BuiltInPaidPlanId = "resume_ats" | "resume_linkedin" | "full_package";
+export type Plan = string;
+export type Feature =
+  | "resume_optimize"
+  | "resume_export"
+  | "linkedin"
+  | "application_kit"
+  | "interview_prep"
+  | "github_readme"
+  | "cover_letter";
+export type PaidPlanId = string;
 
 
 export type PlanMeta = {
-  id: PaidPlanId;
+  id: BuiltInPaidPlanId;
   label: string;
   inr: string; // display price
   amount: number; // paise (Razorpay)
@@ -16,7 +24,7 @@ export type PlanMeta = {
   features: Feature[];
 };
 
-export const PLANS: Record<PaidPlanId, PlanMeta> = {
+export const PLANS: Record<BuiltInPaidPlanId, PlanMeta> = {
   resume_ats: {
     id: "resume_ats",
     label: "Resume ATS",
@@ -47,14 +55,14 @@ export const PLANS: Record<PaidPlanId, PlanMeta> = {
 };
 
 // Derived from PLANS — single source of truth, no parallel maps to drift.
-export const PLAN_LABEL: Record<Plan, string> = {
+export const PLAN_LABEL: Record<string, string> = {
   free: "Free",
   ...(Object.fromEntries(
     Object.values(PLANS).map((p) => [p.id, p.label]),
-  ) as Record<PaidPlanId, string>),
+  ) as Record<BuiltInPaidPlanId, string>),
 };
 
-const PLAN_RANK: Record<Plan, number> = {
+const PLAN_RANK: Record<string, number> = {
   free: 0,
   resume_ats: 1,
   resume_linkedin: 2,
@@ -64,13 +72,52 @@ const PLAN_RANK: Record<Plan, number> = {
 /** Does this plan unlock a given feature? Used to gate paid routes. */
 export function planAllows(plan: Plan, feature: Feature): boolean {
   if (plan === "free") return false;
-  return PLANS[plan].features.includes(feature);
+  const builtIn = PLANS[plan as BuiltInPaidPlanId];
+  if (!builtIn) return false;
+  if (feature === "linkedin") return builtIn.features.includes("linkedin");
+  return true;
 }
 
 export function planRank(plan: Plan): number {
-  return PLAN_RANK[plan];
+  return PLAN_RANK[plan] ?? 0;
 }
 
-export function isPaidPlanId(id: unknown): id is PaidPlanId {
+export function isPaidPlanId(id: unknown): id is BuiltInPaidPlanId {
   return id === "resume_ats" || id === "resume_linkedin" || id === "full_package";
 }
+
+export const DEFAULT_DAILY_LIMITS: Record<string, Record<string, number>> = {
+  free: { resume_match: 5, resume_export: 5, resume_check: 5, github_readme: 3, cover_letter: 3 },
+  resume_ats: {
+    resume_match: 20,
+    resume_optimize: 15,
+    resume_export: 30,
+    resume_check: 20,
+    application_kit: 10,
+    interview_prep: 10,
+    github_readme: 10,
+    cover_letter: 15,
+  },
+  resume_linkedin: {
+    resume_match: 20,
+    resume_optimize: 15,
+    resume_export: 30,
+    resume_check: 20,
+    linkedin_analyze: 10,
+    application_kit: 10,
+    interview_prep: 10,
+    github_readme: 10,
+    cover_letter: 15,
+  },
+  full_package: {
+    resume_match: 30,
+    resume_optimize: 20,
+    resume_export: 40,
+    resume_check: 30,
+    linkedin_analyze: 15,
+    application_kit: 15,
+    interview_prep: 15,
+    github_readme: 15,
+    cover_letter: 20,
+  },
+};

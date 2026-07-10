@@ -1,12 +1,14 @@
 import "server-only";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { recordAdminAudit } from "./admin-config";
-import { planRank, type PaidPlanId, type Plan } from "./plans";
+import type { PaidPlanId, Plan } from "./plans";
+import { getSubscriptionPlan, recordCouponRedemption, recordSubscriptionEvent, type BillingPeriod } from "./pricing";
+import { isMissingSchemaError } from "./supabase-errors";
 
 export type PaymentItemType = "plan" | "project_unlock";
 export type PaymentStatus = "created" | "paid" | "failed" | "refunded";
 
-type PaymentRecord = {
+export type PaymentRecord = {
   id: string;
   userId: string;
   planId: string | null;
@@ -17,15 +19,29 @@ type PaymentRecord = {
   amount: number;
   currency: string;
   status: PaymentStatus;
+  metadata: Record<string, unknown>;
 };
 
 /** Set the user's plan unconditionally (admin/internal use). */
-async function setUserPlan(userId: string, plan: Plan): Promise<boolean> {
+async function setUserPlan(
+  userId: string,
+  plan: Plan,
+  expiresAt: string | null,
+  subscriptionStatus: "active" | "trial" = "active",
+): Promise<boolean> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return false;
   const { error } = await supabase
     .from("app_users")
-    .upsert({ id: userId, current_plan: plan }, { onConflict: "id" });
+    .upsert({
+      id: userId,
+      current_plan: plan,
+      subscription_status: plan === "free" ? "inactive" : subscriptionStatus,
+      plan_started_at: plan === "free" ? null : new Date().toISOString(),
+      plan_expires_at: expiresAt,
+      plan_renewal_at: expiresAt,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "id" });
   if (error) console.error("[billing] setUserPlan failed:", error.message);
   return !error;
 }
@@ -37,6 +53,11 @@ import { setMockUserPlan } from "./mock-db";
 export async function upgradeUserPlan(
   userId: string,
   plan: PaidPlanId,
+  options: {
+    billingPeriod?: BillingPeriod;
+    paymentId?: string | null;
+    source?: string;
+  } = {},
 ): Promise<{ ok: boolean; applied: boolean }> {
   if (process.env.PLAYWRIGHT_TEST === "true") {
     setMockUserPlan(userId, plan);
@@ -44,16 +65,53 @@ export async function upgradeUserPlan(
   }
   const supabase = getSupabaseAdmin();
   if (!supabase) return { ok: false, applied: false };
+  if (options.paymentId) {
+    const { count } = await supabase
+      .from("subscription_events")
+      .select("id", { count: "exact", head: true })
+      .eq("payment_id", options.paymentId);
+    if ((count ?? 0) > 0) return { ok: true, applied: false };
+  }
   const { data } = await supabase
     .from("app_users")
-    .select("current_plan")
+    .select("current_plan, subscription_status, plan_expires_at")
     .eq("id", userId)
     .maybeSingle();
   const current = (data?.current_plan ?? "free") as Plan;
-  if (planRank(plan) <= planRank(current) && current !== "free") {
+  const [nextPlan, currentPlan] = await Promise.all([
+    getSubscriptionPlan(plan),
+    getSubscriptionPlan(current),
+  ]);
+  if (!nextPlan || nextPlan.status !== "active") return { ok: false, applied: false };
+  const samePlanRenewal = current === plan && options.billingPeriod && options.billingPeriod !== "lifetime";
+  if (!samePlanRenewal && current !== "free" && nextPlan.displayOrder <= (currentPlan?.displayOrder ?? 0)) {
     return { ok: true, applied: false }; // already on this tier or higher
   }
-  const ok = await setUserPlan(userId, plan);
+  const expiresAt = subscriptionExpiry(
+    options.billingPeriod,
+    data?.plan_expires_at ? String(data.plan_expires_at) : null,
+    nextPlan.trialDays,
+  );
+  const ok = await setUserPlan(userId, plan, expiresAt, options.billingPeriod === "trial" ? "trial" : "active");
+  if (ok) {
+    await recordSubscriptionEvent({
+      userId,
+      fromPlanId: current,
+      toPlanId: plan,
+      eventType: options.billingPeriod === "trial"
+        ? "trial_started"
+        : current === plan
+        ? "renewed"
+        : current === "free"
+          ? "plan_activated"
+          : nextPlan.displayOrder > (currentPlan?.displayOrder ?? 0)
+          ? "upgrade"
+          : "downgrade",
+      source: options.source ?? "payment",
+      paymentId: options.paymentId,
+      metadata: { billingPeriod: options.billingPeriod ?? "lifetime" },
+    });
+  }
   return { ok, applied: ok };
 }
 
@@ -75,7 +133,7 @@ export async function recordPayment(row: {
   if (process.env.PLAYWRIGHT_TEST === "true") return true;
   const supabase = getSupabaseAdmin();
   if (!supabase) return false;
-  const payload = {
+  const basePayload = {
     user_id: row.userId,
     plan_id: row.planId ?? null,
     item_type: row.itemType ?? "plan",
@@ -90,6 +148,20 @@ export async function recordPayment(row: {
     status: row.status,
     metadata: row.metadata ?? {},
   };
+  const payload = {
+    ...basePayload,
+    invoice_number: paymentInvoiceNumber(row.orderId),
+    payment_method: metadataString(row.metadata, "paymentMethod") ?? metadataString(row.metadata, "payment_method") ?? row.provider ?? "razorpay",
+    billing_cycle: metadataString(row.metadata, "billingPeriod") ?? "one_time",
+    auto_renew: row.metadata?.autoRenew === true,
+    tax_amount: metadataNumber(row.metadata, "taxAmount"),
+    discount_amount: metadataNumber(row.metadata, "discountAmount"),
+    coupon_code: metadataString(row.metadata, "couponCode"),
+    final_amount: row.amount,
+    receipt_url: metadataString(row.metadata, "receiptUrl"),
+    gateway_response: metadataRecord(row.metadata, "gatewayResponse"),
+    updated_at: new Date().toISOString(),
+  };
   if (row.orderId) {
     const existing = await getPaymentByOrderId(row.orderId);
     if (existing?.status === "refunded") {
@@ -97,9 +169,15 @@ export async function recordPayment(row: {
       return false;
     }
   }
-  const { error } = row.orderId
+  let { error } = row.orderId
     ? await supabase.from("payments").upsert(payload, { onConflict: "razorpay_order_id" })
     : await supabase.from("payments").insert(payload);
+  if (error && isMissingSchemaError(error)) {
+    const fallback = row.orderId
+      ? await supabase.from("payments").upsert(basePayload, { onConflict: "razorpay_order_id" })
+      : await supabase.from("payments").insert(basePayload);
+    error = fallback.error;
+  }
   if (error) console.error("[billing] recordPayment failed:", error.message);
   return !error;
 }
@@ -109,7 +187,7 @@ export async function getPaymentByOrderId(orderId: string): Promise<PaymentRecor
   if (!supabase) return null;
   const { data, error } = await supabase
     .from("payments")
-    .select("id, user_id, plan_id, item_type, item_id, template_ref, admin_template_id, amount, currency, status")
+    .select("id, user_id, plan_id, item_type, item_id, template_ref, admin_template_id, amount, currency, status, metadata")
     .eq("razorpay_order_id", orderId)
     .maybeSingle();
   if (error) {
@@ -134,6 +212,7 @@ export async function markPaymentPaid(
   amount: number;
   currency: string;
   status: PaymentStatus;
+  metadata: Record<string, unknown>;
 } | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
@@ -147,17 +226,44 @@ export async function markPaymentPaid(
     .update({ status: "paid", razorpay_payment_id: paymentId })
     .eq("razorpay_order_id", orderId)
     .neq("status", "refunded")
-    .select("id, user_id, plan_id, item_type, item_id, template_ref, admin_template_id, amount, currency, status")
+    .select("id, user_id, plan_id, item_type, item_id, template_ref, admin_template_id, amount, currency, status, metadata")
     .maybeSingle();
   if (error) console.error("[billing] markPaymentPaid failed:", error.message);
   if (!data) return null;
   return normalizePaymentRecord(data);
 }
 
+export async function activatePaidPlan(payment: PaymentRecord): Promise<boolean> {
+  if (payment.itemType !== "plan" || !payment.planId) return false;
+  const plan = await getSubscriptionPlan(payment.planId);
+  if (!plan || plan.id === "free") return false;
+  const billingPeriod = isBillingPeriod(payment.metadata.billingPeriod)
+    ? payment.metadata.billingPeriod
+    : "lifetime";
+  const result = await upgradeUserPlan(payment.userId, payment.planId, {
+    billingPeriod,
+    paymentId: payment.id,
+    source: "payment",
+  });
+  const couponId = typeof payment.metadata.couponId === "string" ? payment.metadata.couponId : null;
+  if (result.ok && couponId) {
+    await recordCouponRedemption({
+      couponId,
+      userId: payment.userId,
+      paymentId: payment.id,
+      planId: payment.planId,
+      discountAmount: Number(payment.metadata.discountAmount ?? 0) || 0,
+      currency: payment.currency,
+    });
+  }
+  return result.ok;
+}
+
 export async function markPaymentRefunded(input: {
   paymentRowId: string;
   refundId?: string | null;
   adminUserId: string;
+  reason?: string | null;
 }): Promise<boolean> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return false;
@@ -204,11 +310,18 @@ export async function markPaymentRefunded(input: {
       userId: payment.userId,
       amount: payment.amount,
       currency: payment.currency,
+      affectedUserId: payment.userId,
+      reason: input.reason ?? null,
     });
   }
   await recordAdminAudit(input.adminUserId, "payment.refunded", "payment", input.paymentRowId, {
     refundId: input.refundId ?? null,
     itemType: payment.itemType,
+    affectedUserId: payment.userId,
+    reason: input.reason ?? null,
+    previous: { status: "paid" },
+    next: { status: "refunded", refundId: input.refundId ?? null },
+    severity: "warning",
   });
   return true;
 }
@@ -282,6 +395,7 @@ function normalizePaymentRecord(row: {
   amount?: unknown;
   currency?: unknown;
   status?: unknown;
+  metadata?: unknown;
 }): PaymentRecord {
   const rawStatus = String(row.status ?? "created");
   return {
@@ -297,5 +411,44 @@ function normalizePaymentRecord(row: {
     status: ["created", "paid", "failed", "refunded"].includes(rawStatus)
       ? (rawStatus as PaymentStatus)
       : "created",
+    metadata: row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata)
+      ? row.metadata as Record<string, unknown>
+      : {},
   };
+}
+
+function subscriptionExpiry(period?: BillingPeriod, currentExpiry?: string | null, trialDays = 7): string | null {
+  if (!period || period === "lifetime") return null;
+  const base = currentExpiry && Date.parse(currentExpiry) > Date.now()
+    ? new Date(currentExpiry)
+    : new Date();
+  if (period === "monthly") base.setUTCMonth(base.getUTCMonth() + 1);
+  if (period === "quarterly") base.setUTCMonth(base.getUTCMonth() + 3);
+  if (period === "yearly") base.setUTCFullYear(base.getUTCFullYear() + 1);
+  if (period === "trial") base.setUTCDate(base.getUTCDate() + Math.max(1, trialDays));
+  return base.toISOString();
+}
+
+function isBillingPeriod(value: unknown): value is BillingPeriod {
+  return value === "monthly" || value === "quarterly" || value === "yearly" || value === "lifetime" || value === "trial";
+}
+
+function paymentInvoiceNumber(orderId?: string): string {
+  const suffix = (orderId || crypto.randomUUID()).replace(/[^a-z0-9]/gi, "").slice(-18).toUpperCase();
+  return `TL-${new Date().getUTCFullYear()}-${suffix}`;
+}
+
+function metadataString(metadata: Record<string, unknown> | undefined, key: string): string | null {
+  const value = metadata?.[key];
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, 500) : null;
+}
+
+function metadataNumber(metadata: Record<string, unknown> | undefined, key: string): number {
+  const value = Number(metadata?.[key] ?? 0);
+  return Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
+}
+
+function metadataRecord(metadata: Record<string, unknown> | undefined, key: string): Record<string, unknown> {
+  const value = metadata?.[key];
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }

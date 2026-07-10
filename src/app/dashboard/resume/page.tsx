@@ -1,8 +1,7 @@
 import { MatchFlow } from "@/components/resume/match-flow";
 import { ResumeHistory } from "@/components/resume/resume-history";
 import { isUsingMockAi } from "@/lib/ai";
-import { ensureAppUser } from "@/lib/users";
-import { planAllows } from "@/lib/plans";
+import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
 
 export const metadata = {
   title: "Resume Match",
@@ -11,8 +10,7 @@ export const metadata = {
 
 export default async function ResumePage() {
   const user = await ensureAppUser();
-  const plan = user?.current_plan ?? "free";
-  const canOptimize = planAllows(plan, "resume_optimize");
+  const canOptimize = await appUserAllowsConfiguredFeature(user, "resume_optimize");
   const usingMockAi = await isUsingMockAi();
   return (
     <div className="mx-auto max-w-3xl">
@@ -29,8 +27,7 @@ export default async function ResumePage() {
 
       {usingMockAi && (
         <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
-          Dev mode — AI rewriting uses the built-in template engine. Set <code>GEMINI_API_KEY</code>{" "}
-          (free — aistudio.google.com/apikey) or <code>ANTHROPIC_API_KEY</code> for real AI output.
+          Dev mode — AI rewriting uses the built-in template engine. Configure a provider in Admin → AI for generated output.
           (Match scoring is always deterministic — instant and free by design.)
         </p>
       )}

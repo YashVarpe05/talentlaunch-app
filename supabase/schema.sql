@@ -12,12 +12,117 @@ create table if not exists public.app_users (
   id              text primary key,                  -- Clerk user id
   email           text,
   name            text,
+  linkedin_url    text,
+  github_url      text,
+  github_username text,
+  base_resume_version integer not null default 0,
   current_plan    text not null default 'free',      -- free | resume_ats | resume_linkedin | full_package
   is_admin        boolean not null default false,
   plan_expires_at timestamptz,
-  created_at      timestamptz not null default now()
+  username        text,
+  phone           text,
+  profile_picture_url text,
+  bio             text,
+  date_of_birth   date,
+  country         text,
+  state           text,
+  city            text,
+  timezone        text,
+  account_status  text not null default 'active',
+  role            text not null default 'user',
+  email_verified  boolean,
+  last_login_at   timestamptz,
+  last_active_at  timestamptz,
+  current_role    text,
+  company         text,
+  college         text,
+  degree          text,
+  graduation_year integer,
+  skills          jsonb not null default '[]'::jsonb,
+  experience_level text,
+  career_interests jsonb not null default '[]'::jsonb,
+  resume_status   text not null default 'missing',
+  social_links    jsonb not null default '{}'::jsonb,
+  additional_social_links jsonb not null default '[]'::jsonb,
+  feature_overrides jsonb not null default '{}'::jsonb,
+  subscription_status text not null default 'inactive',
+  plan_started_at timestamptz,
+  plan_renewal_at timestamptz,
+  subscription_metadata jsonb not null default '{}'::jsonb,
+  preferences     jsonb not null default '{}'::jsonb,
+  github_scan     jsonb,
+  linkedin_scan   jsonb,
+  github_scanned_at timestamptz,
+  linkedin_scanned_at timestamptz,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
 );
 alter table public.app_users add column if not exists is_admin boolean not null default false;
+alter table public.app_users add column if not exists linkedin_url text;
+alter table public.app_users add column if not exists github_url text;
+alter table public.app_users add column if not exists github_username text;
+alter table public.app_users add column if not exists base_resume_version integer not null default 0;
+alter table public.app_users add column if not exists username text;
+alter table public.app_users add column if not exists phone text;
+alter table public.app_users add column if not exists profile_picture_url text;
+alter table public.app_users add column if not exists bio text;
+alter table public.app_users add column if not exists date_of_birth date;
+alter table public.app_users add column if not exists country text;
+alter table public.app_users add column if not exists state text;
+alter table public.app_users add column if not exists city text;
+alter table public.app_users add column if not exists timezone text;
+alter table public.app_users add column if not exists account_status text not null default 'active';
+alter table public.app_users add column if not exists role text not null default 'user';
+alter table public.app_users add column if not exists email_verified boolean;
+alter table public.app_users add column if not exists last_login_at timestamptz;
+alter table public.app_users add column if not exists last_active_at timestamptz;
+alter table public.app_users add column if not exists current_role text;
+alter table public.app_users add column if not exists company text;
+alter table public.app_users add column if not exists college text;
+alter table public.app_users add column if not exists degree text;
+alter table public.app_users add column if not exists graduation_year integer;
+alter table public.app_users add column if not exists skills jsonb not null default '[]'::jsonb;
+alter table public.app_users add column if not exists experience_level text;
+alter table public.app_users add column if not exists career_interests jsonb not null default '[]'::jsonb;
+alter table public.app_users add column if not exists resume_status text not null default 'missing';
+alter table public.app_users add column if not exists social_links jsonb not null default '{}'::jsonb;
+alter table public.app_users add column if not exists additional_social_links jsonb not null default '[]'::jsonb;
+alter table public.app_users add column if not exists feature_overrides jsonb not null default '{}'::jsonb;
+alter table public.app_users add column if not exists subscription_status text not null default 'inactive';
+alter table public.app_users add column if not exists plan_started_at timestamptz;
+alter table public.app_users add column if not exists plan_renewal_at timestamptz;
+alter table public.app_users add column if not exists subscription_metadata jsonb not null default '{}'::jsonb;
+alter table public.app_users add column if not exists preferences jsonb not null default '{}'::jsonb;
+alter table public.app_users add column if not exists github_scan jsonb;
+alter table public.app_users add column if not exists linkedin_scan jsonb;
+alter table public.app_users add column if not exists github_scanned_at timestamptz;
+alter table public.app_users add column if not exists linkedin_scanned_at timestamptz;
+alter table public.app_users add column if not exists updated_at timestamptz not null default now();
+update public.app_users set subscription_status = 'active' where current_plan <> 'free' and subscription_status = 'inactive';
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'app_users_account_status_check') then
+    alter table public.app_users add constraint app_users_account_status_check check (account_status in ('active', 'deactivated', 'suspended', 'banned'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'app_users_role_check') then
+    alter table public.app_users add constraint app_users_role_check check (role in ('user', 'moderator', 'admin'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'app_users_experience_level_check') then
+    alter table public.app_users add constraint app_users_experience_level_check check (experience_level is null or experience_level in ('student', 'entry', 'mid', 'senior', 'lead'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'app_users_resume_status_check') then
+    alter table public.app_users add constraint app_users_resume_status_check check (resume_status in ('missing', 'current', 'needs_update'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'app_users_subscription_status_check') then
+    alter table public.app_users add constraint app_users_subscription_status_check check (subscription_status in ('inactive', 'active', 'trial', 'cancelled', 'expired'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'app_users_graduation_year_check') then
+    alter table public.app_users add constraint app_users_graduation_year_check check (graduation_year is null or graduation_year between 1950 and 2200);
+  end if;
+end $$;
+create index if not exists app_users_status_idx on public.app_users (account_status, created_at desc);
+create index if not exists app_users_role_idx on public.app_users (role, created_at desc);
+create index if not exists app_users_last_active_idx on public.app_users (last_active_at desc);
 
 create table if not exists public.job_descriptions (
   id          uuid primary key default gen_random_uuid(),
@@ -58,6 +163,55 @@ create table if not exists public.resume_checker_reports (
 );
 create index if not exists resume_checker_reports_user_idx
   on public.resume_checker_reports (user_id, updated_at desc);
+
+create table if not exists public.base_resumes (
+  id             uuid primary key default gen_random_uuid(),
+  user_id        text not null references public.app_users(id) on delete cascade,
+  version        integer not null,
+  original_name  text,
+  file_path      text,
+  file_mime      text,
+  file_size      integer,
+  resume_text    text not null,
+  parsed_data    jsonb not null default '{}'::jsonb,
+  report         jsonb not null default '{}'::jsonb,
+  overall_score  numeric,
+  target_role    text,
+  links          jsonb not null default '{}'::jsonb,
+  github_scan    jsonb,
+  linkedin_scan  jsonb,
+  is_current     boolean not null default true,
+  uploaded_at    timestamptz not null default now(),
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  unique (user_id, version)
+);
+create unique index if not exists base_resumes_current_unique
+  on public.base_resumes (user_id)
+  where is_current;
+create index if not exists base_resumes_user_version_idx
+  on public.base_resumes (user_id, version desc);
+
+create table if not exists public.resume_interview_sessions (
+  id                uuid primary key default gen_random_uuid(),
+  user_id           text not null references public.app_users(id) on delete cascade,
+  checker_report_id uuid references public.resume_checker_reports(id) on delete set null,
+  target_role       text not null,
+  resume_snapshot   text not null,
+  report_snapshot   jsonb not null,
+  questions         jsonb not null default '[]'::jsonb,
+  answers           jsonb not null default '[]'::jsonb,
+  final_report      jsonb,
+  status            text not null default 'in_progress' check (status in ('in_progress', 'completed')),
+  metadata          jsonb not null default '{}'::jsonb,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now(),
+  completed_at      timestamptz
+);
+create index if not exists resume_interview_sessions_user_idx
+  on public.resume_interview_sessions (user_id, updated_at desc);
+create index if not exists resume_interview_sessions_report_idx
+  on public.resume_interview_sessions (checker_report_id, created_at desc);
 
 create table if not exists public.linkedin_audits (
   id           uuid primary key default gen_random_uuid(),
@@ -259,6 +413,118 @@ insert into public.admin_pricing_configs (key, label, amount, currency, is_activ
 values ('project_unlock', 'Project unlock', 0, 'INR', true)
 on conflict (key) do nothing;
 
+create table if not exists public.subscription_plans (
+  id text primary key check (id ~ '^[a-z][a-z0-9_]{1,49}$'),
+  name text not null,
+  description text not null default '',
+  badge text,
+  status text not null default 'draft' check (status in ('active', 'draft', 'hidden', 'archived')),
+  display_order integer not null default 0,
+  currency text not null default 'INR' check (currency ~ '^[A-Z]{3}$'),
+  monthly_price integer check (monthly_price is null or monthly_price >= 0),
+  quarterly_price integer check (quarterly_price is null or quarterly_price >= 0),
+  yearly_price integer check (yearly_price is null or yearly_price >= 0),
+  lifetime_price integer check (lifetime_price is null or lifetime_price >= 0),
+  trial_price integer check (trial_price is null or trial_price >= 0),
+  trial_days integer not null default 0 check (trial_days between 0 and 365),
+  tax_percent numeric(5,2) not null default 0 check (tax_percent between 0 and 100),
+  benefits jsonb not null default '[]'::jsonb,
+  features jsonb not null default '{}'::jsonb,
+  usage_limits jsonb not null default '{}'::jsonb,
+  ai_limits jsonb not null default '{}'::jsonb,
+  storage_limits jsonb not null default '{}'::jsonb,
+  support_level text not null default 'standard',
+  metadata jsonb not null default '{}'::jsonb,
+  created_by text references public.app_users(id) on delete set null,
+  updated_by text references public.app_users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists subscription_plans_status_order_idx on public.subscription_plans (status, display_order, created_at);
+
+create table if not exists public.pricing_coupons (
+  id uuid primary key default gen_random_uuid(),
+  code text not null unique check (code = upper(code) and code ~ '^[A-Z0-9_-]{2,40}$'),
+  description text not null default '',
+  discount_type text not null check (discount_type in ('percent', 'fixed')),
+  discount_value integer not null check (discount_value > 0 and (discount_type <> 'percent' or discount_value <= 100)),
+  currency text not null default 'INR' check (currency ~ '^[A-Z]{3}$'),
+  eligible_plan_ids jsonb not null default '[]'::jsonb,
+  eligible_user_ids jsonb not null default '[]'::jsonb,
+  max_redemptions integer check (max_redemptions is null or max_redemptions > 0),
+  max_per_user integer not null default 1 check (max_per_user > 0),
+  starts_at timestamptz,
+  expires_at timestamptz,
+  is_active boolean not null default true,
+  metadata jsonb not null default '{}'::jsonb,
+  created_by text references public.app_users(id) on delete set null,
+  updated_by text references public.app_users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint pricing_coupons_window_check check (starts_at is null or expires_at is null or starts_at < expires_at)
+);
+
+create table if not exists public.coupon_redemptions (
+  id uuid primary key default gen_random_uuid(),
+  coupon_id uuid not null references public.pricing_coupons(id) on delete restrict,
+  user_id text not null references public.app_users(id) on delete cascade,
+  payment_id uuid references public.payments(id) on delete set null,
+  plan_id text not null,
+  discount_amount integer not null default 0 check (discount_amount >= 0),
+  currency text not null default 'INR' check (currency ~ '^[A-Z]{3}$'),
+  created_at timestamptz not null default now(),
+  unique (coupon_id, payment_id)
+);
+
+create table if not exists public.subscription_events (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references public.app_users(id) on delete cascade,
+  from_plan_id text,
+  to_plan_id text,
+  event_type text not null check (event_type in ('upgrade', 'downgrade', 'cancel', 'reactivate', 'trial_started', 'trial_converted', 'expired', 'admin_change')),
+  source text not null default 'system',
+  payment_id uuid references public.payments(id) on delete set null,
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists pricing_coupons_active_idx on public.pricing_coupons (is_active, expires_at, created_at desc);
+create index if not exists coupon_redemptions_coupon_idx on public.coupon_redemptions (coupon_id, created_at desc);
+create index if not exists coupon_redemptions_user_idx on public.coupon_redemptions (user_id, created_at desc);
+create index if not exists subscription_events_user_idx on public.subscription_events (user_id, created_at desc);
+create index if not exists subscription_events_type_idx on public.subscription_events (event_type, created_at desc);
+create unique index if not exists subscription_events_payment_unique_idx on public.subscription_events (payment_id) where payment_id is not null;
+
+insert into public.subscription_plans (
+  id, name, description, badge, status, display_order, currency, lifetime_price,
+  benefits, features, usage_limits, ai_limits, storage_limits, support_level
+)
+values
+  ('free', 'Free', 'Explore resume analysis and core career tools.', null, 'active', 0, 'INR', 0,
+   '["Resume checks", "Basic exports", "GitHub README tools"]'::jsonb,
+   '{"resume_optimize":{"included":false},"resume_export":{"included":false},"linkedin":{"included":false},"application_kit":{"included":false},"interview_prep":{"included":false},"github_readme":{"included":true},"cover_letter":{"included":false}}'::jsonb,
+   '{"resume_match":5,"resume_export":5,"resume_check":5,"github_readme":3,"cover_letter":3}'::jsonb,
+   '{"daily_requests":5,"monthly_requests":100,"max_output_tokens":2000}'::jsonb,
+   '{"resume_upload_mb":5,"storage_mb":25,"project_upload_mb":20}'::jsonb, 'community'),
+  ('resume_ats', 'Resume ATS', 'Get one resume to 90%+ and ATS-ready for a specific job.', null, 'active', 10, 'INR', 50000,
+   '["ATS resume rewrite", "JD-matched keywords", "DOCX and PDF download"]'::jsonb,
+   '{"resume_optimize":{"included":true},"resume_export":{"included":true},"linkedin":{"included":false},"application_kit":{"included":true},"interview_prep":{"included":true},"github_readme":{"included":true},"cover_letter":{"included":true}}'::jsonb,
+   '{"resume_match":20,"resume_optimize":15,"resume_export":30,"resume_check":20,"application_kit":10,"interview_prep":10,"github_readme":10,"cover_letter":15}'::jsonb,
+   '{"daily_requests":20,"monthly_requests":500,"max_output_tokens":4000}'::jsonb,
+   '{"resume_upload_mb":10,"storage_mb":250,"project_upload_mb":20}'::jsonb, 'email'),
+  ('resume_linkedin', 'Resume + LinkedIn', 'Resume optimization plus a role-matched LinkedIn improvement workflow.', 'Popular', 'active', 20, 'INR', 120000,
+   '["Everything in Resume ATS", "LinkedIn optimization checklist", "Headline and About rewrite"]'::jsonb,
+   '{"resume_optimize":{"included":true},"resume_export":{"included":true},"linkedin":{"included":true},"application_kit":{"included":true},"interview_prep":{"included":true},"github_readme":{"included":true},"cover_letter":{"included":true}}'::jsonb,
+   '{"resume_match":20,"resume_optimize":15,"resume_export":30,"resume_check":20,"linkedin_analyze":10,"application_kit":10,"interview_prep":10,"github_readme":10,"cover_letter":15}'::jsonb,
+   '{"daily_requests":30,"monthly_requests":750,"max_output_tokens":6000}'::jsonb,
+   '{"resume_upload_mb":15,"storage_mb":500,"project_upload_mb":20}'::jsonb, 'priority_email'),
+  ('full_package', 'Full Package', 'Resume, LinkedIn, application kit, project support, and interview preparation.', 'Best value', 'active', 30, 'INR', 250000,
+   '["Everything in Resume + LinkedIn", "Application kit support", "Portfolio guidance and interview practice"]'::jsonb,
+   '{"resume_optimize":{"included":true},"resume_export":{"included":true},"linkedin":{"included":true},"application_kit":{"included":true},"interview_prep":{"included":true},"github_readme":{"included":true},"cover_letter":{"included":true}}'::jsonb,
+   '{"resume_match":30,"resume_optimize":20,"resume_export":40,"resume_check":30,"linkedin_analyze":15,"application_kit":15,"interview_prep":15,"github_readme":15,"cover_letter":20}'::jsonb,
+   '{"daily_requests":50,"monthly_requests":1500,"max_output_tokens":8000}'::jsonb,
+   '{"resume_upload_mb":20,"storage_mb":1024,"project_upload_mb":50}'::jsonb, 'priority')
+on conflict (id) do nothing;
+
 create table if not exists public.project_unlocks (
   id                uuid primary key default gen_random_uuid(),
   user_id           text not null references public.app_users(id) on delete cascade,
@@ -292,6 +558,8 @@ alter table public.app_users           enable row level security;
 alter table public.job_descriptions    enable row level security;
 alter table public.resumes             enable row level security;
 alter table public.resume_checker_reports enable row level security;
+alter table public.base_resumes        enable row level security;
+alter table public.resume_interview_sessions enable row level security;
 alter table public.linkedin_audits     enable row level security;
 alter table public.github_integrations enable row level security;
 alter table public.generated_projects  enable row level security;
@@ -300,6 +568,10 @@ alter table public.user_project_assignments enable row level security;
 alter table public.payments            enable row level security;
 alter table public.admin_integration_configs enable row level security;
 alter table public.admin_pricing_configs enable row level security;
+alter table public.subscription_plans enable row level security;
+alter table public.pricing_coupons enable row level security;
+alter table public.coupon_redemptions enable row level security;
+alter table public.subscription_events enable row level security;
 alter table public.project_unlocks enable row level security;
 alter table public.admin_audit_logs enable row level security;
 
@@ -309,6 +581,8 @@ revoke all on table public.app_users from anon, authenticated;
 revoke all on table public.job_descriptions from anon, authenticated;
 revoke all on table public.resumes from anon, authenticated;
 revoke all on table public.resume_checker_reports from anon, authenticated;
+revoke all on table public.base_resumes from anon, authenticated;
+revoke all on table public.resume_interview_sessions from anon, authenticated;
 revoke all on table public.linkedin_audits from anon, authenticated;
 revoke all on table public.github_integrations from anon, authenticated;
 revoke all on table public.admin_project_templates from anon, authenticated;
@@ -317,12 +591,120 @@ revoke all on table public.generated_projects from anon, authenticated;
 revoke all on table public.payments from anon, authenticated;
 revoke all on table public.admin_integration_configs from anon, authenticated;
 revoke all on table public.admin_pricing_configs from anon, authenticated;
+revoke all on table public.subscription_plans from anon, authenticated;
+revoke all on table public.pricing_coupons from anon, authenticated;
+revoke all on table public.coupon_redemptions from anon, authenticated;
+revoke all on table public.subscription_events from anon, authenticated;
 revoke all on table public.project_unlocks from anon, authenticated;
 revoke all on table public.admin_audit_logs from anon, authenticated;
 grant select, insert, update, delete on table public.app_users to service_role;
 grant select, insert, update, delete on table public.job_descriptions to service_role;
 grant select, insert, update, delete on table public.resumes to service_role;
 grant select, insert, update, delete on table public.resume_checker_reports to service_role;
+grant select, insert, update, delete on table public.base_resumes to service_role;
+grant select, insert, update, delete on table public.resume_interview_sessions to service_role;
+
+-- Atomically replace the current Base Resume and allocate its next version.
+-- Server-only function: the application calls it with the service-role client.
+
+create or replace function public.replace_base_resume(
+  p_user_id text,
+  p_original_name text,
+  p_file_path text,
+  p_file_mime text,
+  p_file_size integer,
+  p_resume_text text,
+  p_parsed_data jsonb,
+  p_report jsonb,
+  p_overall_score numeric,
+  p_target_role text,
+  p_links jsonb,
+  p_github_scan jsonb,
+  p_linkedin_scan jsonb
+)
+returns table (
+  id uuid,
+  version integer,
+  uploaded_at timestamptz,
+  file_path text
+)
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  next_version integer;
+  inserted_id uuid;
+  inserted_at timestamptz;
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user_id, 0));
+
+  select coalesce(max(base.version), 0) + 1
+    into next_version
+    from public.base_resumes as base
+   where base.user_id = p_user_id;
+
+  update public.base_resumes
+     set is_current = false,
+         updated_at = now()
+   where user_id = p_user_id
+     and is_current = true;
+
+  insert into public.base_resumes (
+    user_id,
+    version,
+    original_name,
+    file_path,
+    file_mime,
+    file_size,
+    resume_text,
+    parsed_data,
+    report,
+    overall_score,
+    target_role,
+    links,
+    github_scan,
+    linkedin_scan,
+    is_current
+  )
+  values (
+    p_user_id,
+    next_version,
+    p_original_name,
+    p_file_path,
+    p_file_mime,
+    p_file_size,
+    p_resume_text,
+    p_parsed_data,
+    p_report,
+    p_overall_score,
+    p_target_role,
+    p_links,
+    p_github_scan,
+    p_linkedin_scan,
+    true
+  )
+  returning base_resumes.id, base_resumes.uploaded_at
+       into inserted_id, inserted_at;
+
+  update public.app_users
+     set linkedin_url = nullif(p_links #>> '{linkedin,url}', ''),
+         github_url = nullif(p_links #>> '{github,url}', ''),
+         github_username = nullif(p_links #>> '{github,username}', ''),
+         base_resume_version = next_version,
+         updated_at = now()
+   where app_users.id = p_user_id;
+
+  return query select inserted_id, next_version, inserted_at, p_file_path;
+end;
+$function$;
+
+revoke all on function public.replace_base_resume(
+  text, text, text, text, integer, text, jsonb, jsonb, numeric, text, jsonb, jsonb, jsonb
+) from public, anon, authenticated;
+grant execute on function public.replace_base_resume(
+  text, text, text, text, integer, text, jsonb, jsonb, numeric, text, jsonb, jsonb, jsonb
+) to service_role;
 
 notify pgrst, 'reload schema';
 grant select, insert, update, delete on table public.linkedin_audits to service_role;
@@ -333,6 +715,10 @@ grant select, insert, update, delete on table public.generated_projects to servi
 grant select, insert, update, delete on table public.payments to service_role;
 grant select, insert, update, delete on table public.admin_integration_configs to service_role;
 grant select, insert, update, delete on table public.admin_pricing_configs to service_role;
+grant select, insert, update, delete on table public.subscription_plans to service_role;
+grant select, insert, update, delete on table public.pricing_coupons to service_role;
+grant select, insert, update, delete on table public.coupon_redemptions to service_role;
+grant select, insert, update, delete on table public.subscription_events to service_role;
 grant select, insert, update, delete on table public.project_unlocks to service_role;
 grant select, insert, update, delete on table public.admin_audit_logs to service_role;
 
@@ -374,3 +760,237 @@ revoke all on table public.applications from anon, authenticated;
 revoke all on table public.usage_events from anon, authenticated;
 grant select, insert, update, delete on table public.applications to service_role;
 grant select, insert, update, delete on table public.usage_events to service_role;
+
+-- Payment operations, subscription reminders, and compliance-grade audit context.
+alter table public.app_users drop constraint if exists app_users_subscription_status_check;
+alter table public.app_users add constraint app_users_subscription_status_check
+  check (subscription_status in ('inactive', 'active', 'trial', 'past_due', 'suspended', 'cancelled', 'expired'));
+
+alter table public.subscription_events drop constraint if exists subscription_events_event_type_check;
+alter table public.subscription_events add constraint subscription_events_event_type_check
+  check (event_type in ('created', 'payment_completed', 'plan_activated', 'renewed', 'upgrade', 'downgrade', 'suspended', 'cancel', 'reactivate', 'trial_started', 'trial_converted', 'expired', 'admin_change'));
+
+alter table public.payments add column if not exists invoice_number text;
+alter table public.payments add column if not exists payment_method text;
+alter table public.payments add column if not exists billing_cycle text;
+alter table public.payments add column if not exists auto_renew boolean not null default false;
+alter table public.payments add column if not exists tax_amount integer not null default 0;
+alter table public.payments add column if not exists discount_amount integer not null default 0;
+alter table public.payments add column if not exists coupon_code text;
+alter table public.payments add column if not exists final_amount integer;
+alter table public.payments add column if not exists proof_path text;
+alter table public.payments add column if not exists receipt_url text;
+alter table public.payments add column if not exists verification_status text not null default 'not_required';
+alter table public.payments add column if not exists verification_notes text;
+alter table public.payments add column if not exists internal_notes text;
+alter table public.payments add column if not exists gateway_response jsonb not null default '{}'::jsonb;
+alter table public.payments add column if not exists verified_by text references public.app_users(id) on delete set null;
+alter table public.payments add column if not exists verified_at timestamptz;
+alter table public.payments add column if not exists updated_at timestamptz not null default now();
+
+update public.payments
+set final_amount = coalesce(final_amount, amount, 0),
+    invoice_number = coalesce(invoice_number, 'TL-' || upper(substr(replace(id::text, '-', ''), 1, 12)))
+where final_amount is null or invoice_number is null;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'payments_verification_status_check') then
+    alter table public.payments add constraint payments_verification_status_check
+      check (verification_status in ('not_required', 'pending', 'verified', 'rejected'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'payments_money_breakdown_check') then
+    alter table public.payments add constraint payments_money_breakdown_check
+      check (tax_amount >= 0 and discount_amount >= 0 and final_amount >= 0);
+  end if;
+end $$;
+
+create unique index if not exists payments_invoice_number_unique_idx
+  on public.payments (invoice_number) where invoice_number is not null;
+create index if not exists payments_verification_idx
+  on public.payments (verification_status, created_at desc);
+
+alter table public.admin_audit_logs add column if not exists affected_user_id text references public.app_users(id) on delete set null;
+alter table public.admin_audit_logs add column if not exists module text;
+alter table public.admin_audit_logs add column if not exists reason text;
+alter table public.admin_audit_logs add column if not exists previous_value jsonb;
+alter table public.admin_audit_logs add column if not exists new_value jsonb;
+alter table public.admin_audit_logs add column if not exists ip_address text;
+alter table public.admin_audit_logs add column if not exists user_agent text;
+alter table public.admin_audit_logs add column if not exists browser text;
+alter table public.admin_audit_logs add column if not exists device text;
+alter table public.admin_audit_logs add column if not exists session_id text;
+alter table public.admin_audit_logs add column if not exists request_id text;
+alter table public.admin_audit_logs add column if not exists success boolean not null default true;
+alter table public.admin_audit_logs add column if not exists severity text not null default 'info';
+alter table public.admin_audit_logs add column if not exists method text not null default 'manual';
+alter table public.admin_audit_logs add column if not exists feature text;
+
+update public.admin_audit_logs
+set module = coalesce(module, target_type),
+    reason = coalesce(reason, metadata->>'reason'),
+    previous_value = coalesce(previous_value, metadata->'previous'),
+    new_value = coalesce(new_value, metadata->'next'),
+    method = case when admin_user_id is null then 'system' else coalesce(method, 'manual') end
+where module is null or reason is null or previous_value is null or new_value is null;
+
+update public.admin_audit_logs log
+set affected_user_id = log.target_id
+where log.affected_user_id is null
+  and log.target_type = 'user'
+  and exists (select 1 from public.app_users user_row where user_row.id = log.target_id);
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'admin_audit_logs_severity_check') then
+    alter table public.admin_audit_logs add constraint admin_audit_logs_severity_check
+      check (severity in ('info', 'warning', 'critical'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'admin_audit_logs_method_check') then
+    alter table public.admin_audit_logs add constraint admin_audit_logs_method_check
+      check (method in ('manual', 'api', 'automation', 'scheduled_job', 'webhook', 'system'));
+  end if;
+end $$;
+
+create index if not exists admin_audit_logs_module_idx on public.admin_audit_logs (module, created_at desc);
+create index if not exists admin_audit_logs_action_idx on public.admin_audit_logs (action, created_at desc);
+create index if not exists admin_audit_logs_affected_user_idx on public.admin_audit_logs (affected_user_id, created_at desc);
+create index if not exists admin_audit_logs_success_idx on public.admin_audit_logs (success, severity, created_at desc);
+create index if not exists admin_audit_logs_request_idx on public.admin_audit_logs (request_id) where request_id is not null;
+
+create table if not exists public.notification_templates (
+  key text primary key,
+  name text not null,
+  event_type text not null,
+  subject text not null,
+  body text not null,
+  channels jsonb not null default '["in_app"]'::jsonb,
+  placeholders jsonb not null default '[]'::jsonb,
+  is_active boolean not null default true,
+  updated_by text references public.app_users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint notification_templates_key_check check (key ~ '^[a-z][a-z0-9_]{1,59}$')
+);
+
+create table if not exists public.subscription_reminder_rules (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique,
+  offset_days integer not null check (offset_days between -365 and 365),
+  template_key text not null references public.notification_templates(key) on delete restrict,
+  channels jsonb not null default '["in_app"]'::jsonb,
+  delivery_time_utc time not null default '09:00',
+  is_active boolean not null default true,
+  updated_by text references public.app_users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.notification_deliveries (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references public.app_users(id) on delete cascade,
+  rule_id uuid references public.subscription_reminder_rules(id) on delete set null,
+  template_key text references public.notification_templates(key) on delete set null,
+  channel text not null check (channel in ('email', 'in_app', 'push', 'sms', 'whatsapp')),
+  recipient text,
+  scheduled_for timestamptz not null,
+  status text not null default 'queued' check (status in ('queued', 'processing', 'delivered', 'failed', 'skipped')),
+  delivery_result text,
+  retry_count integer not null default 0 check (retry_count between 0 and 20),
+  provider_message_id text,
+  payload jsonb not null default '{}'::jsonb,
+  sent_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (rule_id, user_id, channel, scheduled_for)
+);
+
+create table if not exists public.user_notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references public.app_users(id) on delete cascade,
+  title text not null,
+  body text not null,
+  type text not null default 'subscription',
+  metadata jsonb not null default '{}'::jsonb,
+  read_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.admin_audit_settings (
+  id text primary key default 'default' check (id = 'default'),
+  retention_days integer not null default 365 check (retention_days between 30 and 3650),
+  archive_enabled boolean not null default true,
+  updated_by text references public.app_users(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.admin_audit_archives (
+  id uuid primary key default gen_random_uuid(),
+  original_log_id uuid not null unique,
+  payload jsonb not null,
+  original_created_at timestamptz not null,
+  archived_by text references public.app_users(id) on delete set null,
+  archived_at timestamptz not null default now()
+);
+
+create index if not exists reminder_rules_active_idx on public.subscription_reminder_rules (is_active, offset_days);
+create index if not exists notification_deliveries_status_idx on public.notification_deliveries (status, scheduled_for);
+create index if not exists notification_deliveries_user_idx on public.notification_deliveries (user_id, created_at desc);
+create index if not exists user_notifications_user_idx on public.user_notifications (user_id, read_at, created_at desc);
+create index if not exists admin_audit_archives_created_idx on public.admin_audit_archives (original_created_at desc);
+
+insert into public.notification_templates (key, name, event_type, subject, body, channels, placeholders)
+values
+  ('welcome', 'Welcome', 'welcome', 'Welcome to Talent Launch, {{user_name}}', 'Your {{plan_name}} access is ready.', '["email","in_app"]', '["user_name","plan_name"]'),
+  ('trial_ending', 'Trial ending', 'trial_ending', 'Your trial ends on {{expiry_date}}', 'Your {{plan_name}} trial is ending. Review your options before {{expiry_date}}.', '["email","in_app"]', '["user_name","plan_name","expiry_date"]'),
+  ('subscription_expiring', 'Subscription expiring', 'subscription_expiring', 'Your subscription expires on {{expiry_date}}', 'Your {{plan_name}} access expires on {{expiry_date}}. Renew to keep your features.', '["email","in_app"]', '["user_name","plan_name","expiry_date","amount"]'),
+  ('payment_success', 'Payment success', 'payment_success', 'Payment received: {{invoice_number}}', 'We received {{amount}} for {{plan_name}}. Invoice: {{invoice_number}}.', '["email","in_app"]', '["user_name","plan_name","amount","invoice_number"]'),
+  ('payment_failed', 'Payment failed', 'payment_failed', 'Payment could not be completed', 'Your payment for {{plan_name}} was not completed. Please retry.', '["email","in_app"]', '["user_name","plan_name","amount"]'),
+  ('renewal_reminder', 'Renewal reminder', 'renewal_reminder', 'Renewal due on {{expiry_date}}', 'Your {{plan_name}} renewal is due on {{expiry_date}} for {{amount}}.', '["email","in_app"]', '["user_name","plan_name","expiry_date","amount"]'),
+  ('invoice_generated', 'Invoice generated', 'invoice_generated', 'Invoice {{invoice_number}} is ready', 'Your invoice {{invoice_number}} for {{amount}} is ready.', '["email","in_app"]', '["user_name","amount","invoice_number"]'),
+  ('plan_upgraded', 'Plan upgraded', 'plan_upgraded', 'Your plan was upgraded', 'Your subscription is now {{plan_name}}.', '["email","in_app"]', '["user_name","plan_name"]'),
+  ('plan_downgraded', 'Plan downgraded', 'plan_downgraded', 'Your plan was changed', 'Your subscription is now {{plan_name}}.', '["email","in_app"]', '["user_name","plan_name"]'),
+  ('subscription_cancelled', 'Subscription cancelled', 'subscription_cancelled', 'Subscription cancelled', 'Your {{plan_name}} subscription was cancelled.', '["email","in_app"]', '["user_name","plan_name"]')
+on conflict (key) do nothing;
+
+insert into public.subscription_reminder_rules (name, offset_days, template_key, channels)
+values
+  ('30 days before expiry', 30, 'subscription_expiring', '["email","in_app"]'),
+  ('15 days before expiry', 15, 'subscription_expiring', '["email","in_app"]'),
+  ('7 days before expiry', 7, 'subscription_expiring', '["email","in_app"]'),
+  ('3 days before expiry', 3, 'subscription_expiring', '["email","in_app"]'),
+  ('1 day before expiry', 1, 'subscription_expiring', '["email","in_app"]'),
+  ('On expiry', 0, 'subscription_expiring', '["email","in_app"]'),
+  ('1 day after expiry', -1, 'subscription_expiring', '["email","in_app"]'),
+  ('3 days after expiry', -3, 'subscription_expiring', '["email","in_app"]'),
+  ('7 days after expiry', -7, 'subscription_expiring', '["email","in_app"]'),
+  ('15 days after expiry', -15, 'subscription_expiring', '["email","in_app"]'),
+  ('30 days after expiry', -30, 'subscription_expiring', '["email","in_app"]')
+on conflict do nothing;
+
+insert into public.admin_audit_settings (id) values ('default') on conflict (id) do nothing;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('payment-proofs', 'payment-proofs', false, 5242880, array['image/png','image/jpeg','image/webp','application/pdf'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+alter table public.notification_templates enable row level security;
+alter table public.subscription_reminder_rules enable row level security;
+alter table public.notification_deliveries enable row level security;
+alter table public.user_notifications enable row level security;
+alter table public.admin_audit_settings enable row level security;
+alter table public.admin_audit_archives enable row level security;
+
+revoke all on table public.notification_templates from anon, authenticated;
+revoke all on table public.subscription_reminder_rules from anon, authenticated;
+revoke all on table public.notification_deliveries from anon, authenticated;
+revoke all on table public.user_notifications from anon, authenticated;
+revoke all on table public.admin_audit_settings from anon, authenticated;
+revoke all on table public.admin_audit_archives from anon, authenticated;
+grant all on table public.notification_templates to service_role;
+grant all on table public.subscription_reminder_rules to service_role;
+grant all on table public.notification_deliveries to service_role;
+grant all on table public.user_notifications to service_role;
+grant all on table public.admin_audit_settings to service_role;
+grant all on table public.admin_audit_archives to service_role;
+
+notify pgrst, 'reload schema';

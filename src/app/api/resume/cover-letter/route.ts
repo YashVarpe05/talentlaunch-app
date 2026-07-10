@@ -3,13 +3,14 @@ import { AiBusyError, generateCoverLetter } from "@/lib/ai";
 import { requireFeature } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
+import { withAiRequestContext } from "@/lib/llm";
 
 export const runtime = "nodejs";
 
 // POST { resumeText, jdText, company?, role? } → { coverLetter }
 // Paid (part of the resume optimization flow); rate-limited per plan.
 export async function POST(req: Request) {
-  const gate = await requireFeature("resume_optimize");
+  const gate = await requireFeature("cover_letter");
   if (gate.response) return gate.response;
 
   const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "cover_letter");
@@ -29,12 +30,14 @@ export async function POST(req: Request) {
   }
 
   try {
-    const coverLetter = await generateCoverLetter({
-      resumeText,
-      jdText,
-      company: typeof body.company === "string" ? body.company : undefined,
-      role: typeof body.role === "string" ? body.role : undefined,
-    });
+    const coverLetter = await withAiRequestContext(gate.user.id, () =>
+      generateCoverLetter({
+        resumeText,
+        jdText,
+        company: typeof body.company === "string" ? body.company : undefined,
+        role: typeof body.role === "string" ? body.role : undefined,
+      }),
+    );
     return NextResponse.json({ coverLetter });
   } catch (e) {
     if (e instanceof AiBusyError) {

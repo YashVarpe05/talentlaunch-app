@@ -1,30 +1,27 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 
 export function DeleteAccountButton() {
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
 
   async function handleDelete() {
     setDeleting(true);
+    setError(null);
     try {
       const res = await fetch("/api/account/delete", { method: "DELETE" });
       if (res.ok) {
-        router.push("/");
-        router.refresh();
+        window.location.assign("/");
       } else {
         const body = await res.json().catch(() => ({}));
-        alert(body.error || "Failed to delete account. Please try again.");
+        setError(body.error || "Failed to delete account. Please try again.");
         setDeleting(false);
-        setConfirming(false);
       }
     } catch {
-      alert("Network error. Please try again.");
+      setError("Network error. Please try again.");
       setDeleting(false);
-      setConfirming(false);
     }
   }
 
@@ -40,22 +37,25 @@ export function DeleteAccountButton() {
   }
 
   return (
-    <div className="flex items-center gap-3">
-      <span className="text-sm text-red-400/80">Are you sure? This is permanent.</span>
-      <button
-        onClick={handleDelete}
-        disabled={deleting}
-        className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+    <div>
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-sm text-red-400/80">Are you sure? This is permanent.</span>
+        <button
+          onClick={handleDelete}
+          disabled={deleting}
+          className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50"
       >
         {deleting ? "Deleting…" : "Yes, delete everything"}
       </button>
-      <button
-        onClick={() => setConfirming(false)}
-        disabled={deleting}
-        className="rounded-lg border border-white/10 px-4 py-2 text-sm text-foreground/60 transition-colors hover:bg-white/5"
+        <button
+          onClick={() => { setConfirming(false); setError(null); }}
+          disabled={deleting}
+          className="rounded-lg border border-white/10 px-4 py-2 text-sm text-foreground/60 transition-colors hover:bg-white/5"
       >
         Cancel
       </button>
+      </div>
+      {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
     </div>
   );
 }

@@ -16,7 +16,7 @@ const json = (data: unknown, status: number) =>
 //   ?format=md → raw markdown
 //   ?format=pdf&template=classic|modern → PDF (@react-pdf/renderer)
 export async function POST(req: Request) {
-  const gate = await requireFeature("resume_optimize");
+  const gate = await requireFeature("resume_export");
   if (gate.response) return gate.response;
 
   const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "resume_export");

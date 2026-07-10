@@ -5,6 +5,7 @@ import { requireFeature } from "@/lib/users";
 import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
 import { enforceDailyLimit } from "@/lib/usage";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { withAiRequestContext } from "@/lib/llm";
 
 export const runtime = "nodejs";
 
@@ -56,7 +57,9 @@ export async function POST(req: Request) {
   }
 
   try {
-    const result = await optimizeResume({ resumeText, jdText, category });
+    const result = await withAiRequestContext(gate.user.id, () =>
+      optimizeResume({ resumeText, jdText, category }),
+    );
     if (resumeId) await persistOptimized(resumeId, gate.user.id, result);
     return NextResponse.json(result);
   } catch (e) {

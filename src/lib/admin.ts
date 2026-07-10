@@ -3,6 +3,7 @@ import { cache } from "react";
 import { currentUser } from "@clerk/nextjs/server";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { ensureAppUser } from "./users";
+import { isMissingSchemaError } from "./supabase-errors";
 
 export type AdminUser = {
   id: string;
@@ -52,16 +53,26 @@ export const getCurrentAdmin = cache(async (): Promise<AdminUser | null> => {
 
   const { data, error } = await supabase
     .from("app_users")
-    .select("is_admin")
+    .select("is_admin, account_status")
     .eq("id", user.id)
     .maybeSingle();
 
   if (error) {
+    if (isMissingSchemaError(error)) {
+      const { data: legacy } = await supabase
+        .from("app_users")
+        .select("is_admin")
+        .eq("id", user.id)
+        .maybeSingle();
+      return legacy?.is_admin === true ? user : null;
+    }
     console.error("[admin] admin lookup failed:", error.message);
     return null;
   }
 
-  return data?.is_admin === true ? user : null;
+  return data?.is_admin === true && data.account_status !== "banned" && data.account_status !== "suspended" && data.account_status !== "deactivated"
+    ? user
+    : null;
 });
 
 export async function isCurrentUserAdmin(): Promise<boolean> {

@@ -54,7 +54,7 @@ type StoredTemplate = {
   updated_at: string;
 };
 
-type AdminProjectTemplate = StoredTemplate & {
+export type AdminProjectTemplate = StoredTemplate & {
   assignments: ProjectAssignment[];
   stats: ProjectPushStat;
 };
@@ -70,22 +70,41 @@ export type AdminProjectFilters = {
   q?: string;
   category?: string;
   visibility?: string;
+  status?: string;
   creator?: string;
   tag?: string;
+  sort?: string;
+  page?: string;
+  pageSize?: string;
 };
 
 export type AdminProjectDashboard = {
   templates: AdminProjectTemplate[];
   creators: { id: string; label: string }[];
   tags: string[];
+  categories: { id: string; label: string; count: number }[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    totalItems: number;
+    totalPages: number;
+  };
   summary: {
     totalProjects: number;
+    filteredProjects: number;
+    publishedProjects: number;
+    draftProjects: number;
+    totalTemplates: number;
+    totalCategories: number;
+    totalTags: number;
+    totalTracks: number;
     publicProjects: number;
     assignedOnlyProjects: number;
     assignedUsers: number;
     unlocks: number;
     uniquePushUsers: number;
     totalPushes: number;
+    totalFiles: number;
   };
 };
 
@@ -120,6 +139,8 @@ const EMPTY_STATS: ProjectPushStat = {
 
 const TEMPLATE_COLUMNS =
   "id, owner_user_id, name, title, description, category, skills, tags, files, visibility, requires_unlock, price_amount, price_currency, is_active, created_at, updated_at";
+const PAGE_READ_SIZE = 1000;
+const TEMPLATE_ID_CHUNK_SIZE = 100;
 
 function prefixedId(id: string): string {
   return `${ADMIN_PREFIX}${id}`;
@@ -131,7 +152,36 @@ function unprefixId(id: string): string | null {
 
 function normalizeList(input: string | string[], limit: number): string[] {
   const raw = Array.isArray(input) ? input : input.split(",");
-  return [...new Set(raw.map((value) => value.trim()).filter(Boolean))].slice(0, limit);
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const value of raw) {
+    const cleaned = value.trim().replace(/\s+/g, " ");
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalized.push(cleaned);
+    if (normalized.length >= limit) break;
+  }
+  return normalized;
+}
+
+function normalizeTags(input: string | string[], limit: number): string[] {
+  const raw = Array.isArray(input) ? input : input.split(",");
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const value of raw) {
+    const tag = value
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    tags.push(tag);
+    if (tags.length >= limit) break;
+  }
+  return tags;
 }
 
 function normalizeRepoName(input: string): string {
@@ -145,6 +195,20 @@ function normalizeRepoName(input: string): string {
 
 function parseVisibility(input: unknown): ProjectVisibility {
   return input === "assigned" ? "assigned" : "public";
+}
+
+function parsePositiveInteger(input: unknown, fallback: number, min: number, max: number): number {
+  const value = Number(input);
+  if (!Number.isInteger(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+function chunkArray<T>(items: T[], chunkSize: number): T[][] {
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += chunkSize) {
+    chunks.push(items.slice(index, index + chunkSize));
+  }
+  return chunks;
 }
 
 function rowToTemplate(row: Record<string, unknown>): StoredTemplate {
@@ -263,7 +327,7 @@ function validateProjectInput(input: {
       description,
       category,
       skills,
-      tags: normalizeList(input.tags, 12),
+      tags: normalizeTags(input.tags, 12),
       files,
       visibility: parseVisibility(input.visibility),
       requires_unlock: input.requiresUnlock !== "off",
@@ -291,9 +355,53 @@ function matchesFilters(template: AdminProjectTemplate, filters: AdminProjectFil
   }
   if (filters.category && filters.category !== "all" && template.category !== filters.category) return false;
   if (filters.visibility && filters.visibility !== "all" && template.visibility !== filters.visibility) return false;
+  if (filters.status === "published" && !template.is_active) return false;
+  if (filters.status === "draft" && template.is_active) return false;
   if (filters.creator && filters.creator !== "all" && template.owner_user_id !== filters.creator) return false;
   if (filters.tag && filters.tag !== "all" && !template.tags.includes(filters.tag)) return false;
   return true;
+}
+
+function sortTemplates(templates: AdminProjectTemplate[], sort: string | undefined): AdminProjectTemplate[] {
+  return [...templates].sort((a, b) => {
+    switch (sort) {
+      case "oldest":
+        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      case "title":
+        return a.title.localeCompare(b.title);
+      case "updated":
+        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+      case "pushes":
+        return b.stats.totalPushes - a.stats.totalPushes || new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      case "unlocks":
+        return b.stats.unlockCount - a.stats.unlockCount || new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      case "newest":
+      default:
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    }
+  });
+}
+
+function summarizeTemplates(templates: AdminProjectTemplate[], filteredCount: number) {
+  const categories = new Set(templates.map((template) => template.category));
+  const tags = new Set(templates.flatMap((template) => template.tags));
+  return {
+    totalProjects: templates.length,
+    filteredProjects: filteredCount,
+    publishedProjects: templates.filter((template) => template.is_active).length,
+    draftProjects: templates.filter((template) => !template.is_active).length,
+    totalTemplates: templates.length,
+    totalCategories: categories.size,
+    totalTags: tags.size,
+    totalTracks: categories.size,
+    publicProjects: templates.filter((template) => template.visibility === "public").length,
+    assignedOnlyProjects: templates.filter((template) => template.visibility === "assigned").length,
+    assignedUsers: templates.reduce((sum, template) => sum + template.stats.assignedCount, 0),
+    unlocks: templates.reduce((sum, template) => sum + template.stats.unlockCount, 0),
+    uniquePushUsers: templates.reduce((sum, template) => sum + template.stats.uniquePushUsers, 0),
+    totalPushes: templates.reduce((sum, template) => sum + template.stats.totalPushes, 0),
+    totalFiles: templates.reduce((sum, template) => sum + template.files.length, 0),
+  };
 }
 
 export function emptyFilesJson(): string {
@@ -325,6 +433,11 @@ export async function listAdminProjectDashboard(filters: AdminProjectFilters): P
     };
   });
   const filtered = all.filter((template) => matchesFilters(template, filters));
+  const sorted = sortTemplates(filtered, filters.sort);
+  const pageSize = parsePositiveInteger(filters.pageSize, 10, 5, 50);
+  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
+  const page = Math.min(parsePositiveInteger(filters.page, 1, 1, 10_000), totalPages);
+  const pagedTemplates = sorted.slice((page - 1) * pageSize, page * pageSize);
   const creators = [...new Map(all.map((template) => [
     template.owner_user_id,
     {
@@ -333,20 +446,23 @@ export async function listAdminProjectDashboard(filters: AdminProjectFilters): P
     },
   ])).values()].sort((a, b) => a.label.localeCompare(b.label));
   const tags = [...new Set(all.flatMap((template) => template.tags))].sort((a, b) => a.localeCompare(b));
+  const categories = CATEGORY_OPTIONS.map((category) => ({
+    ...category,
+    count: all.filter((template) => template.category === category.id).length,
+  }));
 
   return {
-    templates: filtered,
+    templates: pagedTemplates,
     creators,
     tags,
-    summary: {
-    totalProjects: filtered.length,
-      publicProjects: filtered.filter((template) => template.visibility === "public").length,
-      assignedOnlyProjects: filtered.filter((template) => template.visibility === "assigned").length,
-    assignedUsers: filtered.reduce((sum, template) => sum + template.stats.assignedCount, 0),
-    unlocks: filtered.reduce((sum, template) => sum + template.stats.unlockCount, 0),
-    uniquePushUsers: filtered.reduce((sum, template) => sum + template.stats.uniquePushUsers, 0),
-      totalPushes: filtered.reduce((sum, template) => sum + template.stats.totalPushes, 0),
+    categories,
+    pagination: {
+      page,
+      pageSize,
+      totalItems: filtered.length,
+      totalPages,
     },
+    summary: summarizeTemplates(all, filtered.length),
   };
 }
 
@@ -384,15 +500,16 @@ export async function createAdminProjectTemplate(
     priceCurrency?: string;
     filesJson: string;
   },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; id: string | null } | { ok: false; error: string }> {
   const validated = validateProjectInput(input);
   if (!validated.ok) return validated;
 
   const now = new Date().toISOString();
   const supabase = getSupabaseAdmin();
   if (!supabase) {
+    const id = randomUUID();
     devStore.templates.unshift({
-      id: randomUUID(),
+      id,
       owner_user_id: ownerUserId,
       owner_email: null,
       owner_name: null,
@@ -401,19 +518,23 @@ export async function createAdminProjectTemplate(
       created_at: now,
       updated_at: now,
     });
-    return { ok: true };
+    return { ok: true, id };
   }
 
-  const { error } = await supabase.from("admin_project_templates").insert({
-    owner_user_id: ownerUserId,
-    ...validated.value,
-  });
+  const { data, error } = await supabase
+    .from("admin_project_templates")
+    .insert({
+      owner_user_id: ownerUserId,
+      ...validated.value,
+    })
+    .select("id")
+    .maybeSingle();
 
   if (error) {
     console.error("[admin-projects] create failed:", error.message);
     return { ok: false, error: "Couldn't create the project template. Run the latest Supabase schema first." };
   }
-  return { ok: true };
+  return { ok: true, id: data?.id ? String(data.id) : null };
 }
 
 export async function updateAdminProjectTemplate(
@@ -479,6 +600,90 @@ export async function deleteAdminProjectTemplate(templateId: string): Promise<bo
     .maybeSingle();
   if (error) console.error("[admin-projects] delete failed:", error.message);
   return !error && Boolean(data);
+}
+
+export async function setAdminProjectTemplateActive(
+  templateId: string,
+  isActive: boolean,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    const idx = devStore.templates.findIndex((template) => template.id === templateId);
+    if (idx === -1) return { ok: false, error: "Project template not found." };
+    devStore.templates[idx] = {
+      ...devStore.templates[idx],
+      is_active: isActive,
+      updated_at: new Date().toISOString(),
+    };
+    return { ok: true };
+  }
+
+  const { data, error } = await supabase
+    .from("admin_project_templates")
+    .update({ is_active: isActive, updated_at: new Date().toISOString() })
+    .eq("id", templateId)
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    console.error("[admin-projects] active toggle failed:", error.message);
+    return { ok: false, error: "Couldn't update the project status." };
+  }
+  if (!data) return { ok: false, error: "Project template not found." };
+  return { ok: true };
+}
+
+export async function duplicateAdminProjectTemplate(
+  ownerUserId: string,
+  templateId: string,
+): Promise<{ ok: true; id: string | null } | { ok: false; error: string }> {
+  const source = await getStoredTemplateById(templateId);
+  if (!source) return { ok: false, error: "Project template not found." };
+  const now = new Date().toISOString();
+  const copyTitle = `${source.title} Copy`.slice(0, 120);
+  const copyName = normalizeRepoName(`${source.name}-copy-${Date.now().toString(36)}`);
+
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    const id = randomUUID();
+    devStore.templates.unshift({
+      ...source,
+      id,
+      owner_user_id: ownerUserId,
+      owner_email: null,
+      owner_name: null,
+      name: copyName,
+      title: copyTitle,
+      is_active: false,
+      created_at: now,
+      updated_at: now,
+    });
+    return { ok: true, id };
+  }
+
+  const { data, error } = await supabase
+    .from("admin_project_templates")
+    .insert({
+      owner_user_id: ownerUserId,
+      name: copyName,
+      title: copyTitle,
+      description: source.description,
+      category: source.category,
+      skills: source.skills,
+      tags: source.tags,
+      files: source.files,
+      visibility: source.visibility,
+      requires_unlock: source.requires_unlock,
+      price_amount: source.price_amount,
+      price_currency: source.price_currency,
+      is_active: false,
+    })
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    console.error("[admin-projects] duplicate failed:", error.message);
+    return { ok: false, error: "Couldn't duplicate the project template." };
+  }
+  return { ok: true, id: data?.id ? String(data.id) : null };
 }
 
 export async function assignAdminProjectTemplate(
@@ -603,17 +808,22 @@ async function listAllStoredTemplates(): Promise<StoredTemplate[]> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return [...devStore.templates];
 
-  const { data, error } = await supabase
-    .from("admin_project_templates")
-    .select(TEMPLATE_COLUMNS)
-    .order("created_at", { ascending: false })
-    .limit(500);
+  const templates: StoredTemplate[] = [];
+  for (let from = 0; ; from += PAGE_READ_SIZE) {
+    const { data, error } = await supabase
+      .from("admin_project_templates")
+      .select(TEMPLATE_COLUMNS)
+      .order("created_at", { ascending: false })
+      .range(from, from + PAGE_READ_SIZE - 1);
 
-  if (error || !data) {
-    if (error) console.error("[admin-projects] list templates failed:", error.message);
-    return [];
+    if (error || !data) {
+      if (error) console.error("[admin-projects] list templates failed:", error.message);
+      return templates;
+    }
+    templates.push(...data.map((row) => rowToTemplate(row as Record<string, unknown>)));
+    if (data.length < PAGE_READ_SIZE) break;
   }
-  return data.map((row) => rowToTemplate(row as Record<string, unknown>));
+  return templates;
 }
 
 async function getStoredTemplateById(templateId: string): Promise<StoredTemplate | null> {
@@ -678,14 +888,22 @@ async function listAssignmentsForTemplates(templateIds: string[]): Promise<Proje
       .map((assignment) => ({ ...assignment, user_email: null, user_name: null }));
   }
 
-  const { data: assignments, error } = await supabase
-    .from("user_project_assignments")
-    .select("id, template_id, user_id, assigned_by, note, created_at")
-    .in("template_id", templateIds)
-    .order("created_at", { ascending: false });
-  if (error || !assignments) {
-    if (error) console.error("[admin-projects] list assignments failed:", error.message);
-    return [];
+  const assignments: Record<string, unknown>[] = [];
+  for (const chunk of chunkArray(templateIds, TEMPLATE_ID_CHUNK_SIZE)) {
+    for (let from = 0; ; from += PAGE_READ_SIZE) {
+      const { data, error } = await supabase
+        .from("user_project_assignments")
+        .select("id, template_id, user_id, assigned_by, note, created_at")
+        .in("template_id", chunk)
+        .order("created_at", { ascending: false })
+        .range(from, from + PAGE_READ_SIZE - 1);
+      if (error || !data) {
+        if (error) console.error("[admin-projects] list assignments failed:", error.message);
+        break;
+      }
+      assignments.push(...(data as Record<string, unknown>[]));
+      if (data.length < PAGE_READ_SIZE) break;
+    }
   }
 
   const userIds = [...new Set(assignments.map((row) => String(row.user_id)))];
@@ -732,20 +950,26 @@ async function listStatsForTemplates(templateIds: string[]): Promise<Map<string,
   const supabase = getSupabaseAdmin();
   if (!supabase) return stats;
 
-  const { data, error } = await supabase
-    .from("generated_projects")
-    .select("user_id, repo_name, repo_url, created_at, admin_template_id")
-    .in("admin_template_id", templateIds)
-    .order("created_at", { ascending: false })
-    .limit(1000);
-
-  if (error || !data) {
-    if (error) console.error("[admin-projects] list push stats failed:", error.message);
-    return stats;
+  const generatedRows: Record<string, unknown>[] = [];
+  for (const chunk of chunkArray(templateIds, TEMPLATE_ID_CHUNK_SIZE)) {
+    for (let from = 0; ; from += PAGE_READ_SIZE) {
+      const { data, error } = await supabase
+        .from("generated_projects")
+        .select("user_id, repo_name, repo_url, created_at, admin_template_id")
+        .in("admin_template_id", chunk)
+        .order("created_at", { ascending: false })
+        .range(from, from + PAGE_READ_SIZE - 1);
+      if (error || !data) {
+        if (error) console.error("[admin-projects] list push stats failed:", error.message);
+        break;
+      }
+      generatedRows.push(...(data as Record<string, unknown>[]));
+      if (data.length < PAGE_READ_SIZE) break;
+    }
   }
 
   const usersByTemplate = new Map<string, Set<string>>();
-  for (const row of data) {
+  for (const row of generatedRows) {
     const templateId = row.admin_template_id ? String(row.admin_template_id) : "";
     if (!stats.has(templateId)) continue;
     const stat = stats.get(templateId)!;
@@ -768,16 +992,23 @@ async function listStatsForTemplates(templateIds: string[]): Promise<Map<string,
     if (stat) stat.uniquePushUsers = users.size;
   }
 
-  const { data: unlocks, error: unlockError } = await supabase
-    .from("project_unlocks")
-    .select("admin_template_id, amount")
-    .in("admin_template_id", templateIds)
-    .limit(5000);
-  if (unlockError) {
-    console.error("[admin-projects] list unlock stats failed:", unlockError.message);
-    return stats;
+  const unlockRows: Record<string, unknown>[] = [];
+  for (const chunk of chunkArray(templateIds, TEMPLATE_ID_CHUNK_SIZE)) {
+    for (let from = 0; ; from += PAGE_READ_SIZE) {
+      const { data, error } = await supabase
+        .from("project_unlocks")
+        .select("admin_template_id, amount")
+        .in("admin_template_id", chunk)
+        .range(from, from + PAGE_READ_SIZE - 1);
+      if (error || !data) {
+        if (error) console.error("[admin-projects] list unlock stats failed:", error.message);
+        break;
+      }
+      unlockRows.push(...(data as Record<string, unknown>[]));
+      if (data.length < PAGE_READ_SIZE) break;
+    }
   }
-  for (const row of unlocks ?? []) {
+  for (const row of unlockRows) {
     const templateId = row.admin_template_id ? String(row.admin_template_id) : "";
     const stat = stats.get(templateId);
     if (!stat) continue;
@@ -810,6 +1041,75 @@ export function categoryLabel(category: Category): string {
 
 export function visibilityLabel(visibility: ProjectVisibility): string {
   return visibility === "public" ? "Public library" : "Assigned only";
+}
+
+function detectDependencies(files: ProjectFile[]): Record<string, string> {
+  const packageFile = files.find((file) => file.path.toLowerCase().endsWith("package.json"));
+  if (!packageFile) return {};
+  try {
+    const parsed = JSON.parse(packageFile.content) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    return {
+      ...(parsed.dependencies ?? {}),
+      ...(parsed.devDependencies ?? {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function detectInstallationSteps(files: ProjectFile[]): string[] {
+  const paths = new Set(files.map((file) => file.path.toLowerCase()));
+  if (paths.has("package.json")) return ["npm install", "npm run dev"];
+  if (paths.has("requirements.txt") || paths.has("pyproject.toml")) return ["python -m venv .venv", "pip install -r requirements.txt"];
+  return ["Review the source files", "Run the project with the matching runtime"];
+}
+
+export function buildProjectExportJson(template: AdminProjectTemplate) {
+  const uploadedReadme = template.files.find((file) => file.path.toLowerCase() === "readme.md")?.content ?? null;
+  return {
+    schemaVersion: 1,
+    id: template.id,
+    projectName: template.name,
+    title: template.title,
+    description: template.description,
+    author: {
+      userId: template.owner_user_id,
+      name: template.owner_name,
+      email: template.owner_email,
+    },
+    version: 1,
+    category: template.category,
+    track: categoryLabel(template.category),
+    tags: template.tags,
+    difficulty: "intermediate",
+    technologies: template.skills,
+    repositoryUrl: null,
+    demoUrl: null,
+    readme: uploadedReadme,
+    assets: [],
+    images: [],
+    thumbnail: null,
+    screenshots: [],
+    license: null,
+    fileStructure: template.files.map((file) => file.path),
+    dependencies: detectDependencies(template.files),
+    installationSteps: detectInstallationSteps(template.files),
+    metadata: {
+      visibility: template.visibility,
+      requiresUnlock: template.requires_unlock,
+      priceAmount: template.price_amount,
+      priceCurrency: template.price_currency,
+      isActive: template.is_active,
+      createdAt: template.created_at,
+      updatedAt: template.updated_at,
+      fileCount: template.files.length,
+      stats: template.stats,
+    },
+    files: template.files,
+  };
 }
 
 export const CATEGORY_OPTIONS = CATEGORIES.map((category) => ({

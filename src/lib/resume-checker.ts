@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────
-// Resume Checker — Enhancv-style intelligence report (rule engine).
+// Resume Checker — intelligence report rule engine.
 //
 // Produces a 0–100 score split into weighted categories, each expanding
 // into individual checks. Every check has the same anatomy: status +
@@ -13,6 +13,7 @@ import { hasSection } from "./resume-parse";
 import { structureResume, analyzeTimeline, type StructuredResume } from "./resume-structured";
 import { textHasSkill } from "./skill-match";
 import { benchmarkResume } from "./peer-benchmark";
+import type { JobMatchIntelligence } from "./resume-job-intelligence";
 
 type CheckStatus = "pass" | "warning" | "fail" | "info";
 
@@ -22,13 +23,23 @@ type CheckCategoryId =
   | "ats_essentials"
   | "hr_red_flags"
   | "linkedin_compat"
+  | "github_compat"
   | "discrimination"
-  | "seniority";
+  | "seniority"
+  | "job_match";
+
+export type ScoreConfidence = "high" | "medium" | "low";
+
+export type EstimatedImpact = {
+  minPoints: number;
+  maxPoints: number;
+  label: string;
+};
 
 type Evidence = { text: string; note?: string };
 
 // A sub-card inside a check (used by HR Red Flags / Interview Risks, which
-// show several findings each with its own evidence + fix, Enhancv-style).
+// show several findings each with its own evidence + fix).
 type CheckItem = {
   title?: string;
   evidence?: string; // exact resume text that triggered it
@@ -51,6 +62,9 @@ export type CheckResult = {
   fix?: string;
   faqs: { q: string; a: string }[];
   weight: number; // contribution to its category score
+  confidence?: ScoreConfidence;
+  suggestedRewrite?: string;
+  aiGenerated?: boolean;
 };
 
 export type CategoryReport = {
@@ -59,6 +73,8 @@ export type CategoryReport = {
   score: number; // 0–100
   issues: number; // count of fail+warning
   checks: CheckResult[];
+  confidence: ScoreConfidence;
+  rationale: string;
 };
 
 export type ReportAction = {
@@ -68,6 +84,11 @@ export type ReportAction = {
   status: CheckStatus;
   detail: string;
   fix?: string;
+  priority: "high" | "medium" | "low";
+  why: string;
+  evidence?: string;
+  expectedImpact: EstimatedImpact;
+  suggestedRewrite?: string;
 };
 
 type ResumeScanSnapshot = {
@@ -92,15 +113,27 @@ export type ResumeReportSummary = {
   quickWins: ReportAction[];
   strengths: ReportAction[];
   editorHints: ReportAction[];
+  estimatedImpactPoints: number;
 };
 
 export type ResumeReport = {
   overallScore: number;
+  jdMatchScore?: number | null;
   categories: CategoryReport[];
   summary: ResumeReportSummary;
   scan: ResumeScanSnapshot;
   usingLlm: boolean;
   generatedAt: string;
+  targetRole?: string | null;
+  jobMatch?: JobMatchIntelligence | null;
+  methodology: {
+    version: string;
+    confidence: ScoreConfidence;
+    advisory: true;
+    explanation: string;
+    fairnessNote: string;
+    limitations: string[];
+  };
 };
 
 type FileMeta = { filename?: string; sizeBytes?: number; mime?: string };
@@ -109,19 +142,22 @@ export type CheckerInput = {
   resumeText: string;
   file?: FileMeta;
   now?: Date;
+  targetRole?: string | null;
 };
 
 // Weights need not sum to 1 — the overall score normalizes by the weight of
-// the categories that actually have checks (linkedin_compat only when a
-// LinkedIn PDF is provided; hr_red_flags only when the LLM ran).
+// the categories that actually have checks (linkedin_compat is auto-generated
+// from the visible resume URL; HR red flags only run when the LLM ran).
 const CATEGORY_META: { id: CheckCategoryId; name: string; weight: number }[] = [
   { id: "content", name: "Content", weight: 0.28 },
   { id: "sections", name: "Sections", weight: 0.14 },
   { id: "ats_essentials", name: "ATS Essentials", weight: 0.18 },
   { id: "hr_red_flags", name: "HR Red Flags", weight: 0.22 },
   { id: "linkedin_compat", name: "LinkedIn Match", weight: 0.12 },
+  { id: "github_compat", name: "GitHub Proof", weight: 0.10 },
   { id: "discrimination", name: "Discrimination", weight: 0.08 },
   { id: "seniority", name: "Seniority", weight: 0.10 },
+  { id: "job_match", name: "Job Match", weight: 0.22 },
 ];
 
 const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length;
@@ -192,6 +228,122 @@ function sentenceCount(text: string): number {
     .split(/[.!?]+/)
     .map((s) => s.trim())
     .filter((s) => s.length > 20).length;
+}
+
+function normalizeLinkedInUrl(value: string | undefined): string | null {
+  if (!value) return null;
+  const cleaned = value.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/[),.;\]]+$/, "");
+  const match = /^linkedin\.com\/in\/([a-z0-9-_%]+)/i.exec(cleaned);
+  if (!match) return null;
+  return `linkedin.com/in/${match[1]}`;
+}
+
+function linkedinProfileChecks(s: StructuredResume, text: string): CheckResult[] {
+  const p = s.parsed;
+  const profileUrl = normalizeLinkedInUrl(p.contact.linkedin);
+  const slug = profileUrl?.split("/").pop() ?? "";
+  const slugLooksHuman = Boolean(slug) && slug.length >= 4 && slug.length <= 60 && !/^\d+$/.test(slug);
+  const hasVisibleUrl = /(?:https?:\/\/)?(?:www\.)?linkedin\.com\/in\/[a-z0-9-_%]+/i.test(text);
+  const latestRole = s.experience[0]?.header;
+  const skillCount = new Set(
+    (p.sections.find((section) => section.kind === "skills")?.lines.join(" ") ?? "")
+      .split(/[,|•;]+|\s{2,}/)
+      .map((skill) => skill.trim())
+      .filter((skill) => skill.length >= 2),
+  ).size;
+
+  const checks: CheckResult[] = [
+    {
+      id: "linkedin_profile_url",
+      category: "linkedin_compat",
+      title: "LinkedIn Profile Link",
+      status: profileUrl ? "pass" : "fail",
+      engine: "rule",
+      summary: profileUrl ? `Detected ${profileUrl}.` : "No LinkedIn profile URL was detected in the resume header.",
+      detail:
+        "Recruiters usually open LinkedIn after the resume. The checker now reads the visible profile link automatically, so you do not need to upload a LinkedIn PDF.",
+      evidence: profileUrl ? [{ text: profileUrl, note: "auto-detected from resume" }] : undefined,
+      fix: profileUrl ? undefined : "Add a visible LinkedIn URL in the header, for example linkedin.com/in/your-name.",
+      faqs: [
+        { q: "Do I need to upload a LinkedIn PDF?", a: "No. Add the visible LinkedIn profile URL in your resume header and the checker will score it automatically." },
+        { q: "Can this read private LinkedIn data?", a: "No. It checks the public URL and resume-to-profile readiness signals without asking for account access." },
+      ],
+      weight: 3,
+    },
+  ];
+
+  if (!profileUrl) return checks;
+
+  checks.push(
+    {
+      id: "linkedin_url_quality",
+      category: "linkedin_compat",
+      title: "LinkedIn URL Quality",
+      status: hasVisibleUrl && slugLooksHuman ? "pass" : "warning",
+      engine: "rule",
+      summary:
+        hasVisibleUrl && slugLooksHuman
+          ? "Your LinkedIn URL is visible and recruiter-friendly."
+          : "Your LinkedIn URL may be hard to trust or copy.",
+      detail: "A short /in/ profile slug reads cleaner than a tracking URL, redirect, or random numeric handle.",
+      evidence: [{ text: profileUrl, note: slugLooksHuman ? "clean slug" : "review profile slug" }],
+      fix:
+        hasVisibleUrl && slugLooksHuman
+          ? undefined
+          : "Use a clean public LinkedIn URL in the header: linkedin.com/in/firstname-lastname.",
+      faqs: [
+        { q: "Should I include https://?", a: "Either is fine, but the full linkedin.com/in/... path must be visible." },
+        { q: "Should I customize my LinkedIn URL?", a: "Yes. A name-based slug looks more professional and is easier to remember." },
+      ],
+      weight: 2,
+    },
+    {
+      id: "linkedin_resume_alignment",
+      category: "linkedin_compat",
+      title: "Resume ↔ LinkedIn Alignment",
+      status: latestRole ? "pass" : "warning",
+      engine: "rule",
+      summary: latestRole
+        ? "Your resume has a clear latest role/project for LinkedIn to mirror."
+        : "Your resume needs a clearer current role or flagship project before recruiters cross-check it.",
+      detail:
+        "When recruiters compare both profiles, the headline, latest role/project, dates, and top skills should tell the same story.",
+      evidence: latestRole ? [{ text: latestRole, note: "latest resume role/project" }] : [{ text: profileUrl }],
+      fix: latestRole
+        ? "Keep the same role title, dates, and top 5 skills on LinkedIn."
+        : "Add a current role, internship, or flagship project so LinkedIn and resume can align.",
+      faqs: [
+        { q: "What should match exactly?", a: "Name, current title, latest employer/project, dates, education, and top technical skills." },
+        { q: "Can LinkedIn be broader than the resume?", a: "Yes, but the latest role and core positioning should not contradict the resume." },
+      ],
+      weight: 2,
+    },
+    {
+      id: "linkedin_keyword_readiness",
+      category: "linkedin_compat",
+      title: "LinkedIn Keyword Readiness",
+      status: skillCount >= 8 ? "pass" : skillCount >= 4 ? "warning" : "fail",
+      engine: "rule",
+      summary:
+        skillCount >= 8
+          ? "Your resume has enough top skills to mirror on LinkedIn."
+          : `${skillCount} clear skill${skillCount === 1 ? "" : "s"} detected for LinkedIn keyword matching.`,
+      detail:
+        "LinkedIn search is keyword-led. The same hard skills in your resume Skills section should appear in your LinkedIn headline, About, Skills, and project descriptions.",
+      evidence: [{ text: p.sections.find((section) => section.kind === "skills")?.lines.slice(0, 2).join(" ") || "Skills section", note: `${skillCount} detected` }],
+      fix:
+        skillCount >= 8
+          ? undefined
+          : "Add 8-12 precise hard skills that match your target roles, then mirror the strongest ones on LinkedIn.",
+      faqs: [
+        { q: "Which skills matter most on LinkedIn?", a: "Role-specific hard skills: frameworks, languages, cloud tools, databases, and domain keywords." },
+        { q: "Should soft skills go in Skills?", a: "Use them sparingly. Recruiter search relies more on hard skills and role titles." },
+      ],
+      weight: 2,
+    },
+  );
+
+  return checks;
 }
 
 function statusRank(status: CheckStatus): number {
@@ -735,9 +887,35 @@ function discriminationChecks(s: StructuredResume, text: string, now: Date): Che
   return checks;
 }
 
-function seniorityChecks(s: StructuredResume, now: Date): CheckResult[] {
+export function normalizeTargetRole(targetRole?: string | null): string | null {
+  const cleaned = (targetRole ?? "").replace(/\s+/g, " ").trim();
+  return cleaned.length >= 2 ? cleaned.slice(0, 80) : null;
+}
+
+function targetRoleKeywords(targetRole: string): string[] {
+  const role = targetRole.toLowerCase();
+  const groups: [RegExp, string[]][] = [
+    [/(front[\s-]?end|react|next|ui|web)/, ["React", "Next.js", "TypeScript", "JavaScript", "Tailwind CSS", "HTML", "CSS"]],
+    [/(back[\s-]?end|api|server|node|express)/, ["Node.js", "Express.js", "REST APIs", "PostgreSQL", "MongoDB", "Authentication", "Docker"]],
+    [/(full[\s-]?stack|mern|mean)/, ["React", "Next.js", "Node.js", "Express.js", "MongoDB", "PostgreSQL", "REST APIs", "TypeScript"]],
+    [/(ai|ml|machine learning|genai|llm|data scientist)/, ["Python", "Machine Learning", "LLM", "RAG", "LangChain", "Vector DB", "FastAPI", "Pandas"]],
+    [/(data analyst|business analyst|analytics|bi)/, ["SQL", "Python", "Excel", "Power BI", "Tableau", "Data Visualization", "Statistics"]],
+    [/(devops|cloud|platform|sre)/, ["Docker", "Kubernetes", "CI/CD", "AWS", "Linux", "Monitoring", "Terraform"]],
+    [/(mobile|android|ios|react native|flutter)/, ["React Native", "Flutter", "Android", "iOS", "Mobile UI", "APIs"]],
+  ];
+  const matched = groups.find(([pattern]) => pattern.test(role))?.[1];
+  if (matched) return matched;
+  return targetRole
+    .split(/[\s,/|+&-]+/)
+    .map((word) => word.trim())
+    .filter((word) => word.length >= 3)
+    .slice(0, 8);
+}
+
+function seniorityChecks(s: StructuredResume, now: Date, targetRole?: string | null): CheckResult[] {
   const checks: CheckResult[] = [];
   const expProjText = `${s.experience.map((e) => e.bullets.join(" ")).join(" ")} ${s.projectsText}`.trim();
+  const cleanTargetRole = normalizeTargetRole(targetRole);
 
   const experienceCount = s.experience.length;
   const ownershipSignals = (expProjText.match(/\b(owned|led|shipped|launched|architected|designed|built|automated|optimized|coordinated|mentored)\b/gi) ?? []).length;
@@ -815,9 +993,38 @@ function seniorityChecks(s: StructuredResume, now: Date): CheckResult[] {
     weight: 3,
   });
 
-  // Leadership signals — at entry level "not expected" is a pass (Enhancv
-  // shows "All good!"), not an excluded info row: otherwise one failed
+  // Leadership signals — at entry level "not expected" is a pass, not an
+  // excluded info row: otherwise one failed
   // sibling check reads as a brutal 0% category.
+  if (cleanTargetRole) {
+    const roleKeywords = targetRoleKeywords(cleanTargetRole);
+    const resumeSignals = `${s.skills.join(", ")} ${expProjText} ${s.educationText}`;
+    const present = roleKeywords.filter((skill) => textHasSkill(resumeSignals, skill));
+    const missing = roleKeywords.filter((skill) => !present.includes(skill));
+    const coverage = roleKeywords.length ? present.length / roleKeywords.length : 1;
+    checks.push({
+      id: "target_role_alignment",
+      category: "seniority",
+      title: "Target Role Alignment",
+      status: coverage >= 0.65 ? "pass" : coverage >= 0.35 ? "warning" : "fail",
+      engine: "rule",
+      summary: `${present.length}/${roleKeywords.length} key ${cleanTargetRole} signals appear in the resume.`,
+      detail:
+        "A target role turns this from a generic resume scan into a role-fit scan. The resume should prove the skills and ownership that this role will screen for.",
+      evidence: missing.length
+        ? [{ text: missing.slice(0, 8).join(", "), note: "expected role signals not clearly found" }]
+        : [{ text: present.slice(0, 8).join(", "), note: "detected role signals" }],
+      fix: missing.length
+        ? `Add honest project or experience evidence for the strongest ${cleanTargetRole} signals you actually have: ${missing.slice(0, 5).join(", ")}.`
+        : undefined,
+      faqs: [
+        { q: "Should every target-role keyword appear?", a: "No. Prioritize the skills you can prove with real project or experience evidence." },
+        { q: "What if I am switching roles?", a: "Use projects to bridge the gap: show the target stack, decisions you made, and measurable output." },
+      ],
+      weight: 3,
+    });
+  }
+
   const leadership =
     /\b(led|mentored|managed|owned|coordinated|spearheaded|directed|organized|founded|grew|onboarded|strategy|budget|stakeholder)\b/i.test(
       expProjText,
@@ -865,18 +1072,21 @@ export function buildRuleReport(input: CheckerInput): ResumeReport {
   const now = input.now ?? new Date();
   const s = structureResume(input.resumeText);
   const scan = buildScanSnapshot(s);
+  const targetRole = normalizeTargetRole(input.targetRole);
 
   const byCategory: Record<CheckCategoryId, CheckResult[]> = {
     content: contentChecks(s, input.resumeText),
     sections: sectionChecks(s),
     ats_essentials: atsEssentialChecks(s, input.file, input.resumeText),
     hr_red_flags: [], // filled by LLM merge (HR red flags)
-    linkedin_compat: [], // filled by LLM merge when a LinkedIn PDF is provided
+    linkedin_compat: linkedinProfileChecks(s, input.resumeText),
+    github_compat: [],
     discrimination: discriminationChecks(s, input.resumeText, now),
-    seniority: seniorityChecks(s, now),
+    seniority: seniorityChecks(s, now, targetRole),
+    job_match: [],
   };
 
-  return assembleReport(byCategory, false, now, scan);
+  return assembleReport(byCategory, false, now, scan, targetRole);
 }
 
 /**
@@ -892,7 +1102,7 @@ export function withExtraChecks(report: ResumeReport, extra: CheckResult[]): Res
   >;
   for (const chk of extra) (byCategory[chk.category] ??= []).push(chk);
   const usingLlm = report.usingLlm || extra.some((c) => c.engine === "llm");
-  return assembleReport(byCategory, usingLlm, new Date(report.generatedAt), report.scan);
+  return assembleReport(byCategory, usingLlm, new Date(report.generatedAt), report.scan, report.targetRole ?? null);
 }
 
 function buildScanSnapshot(s: StructuredResume): ResumeScanSnapshot {
@@ -933,8 +1143,33 @@ function buildScanSnapshot(s: StructuredResume): ResumeScanSnapshot {
   };
 }
 
+function categoryConfidence(checks: CheckResult[]): ScoreConfidence {
+  if (checks.length === 0) return "low";
+  const values = checks.map((check) => check.confidence ?? (check.engine === "rule" ? "high" : "medium"));
+  if (values.includes("low")) return "low";
+  if (values.includes("medium")) return "medium";
+  return "high";
+}
+
+function estimatedImpactForCheck(check: CheckResult, categories: CategoryReport[]): EstimatedImpact {
+  if (check.status === "pass" || check.status === "info") return { minPoints: 0, maxPoints: 0, label: "No score change" };
+  const category = categories.find((item) => item.id === check.category);
+  const categoryWeight = CATEGORY_META.find((item) => item.id === check.category)?.weight ?? 0;
+  const activeWeight = CATEGORY_META
+    .filter((item) => categories.some((categoryItem) => categoryItem.id === item.id && categoryItem.checks.length > 0))
+    .reduce((sum, item) => sum + item.weight, 0) || 1;
+  const possible = category?.checks.filter((item) => item.status !== "info").reduce((sum, item) => sum + item.weight, 0) || 1;
+  const remaining = check.status === "fail" ? 1 : 0.5;
+  const exact = 100 * (categoryWeight / activeWeight) * (check.weight / possible) * remaining;
+  const maxPoints = Math.max(1, Math.ceil(exact));
+  const minPoints = Math.max(1, Math.floor(exact * 0.6));
+  return { minPoints, maxPoints, label: `Estimated +${minPoints}-${maxPoints} points` };
+}
+
 function actionFromCheck(check: CheckResult, categories: CategoryReport[]): ReportAction {
   const category = categories.find((cat) => cat.id === check.category)?.name ?? check.category;
+  const expectedImpact = estimatedImpactForCheck(check, categories);
+  const evidence = check.evidence?.[0]?.text ?? check.items?.find((item) => item.evidence)?.evidence;
   return {
     id: check.id,
     title: check.title,
@@ -942,10 +1177,20 @@ function actionFromCheck(check: CheckResult, categories: CategoryReport[]): Repo
     status: check.status,
     detail: check.summary,
     fix: firstFix(check),
+    priority: expectedImpact.maxPoints >= 5 || check.status === "fail" ? "high" : expectedImpact.maxPoints >= 2 ? "medium" : "low",
+    why: check.detail ?? check.summary,
+    evidence,
+    expectedImpact,
+    suggestedRewrite: check.suggestedRewrite ?? check.items?.find((item) => item.fix)?.fix,
   };
 }
 
-function buildSummary(categories: CategoryReport[], scan: ResumeScanSnapshot, overallScore: number): ResumeReportSummary {
+function buildSummary(
+  categories: CategoryReport[],
+  scan: ResumeScanSnapshot,
+  overallScore: number,
+  targetRole?: string | null,
+): ResumeReportSummary {
   const checks = categories.flatMap((category) => category.checks);
   const failed = checks.filter((check) => check.status === "fail");
   const warnings = checks.filter((check) => check.status === "warning");
@@ -961,19 +1206,20 @@ function buildSummary(categories: CategoryReport[], scan: ResumeScanSnapshot, ov
           ? "needs_work"
           : "high_risk";
 
+  const roleSuffix = targetRole ? ` for ${targetRole}` : "";
   const headline =
     verdict === "launch_ready"
-      ? "Launch-ready resume"
+      ? `Launch-ready resume${roleSuffix}`
       : verdict === "strong"
-        ? "Strong resume with focused fixes"
+        ? `Strong resume${roleSuffix} with focused fixes`
         : verdict === "needs_work"
-          ? "Needs cleanup before serious applications"
-          : "High-risk resume before applying";
+          ? `Needs cleanup before serious ${targetRole ? `${targetRole} ` : ""}applications`
+          : `High-risk resume before ${targetRole ? `${targetRole} ` : ""}applications`;
 
   const narrative =
     issues.length === 0
-      ? `All ${checks.length} checks passed. Keep the resume aligned with the role before you apply.`
-      : `${failed.length} critical issue${failed.length === 1 ? "" : "s"} and ${warnings.length} warning${warnings.length === 1 ? "" : "s"} found across ${categories.filter((category) => category.checks.length > 0).length} active categories. Fix the highest-impact items first, then rerun the scan.`;
+      ? `All ${checks.length} checks passed. Keep the resume aligned with ${targetRole ?? "the role"} before you apply.`
+      : `${failed.length} critical issue${failed.length === 1 ? "" : "s"} and ${warnings.length} warning${warnings.length === 1 ? "" : "s"} found across ${categories.filter((category) => category.checks.length > 0).length} active categories${targetRole ? ` for ${targetRole}` : ""}. Fix the highest-impact items first, then rerun the scan.`;
 
   const priorityActions = issues.slice(0, 6).map((check) => actionFromCheck(check, categories));
   const quickWins = issues.filter((check) => QUICK_WIN_IDS.has(check.id)).slice(0, 5).map((check) => actionFromCheck(check, categories));
@@ -985,6 +1231,10 @@ function buildSummary(categories: CategoryReport[], scan: ResumeScanSnapshot, ov
     .filter((check) => EDITOR_HINT_IDS.has(check.id))
     .slice(0, 6)
     .map((check) => actionFromCheck(check, categories));
+  const estimatedImpactPoints = Math.min(
+    100 - overallScore,
+    issues.reduce((sum, check) => sum + estimatedImpactForCheck(check, categories).maxPoints, 0),
+  );
 
   if (editorHints.length < 3) {
     editorHints.push(
@@ -999,6 +1249,9 @@ function buildSummary(categories: CategoryReport[], scan: ResumeScanSnapshot, ov
         fix: scan.missingSections.length
           ? `Create standard headings for ${scan.missingSections.join(", ")}.`
           : "Use short headings, simple dividers, and consistent spacing.",
+        priority: "low",
+        why: "Standard headings help both parsers and recruiters locate evidence quickly.",
+        expectedImpact: { minPoints: 0, maxPoints: 0, label: "Formatting guidance" },
       },
       {
         id: "editor_bullet_metrics",
@@ -1007,6 +1260,9 @@ function buildSummary(categories: CategoryReport[], scan: ResumeScanSnapshot, ov
         status: "info",
         detail: `${scan.quantifiedBulletCount}/${scan.bulletCount || 1} bullets currently include measurable proof.`,
         fix: "For each important bullet, add scale, metric, user count, time saved, or business result.",
+        priority: "medium",
+        why: "Measured outcomes make the scope and credibility of a claim easier to evaluate.",
+        expectedImpact: { minPoints: 0, maxPoints: 0, label: "Content guidance" },
       },
     );
   }
@@ -1023,6 +1279,7 @@ function buildSummary(categories: CategoryReport[], scan: ResumeScanSnapshot, ov
     quickWins,
     strengths,
     editorHints,
+    estimatedImpactPoints,
   };
 }
 
@@ -1031,6 +1288,7 @@ function assembleReport(
   usingLlm: boolean,
   now: Date,
   scan: ResumeScanSnapshot,
+  targetRole?: string | null,
 ): ResumeReport {
   const categories: CategoryReport[] = CATEGORY_META.map((meta) => {
     const checks = byCategory[meta.id];
@@ -1040,6 +1298,10 @@ function assembleReport(
       score: checks.length ? scoreCategory(checks) : usingLlm ? 100 : 0,
       issues: checks.filter((c) => c.status === "fail" || c.status === "warning").length,
       checks,
+      confidence: categoryConfidence(checks),
+      rationale: checks.length
+        ? `${checks.length} transparent check${checks.length === 1 ? "" : "s"}; ${checks.filter((check) => check.engine === "rule").length} deterministic and ${checks.filter((check) => check.engine === "llm").length} AI-assisted.`
+        : "No evidence was available for this category.",
     };
   });
 
@@ -1053,5 +1315,26 @@ function assembleReport(
     }, 0),
   );
 
-  return { overallScore: overall, categories, summary: buildSummary(categories, scan, overall), scan, usingLlm, generatedAt: now.toISOString() };
+  return {
+    overallScore: overall,
+    categories,
+    summary: buildSummary(categories, scan, overall, targetRole),
+    scan,
+    usingLlm,
+    generatedAt: now.toISOString(),
+    targetRole: targetRole ?? null,
+    jobMatch: null,
+    methodology: {
+      version: "2026.07",
+      confidence: categoryConfidence(categories.flatMap((category) => category.checks)),
+      advisory: true,
+      explanation: "The overall score is a normalized weighted average of active categories. Rule checks are reproducible; AI checks add recruiter-style review but never decide candidate eligibility.",
+      fairnessNote: "Only role-related resume evidence is scored. Names and demographic traits are not used to infer employability or rank candidates.",
+      limitations: [
+        "No checker can reproduce every employer ATS or recruiter decision.",
+        "Public GitHub and LinkedIn URL signals may be incomplete.",
+        "Estimated impact assumes the underlying issue is fully and truthfully resolved.",
+      ],
+    },
+  };
 }

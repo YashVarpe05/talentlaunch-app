@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
-import { ensureProfileRepo, isGithubConfigured, listRepos, pushFiles } from "@/lib/github";
+import { getAuthUserId } from "@/lib/server-auth";
+import { ensureProfileRepo, isGithubConfigured, isGithubDevModeAllowed, listRepos, pushFiles } from "@/lib/github";
 import { getIntegration } from "@/lib/github-store";
 import { generateProfileReadme } from "@/lib/ai";
 import { ensureAppUser } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
+import { withAiRequestContext } from "@/lib/llm";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ export const runtime = "nodejs";
 // Generates/pushes the special USERNAME/USERNAME profile README from the
 // user's REAL repos. Free connected feature; generation is rate-limited.
 export async function POST(req: Request) {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const user = await ensureAppUser();
 
@@ -32,14 +33,16 @@ export async function POST(req: Request) {
     try {
       const repos = (await listRepos(integration.token)).filter((r) => !r.fork);
       const languages = [...new Set(repos.map((r) => r.language).filter(Boolean) as string[])];
-      const markdown = await generateProfileReadme({
-        username: integration.username,
-        repos: repos.map((r) => ({ name: r.name, description: r.description, language: r.language })),
-        languages,
-      });
+      const markdown = await withAiRequestContext(userId, () =>
+        generateProfileReadme({
+          username: integration.username,
+          repos: repos.map((r) => ({ name: r.name, description: r.description, language: r.language })),
+          languages,
+        }),
+      );
       if (!markdown) {
         return NextResponse.json(
-          { error: "AI isn't configured — a profile README needs GEMINI_API_KEY or ANTHROPIC_API_KEY." },
+          { error: "No AI provider is configured for profile README generation." },
           { status: 503 },
         );
       }
@@ -56,6 +59,9 @@ export async function POST(req: Request) {
   if (markdown.length > MAX_TEXT_CHARS) return NextResponse.json({ error: "README too large." }, { status: 400 });
 
   if (!(await isGithubConfigured())) {
+    if (!isGithubDevModeAllowed()) {
+      return NextResponse.json({ error: "GitHub OAuth is not configured." }, { status: 503 });
+    }
     await new Promise((r) => setTimeout(r, 900));
     return NextResponse.json({ mock: true, repoUrl: `https://github.com/${integration.username}` });
   }

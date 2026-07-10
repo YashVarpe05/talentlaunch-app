@@ -5,7 +5,7 @@ test("Landing Page content and features", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("h1")).toContainText("Your profile, recruiter-ready.");
   await expect(page.locator("text=Resume ATS Match")).toBeVisible();
-  await expect(page.locator("text=Simple, one-time pricing")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Clear pricing, configured in one place" })).toBeVisible();
 });
 
 test("Landing Page signup triggers mock sign-in and redirects to dashboard", async ({ page, context }) => {

@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { getAuthUserId } from "@/lib/server-auth";
 import { deleteIntegration } from "@/lib/github-store";
 
 export const runtime = "nodejs";
 
 // Auth-only on purpose: revoking access must always be possible, plan or not.
 export async function POST() {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   await deleteIntegration(userId);
   // Note for the user: also revoke at github.com → Settings → Applications.

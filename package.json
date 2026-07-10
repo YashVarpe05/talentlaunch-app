@@ -7,22 +7,23 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
-    "test": "npm run test:resume && npm run test:checker && npm run test:pdf && npm run test:projects && npm run test:admin && npm run test:db-readiness",
+    "test": "npm run test:resume && npm run test:checker && npm run test:pdf && npm run test:projects && npm run test:admin && npm run test:ai && npm run test:db-readiness && npm run test:security",
     "test:e2e": "playwright test",
     "test:e2e:prod": "tsx scripts/run-playwright-prod.ts",
-    "test:resume": "tsx --require ./tests/_stub-server-only.cjs tests/resume-core.ts",
-    "test:checker": "tsx --require ./tests/_stub-server-only.cjs tests/resume-checker.ts",
+    "test:resume": "tsx --require ./tests/_stub-server-only.cjs tests/resume-core.ts && tsx --require ./tests/_stub-server-only.cjs tests/linkedin-export.ts",
+    "test:checker": "tsx --require ./tests/_stub-server-only.cjs tests/resume-checker.ts && tsx --require ./tests/_stub-server-only.cjs tests/resume-interview.ts",
     "test:pdf": "tsx --require ./tests/_stub-server-only.cjs tests/resume-pdf.ts",
     "test:projects": "tsx --require ./tests/_stub-server-only.cjs tests/project-files.ts",
-    "test:admin": "tsx --require ./tests/_stub-server-only.cjs tests/admin-config.ts && tsx --require ./tests/_stub-server-only.cjs tests/project-unlocks.ts && tsx --require ./tests/_stub-server-only.cjs tests/admin-hardening.ts",
+    "test:admin": "tsx --require ./tests/_stub-server-only.cjs tests/admin-config.ts && tsx --require ./tests/_stub-server-only.cjs tests/project-unlocks.ts && tsx --require ./tests/_stub-server-only.cjs tests/admin-payments.ts && tsx --require ./tests/_stub-server-only.cjs tests/admin-payment-audit.ts && tsx --require ./tests/_stub-server-only.cjs tests/admin-resume-intelligence.ts && tsx --require ./tests/_stub-server-only.cjs tests/admin-projects.ts && tsx --require ./tests/_stub-server-only.cjs tests/admin-user-management.ts && tsx --require ./tests/_stub-server-only.cjs tests/admin-hardening.ts && tsx --require ./tests/_stub-server-only.cjs tests/pricing.ts",
+    "test:ai": "tsx --require ./tests/_stub-server-only.cjs tests/ai-orchestration.ts",
     "test:db-readiness": "tsx tests/checker-db-readiness.ts",
+    "test:security": "tsx --require ./tests/_stub-server-only.cjs tests/production-readiness.ts",
     "qa:checker-db": "tsx scripts/check-resume-checker-db-readiness.ts",
     "qa:providers": "tsx scripts/check-provider-readiness.ts",
     "qa:db": "tsx --require ./tests/_stub-server-only.cjs tests/_integration.ts",
     "qa:loop": "tsx --require ./tests/_stub-server-only.cjs tests/_loop-quality.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.109.1",
     "@clerk/nextjs": "^7.5.3",
     "@react-pdf/renderer": "^4.5.1",
     "@supabase/supabase-js": "^2.108.2",
@@ -53,5 +54,10 @@
     "tailwindcss": "^4",
     "tsx": "^4.23.0",
     "typescript": "^5"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "8.5.10"
+    }
   }
 }

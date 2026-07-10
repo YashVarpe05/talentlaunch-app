@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { resetMockDb, signInAsMockUser } from "./helpers";
+import { makeResumeDocx, resetMockDb, signInAsMockUser } from "./helpers";
 
 const RESUME_TEXT = `# Aditya Bhagat
 adityabhagat007@gmail.com | +91 98765 43210
@@ -22,11 +22,12 @@ test("Resume upload and ATS match scoring flow", async ({ page, context }) => {
 
   await page.goto("/dashboard/resume");
 
-  // Upload the text-based resume
+  // Upload a real DOCX so the test exercises production file validation.
+  const resume = await makeResumeDocx(RESUME_TEXT);
   await page.setInputFiles("input[type='file']", {
-    name: "resume.txt",
-    mimeType: "text/plain",
-    buffer: Buffer.from(RESUME_TEXT),
+    name: "resume.docx",
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    buffer: resume,
   });
 
   // Paste a job description containing skills

@@ -9,16 +9,18 @@ import {
   RESUME_CHECKER_MIGRATION_PATH,
 } from "@/lib/checker-db-readiness";
 import { getCheckerPersistenceStatus } from "@/lib/resume-checker-persistence";
+import { getAdminResumeAnalytics, type AdminResumeAnalytics } from "@/lib/admin-resume-analytics";
 
 export default async function AdminOverviewPage() {
   const admin = await getCurrentAdmin();
   if (!admin) return null;
 
-  const [overview, pricing, integrations, checkerPersistence] = await Promise.all([
+  const [overview, pricing, integrations, checkerPersistence, resumeAnalytics] = await Promise.all([
     getAdminOverview(),
     getProjectUnlockPricing(),
     listIntegrationAdminViews(),
     getCheckerPersistenceStatus(),
+    getAdminResumeAnalytics(),
   ]);
 
   const configuredIntegrations = integrations.filter((item) =>
@@ -28,9 +30,9 @@ export default async function AdminOverviewPage() {
   return (
     <div className="space-y-6">
       {/* Metrics Row */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
         <MetricCard
-          label="Users"
+          label="Total Users"
           value={overview.users}
           icon={
             <svg className="h-5 w-5 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
@@ -38,6 +40,16 @@ export default async function AdminOverviewPage() {
             </svg>
           }
           glowColor="rgba(56, 189, 248, 0.1)"
+        />
+        <MetricCard
+          label="Active Users"
+          value={overview.activeUsers}
+          icon={
+            <svg className="h-5 w-5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+          }
+          glowColor="rgba(16, 185, 129, 0.1)"
         />
         <MetricCard
           label="Admins"
@@ -70,8 +82,8 @@ export default async function AdminOverviewPage() {
           glowColor="rgba(192, 132, 252, 0.1)"
         />
         <MetricCard
-          label="Payments"
-          value={overview.payments}
+          label="Successful Payments"
+          value={overview.successfulPayments}
           icon={
             <svg className="h-5 w-5 text-pink-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
               <path strokeLinecap="round" strokeLinejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
@@ -80,14 +92,64 @@ export default async function AdminOverviewPage() {
           glowColor="rgba(244, 63, 94, 0.1)"
         />
         <MetricCard
-          label="Revenue"
-          value={`₹${Math.round(overview.revenuePaise / 100).toLocaleString("en-IN")}`}
+          label="Total Payments"
+          value={overview.totalPayments}
+          icon={
+            <svg className="h-5 w-5 text-pink-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+            </svg>
+          }
+          glowColor="rgba(244, 63, 94, 0.1)"
+        />
+        <MetricCard
+          label="Pending Payments"
+          value={overview.pendingPayments}
+          icon={
+            <svg className="h-5 w-5 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          }
+          glowColor="rgba(245, 158, 11, 0.1)"
+        />
+        <MetricCard
+          label="Failed Payments"
+          value={overview.failedPayments}
+          icon={
+            <svg className="h-5 w-5 text-rose-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m0 3.75h.008M4.5 19.5h15L12 4.5l-7.5 15z" />
+            </svg>
+          }
+          glowColor="rgba(251, 113, 133, 0.1)"
+        />
+        <MetricCard
+          label="Total Revenue"
+          value={`Rs ${Math.round(overview.revenuePaise / 100).toLocaleString("en-IN")}`}
           icon={
             <svg className="h-5 w-5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M12 16v1M3 12a9 9 0 1118 0 9 9 0 01-18 0z" />
             </svg>
           }
           glowColor="rgba(16, 185, 129, 0.1)"
+        />
+        <MetricCard
+          label="ARPU"
+          value={`Rs ${Math.round(overview.averageRevenuePerUserPaise / 100).toLocaleString("en-IN")}`}
+          icon={
+            <svg className="h-5 w-5 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3 17l6-6 4 4 8-8" />
+            </svg>
+          }
+          glowColor="rgba(56, 189, 248, 0.1)"
+        />
+        <MetricCard
+          label="New Paying Users"
+          value={overview.newPayingUsers}
+          icon={
+            <svg className="h-5 w-5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M18 7v4m0 0v4m0-4h4m-4 0h-4M6 20a6 6 0 1112 0H6z" />
+            </svg>
+          }
+          glowColor="rgba(99, 102, 241, 0.1)"
         />
         <MetricCard
           label="Audit Events"
@@ -101,14 +163,22 @@ export default async function AdminOverviewPage() {
         />
       </div>
 
+      <ResumeIntelligencePanel analytics={resumeAnalytics} />
+
       {/* Analytics Trend & Live Telemetry Layout */}
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Left 2 Cols: Custom SVG Charts */}
         <div className="lg:col-span-2">
           <AdminCharts
-            revenueTrend={overview.revenueTrend}
+            revenueByDay={overview.revenueByDay}
+            revenueByWeek={overview.revenueByWeek}
+            revenueByMonth={overview.revenueByMonth}
+            revenueByYear={overview.revenueByYear}
+            newPayingUsersByDay={overview.newPayingUsersByDay}
             signupTrend={overview.signupTrend}
             pushTrend={overview.pushTrend}
+            revenueByPlan={overview.revenueByPlan}
+            subscriptionCounts={overview.subscriptionCounts}
           />
         </div>
 
@@ -124,7 +194,7 @@ export default async function AdminOverviewPage() {
                 <div className="flex items-center justify-between gap-2">
                   <span className={`rounded px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase ${
                     evt.type === "payment"
-                      ? evt.status === "paid" ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-rose-500/10 text-rose-400 border border-rose-500/20"
+                      ? evt.status === "successful" ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-rose-500/10 text-rose-400 border border-rose-500/20"
                       : evt.type === "user"
                         ? "bg-sky-500/10 text-sky-400 border border-sky-500/20"
                         : evt.type === "push"
@@ -207,6 +277,29 @@ export default async function AdminOverviewPage() {
       </div>
     </div>
   );
+}
+
+function ResumeIntelligencePanel({ analytics }: { analytics: AdminResumeAnalytics }) {
+  const maxIssue = Math.max(...analytics.commonIssues.map((item) => item.count), 1);
+  return (
+    <section className="border-t border-white/10 pt-6">
+      <div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="text-lg font-semibold">Resume intelligence</h3><p className="mt-1 text-sm text-foreground/45">Checker quality, common issues, improvement, job match, and feature usage from saved reports.</p></div><Link href="/dashboard/checker" className="rounded-lg border border-white/10 px-3 py-2 text-xs text-foreground/60 hover:bg-white/5">Open checker</Link></div>
+      {!analytics.ready && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-sm text-amber-200">Apply the checker history migration to enable resume analytics.</p>}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <ResumeMetric label="Reports" value={analytics.totalReports} /><ResumeMetric label="Users analyzed" value={analytics.usersAnalyzed} /><ResumeMetric label="Average score" value={`${analytics.averageScore}%`} /><ResumeMetric label="Average JD match" value={analytics.averageJobMatch == null ? "-" : `${analytics.averageJobMatch}%`} /><ResumeMetric label="Average improvement" value={`${analytics.averageImprovement >= 0 ? "+" : ""}${analytics.averageImprovement} pts`} />
+      </div>
+      <div className="mt-4 grid gap-4 xl:grid-cols-2">
+        <div className="rounded-lg border border-white/10 bg-white/[0.02] p-5"><h4 className="text-sm font-medium">Most common issues</h4><div className="mt-4 space-y-3">{analytics.commonIssues.map((item) => <div key={item.id}><div className="flex justify-between text-xs"><span>{item.label}</span><span className="text-foreground/40">{item.count}</span></div><div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full bg-rose-400" style={{ width: `${Math.max(4, item.count / maxIssue * 100)}%` }} /></div></div>)}{analytics.commonIssues.length === 0 && <p className="text-xs text-foreground/40">No saved issues yet.</p>}</div></div>
+        <div className="rounded-lg border border-white/10 bg-white/[0.02] p-5"><h4 className="text-sm font-medium">Category averages</h4><div className="mt-4 grid gap-3 sm:grid-cols-2">{analytics.categoryAverages.map((item) => <div key={item.id} className="border-l-2 border-sky-400/40 pl-3"><p className="text-xs text-foreground/50">{item.label}</p><p className="mt-1 text-lg font-semibold">{item.averageScore}%</p></div>)}{analytics.categoryAverages.length === 0 && <p className="text-xs text-foreground/40">No category data yet.</p>}</div></div>
+      </div>
+      <div className="mt-4 rounded-lg border border-white/10 bg-white/[0.02] p-5"><div className="flex items-center justify-between gap-3"><h4 className="text-sm font-medium">14-day score trend</h4><span className="text-xs text-foreground/40">Daily average from saved reports</span></div><div className="mt-4 grid h-32 grid-cols-14 items-end gap-1" aria-label="Resume score trend">{analytics.scoreTrend.map((point) => <div key={point.date} className="flex h-full min-w-0 items-end" title={`${point.date}: ${point.averageScore}% from ${point.reports} report(s)`}><div className={`w-full rounded-t-sm ${point.reports ? "bg-sky-400" : "bg-white/8"}`} style={{ height: `${point.reports ? Math.max(4, point.averageScore) : 2}%` }} /></div>)}</div></div>
+      <div className="mt-4 flex flex-wrap gap-2 text-xs text-foreground/50">{analytics.featureUsage.map((item) => <span key={item.id} className="rounded-lg border border-white/10 px-3 py-1.5">{item.label}: {item.count}</span>)}<span className="rounded-lg border border-white/10 px-3 py-1.5">Improved users: {analytics.improvedUsers}</span></div>
+    </section>
+  );
+}
+
+function ResumeMetric({ label, value }: { label: string; value: string | number }) {
+  return <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4"><p className="text-xs text-foreground/40">{label}</p><p className="mt-1 text-xl font-semibold">{value}</p></div>;
 }
 
 function CheckerHistoryPanel({

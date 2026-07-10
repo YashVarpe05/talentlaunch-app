@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { ensureAppUser } from "@/lib/users";
-import { planAllows } from "@/lib/plans";
+import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
 import { isUsingMockAi } from "@/lib/ai";
 import { LinkedInFlow } from "@/components/linkedin/linkedin-flow";
+import { getCurrentBaseResumeLinkedInUrl } from "@/lib/base-resume";
 
 export const metadata = {
   title: "LinkedIn Optimization",
@@ -11,8 +11,9 @@ export const metadata = {
 
 export default async function LinkedInPage() {
   const user = await ensureAppUser();
-  const canUse = planAllows(user?.current_plan ?? "free", "linkedin");
+  const canUse = await appUserAllowsConfiguredFeature(user, "linkedin");
   const usingMockAi = await isUsingMockAi();
+  const initialProfileUrl = user ? await getCurrentBaseResumeLinkedInUrl(user.id) : null;
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -42,12 +43,11 @@ export default async function LinkedInPage() {
         <>
           {usingMockAi && (
             <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
-              Dev mode — analysis uses the built-in mock engine. Set <code>GEMINI_API_KEY</code>{" "}
-              (free) or <code>ANTHROPIC_API_KEY</code> for real AI analysis.
+              Dev mode — analysis uses the built-in mock engine. Configure an enabled provider and model in Admin → AI for generated analysis.
             </p>
           )}
           <div className="mt-8">
-            <LinkedInFlow />
+            <LinkedInFlow initialProfileUrl={initialProfileUrl ?? ""} />
           </div>
         </>
       )}

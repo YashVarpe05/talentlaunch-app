@@ -1,16 +1,17 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
-import { createRepo, isGithubConfigured, pushFiles } from "@/lib/github";
+import { getAuthUserId } from "@/lib/server-auth";
+import { createRepo, isGithubConfigured, isGithubDevModeAllowed, pushFiles } from "@/lib/github";
 import { getIntegration, recordProject } from "@/lib/github-store";
 import { getTemplateForUser } from "@/lib/admin-projects";
 import { generateReadme } from "@/lib/ai";
 import { ensureAppUser } from "@/lib/users";
 import { ensureFreeProjectUnlock } from "@/lib/project-unlocks";
+import { withAiRequestContext } from "@/lib/llm";
 
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
-	const { userId } = await auth();
+	const userId = await getAuthUserId();
 	if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 	await ensureAppUser();
 
@@ -38,18 +39,23 @@ export async function POST(req: Request) {
 		);
 	}
 
-	const readme = await generateReadme({
-		name: template.name,
-		title: template.title,
-		description: template.description,
-		skills: template.skills,
-		fileTree: template.files.map((f) => f.path),
-	});
+	const readme = await withAiRequestContext(userId, () =>
+		generateReadme({
+			name: template.name,
+			title: template.title,
+			description: template.description,
+			skills: template.skills,
+			fileTree: template.files.map((f) => f.path),
+		}),
+	);
 	const sourceFiles = template.files.filter((file) => file.path.toLowerCase() !== "readme.md");
 	const files = [...sourceFiles, { path: "README.md", content: readme }];
 
 	// ── Dry-run mode (no GitHub OAuth app configured): simulate the push.
 	if (!(await isGithubConfigured())) {
+		if (!isGithubDevModeAllowed()) {
+			return NextResponse.json({ error: "GitHub OAuth is not configured." }, { status: 503 });
+		}
 		await new Promise((r) => setTimeout(r, 1200));
 		const repoUrl = `https://github.com/dev-user/${template.name}`;
 		await recordProject({

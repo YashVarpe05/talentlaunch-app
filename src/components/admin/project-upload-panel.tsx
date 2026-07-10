@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import JSZip from "jszip";
 import {
   MAX_PROJECT_IMPORT_BYTES,
@@ -27,6 +27,18 @@ type Suggested = {
   category: string;
 } | null;
 
+const CREATE_STAGES = [
+  "Initializing template",
+  "Reading project files",
+  "Parsing metadata",
+  "Validating structure",
+  "Generating project JSON",
+  "Detecting technologies",
+  "Normalizing tags and track",
+  "Saving database records",
+  "Running final validation",
+];
+
 export function ProjectUploadPanel({
   categories,
   defaultFilesJson,
@@ -42,8 +54,18 @@ export function ProjectUploadPanel({
   const [busy, setBusy] = useState(false);
   const [repoUrl, setRepoUrl] = useState("");
   const [suggested, setSuggested] = useState<Suggested>(null);
+  const [createStage, setCreateStage] = useState<number | null>(null);
   const [importing, startImport] = useTransition();
   const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (createStage === null) return;
+    if (createStage >= CREATE_STAGES.length - 1) return;
+    const timer = window.setTimeout(() => {
+      setCreateStage((current) => (current === null ? null : Math.min(current + 1, CREATE_STAGES.length - 1)));
+    }, createStage < 3 ? 350 : 650);
+    return () => window.clearTimeout(timer);
+  }, [createStage]);
 
   function importFromUrl() {
     setError("");
@@ -169,7 +191,7 @@ export function ProjectUploadPanel({
         <div>
           <h2 className="text-sm font-semibold">Upload project template</h2>
           <p className="mt-1 text-xs text-foreground/45">
-            Import from a GitHub repo URL, a ZIP, a folder, or paste JSON. Secrets, binaries, README files, and build folders are filtered out.
+            Import from a GitHub repo URL, a ZIP, a folder, or paste JSON. Secrets, binaries, and build folders are filtered out.
           </p>
         </div>
         <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] text-foreground/55">
@@ -258,7 +280,12 @@ export function ProjectUploadPanel({
         </div>
       )}
 
-      <form ref={formRef} action={createProjectAction} className="mt-5 space-y-4">
+      <form
+        ref={formRef}
+        action={createProjectAction}
+        onSubmit={() => setCreateStage(0)}
+        className="mt-5 space-y-4"
+      >
         <input type="hidden" name="filesJson" value={filesJson} readOnly />
         <Field label="Repo name">
           <input name="name" required placeholder="ai-interview-prep" className="field" />
@@ -322,11 +349,30 @@ export function ProjectUploadPanel({
             className="field font-mono text-xs"
           />
         </Field>
+        {createStage !== null && (
+          <div className="rounded-xl border border-brand/20 bg-brand/[0.06] p-3">
+            <p className="text-xs font-medium text-brand-light">Creating template</p>
+            <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+              {CREATE_STAGES.map((stage, index) => (
+                <div
+                  key={stage}
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                    index <= createStage
+                      ? "border-emerald-400/25 bg-emerald-400/[0.08] text-emerald-200"
+                      : "border-white/10 bg-black/15 text-foreground/35"
+                  }`}
+                >
+                  {index < createStage ? "✓" : index === createStage ? "•" : "○"} {stage}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <button
-          disabled={busy}
+          disabled={busy || createStage !== null}
           className="rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Create template
+          {createStage !== null ? "Creating template..." : "Create template"}
         </button>
       </form>
     </section>

@@ -66,6 +66,8 @@ import {
 import { countSkill, textHasSkill } from "./skill-match";
 import { structureResume, analyzeTimeline } from "./resume-structured";
 import type { CheckResult } from "./resume-checker";
+import { guessName } from "./profile-personalization";
+import { allowPrivateAiEndpoints, assertSafeOutboundUrl } from "./network-security";
 
 async function getAiServiceRuntimeConfig(): Promise<{ url: string; token: string }> {
   const config = await getIntegrationRuntimeConfig("ai_service");
@@ -87,13 +89,20 @@ async function requestAiService<T>(
 ): Promise<T | null> {
   const service = await getAiServiceRuntimeConfig();
   if (!service.url) return null;
-  const res = await fetch(`${service.url}${path}`, {
+  const allowPrivateNetwork = allowPrivateAiEndpoints();
+  const url = await assertSafeOutboundUrl(`${service.url}${path}`, {
+    allowHttp: allowPrivateNetwork,
+    allowPrivateNetwork,
+  });
+  const res = await fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       ...(service.token ? { "X-Internal-Token": service.token } : {}),
     },
     body: JSON.stringify(body),
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`AI service ${label} failed: ${res.status}`);
   return (await res.json()) as T;
@@ -126,6 +135,10 @@ export async function matchResume(input: MatchInput): Promise<MatchResult> {
     "/match",
   );
   if (serviceResult) return serviceResult;
+  return mockMatch(input);
+}
+
+export function matchResumeDeterministic(input: MatchInput): MatchResult {
   return mockMatch(input);
 }
 
@@ -491,14 +504,6 @@ function starify(text: string, skill: string): string {
   return `${verb} ${lowerFirst(body)} using ${skill}, ${metric}.`;
 }
 
-function guessName(text: string): string {
-  const first = text
-    .split("\n")
-    .map((l) => l.trim())
-    .find((l) => l.length > 0 && l.length < 40 && !/@|\d{3}/.test(l));
-  return first ?? "Your Name";
-}
-
 function guessEducation(text: string): string {
   const line = text
     .split("\n")
@@ -546,6 +551,12 @@ export type LinkedInResult = {
 };
 
 export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInResult> {
+  // Structural scoring is deterministic in every mode. AI only enriches the
+  // wording, so provider changes cannot alter the audit itself.
+  const audit = auditLinkedIn(input.profileText, findSkills(input.jdText));
+  if (process.env.PLAYWRIGHT_TEST === "true") {
+    return { ...mockLinkedIn(input), score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
+  }
   const serviceResult = await requestAiService<LinkedInResult>(
     "/linkedin/analyze",
     {
@@ -555,11 +566,12 @@ export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInRes
     },
     "/linkedin/analyze",
   );
-  if (serviceResult) return serviceResult;
+  if (serviceResult) {
+    return { ...serviceResult, score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
+  }
   // Deterministic audit runs first in every mode: the score, breakdown and
   // structural checks never depend on the LLM (consistent, instant, free) —
   // the LLM contributes the rewrites, checklist and content ideas on top.
-  const audit = auditLinkedIn(input.profileText, findSkills(input.jdText));
   if (await isLlmConfigured()) {
     try {
       const llm = await llmAnalyzeLinkedIn(input, audit);
@@ -749,8 +761,8 @@ MIT
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// In-house LLM implementations (Phase 6). Active when ANTHROPIC_API_KEY
-// is set; callers fall back to the mocks above on any failure.
+// Provider-agnostic AI implementations. The shared orchestrator selects the
+// configured model chain; callers retain deterministic fallbacks on failure.
 // Note: matchResume stays deterministic on purpose — scoring must be
 // instant, explainable and free (it re-runs on every editor keystroke).
 // ─────────────────────────────────────────────────────────────────────
@@ -763,6 +775,8 @@ const HONESTY_RULES = `HARD RULES — NEVER VIOLATE:
 async function llmOptimizeResume(input: OptimizeInput): Promise<OptimizeResult> {
   const gaps = mockMatch(input); // deterministic gap analysis feeds the prompt
   return generateJSON<OptimizeResult>({
+    feature: "resume_optimize",
+    agent: "resume",
     system: `Act as a Senior Talent Acquisition Manager with 15+ years of Fortune 500 and Indian campus hiring experience. You rewrite resumes to be ATS-safe and tightly matched to a specific job description, and you explain every change you make.
 
 ATS rules: single column; standard section headings (Professional Summary, Skills, Experience, Projects, Education); simple bullet points starting with strong action verbs; STAR method (situation-task-action-result) with measurable outcomes; no tables, images or columns.
@@ -800,6 +814,8 @@ async function llmAnalyzeLinkedIn(
 ): Promise<LinkedInResult> {
   const failedChecks = audit.checks.filter((c) => !c.passed).map((c) => `- ${c.label}: ${c.detail}`);
   const result = await generateJSON<LinkedInResult>({
+    feature: "linkedin_analyze",
+    agent: "linkedin",
     system: `Act as a senior tech recruiter who reviews hundreds of LinkedIn profiles for early-career hires in India. Recruiters find candidates via keyword search (headline and Skills weigh heaviest) and judge them in seconds via the headline and About section — they check LinkedIn before every interview.
 
 Produce a prioritized, concrete checklist — every suggestion must be copy-paste ready, not generic advice. Also produce 3 LinkedIn post ideas grounded ONLY in the candidate's real projects/experience (consistent posting about projects and learning is how students earn recruiter visibility). If the profile shows no projects, frame each idea as a build-and-share plan ("Build a small X this week, then post what you learned…") — never word an idea as if existing work exists when it doesn't.
@@ -863,6 +879,8 @@ Analyze and return: a 0-100 score, a verdict (a short punchy label of AT MOST 5 
 
 async function llmGenerateReadme(input: ReadmeInput): Promise<string> {
   const markdown = await generateText({
+    feature: "github_readme",
+    agent: "github",
     system: `You write professional GitHub READMEs that make student portfolio projects look credible to recruiters. Output ONLY the raw Markdown of the README — no preamble, no code fence around the whole document.`,
     prompt: `Write a complete README.md for this project:
 
@@ -1114,6 +1132,8 @@ async function llmGenerateInterviewPrep(input: InterviewPrepInput): Promise<Inte
   const company = input.company?.trim() || "";
   const role = input.roleTitle?.trim() || firstLine(input.jdText) || "the advertised role";
   return generateJSON<InterviewPrep>({
+    feature: "interview_prep",
+    agent: "career",
     system: `You are an expert interview coach for Indian campus placements and early-career tech hiring. For one specific job, you predict the questions this interview is most likely to ask and prepare the candidate to answer them from their REAL experience.
 
 Questions: 8-10 total, mixed kinds — "technical" questions grounded in the JD's stack (including 1-2 probing skills the candidate is missing, to prep an honest answer), "behavioral" classics tailored to this candidate, and "role" questions (why this company/role). For each: why_asked (what the interviewer is really probing, one sentence) and answer_guide (a STAR outline that references the candidate's actual resume projects/experience — never a generic script).
@@ -1165,6 +1185,8 @@ async function llmGenerateApplicationKit(input: ApplicationKitInput): Promise<Ap
   const company = input.company?.trim() || "";
   const role = input.roleTitle?.trim() || firstLine(input.jdText) || "the advertised role";
   return generateJSON<ApplicationKit>({
+    feature: "application_kit",
+    agent: "job_description",
     system: `You are an expert application coach for Indian campus placements and early-career tech hiring. For one specific job, you produce a complete Application Kit the candidate can copy-paste: a tailored ATS-safe resume, a cover letter, and answers to the standard application-form questions.
 
 Cover letter: Markdown, 150-220 words, specific to this company and role, no clichés ("esteemed organization", "dynamic environment"), confident but honest.
@@ -1212,7 +1234,7 @@ Produce the full Application Kit for this exact job.`,
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// Resume Checker — HR Red Flags (Phase: Enhancv-style report).
+// Resume Checker — HR Red Flags report.
 //   LLM-as-skeptical-recruiter. Two checks: Credibility (internal
 //   consistency) and Interview Risks (the exact questions a recruiter
 //   would probe, + a pre-emptive fix). Seeded with the DETERMINISTIC
@@ -1232,6 +1254,7 @@ type RedFlagsRaw = {
 export async function generateResumeRedFlags(input: {
   resumeText: string;
   now?: Date;
+  targetRole?: string | null;
 }): Promise<CheckResult[]> {
   if (process.env.PLAYWRIGHT_TEST === "true") return [];
   if (!(await isLlmConfigured())) return []; // free rule report stands alone
@@ -1241,11 +1264,14 @@ export async function generateResumeRedFlags(input: {
   const timeline = analyzeTimeline(s.experience, now);
   const facts = timeline.length ? timeline.map((t) => `- ${t.detail} (${t.raw})`).join("\n") : "- none detected";
   const today = now.toISOString().slice(0, 10);
+  const targetRole = input.targetRole?.trim() || "the candidate's target role";
 
   let out: RedFlagsRaw;
   try {
     out = await generateJSON<RedFlagsRaw>({
-      system: `You are a skeptical technical recruiter reviewing a resume for internal consistency and interview readiness before a screening call. Today's date is ${today}.
+      feature: "resume_check",
+      agent: "resume",
+      system: `You are a skeptical technical recruiter reviewing a resume for internal consistency and interview readiness before a ${targetRole} screening call. Today's date is ${today}.
 
 Assess two things:
 1. CREDIBILITY — chronological problems (overlapping or future-dated roles), title/responsibility mismatches (does the described work match the seniority the title implies?), and claims with no supporting detail (a tool/scale/outcome named nowhere else).
@@ -1259,7 +1285,7 @@ ${facts}
 CANDIDATE'S RESUME:
 ${input.resumeText}
 
-Return: a short credibility verdict (max 12 words), up to 4 "what looks credible" trust signals, up to 5 credibility risks (title, the exact evidence text, a one-sentence explanation, a concrete fix), and up to 5 interview risks (the claim quoted from the resume, the recruiter's probing question, and a one-line fix).`,
+Return: a short credibility verdict (max 12 words), up to 4 "what looks credible" trust signals, up to 5 credibility risks (title, the exact evidence text, a one-sentence explanation, a concrete fix), and up to 5 interview risks for ${targetRole} (the claim quoted from the resume, the recruiter's probing question, and a one-line fix).`,
       schema: {
         type: "object",
         properties: {
@@ -1369,6 +1395,8 @@ export async function improveResumeLine(input: ImproveInput): Promise<string> {
   if (!(await isLlmConfigured())) return mockImproveLine(input);
   try {
     const out = await generateJSON<{ improved: string }>({
+      feature: "resume_optimize",
+      agent: "resume",
       system: `You are an expert resume writer. Rewrite a SINGLE resume ${input.kind} to be sharper and ATS-friendly. Keep it ONE line (no line breaks), roughly the same length, first-person implied (no "I"). ${
         input.kind === "bullet"
           ? "Start with a strong action verb and show a measurable result."
@@ -1408,7 +1436,7 @@ function mockImproveLine(input: ImproveInput): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// Resume Checker — LinkedIn Compatibility (Enhancv-style cross-check).
+// Resume Checker — LinkedIn Compatibility cross-check.
 //   Diffs the resume against the candidate's LinkedIn PDF export: title
 //   wording, tenure/end-dates, roles present on one profile but not the
 //   other, name/education mismatches. Recruiters cross-check both during
@@ -1439,6 +1467,8 @@ export async function generateLinkedInDiff(input: {
   let out: LinkedInDiffRaw;
   try {
     out = await generateJSON<LinkedInDiffRaw>({
+      feature: "resume_check",
+      agent: "resume",
       system: `You are a recruiter cross-checking a candidate's resume against their LinkedIn profile during screening. Find differences that create doubt: job-title wording, employment dates/tenure (especially end-dates and "Present" vs a fixed date), roles listed on one profile but missing from the other, and name/education mismatches.
 
 For each difference give the exact resume value, the exact LinkedIn value, and a one-line fix (usually: make them match). Also give a short overall verdict and an "experience signal" (does LinkedIn make the candidate look more or less experienced than the resume?).
@@ -1547,6 +1577,8 @@ export async function suggestProjectMeta(
 
   try {
     const out = await generateJSON<SuggestedProjectMeta>({
+      feature: "project_metadata",
+      agent: "project",
       system: `You classify a coding project for a student portfolio catalog. Given its files, produce concise, accurate metadata. category MUST be one of: dsa (data structures/algorithms/core CS), web_dev (web/frontend/backend/full-stack), ai_ml (AI/ML/data). skills = real technologies actually used (from manifests/imports), max 10. tags = 2-5 short lowercase labels (e.g. frontend, api, beginner). title = a clean human title. description = 1-2 recruiter-facing sentences on what it demonstrates. Never invent technologies not present in the files.`,
       prompt: `FILE LIST:\n${fileList}\n\nFILE SAMPLES:\n${sample.join("\n\n")}`,
       maxTokens: 1024,
@@ -1593,6 +1625,8 @@ export async function generateProfileReadme(input: ProfileReadmeInput): Promise<
     .join("\n");
 
   return generateText({
+    feature: "github_readme",
+    agent: "github",
     system: `You write a professional GitHub PROFILE README (the special USERNAME/USERNAME repo shown on the profile page) for an early-career developer in India. Output GitHub-flavored Markdown only — no code fences around the whole thing, no preamble.
 
 Structure: a short header line with name/handle and a one-line tagline; a brief "About Me" (2-3 sentences); a "Tech Stack" section listing ONLY the languages/tools evident from their repos; a "Featured Projects" section linking 3-4 of their real repos with a one-line value statement each (link as https://github.com/${input.username}/REPO); and a "Connect" line.
@@ -1628,6 +1662,8 @@ export async function generateCoverLetter(input: CoverLetterInput): Promise<stri
   const role = input.role?.trim() || firstLine(input.jdText) || "the advertised role";
   try {
     return await generateText({
+      feature: "cover_letter",
+      agent: "career",
       system: `Act as an executive career coach writing a cover letter for an early-career candidate in India. Write a natural, specific, confident letter (3-4 short paragraphs) that connects the candidate's REAL experience directly to this role, avoids clichés ("I am writing to apply…", "team player", "hard-working"), and ends with a confident call to action.
 
 ${HONESTY_RULES}

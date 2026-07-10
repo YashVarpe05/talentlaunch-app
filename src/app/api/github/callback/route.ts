@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { auth } from "@clerk/nextjs/server";
+import { getAuthUserId } from "@/lib/server-auth";
 import { callbackUrl, exchangeCode, getUser } from "@/lib/github";
 import { saveIntegration } from "@/lib/github-store";
 import { ensureAppUser } from "@/lib/users";
@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 // Step 2 of OAuth: GitHub redirects back with ?code&state.
 // Browser-facing — failures redirect with ?error= (consumed by github-flow).
 export async function GET(req: Request) {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) return NextResponse.redirect(new URL("/sign-in", req.url));
 
   const fail = (reason: string) =>

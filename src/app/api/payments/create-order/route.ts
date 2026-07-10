@@ -1,11 +1,18 @@
 import { NextResponse } from "next/server";
-import { PLANS, isPaidPlanId, planRank } from "@/lib/plans";
 import { getRazorpayRuntimeConfig, isPaymentsConfigured, razorpay } from "@/lib/razorpay";
-import { recordPayment, upgradeUserPlan } from "@/lib/billing";
+import { getPaymentByOrderId, recordPayment, upgradeUserPlan } from "@/lib/billing";
 import { ensureAppUser } from "@/lib/users";
 import { getTemplateForUser } from "@/lib/admin-projects";
 import { getProjectUnlockStatus, grantProjectUnlock } from "@/lib/project-unlocks";
 import { getAuthUserId } from "@/lib/server-auth";
+import {
+  applyPricingCoupon,
+  choosePlanPrice,
+  getPurchasablePlan,
+  getSubscriptionPlan,
+  hasUsedPlanTrial,
+  recordCouponRedemption,
+} from "@/lib/pricing";
 
 export const runtime = "nodejs";
 
@@ -18,64 +25,124 @@ export async function POST(req: Request) {
     return createProjectUnlockOrder(userId, String(body.templateId ?? ""));
   }
 
-  const { planId } = body;
-  if (!isPaidPlanId(planId)) {
-    return NextResponse.json({ error: "Invalid plan." }, { status: 400 });
+  const planId = String(body.planId ?? "");
+  const plan = await getPurchasablePlan(planId);
+  const price = plan ? choosePlanPrice(plan, body.billingPeriod) : null;
+  if (!plan || !price) return NextResponse.json({ error: "Invalid plan." }, { status: 400 });
+  if (price.period === "trial" && await hasUsedPlanTrial(userId, planId)) {
+    return NextResponse.json({ error: "This trial has already been used by your account." }, { status: 409 });
   }
-  const plan = PLANS[planId];
 
-  // Never sell a downgrade: buying a tier at or below the current one is a mistake.
+  const coupon = await applyPricingCoupon({
+    code: typeof body.couponCode === "string" ? body.couponCode : null,
+    userId,
+    planId,
+    amount: price.amount,
+    currency: price.currency,
+  });
+  if (!coupon.ok) return NextResponse.json({ error: coupon.error }, { status: 400 });
+  const taxableAmount = coupon.finalAmount;
+  const taxAmount = Math.round(taxableAmount * (plan.taxPercent / 100));
+  const finalAmount = taxableAmount + taxAmount;
+
   const user = await ensureAppUser();
   const current = user?.current_plan ?? "free";
-  if (current !== "free" && planRank(planId) <= planRank(current)) {
+  const currentPlan = await getSubscriptionPlan(current);
+  const sameRecurringPlan = current === planId && price.period !== "lifetime";
+  if (!sameRecurringPlan && current !== "free" && plan.displayOrder <= (currentPlan?.displayOrder ?? 0)) {
+    return NextResponse.json({ error: "You already have this plan or a higher one." }, { status: 400 });
+  }
+
+  const paymentMetadata = {
+    billingPeriod: price.period,
+    baseAmount: price.amount,
+    planLabel: plan.name,
+    couponId: coupon.couponId ?? null,
+    couponCode: coupon.code ?? null,
+    discountAmount: coupon.discountAmount,
+    taxPercent: plan.taxPercent,
+    taxAmount,
+  };
+
+  const paymentsConfigured = await isPaymentsConfigured();
+  const mockCheckoutAllowed = process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_TEST === "true";
+  if (finalAmount > 0 && !paymentsConfigured && !mockCheckoutAllowed) {
     return NextResponse.json(
-      { error: "You already have this plan (or a higher one) — nothing to buy." },
-      { status: 400 },
+      { error: "Payments are temporarily unavailable. Please try again later." },
+      { status: 503 },
     );
   }
 
-  // ── Mock mode (no Razorpay keys): upgrade instantly so gating is testable.
-  if (!(await isPaymentsConfigured())) {
-    const { ok } = await upgradeUserPlan(userId, planId);
+  if (finalAmount === 0 || !paymentsConfigured) {
+    const orderId = `mock_plan_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const recorded = await recordPayment({
+      userId,
+      planId,
+      orderId,
+      amount: finalAmount,
+      currency: price.currency,
+      provider: finalAmount === 0 ? "coupon" : "mock",
+      status: "paid",
+      metadata: paymentMetadata,
+    });
+    const payment = recorded ? await getPaymentByOrderId(orderId) : null;
+    const { ok } = await upgradeUserPlan(userId, planId, {
+      billingPeriod: price.period,
+      paymentId: payment?.id ?? null,
+      source: finalAmount === 0 ? "coupon" : "mock",
+    });
     if (!ok) {
-      return NextResponse.json(
-        { error: "Supabase isn't configured — can't save the plan. Add SUPABASE_* keys." },
-        { status: 500 },
-      );
+      return NextResponse.json({ error: "Supabase is not ready, so the plan could not be saved." }, { status: 500 });
     }
-    await recordPayment({ userId, planId, amount: plan.amount, status: "paid" });
-    return NextResponse.json({ mock: true, plan: planId });
+    if (payment?.id && coupon.couponId) {
+      await recordCouponRedemption({
+        couponId: coupon.couponId,
+        userId,
+        paymentId: payment.id,
+        planId,
+        discountAmount: coupon.discountAmount,
+        currency: price.currency,
+      });
+    }
+    return NextResponse.json({ mock: true, plan: planId, billingPeriod: price.period });
   }
 
-  // ── Real Razorpay order.
   const client = await razorpay();
   const config = await getRazorpayRuntimeConfig();
   const order = await client.orders.create({
-    amount: plan.amount,
-    currency: "INR",
-    receipt: `tl_${planId}_${Date.now()}`,
-    notes: { plan: planId, userId },
+    amount: finalAmount,
+    currency: price.currency,
+    receipt: `tl_plan_${Date.now()}`,
+    notes: {
+      plan: planId,
+      userId,
+      billingPeriod: price.period,
+      couponId: coupon.couponId ?? "",
+      discountAmount: String(coupon.discountAmount),
+      taxAmount: String(taxAmount),
+      taxPercent: String(plan.taxPercent),
+    },
   });
   const recorded = await recordPayment({
     userId,
     planId,
     orderId: order.id,
-    amount: plan.amount,
-    currency: "INR",
+    amount: finalAmount,
+    currency: price.currency,
     status: "created",
+    metadata: paymentMetadata,
   });
-  if (!recorded) {
-    // Order exists on Razorpay; verify() can still recover the plan from order
-    // notes, but log loudly — the payments audit row is missing.
-    console.error(`[payments] failed to record order ${order.id} for ${userId}`);
-  }
+  if (!recorded) console.error(`[payments] failed to record order ${order.id} for ${userId}`);
 
   return NextResponse.json({
     orderId: order.id,
     amount: order.amount,
     currency: order.currency,
     keyId: config.keyId,
-    planLabel: plan.label,
+    planLabel: plan.name,
+    billingPeriod: price.period,
+    discountAmount: coupon.discountAmount,
+    taxAmount,
   });
 }
 

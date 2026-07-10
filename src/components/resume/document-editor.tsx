@@ -58,6 +58,9 @@ export function DocumentEditor({
   headingCase = "uppercase",
   headingStyle = "ruled",
   rulePosition = "below",
+  contactLines = "4",
+  centerBlock = "2",
+  canvasZoom = "fit",
 }: {
   markdown: string;
   onChange: (md: string) => void;
@@ -73,6 +76,9 @@ export function DocumentEditor({
   headingCase?: EditorHeadingCase;
   headingStyle?: EditorHeadingStyle;
   rulePosition?: EditorRulePosition;
+  contactLines?: string;
+  centerBlock?: string;
+  canvasZoom?: "fit" | "100";
 }) {
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRevision = useRef(revision);
@@ -119,6 +125,8 @@ export function DocumentEditor({
             `resume-heading-case-${headingCase}`,
             `resume-heading-style-${headingStyle}`,
             `resume-rule-${rulePosition}`,
+            `resume-contact-lines-${contactLines}`,
+            `resume-center-block-${centerBlock}`,
           ].join(" "),
         },
       },
@@ -148,11 +156,13 @@ export function DocumentEditor({
             `resume-heading-case-${headingCase}`,
             `resume-heading-style-${headingStyle}`,
             `resume-rule-${rulePosition}`,
+            `resume-contact-lines-${contactLines}`,
+            `resume-center-block-${centerBlock}`,
           ].join(" "),
         },
       },
     });
-  }, [bulletStyle, density, editor, font, headingCase, headingStyle, lineHeight, rulePosition]);
+  }, [bulletStyle, centerBlock, contactLines, density, editor, font, headingCase, headingStyle, lineHeight, rulePosition]);
 
   useEffect(() => {
     return () => {
@@ -208,19 +218,24 @@ export function DocumentEditor({
 
   return (
     <div
-      className="rounded-[18px] border border-white/10 bg-[#f4f7fb] p-3 shadow-[0_24px_70px_rgba(0,0,0,0.28)]"
+      className="w-full max-w-full overflow-hidden rounded-[18px] border border-white/10 bg-[#f4f7fb] p-3 shadow-[0_24px_70px_rgba(0,0,0,0.28)]"
       data-testid="resume-document-editor"
     >
       <EditorToolbar editor={editor} busy={busy} canAi={canAi} onImprove={improveCurrentLine} />
-      <div
-        className="resume-doc mx-auto min-h-[760px] bg-[#fdfdfc] text-[#1a1a1a] shadow-[0_12px_38px_rgba(15,23,42,0.18)]"
-        data-testid="resume-document-page"
-        style={{
-          fontFamily: fontFamilyFor(font),
-          padding: paddingFor(margin, density),
-        }}
-      >
-        <EditorContent editor={editor} />
+      <div className={canvasZoom === "100" ? "overflow-x-auto pb-2" : "overflow-hidden"}>
+        <div
+          className={`resume-doc mx-auto min-h-[760px] max-w-[820px] overflow-hidden bg-[#fdfdfc] text-[#1a1a1a] shadow-[0_12px_38px_rgba(15,23,42,0.18)] ${
+            canvasZoom === "100" ? "w-[794px]" : "w-full"
+          }`}
+          data-testid="resume-document-page"
+          data-zoom={canvasZoom}
+          style={{
+            fontFamily: fontFamilyFor(font),
+            padding: paddingFor(margin, density),
+          }}
+        >
+          <EditorContent editor={editor} />
+        </div>
       </div>
     </div>
   );

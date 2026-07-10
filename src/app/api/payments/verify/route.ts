@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { getAuthUserId } from "@/lib/server-auth";
 import { razorpay, verifyCheckoutSignature } from "@/lib/razorpay";
-import { getPaymentByOrderId, markPaymentPaid, recordPayment, upgradeUserPlan } from "@/lib/billing";
-import { isPaidPlanId } from "@/lib/plans";
+import { activatePaidPlan, getPaymentByOrderId, markPaymentPaid, recordPayment } from "@/lib/billing";
 import { getTemplateForUser } from "@/lib/admin-projects";
 import { grantProjectUnlock } from "@/lib/project-unlocks";
 
@@ -23,12 +22,16 @@ function orderMoney(order: RazorpayOrderDetails, fallback?: { amount: number; cu
 }
 
 export async function POST(req: Request) {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const body = await req.json().catch(() => ({}));
   const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = body;
-  if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+  if (
+    ![razorpay_order_id, razorpay_payment_id, razorpay_signature].every(
+      (value) => typeof value === "string" && value.length > 0 && value.length <= 256,
+    )
+  ) {
     return NextResponse.json({ error: "Missing payment fields." }, { status: 400 });
   }
 
@@ -37,17 +40,19 @@ export async function POST(req: Request) {
   }
 
   const existingPayment = await getPaymentByOrderId(razorpay_order_id);
+  if (existingPayment && existingPayment.userId !== userId) {
+    return NextResponse.json({ error: "Payment not found." }, { status: 404 });
+  }
   if (existingPayment?.status === "refunded") {
     return NextResponse.json({ error: "This payment has already been refunded." }, { status: 409 });
   }
 
   // Primary path: our payments row tells us which plan this order was for.
   const rec = await markPaymentPaid(razorpay_order_id, razorpay_payment_id);
-  if (rec && rec.userId === userId && rec.itemType === "plan" && isPaidPlanId(rec.planId)) {
-    await upgradeUserPlan(userId, rec.planId);
+  if (rec && rec.itemType === "plan" && rec.planId && await activatePaidPlan(rec)) {
     return NextResponse.json({ ok: true, plan: rec.planId });
   }
-  if (rec && rec.userId === userId && rec.itemType === "project_unlock" && rec.itemId) {
+  if (rec && rec.itemType === "project_unlock" && rec.itemId) {
     const template = await getTemplateForUser(userId, rec.itemId);
     if (template) {
       const unlocked = await grantProjectUnlock({
@@ -71,7 +76,7 @@ export async function POST(req: Request) {
     const money = orderMoney(order, rec ?? undefined);
     const notedPlan = order.notes?.plan;
     const notedUser = order.notes?.userId;
-    if (notedUser === userId && isPaidPlanId(notedPlan)) {
+    if (notedUser === userId && notedPlan) {
       await recordPayment({
         userId,
         planId: notedPlan,
@@ -80,11 +85,19 @@ export async function POST(req: Request) {
         amount: money.amount,
         currency: money.currency,
         status: "paid",
-        metadata: { recoveredFrom: "verify" },
+        metadata: {
+          recoveredFrom: "verify",
+          billingPeriod: order.notes?.billingPeriod ?? "lifetime",
+          couponId: order.notes?.couponId || null,
+          discountAmount: Number(order.notes?.discountAmount ?? 0) || 0,
+          taxAmount: Number(order.notes?.taxAmount ?? 0) || 0,
+          taxPercent: Number(order.notes?.taxPercent ?? 0) || 0,
+        },
       });
-      await markPaymentPaid(razorpay_order_id, razorpay_payment_id);
-      await upgradeUserPlan(userId, notedPlan);
-      return NextResponse.json({ ok: true, plan: notedPlan, recovered: true });
+      const recovered = await markPaymentPaid(razorpay_order_id, razorpay_payment_id);
+      if (recovered && await activatePaidPlan(recovered)) {
+        return NextResponse.json({ ok: true, plan: notedPlan, recovered: true });
+      }
     }
     if (notedUser === userId && order.notes?.itemType === "project_unlock" && order.notes.templateId) {
       const template = await getTemplateForUser(userId, order.notes.templateId);

@@ -37,6 +37,10 @@ export async function isGithubConfigured(): Promise<boolean> {
   return (await getGithubRuntimeConfig()).configured;
 }
 
+export function isGithubDevModeAllowed(): boolean {
+  return process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_TEST === "true";
+}
+
 /** Canonical callback URL — must exactly match the URL registered on the
  *  GitHub OAuth App. Resolution order:
  *   1. APP_URL (explicit override for custom domains)

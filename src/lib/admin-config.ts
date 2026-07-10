@@ -8,6 +8,12 @@ import {
   secretFingerprint,
 } from "./config-crypto";
 import { isMissingSchemaError } from "./supabase-errors";
+import { auditColumnsFromMetadata, captureAuditRequestContext, redactSensitive } from "./admin-audit";
+import {
+  allowPrivateAiEndpoints,
+  assertSafeOutboundUrl,
+  parseOutboundHttpUrl,
+} from "./network-security";
 
 export type IntegrationService =
   | "razorpay"
@@ -89,8 +95,8 @@ export const INTEGRATION_DEFINITIONS: IntegrationDefinition[] = [
   },
   {
     id: "llm",
-    label: "LLM Providers",
-    description: "In-house AI generation providers for resume, LinkedIn, README, and reports.",
+    label: "Legacy AI bootstrap",
+    description: "Environment fallback for existing Anthropic and Gemini deployments. Use Admin > AI for multi-provider routing.",
     editable: true,
     fields: [
       { name: "anthropic_api_key", label: "Anthropic API Key", secret: true, env: "ANTHROPIC_API_KEY" },
@@ -149,12 +155,19 @@ function validateIntegrationField(
   if (raw.length > 5_000) return `${field.label} is too long.`;
   if (field.name === "url" || field.name === "app_url") {
     try {
-      const parsed = new URL(raw);
-      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-        return `${field.label} must be an HTTP or HTTPS URL.`;
+      if (service === "ai_service" && field.name === "url") {
+        const allowPrivateNetwork = allowPrivateAiEndpoints();
+        parseOutboundHttpUrl(raw, { allowHttp: allowPrivateNetwork, allowPrivateNetwork });
+      } else {
+        const parsed = new URL(raw);
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+          return `${field.label} must be an HTTP or HTTPS URL.`;
+        }
       }
     } catch {
-      return `${field.label} must be a valid URL.`;
+      return service === "ai_service"
+        ? `${field.label} must be a public HTTPS URL.`
+        : `${field.label} must be a valid URL.`;
     }
   }
   if (field.name === "from_email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
@@ -291,6 +304,14 @@ export async function saveIntegrationConfig(
     if (!raw) continue;
     const validationError = validateIntegrationField(service, field, raw);
     if (validationError) return { ok: false, error: validationError };
+    if (service === "ai_service" && field.name === "url") {
+      const allowPrivateNetwork = allowPrivateAiEndpoints();
+      try {
+        await assertSafeOutboundUrl(raw, { allowHttp: allowPrivateNetwork, allowPrivateNetwork });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "AI service URL is not reachable." };
+      }
+    }
     if (field.secret) {
       try {
         secretValues[field.name] = encryptConfigSecret(raw);
@@ -489,13 +510,43 @@ export async function recordAdminAudit(
 ): Promise<void> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return;
-  const { error } = await supabase.from("admin_audit_logs").insert({
+  const safeMetadata = redactSensitive(metadata) as Record<string, unknown>;
+  const context = await captureAuditRequestContext();
+  const columns = auditColumnsFromMetadata(adminUserId, targetType, targetId, { ...safeMetadata, action });
+  const enriched = {
     admin_user_id: adminUserId,
     action,
     target_type: targetType,
     target_id: targetId,
-    metadata,
-  });
+    affected_user_id: columns.affectedUserId,
+    module: columns.module,
+    reason: columns.reason,
+    previous_value: columns.previousValue,
+    new_value: columns.newValue,
+    ip_address: context.ipAddress,
+    user_agent: context.userAgent,
+    browser: context.browser,
+    device: context.device,
+    session_id: context.sessionId,
+    request_id: context.requestId,
+    success: columns.success,
+    severity: columns.severity,
+    method: columns.method,
+    feature: columns.feature,
+    metadata: safeMetadata,
+  };
+  const { error } = await supabase.from("admin_audit_logs").insert(enriched);
+  if (error && isMissingSchemaError(error)) {
+    const { error: legacyError } = await supabase.from("admin_audit_logs").insert({
+      admin_user_id: adminUserId,
+      action,
+      target_type: targetType,
+      target_id: targetId,
+      metadata: safeMetadata,
+    });
+    if (legacyError) console.error("[admin-config] legacy audit insert failed:", legacyError.message);
+    return;
+  }
   if (error) console.error("[admin-config] audit insert failed:", error.message);
 }
 

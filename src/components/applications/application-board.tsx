@@ -313,6 +313,12 @@ function ApplicationDetail({
           </p>
         </div>
         <div className="flex gap-2">
+          <Link
+            href={`/dashboard/checker?applicationId=${encodeURIComponent(app.id)}`}
+            className="rounded-full border border-brand/25 bg-brand/10 px-4 py-1.5 text-xs text-brand-light hover:border-brand/45"
+          >
+            Use in Resume Checker
+          </Link>
           <button
             onClick={() => setShowJd((s) => !s)}
             className="rounded-full border border-white/10 px-4 py-1.5 text-xs text-foreground/60 hover:border-white/25"

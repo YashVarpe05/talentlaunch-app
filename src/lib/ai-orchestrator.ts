@@ -1,0 +1,807 @@
+import "server-only";
+
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import { getIntegrationRuntimeConfig } from "./admin-config";
+import { decryptConfigSecret } from "./config-crypto";
+import {
+  classifyAiError,
+  estimateAiCost,
+  sortAiCandidates,
+  type AiAdapter,
+  type AiAgent,
+  type AiRoutingMode,
+} from "./ai-routing";
+import { getSupabaseAdmin } from "./supabase/admin";
+import { isMissingSchemaError } from "./supabase-errors";
+import { allowPrivateAiEndpoints, parseOutboundHttpUrl } from "./network-security";
+
+type JsonRecord = Record<string, unknown>;
+
+type ProviderRow = {
+  id: string;
+  slug: string;
+  name: string;
+  adapter: AiAdapter;
+  base_url: string | null;
+  enabled: boolean;
+  priority: number;
+  timeout_ms: number;
+  max_retries: number;
+  rate_limit_rpm: number | null;
+  circuit_open_until: string | null;
+  metadata: JsonRecord | null;
+};
+
+type ProviderKeyRow = {
+  id: string;
+  provider_id: string;
+  encrypted_value: string;
+  enabled: boolean;
+  priority: number;
+  circuit_open_until: string | null;
+};
+
+type ModelRow = {
+  id: string;
+  provider_id: string;
+  model_id: string;
+  name: string;
+  enabled: boolean;
+  priority: number;
+  capabilities: JsonRecord | null;
+  input_cost_per_million: number | string;
+  output_cost_per_million: number | string;
+  quality_score: number;
+  latency_score: number;
+};
+
+type FeatureRouteRow = {
+  feature: string;
+  agent: string;
+  mode: AiRoutingMode;
+  model_chain: unknown;
+  enabled: boolean;
+  max_attempts: number;
+  timeout_ms: number | null;
+};
+
+type RuntimeCandidate = {
+  providerId: string | null;
+  providerSlug: string;
+  providerName: string;
+  adapter: AiAdapter;
+  baseUrl: string;
+  providerPriority: number;
+  providerMaxRetries: number;
+  timeoutMs: number;
+  rateLimitRpm: number | null;
+  providerMetadata: JsonRecord;
+  keyId: string | null;
+  apiKey: string;
+  keyPriority: number;
+  modelId: string | null;
+  modelName: string;
+  modelLabel: string;
+  modelPriority: number;
+  capabilities: JsonRecord;
+  inputCostPerMillion: number;
+  outputCostPerMillion: number;
+  qualityScore: number;
+  latencyScore: number;
+};
+
+type ResolvedRouting = {
+  agent: AiAgent;
+  mode: AiRoutingMode;
+  maxAttempts: number;
+  candidates: RuntimeCandidate[];
+};
+
+export type AiGenerateOptions = {
+  system: string;
+  prompt: string;
+  schema?: Record<string, unknown>;
+  maxTokens?: number;
+  thinkingBudget?: number;
+  feature?: string;
+  agent?: AiAgent;
+  userId?: string;
+};
+
+type ProviderResult = {
+  text: string;
+  tokensIn: number;
+  tokensOut: number;
+};
+
+class ProviderRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = "ProviderRequestError";
+  }
+}
+
+const requestContext = new AsyncLocalStorage<{ userId?: string }>();
+
+const FEATURE_AGENTS: Record<string, AiAgent> = {
+  resume_match: "resume",
+  resume_optimize: "resume",
+  resume_check: "resume",
+  linkedin_analyze: "linkedin",
+  github_readme: "github",
+  application_kit: "job_description",
+  interview_prep: "career",
+  cover_letter: "career",
+  project_metadata: "project",
+};
+
+const ENV_PROVIDERS: Record<
+  string,
+  { name: string; adapter: AiAdapter; baseUrl: string; keyEnv?: string; modelEnv?: string; defaultModel?: string }
+> = {
+  openai: {
+    name: "OpenAI",
+    adapter: "openai_responses",
+    baseUrl: "https://api.openai.com/v1",
+    keyEnv: "OPENAI_API_KEY",
+    modelEnv: "OPENAI_MODEL",
+    defaultModel: "gpt-5.4-mini",
+  },
+  xai: { name: "xAI", adapter: "openai_compatible", baseUrl: "https://api.x.ai/v1", keyEnv: "XAI_API_KEY", modelEnv: "XAI_MODEL" },
+  mistral: { name: "Mistral AI", adapter: "openai_compatible", baseUrl: "https://api.mistral.ai/v1", keyEnv: "MISTRAL_API_KEY", modelEnv: "MISTRAL_MODEL" },
+  groq: { name: "Groq", adapter: "openai_compatible", baseUrl: "https://api.groq.com/openai/v1", keyEnv: "GROQ_API_KEY", modelEnv: "GROQ_MODEL" },
+  together: { name: "Together AI", adapter: "openai_compatible", baseUrl: "https://api.together.xyz/v1", keyEnv: "TOGETHER_API_KEY", modelEnv: "TOGETHER_MODEL" },
+  openrouter: { name: "OpenRouter", adapter: "openai_compatible", baseUrl: "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY", modelEnv: "OPENROUTER_MODEL" },
+  cohere: { name: "Cohere", adapter: "openai_compatible", baseUrl: "https://api.cohere.ai/compatibility/v1", keyEnv: "COHERE_API_KEY", modelEnv: "COHERE_MODEL" },
+  deepseek: { name: "DeepSeek", adapter: "openai_compatible", baseUrl: "https://api.deepseek.com", keyEnv: "DEEPSEEK_API_KEY", modelEnv: "DEEPSEEK_MODEL" },
+  ollama: { name: "Ollama", adapter: "openai_compatible", baseUrl: "http://127.0.0.1:11434/v1", modelEnv: "OLLAMA_MODEL" },
+};
+
+function asRecord(value: unknown): JsonRecord {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : {};
+}
+
+function asStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+function isCircuitOpen(until: string | null): boolean {
+  return Boolean(until && Date.parse(until) > Date.now());
+}
+
+function routeAgent(feature: string, agent?: AiAgent): AiAgent {
+  return agent ?? FEATURE_AGENTS[feature] ?? "career";
+}
+
+function fallbackCandidate(
+  providerSlug: string,
+  apiKey: string,
+  modelName: string,
+  overrides: Partial<RuntimeCandidate> = {},
+): RuntimeCandidate {
+  const provider = ENV_PROVIDERS[providerSlug] ?? {
+    name: providerSlug,
+    adapter: "openai_compatible" as const,
+    baseUrl: "",
+  };
+  return {
+    providerId: null,
+    providerSlug,
+    providerName: provider.name,
+    adapter: provider.adapter,
+    baseUrl: provider.baseUrl,
+    providerPriority: 100,
+    providerMaxRetries: 1,
+    timeoutMs: 45_000,
+    rateLimitRpm: null,
+    providerMetadata: providerSlug === "ollama" ? { auth: "none" } : { auth: "bearer" },
+    keyId: null,
+    apiKey,
+    keyPriority: 100,
+    modelId: null,
+    modelName,
+    modelLabel: modelName,
+    modelPriority: 100,
+    capabilities: { text: true, json: true, stream: true },
+    inputCostPerMillion: 0,
+    outputCostPerMillion: 0,
+    qualityScore: 50,
+    latencyScore: 50,
+    ...overrides,
+  };
+}
+
+async function loadEnvironmentCandidates(): Promise<RuntimeCandidate[]> {
+  const legacy = await getIntegrationRuntimeConfig("llm");
+  const candidates: RuntimeCandidate[] = [];
+  const anthropicKey = legacy.anthropic_api_key?.trim();
+  const geminiKey = legacy.gemini_api_key?.trim();
+
+  if (anthropicKey) {
+    candidates.push(
+      fallbackCandidate("anthropic", anthropicKey, legacy.model || "claude-opus-4-8", {
+        providerName: "Anthropic",
+        adapter: "anthropic",
+        baseUrl: "https://api.anthropic.com/v1",
+        providerPriority: 30,
+        providerMetadata: { auth: "api_key" },
+      }),
+    );
+  }
+  if (geminiKey) {
+    candidates.push(
+      fallbackCandidate("gemini", geminiKey, anthropicKey ? "gemini-2.5-flash" : legacy.model || "gemini-2.5-flash", {
+        providerName: "Google Gemini",
+        adapter: "gemini",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+        providerPriority: 20,
+        providerMetadata: { auth: "api_key" },
+      }),
+    );
+  }
+
+  for (const [slug, provider] of Object.entries(ENV_PROVIDERS)) {
+    const key = provider.keyEnv ? process.env[provider.keyEnv]?.trim() : "";
+    const model = (provider.modelEnv ? process.env[provider.modelEnv]?.trim() : "") || provider.defaultModel || "";
+    if ((!key && slug !== "ollama") || !model) continue;
+    candidates.push(
+      fallbackCandidate(slug, key || "local", model, {
+        providerPriority: slug === "openai" ? 10 : 100,
+      }),
+    );
+  }
+
+  return candidates.filter(
+    (candidate, index, all) =>
+      all.findIndex(
+        (entry) => entry.providerSlug === candidate.providerSlug && entry.modelName === candidate.modelName && entry.apiKey === candidate.apiKey,
+      ) === index,
+  );
+}
+
+async function loadDatabaseRouting(
+  feature: string,
+  options: { providerId?: string; includeDisabled?: boolean } = {},
+): Promise<{
+  route: FeatureRouteRow | null;
+  candidates: RuntimeCandidate[];
+  knownProviderSlugs: string[];
+}> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return { route: null, candidates: [], knownProviderSlugs: [] };
+
+  let providerQuery = supabase
+      .from("ai_providers")
+      .select("id, slug, name, adapter, base_url, enabled, priority, timeout_ms, max_retries, rate_limit_rpm, circuit_open_until, metadata")
+      .order("priority");
+  if (options.providerId) providerQuery = providerQuery.eq("id", options.providerId);
+
+  const [{ data: providers, error: providerError }, { data: routes, error: routeError }] = await Promise.all([
+    providerQuery,
+    supabase
+      .from("ai_feature_routes")
+      .select("feature, agent, mode, model_chain, enabled, max_attempts, timeout_ms")
+      .in("feature", [feature, "default"]),
+  ]);
+  if (providerError || routeError) {
+    const error = providerError ?? routeError;
+    if (error && !isMissingSchemaError(error)) console.error("[ai-orchestrator] config read failed:", error.message);
+    return { route: null, candidates: [], knownProviderSlugs: [] };
+  }
+
+  const allProviderRows = (providers ?? []) as ProviderRow[];
+  const knownProviderSlugs = allProviderRows.map((provider) => provider.slug);
+  const providerRows = allProviderRows.filter((provider) =>
+    (options.includeDisabled || (provider.enabled && !isCircuitOpen(provider.circuit_open_until)))
+    && provider.adapter !== "custom"
+  );
+  const routeRows = (routes ?? []) as FeatureRouteRow[];
+  const route = routeRows.find((entry) => entry.feature === feature && entry.enabled)
+    ?? routeRows.find((entry) => entry.feature === "default" && entry.enabled)
+    ?? null;
+  if (!providerRows.length) return { route, candidates: [], knownProviderSlugs };
+
+  const providerIds = providerRows.map((provider) => provider.id);
+  const [{ data: keys, error: keyError }, { data: models, error: modelError }] = await Promise.all([
+    supabase
+      .from("ai_provider_keys")
+      .select("id, provider_id, encrypted_value, enabled, priority, circuit_open_until")
+      .in("provider_id", providerIds)
+      .eq("enabled", true)
+      .order("priority"),
+    supabase
+      .from("ai_models")
+      .select("id, provider_id, model_id, name, enabled, priority, capabilities, input_cost_per_million, output_cost_per_million, quality_score, latency_score")
+      .in("provider_id", providerIds)
+      .eq("enabled", true)
+      .order("priority"),
+  ]);
+  if (keyError || modelError) {
+    const error = keyError ?? modelError;
+    if (error && !isMissingSchemaError(error)) console.error("[ai-orchestrator] model/key read failed:", error.message);
+    return { route, candidates: [], knownProviderSlugs };
+  }
+
+  const keyRows = ((keys ?? []) as ProviderKeyRow[]).filter((key) => !isCircuitOpen(key.circuit_open_until));
+  const modelRows = (models ?? []) as ModelRow[];
+  const candidates: RuntimeCandidate[] = [];
+  const legacy = await getIntegrationRuntimeConfig("llm");
+
+  for (const provider of providerRows) {
+    const metadata = asRecord(provider.metadata);
+    const auth = typeof metadata.auth === "string" ? metadata.auth : "bearer";
+    const providerKeys: { id: string | null; value: string; priority: number }[] = [];
+    for (const key of keyRows.filter((entry) => entry.provider_id === provider.id)) {
+      try {
+        providerKeys.push({ id: key.id, value: decryptConfigSecret(key.encrypted_value), priority: key.priority });
+      } catch {
+        console.error(`[ai-orchestrator] could not decrypt key for ${provider.slug}`);
+      }
+    }
+    const envName = typeof metadata.env === "string" ? metadata.env : "";
+    const envKey = envName ? process.env[envName]?.trim() : "";
+    if (envKey && !providerKeys.some((entry) => entry.value === envKey)) {
+      providerKeys.push({ id: null, value: envKey, priority: 9_000 });
+    }
+    const legacyKey = provider.slug === "anthropic"
+      ? legacy.anthropic_api_key?.trim()
+      : provider.slug === "gemini"
+        ? legacy.gemini_api_key?.trim()
+        : "";
+    if (legacyKey && !providerKeys.some((entry) => entry.value === legacyKey)) {
+      providerKeys.push({ id: null, value: legacyKey, priority: 8_000 });
+    }
+    if (auth === "none" && !providerKeys.length) providerKeys.push({ id: null, value: "local", priority: 100 });
+    if (!providerKeys.length) continue;
+    providerKeys.sort((a, b) => a.priority - b.priority || Math.random() - 0.5);
+
+    const baseUrl = provider.base_url?.replace(/\/$/, "") ?? "";
+    if (!baseUrl) continue;
+    try {
+      const allowPrivateNetwork = allowPrivateAiEndpoints();
+      parseOutboundHttpUrl(baseUrl, { allowHttp: allowPrivateNetwork, allowPrivateNetwork });
+    } catch {
+      continue;
+    }
+    for (const model of modelRows.filter((entry) => entry.provider_id === provider.id)) {
+      for (const key of providerKeys) {
+        candidates.push({
+          providerId: provider.id,
+          providerSlug: provider.slug,
+          providerName: provider.name,
+          adapter: provider.adapter,
+          baseUrl,
+          providerPriority: provider.priority,
+          providerMaxRetries: provider.max_retries,
+          timeoutMs: route?.timeout_ms ?? provider.timeout_ms,
+          rateLimitRpm: provider.rate_limit_rpm,
+          providerMetadata: metadata,
+          keyId: key.id,
+          apiKey: key.value,
+          keyPriority: key.priority,
+          modelId: model.id,
+          modelName: model.model_id,
+          modelLabel: model.name,
+          modelPriority: model.priority,
+          capabilities: asRecord(model.capabilities),
+          inputCostPerMillion: Number(model.input_cost_per_million) || 0,
+          outputCostPerMillion: Number(model.output_cost_per_million) || 0,
+          qualityScore: model.quality_score,
+          latencyScore: model.latency_score,
+        });
+      }
+    }
+  }
+  return { route, candidates, knownProviderSlugs };
+}
+
+async function resolveRouting(feature: string, requestedAgent?: AiAgent): Promise<ResolvedRouting> {
+  const [{ route, candidates: databaseCandidates, knownProviderSlugs }, environmentCandidates] = await Promise.all([
+    loadDatabaseRouting(feature),
+    loadEnvironmentCandidates(),
+  ]);
+  const configuredSlugs = new Set(knownProviderSlugs);
+  const candidates = [
+    ...databaseCandidates,
+    ...environmentCandidates.filter((candidate) => !configuredSlugs.has(candidate.providerSlug)),
+  ];
+  const mode = route?.mode ?? "priority";
+  const chain = asStringArray(route?.model_chain);
+  return {
+    agent: routeAgent(feature, requestedAgent ?? (route?.agent as AiAgent | undefined)),
+    mode,
+    maxAttempts: route?.max_attempts ?? 5,
+    candidates: sortAiCandidates(candidates, mode, chain),
+  };
+}
+
+function providerHeaders(candidate: RuntimeCandidate): Record<string, string> {
+  const auth = candidate.providerMetadata.auth;
+  if (auth === "none") return { "Content-Type": "application/json" };
+  if (candidate.adapter === "anthropic") {
+    return {
+      "Content-Type": "application/json",
+      "x-api-key": candidate.apiKey,
+      "anthropic-version": "2023-06-01",
+    };
+  }
+  if (auth === "api_key") return { "Content-Type": "application/json", "api-key": candidate.apiKey };
+  return { "Content-Type": "application/json", Authorization: `Bearer ${candidate.apiKey}` };
+}
+
+async function postJson(candidate: RuntimeCandidate, url: string, body: JsonRecord): Promise<JsonRecord> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), candidate.timeoutMs);
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: providerHeaders(candidate),
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const payload = (await response.json().catch(() => ({}))) as JsonRecord;
+    if (!response.ok) {
+      const error = asRecord(payload.error);
+      const code = String(error.code ?? error.type ?? payload.code ?? `http_${response.status}`);
+      throw new ProviderRequestError(`${candidate.providerName} returned HTTP ${response.status}`, response.status, code.slice(0, 80));
+    }
+    return payload;
+  } catch (error) {
+    if (error instanceof ProviderRequestError) throw error;
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new ProviderRequestError(`${candidate.providerName} request timed out`, 408, "timeout");
+    }
+    throw new ProviderRequestError(`${candidate.providerName} network request failed`, undefined, "network_error");
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function toGeminiSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(toGeminiSchema);
+  if (schema && typeof schema === "object") {
+    return Object.fromEntries(
+      Object.entries(schema)
+        .filter(([key]) => key !== "additionalProperties" && key !== "$schema")
+        .map(([key, value]) => [key, toGeminiSchema(value)]),
+    );
+  }
+  return schema;
+}
+
+async function callAnthropic(candidate: RuntimeCandidate, opts: AiGenerateOptions): Promise<ProviderResult> {
+  const payload = await postJson(candidate, `${candidate.baseUrl}/messages`, {
+    model: candidate.modelName,
+    max_tokens: opts.maxTokens ?? 8192,
+    system: opts.system,
+    messages: [{ role: "user", content: opts.prompt }],
+    ...(opts.schema ? { output_config: { format: { type: "json_schema", schema: opts.schema } } } : {}),
+  });
+  const content = Array.isArray(payload.content) ? payload.content : [];
+  const text = content
+    .map((block) => asRecord(block))
+    .filter((block) => block.type === "text")
+    .map((block) => String(block.text ?? ""))
+    .join("")
+    .trim();
+  const usage = asRecord(payload.usage);
+  return { text, tokensIn: Number(usage.input_tokens) || 0, tokensOut: Number(usage.output_tokens) || 0 };
+}
+
+async function callGemini(candidate: RuntimeCandidate, opts: AiGenerateOptions): Promise<ProviderResult> {
+  const url = `${candidate.baseUrl}/models/${encodeURIComponent(candidate.modelName)}:generateContent`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), candidate.timeoutMs);
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": candidate.apiKey },
+      signal: controller.signal,
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: opts.system }] },
+        contents: [{ role: "user", parts: [{ text: opts.prompt }] }],
+        generationConfig: {
+          maxOutputTokens: opts.maxTokens ?? 8192,
+          thinkingConfig: { thinkingBudget: opts.thinkingBudget ?? (opts.maxTokens && opts.maxTokens <= 2048 ? 0 : -1) },
+          ...(opts.schema
+            ? { responseMimeType: "application/json", responseSchema: toGeminiSchema(opts.schema) }
+            : {}),
+        },
+      }),
+    });
+    const payload = (await response.json().catch(() => ({}))) as JsonRecord;
+    if (!response.ok) {
+      const error = asRecord(payload.error);
+      throw new ProviderRequestError(`Google Gemini returned HTTP ${response.status}`, response.status, String(error.status ?? error.code ?? `http_${response.status}`));
+    }
+    const candidates = Array.isArray(payload.candidates) ? payload.candidates.map(asRecord) : [];
+    const content = asRecord(candidates[0]?.content);
+    const parts = Array.isArray(content.parts) ? content.parts.map(asRecord) : [];
+    const text = parts.map((part) => String(part.text ?? "")).join("").trim();
+    const usage = asRecord(payload.usageMetadata);
+    return {
+      text,
+      tokensIn: Number(usage.promptTokenCount) || 0,
+      tokensOut: Number(usage.candidatesTokenCount) || 0,
+    };
+  } catch (error) {
+    if (error instanceof ProviderRequestError) throw error;
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new ProviderRequestError("Google Gemini request timed out", 408, "timeout");
+    }
+    throw new ProviderRequestError("Google Gemini network request failed", undefined, "network_error");
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function callOpenAiResponses(candidate: RuntimeCandidate, opts: AiGenerateOptions): Promise<ProviderResult> {
+  const payload = await postJson(candidate, `${candidate.baseUrl}/responses`, {
+    model: candidate.modelName,
+    input: [
+      { role: "developer", content: opts.system },
+      { role: "user", content: opts.prompt },
+    ],
+    max_output_tokens: opts.maxTokens ?? 8192,
+    ...(opts.schema
+      ? { text: { format: { type: "json_schema", name: "talentlaunch_response", strict: false, schema: opts.schema } } }
+      : {}),
+  });
+  const output = Array.isArray(payload.output) ? payload.output.map(asRecord) : [];
+  const text = output
+    .flatMap((item) => (Array.isArray(item.content) ? item.content.map(asRecord) : []))
+    .filter((item) => item.type === "output_text")
+    .map((item) => String(item.text ?? ""))
+    .join("")
+    .trim();
+  const usage = asRecord(payload.usage);
+  return { text, tokensIn: Number(usage.input_tokens) || 0, tokensOut: Number(usage.output_tokens) || 0 };
+}
+
+async function callOpenAiCompatible(candidate: RuntimeCandidate, opts: AiGenerateOptions): Promise<ProviderResult> {
+  const useJsonMode = Boolean(opts.schema) && candidate.capabilities.json_mode !== false;
+  const payload = await postJson(candidate, `${candidate.baseUrl}/chat/completions`, {
+    model: candidate.modelName,
+    messages: [
+      { role: "system", content: opts.schema ? `${opts.system}\nReturn valid JSON only.` : opts.system },
+      { role: "user", content: opts.prompt },
+    ],
+    max_tokens: opts.maxTokens ?? 8192,
+    stream: false,
+    ...(useJsonMode ? { response_format: { type: "json_object" } } : {}),
+  });
+  const choices = Array.isArray(payload.choices) ? payload.choices.map(asRecord) : [];
+  const message = asRecord(choices[0]?.message);
+  const usage = asRecord(payload.usage);
+  return {
+    text: String(message.content ?? "").trim(),
+    tokensIn: Number(usage.prompt_tokens) || 0,
+    tokensOut: Number(usage.completion_tokens) || 0,
+  };
+}
+
+async function callProvider(candidate: RuntimeCandidate, opts: AiGenerateOptions): Promise<ProviderResult> {
+  const result = candidate.adapter === "anthropic"
+    ? await callAnthropic(candidate, opts)
+    : candidate.adapter === "gemini"
+      ? await callGemini(candidate, opts)
+      : candidate.adapter === "openai_responses"
+        ? await callOpenAiResponses(candidate, opts)
+        : await callOpenAiCompatible(candidate, opts);
+  if (!result.text) throw new ProviderRequestError(`${candidate.providerName} returned no text`, 502, "empty_response");
+  return result;
+}
+
+async function withinProviderRateLimit(candidate: RuntimeCandidate): Promise<boolean> {
+  if (!candidate.providerId || !candidate.rateLimitRpm) return true;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return true;
+  const since = new Date(Date.now() - 60_000).toISOString();
+  const { count, error } = await supabase
+    .from("ai_request_logs")
+    .select("id", { count: "exact", head: true })
+    .eq("provider_id", candidate.providerId)
+    .or("error_code.is.null,error_code.neq.local_rate_limit")
+    .gte("created_at", since);
+  return error ? true : (count ?? 0) < candidate.rateLimitRpm;
+}
+
+async function startAttemptLog(
+  requestId: string,
+  feature: string,
+  agent: AiAgent,
+  mode: AiRoutingMode,
+  candidate: RuntimeCandidate,
+  attemptNumber: number,
+  retryCount: number,
+  fallbackFrom: string | null,
+  userId?: string,
+): Promise<string | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from("ai_request_logs")
+    .insert({
+      request_id: requestId,
+      user_id: userId ?? null,
+      feature,
+      agent,
+      mode,
+      provider_id: candidate.providerId,
+      provider_slug: candidate.providerSlug,
+      model_id: candidate.modelId,
+      model_name: candidate.modelName,
+      key_id: candidate.keyId,
+      status: "running",
+      attempt_number: attemptNumber,
+      retry_count: retryCount,
+      fallback_from: fallbackFrom,
+    })
+    .select("id")
+    .single();
+  if (error && !isMissingSchemaError(error)) console.error("[ai-orchestrator] request log insert failed:", error.message);
+  return data?.id ? String(data.id) : null;
+}
+
+async function finishAttemptLog(
+  logId: string | null,
+  status: "success" | "failed",
+  latencyMs: number,
+  result?: ProviderResult,
+  cost?: number,
+  errorCode?: string,
+  errorMessage?: string,
+): Promise<void> {
+  if (!logId) return;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  await supabase
+    .from("ai_request_logs")
+    .update({
+      status,
+      latency_ms: latencyMs,
+      tokens_in: result?.tokensIn ?? null,
+      tokens_out: result?.tokensOut ?? null,
+      estimated_cost: cost ?? null,
+      error_code: errorCode?.slice(0, 80) ?? null,
+      error_message: errorMessage?.slice(0, 300) ?? null,
+      completed_at: new Date().toISOString(),
+    })
+    .eq("id", logId);
+}
+
+async function recordAttemptHealth(
+  candidate: RuntimeCandidate,
+  successful: boolean,
+  errorMessage?: string,
+): Promise<void> {
+  if (!candidate.providerId) return;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  const { error } = await supabase.rpc("record_ai_attempt_result", {
+    target_provider_id: candidate.providerId,
+    target_key_id: candidate.keyId,
+    was_successful: successful,
+    failure_message: errorMessage?.slice(0, 300) ?? null,
+  });
+  if (error && !isMissingSchemaError(error)) console.error("[ai-orchestrator] health update failed:", error.message);
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function orchestrateText(opts: AiGenerateOptions): Promise<string> {
+  const feature = opts.feature ?? "default";
+  const routing = await resolveRouting(feature, opts.agent);
+  const eligibleCandidates = routing.candidates.filter((candidate) =>
+    candidate.capabilities.text !== false && (!opts.schema || candidate.capabilities.json !== false)
+  );
+  if (!eligibleCandidates.length) {
+    throw new Error("No enabled AI provider has both a usable key and model.");
+  }
+
+  const requestId = randomUUID();
+  const userId = opts.userId ?? requestContext.getStore()?.userId;
+  let attemptNumber = 0;
+  let fallbackFrom: string | null = null;
+  let lastError: Error | null = null;
+  const blockedKeys = new Set<string>();
+
+  for (const candidate of eligibleCandidates) {
+    const candidateName = `${candidate.providerSlug}:${candidate.modelName}`;
+    const candidateKey = candidate.keyId ?? `environment:${candidate.providerSlug}`;
+    if (blockedKeys.has(candidateKey)) continue;
+    for (let retry = 0; retry <= candidate.providerMaxRetries; retry += 1) {
+      if (attemptNumber >= routing.maxAttempts) break;
+      attemptNumber += 1;
+      if (!(await withinProviderRateLimit(candidate))) {
+        const logId = await startAttemptLog(requestId, feature, routing.agent, routing.mode, candidate, attemptNumber, retry, fallbackFrom, userId);
+        await finishAttemptLog(logId, "failed", 0, undefined, undefined, "local_rate_limit", "Configured provider request limit reached");
+        lastError = new Error("Configured provider request limit reached");
+        break;
+      }
+
+      const logId = await startAttemptLog(requestId, feature, routing.agent, routing.mode, candidate, attemptNumber, retry, fallbackFrom, userId);
+      const startedAt = Date.now();
+      try {
+        const result = await callProvider(candidate, opts);
+        const cost = estimateAiCost(
+          result.tokensIn,
+          result.tokensOut,
+          candidate.inputCostPerMillion,
+          candidate.outputCostPerMillion,
+        );
+        await Promise.all([
+          finishAttemptLog(logId, "success", Date.now() - startedAt, result, cost),
+          recordAttemptHealth(candidate, true),
+        ]);
+        return result.text;
+      } catch (error) {
+        const providerError = error instanceof ProviderRequestError
+          ? error
+          : new ProviderRequestError("AI provider request failed");
+        const classification = classifyAiError(providerError.status, `${providerError.code ?? ""} ${providerError.message}`);
+        const safeMessage = `${candidate.providerName} ${classification.kind} failure`;
+        await Promise.all([
+          finishAttemptLog(
+            logId,
+            "failed",
+            Date.now() - startedAt,
+            undefined,
+            undefined,
+            providerError.code ?? classification.kind,
+            safeMessage,
+          ),
+          recordAttemptHealth(candidate, false, safeMessage),
+        ]);
+        lastError = providerError;
+        if (classification.kind === "authentication" || classification.kind === "quota") {
+          blockedKeys.add(candidateKey);
+        }
+        if (!classification.retrySameCandidate || retry >= candidate.providerMaxRetries) break;
+        await delay(Math.min(2_000, 200 * 2 ** retry));
+      }
+    }
+    fallbackFrom = candidateName;
+    if (attemptNumber >= routing.maxAttempts) break;
+  }
+
+  throw new Error(lastError?.message ?? "All configured AI providers failed.");
+}
+
+export async function isAiConfigured(): Promise<boolean> {
+  return (await resolveRouting("default")).candidates.length > 0;
+}
+
+export function withAiRequestContext<T>(userId: string | undefined, work: () => T): T {
+  return requestContext.run({ userId }, work);
+}
+
+export async function testAiProvider(providerId: string): Promise<{ ok: boolean; message: string }> {
+  const { candidates } = await loadDatabaseRouting("default", { providerId, includeDisabled: true });
+  const candidate = candidates.find((entry) => entry.providerId === providerId);
+  if (!candidate) return { ok: false, message: "Add an enabled model and key before testing this provider." };
+  try {
+    const result = await callProvider(candidate, {
+      system: "Return only the word OK.",
+      prompt: "Health check",
+      maxTokens: 16,
+      feature: "provider_health",
+      agent: "career",
+    });
+    await recordAttemptHealth(candidate, true);
+    return { ok: Boolean(result.text), message: `${candidate.providerName} responded successfully.` };
+  } catch (error) {
+    await recordAttemptHealth(candidate, false, "Provider health check failed");
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : "Provider health check failed.",
+    };
+  }
+}

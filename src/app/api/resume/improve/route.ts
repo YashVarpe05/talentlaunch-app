@@ -3,6 +3,7 @@ import { AiBusyError, improveResumeLine } from "@/lib/ai";
 import { requireFeature } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
+import { withAiRequestContext } from "@/lib/llm";
 
 export const runtime = "nodejs";
 
@@ -30,7 +31,9 @@ export async function POST(req: Request) {
   if (limited) return limited;
 
   try {
-    const improved = await improveResumeLine({ text, kind: kind as "bullet" | "para" | "heading" | "summary", jdText });
+    const improved = await withAiRequestContext(gate.user.id, () =>
+      improveResumeLine({ text, kind: kind as "bullet" | "para" | "heading" | "summary", jdText }),
+    );
     return NextResponse.json({ improved });
   } catch (e) {
     if (e instanceof AiBusyError) return NextResponse.json({ error: e.message }, { status: 503 });

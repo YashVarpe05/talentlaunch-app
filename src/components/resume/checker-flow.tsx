@@ -1,20 +1,32 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
+  Briefcase,
   ClipboardCheck,
   Copy,
   Download,
+  FileUp,
   FileText,
   Filter,
+  GitBranch,
+  HelpCircle,
   History,
   LayoutTemplate,
-  PencilLine,
+  MessageSquare,
+  PlayCircle,
+  RefreshCw,
   RotateCcw,
   Save,
+  Send,
   Sparkles,
+  Target,
+  TrendingUp,
+  Trophy,
+  Zap,
 } from "lucide-react";
 import type { CategoryReport, CheckResult, ReportAction, ResumeReport } from "@/lib/resume-checker";
 import {
@@ -22,6 +34,7 @@ import {
   filterMarkdownSections,
   findBlockForEvidence,
   getMarkdownSections,
+  moveMarkdownSection,
   replaceResumeEvidenceText,
   resumeTextToMarkdown,
 } from "@/lib/resume-checker-builder";
@@ -58,6 +71,51 @@ type CheckerHistoryItem = {
   resumeText: string;
   builderMarkdown: string;
   builderSettings: ResumeBuilderSettings;
+  targetRole: string | null;
+  jobDescription: string | null;
+};
+
+type ResumeInterviewQuestion = {
+  id: string;
+  kind: "intro" | "technical" | "behavioral" | "role_fit" | "risk";
+  question: string;
+  whyAsked: string;
+  answerGuide: string;
+  evidence?: string;
+};
+
+type ResumeInterviewAnswer = {
+  questionId: string;
+  answer: string;
+  score: number;
+  feedback: string;
+  strengths: string[];
+  risks: string[];
+  answeredAt: string;
+};
+
+type ResumeInterviewFinalReport = {
+  readinessScore: number;
+  verdict: "ready" | "promising" | "needs_practice" | "high_risk";
+  summary: string;
+  strengths: string[];
+  risks: string[];
+  nextFixes: string[];
+  transcriptSummary: string;
+  completedAt: string;
+};
+
+type ResumeInterviewSession = {
+  id: string;
+  checkerReportId: string | null;
+  targetRole: string;
+  status: "in_progress" | "completed";
+  questions: ResumeInterviewQuestion[];
+  answers: ResumeInterviewAnswer[];
+  finalReport: ResumeInterviewFinalReport | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
 };
 
 type CheckerPersistenceStatus = {
@@ -65,14 +123,52 @@ type CheckerPersistenceStatus = {
   warning: string | null;
 };
 
+type GithubScanView = {
+  username: string;
+  profileUrl: string;
+  repoCount: number;
+  topLanguages: { name: string; lang: string; repos: number; pct: number }[];
+  lastScannedAt: string;
+  personalizedSummary: string;
+};
+
+type BaseResumeView = {
+  id: string;
+  version: number;
+  uploadedAt: string;
+  links: {
+    linkedin: { url: string } | null;
+    github: { username: string; url: string } | null;
+  };
+  githubScan: GithubScanView | null;
+};
+
+export type ApplicationJdOption = {
+  id: string;
+  company: string;
+  roleTitle: string;
+  jdText: string;
+  uploadedAt: string;
+};
+
+type SelectedJdSource = {
+  kind: "application" | "custom";
+  label: string;
+} | null;
+
 const DEFAULT_PERSISTENCE: CheckerPersistenceStatus = {
   available: true,
   warning: null,
 };
 
-export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence?: CheckerPersistenceStatus }) {
+export function CheckerFlow({
+  persistence = DEFAULT_PERSISTENCE,
+  applicationJd = null,
+}: {
+  persistence?: CheckerPersistenceStatus;
+  applicationJd?: ApplicationJdOption | null;
+}) {
   const [file, setFile] = useState<File | null>(null);
-  const [linkedin, setLinkedin] = useState<File | null>(null);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
   const [report, setReport] = useState<ResumeReport | null>(null);
@@ -80,14 +176,20 @@ export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence
   const [builderMarkdown, setBuilderMarkdown] = useState("");
   const [reportId, setReportId] = useState<string | null>(null);
   const [originalName, setOriginalName] = useState<string | null>(null);
+  const [targetRole, setTargetRole] = useState("");
+  const [jobDescription, setJobDescription] = useState("");
+  const [selectedJdSource, setSelectedJdSource] = useState<SelectedJdSource>(null);
+  const [baseResume, setBaseResume] = useState<BaseResumeView | null>(null);
+  const [githubScan, setGithubScan] = useState<GithubScanView | null>(null);
   const [builderSettings, setBuilderSettings] = useState<ResumeBuilderSettings>(DEFAULT_BUILDER_SETTINGS);
   const [history, setHistory] = useState<CheckerHistoryItem[]>([]);
   const [historyAvailable, setHistoryAvailable] = useState(persistence.available);
   const [historyWarning, setHistoryWarning] = useState(persistence.warning ?? "");
   const [note, setNote] = useState<string | undefined>();
   const [dragging, setDragging] = useState(false);
+  const [showHowItWorks, setShowHowItWorks] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const liInputRef = useRef<HTMLInputElement>(null);
+  const jdRef = useRef<HTMLTextAreaElement>(null);
 
   const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
@@ -111,6 +213,19 @@ export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence
     return () => window.clearTimeout(id);
   }, []);
 
+  function useApplicationJd() {
+    if (!applicationJd) return;
+    setJobDescription(applicationJd.jdText);
+    setSelectedJdSource({ kind: "application", label: `${applicationJd.roleTitle} at ${applicationJd.company}` });
+    if (!targetRole.trim()) setTargetRole(applicationJd.roleTitle);
+  }
+
+  function uploadDifferentJd() {
+    setJobDescription("");
+    setSelectedJdSource({ kind: "custom", label: "Pasted job description" });
+    window.requestAnimationFrame(() => jdRef.current?.focus());
+  }
+
   function openHistoryItem(item: CheckerHistoryItem) {
     if (!item.report) return;
     setReport(item.report);
@@ -119,6 +234,11 @@ export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence
     setBuilderSettings(normalizeBuilderSettings(item.builderSettings));
     setReportId(item.id);
     setOriginalName(item.originalName);
+    setTargetRole(item.targetRole ?? item.report.targetRole ?? "");
+    setJobDescription(item.jobDescription ?? "");
+    setSelectedJdSource(item.jobDescription ? { kind: "custom", label: "Saved checker JD" } : null);
+    setBaseResume(null);
+    setGithubScan(null);
     setNote(undefined);
     setStatus("done");
   }
@@ -135,12 +255,15 @@ export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence
   }
 
   async function runCheck() {
-    if (!file) return;
+    const cleanTargetRole = targetRole.replace(/\s+/g, " ").trim();
+    if (!file || cleanTargetRole.length < 2) return;
     setStatus("loading");
     setError("");
     const fd = new FormData();
     fd.append("resume", file);
-    if (linkedin) fd.append("linkedin", linkedin);
+    fd.append("targetRole", cleanTargetRole);
+    const cleanJobDescription = jobDescription.replace(/\s+/g, " ").trim();
+    if (cleanJobDescription.length >= 20) fd.append("jobDescription", cleanJobDescription);
     try {
       const res = await fetch("/api/resume/check", { method: "POST", body: fd });
       const data = await res.json();
@@ -153,7 +276,10 @@ export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence
       setResumeText(data.resumeText ?? "");
       setBuilderMarkdown(data.builderMarkdown ?? resumeTextToMarkdown(data.resumeText ?? ""));
       setBuilderSettings(normalizeBuilderSettings(data.builderSettings));
+      setTargetRole(typeof data.targetRole === "string" ? data.targetRole : cleanTargetRole);
       setReportId(typeof data.reportId === "string" ? data.reportId : null);
+      setBaseResume(data.baseResume ?? null);
+      setGithubScan(data.githubScan ?? data.baseResume?.githubScan ?? null);
       if (typeof data.historyAvailable === "boolean") setHistoryAvailable(data.historyAvailable);
       if ("historyWarning" in data) {
         setHistoryWarning(typeof data.historyWarning === "string" ? data.historyWarning : "");
@@ -176,8 +302,9 @@ export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence
   if (status === "done" && report) {
     return (
       <Report
-        key={reportId ?? report.generatedAt}
+        key={reportId ?? "checker-session"}
         report={report}
+        onReportChange={setReport}
         note={note}
         onReset={() => {
           setStatus("idle");
@@ -187,8 +314,9 @@ export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence
           setBuilderSettings(DEFAULT_BUILDER_SETTINGS);
           setReportId(null);
           setOriginalName(null);
+          setBaseResume(null);
+          setGithubScan(null);
           setFile(null);
-          setLinkedin(null);
           setNote(undefined);
           void loadHistory();
         }}
@@ -200,14 +328,92 @@ export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence
         onSaved={loadHistory}
         historyAvailable={historyAvailable}
         historyWarning={historyWarning}
+        targetRole={targetRole}
+        jobDescription={jobDescription}
+        selectedJdSource={selectedJdSource}
+        initialBaseResume={baseResume}
+        initialGithubScan={githubScan}
       />
     );
   }
 
+  const canRun = Boolean(file) && targetRole.replace(/\s+/g, " ").trim().length >= 2 && status !== "loading";
+
   return (
     <div className="space-y-8">
-    <form onSubmit={onSubmit} className="space-y-6">
-      <div>
+    <form onSubmit={onSubmit} className="overflow-hidden rounded-3xl border border-white/10 bg-[#0c131b]/95 p-5 shadow-[0_24px_90px_rgba(0,0,0,0.24)] sm:p-7">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-2 rounded-full border border-brand/25 bg-brand/10 px-3 py-1 text-xs font-medium text-brand-light">
+          <Sparkles className="h-3.5 w-3.5" />
+          Resume evaluation
+        </span>
+        <button
+          type="button"
+          onClick={() => setShowHowItWorks(true)}
+          className="inline-flex items-center gap-1.5 rounded-full border border-white/10 px-3 py-1 text-xs text-foreground/60 hover:bg-white/[0.05]"
+        >
+          <HelpCircle className="h-3.5 w-3.5" />
+          How it works
+        </button>
+      </div>
+      <h2 className="mt-5 max-w-3xl text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+        Drop your resume and get a role-specific readiness report.
+      </h2>
+      <p className="mt-3 max-w-2xl text-sm leading-6 text-foreground/58">
+        Upload your resume, choose the role you are targeting, then review fixes, edit the resume, and practice interview answers from the same evidence.
+      </p>
+      <label className="mt-6 block max-w-md">
+        <span className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-foreground/45">
+          <Briefcase className="h-4 w-4 text-brand-light" />
+          Target role
+        </span>
+        <input
+          value={targetRole}
+          onChange={(e) => setTargetRole(e.target.value)}
+          data-testid="checker-target-role"
+          placeholder="Full Stack Developer"
+          className="h-12 w-full rounded-xl border border-white/10 bg-black/20 px-4 text-sm text-white outline-none transition-colors placeholder:text-foreground/28 focus:border-brand/60 focus:bg-black/30"
+        />
+      </label>
+      <section className="mt-6 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="checker-job-description" className="text-sm font-medium text-foreground/70">
+            Job Description
+          </label>
+          {selectedJdSource && (
+            <span className="rounded-full border border-emerald-400/20 bg-emerald-400/[0.08] px-3 py-1 text-xs text-emerald-200">
+              Using {selectedJdSource.kind === "application" ? "Application JD" : selectedJdSource.label}
+            </span>
+          )}
+        </div>
+        {applicationJd && (
+          <ApplicationJdCard
+            applicationJd={applicationJd}
+            selected={selectedJdSource?.kind === "application"}
+            onUse={useApplicationJd}
+            onUseDifferent={uploadDifferentJd}
+          />
+        )}
+        <textarea
+          id="checker-job-description"
+          ref={jdRef}
+          value={jobDescription}
+          onChange={(e) => {
+            setJobDescription(e.target.value);
+            setSelectedJdSource(e.target.value.trim() ? { kind: "custom", label: "Pasted job description" } : null);
+          }}
+          data-testid="checker-job-description"
+          rows={5}
+          placeholder="Paste a different job description to compare against another role..."
+          className="w-full resize-y rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm leading-6 text-white outline-none transition-colors placeholder:text-foreground/28 focus:border-brand/60 focus:bg-black/30"
+        />
+        <p className="text-xs text-foreground/40">
+          {selectedJdSource
+            ? `${selectedJdSource.label} will be used for ATS analysis, keyword matching, scoring, and rewrite context.`
+            : "Optional, but recommended. Use the application JD or paste another JD for role-specific scoring."}
+        </p>
+      </section>
+      <div className="mt-6">
         <label className="mb-2 block text-sm font-medium text-foreground/70">Your resume</label>
         <div
           data-testid="checker-upload-dropzone"
@@ -231,7 +437,7 @@ export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence
             ref={inputRef}
             type="file"
             data-testid="checker-resume-input"
-            accept=".pdf,.docx,.txt,text/plain"
+            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             className="hidden"
             onInput={(e) => pickFile(e.currentTarget.files?.[0] ?? null)}
             onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
@@ -244,52 +450,14 @@ export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence
           ) : (
             <>
               <p className="text-sm text-foreground/70">Drop your resume here, or click to upload</p>
-              <p className="mt-1 text-xs text-foreground/40">PDF, DOCX, or TXT · max 5 MB</p>
+              <p className="mt-1 text-xs text-foreground/40">PDF or DOCX · max 5 MB</p>
             </>
           )}
         </div>
       </div>
 
-      {/* Optional LinkedIn cross-check */}
-      <div>
-        <label className="mb-2 flex items-center gap-2 text-sm font-medium text-foreground/70">
-          LinkedIn profile PDF
-          <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] uppercase tracking-wider text-foreground/40">
-            Optional
-          </span>
-        </label>
-        <p className="mb-2 text-xs text-foreground/40">
-          Add it for a resume ↔ LinkedIn compatibility check — recruiters cross-reference both.
-          Export via LinkedIn: <span className="text-foreground/60">Profile → More → Save to PDF</span>.
-        </p>
-        <input
-          ref={liInputRef}
-          type="file"
-          data-testid="checker-linkedin-input"
-          accept=".pdf"
-          className="hidden"
-          onChange={(e) => setLinkedin(e.target.files?.[0] ?? null)}
-        />
-        <button
-          type="button"
-          onClick={() => liInputRef.current?.click()}
-          className="rounded-xl border border-dashed border-white/15 px-4 py-2.5 text-sm text-foreground/60 hover:border-white/25"
-        >
-          {linkedin ? (
-            <span className="text-brand-light">{linkedin.name}</span>
-          ) : (
-            "+ Add LinkedIn PDF"
-          )}
-        </button>
-        {linkedin && (
-          <button
-            type="button"
-            onClick={() => setLinkedin(null)}
-            className="ml-2 text-xs text-foreground/40 hover:text-foreground/70"
-          >
-            remove
-          </button>
-        )}
+      <div className="rounded-xl border border-sky-400/15 bg-sky-400/[0.06] px-4 py-3 text-sm text-sky-100/80">
+        LinkedIn is scanned automatically from the visible URL in your resume header. No LinkedIn PDF upload is needed.
       </div>
 
       {error && status === "error" && (
@@ -304,12 +472,16 @@ export function CheckerFlow({ persistence = DEFAULT_PERSISTENCE }: { persistence
           e.preventDefault();
           void runCheck();
         }}
-        disabled={!file || status === "loading"}
+        disabled={!canRun}
         className="inline-flex items-center gap-2 rounded-full bg-brand px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {status === "loading" ? "Running checks…" : "Check my resume"}
       </button>
+      {!canRun && status !== "loading" && (
+        <span className="ml-3 align-middle text-xs text-foreground/38">Add a target role and resume to begin.</span>
+      )}
     </form>
+    {showHowItWorks && <HowItWorksModal onClose={() => setShowHowItWorks(false)} />}
     <HistoryPanel
       reports={history}
       onOpen={openHistoryItem}
@@ -343,6 +515,105 @@ async function downloadBlob(res: Response, filename: string) {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+function relativeDate(value: string): string {
+  const then = Date.parse(value);
+  if (!Number.isFinite(then)) return "recently";
+  const diffDays = Math.max(0, Math.round((Date.now() - then) / 86_400_000));
+  if (diffDays === 0) return "today";
+  if (diffDays === 1) return "1 day ago";
+  if (diffDays < 30) return `${diffDays} days ago`;
+  const diffMonths = Math.round(diffDays / 30);
+  return diffMonths === 1 ? "1 month ago" : `${diffMonths} months ago`;
+}
+
+function ApplicationJdCard({
+  applicationJd,
+  selected,
+  onUse,
+  onUseDifferent,
+}: {
+  applicationJd: ApplicationJdOption;
+  selected: boolean;
+  onUse: () => void;
+  onUseDifferent: () => void;
+}) {
+  return (
+    <div
+      data-testid="checker-application-jd-card"
+      className={`rounded-2xl border p-4 transition-colors ${
+        selected ? "border-emerald-400/35 bg-emerald-400/[0.08]" : "border-sky-400/20 bg-sky-400/[0.055]"
+      }`}
+    >
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-100/80">
+            <CheckCircle2 className="h-4 w-4 text-emerald-300" />
+            Application JD Found
+          </p>
+          <h3 className="mt-2 text-base font-semibold text-white">{applicationJd.roleTitle}</h3>
+          <p className="mt-1 text-sm text-foreground/62">{applicationJd.company}</p>
+          <p className="mt-2 text-xs text-foreground/42">Uploaded: {relativeDate(applicationJd.uploadedAt)}</p>
+          <p className="mt-1 text-xs text-emerald-200/80">Status: Ready to use</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            data-testid="checker-use-application-jd"
+            onClick={onUse}
+            className="rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand/90"
+          >
+            {selected ? "Using This JD" : "Use This JD"}
+          </button>
+          <button
+            type="button"
+            data-testid="checker-upload-different-jd"
+            onClick={onUseDifferent}
+            className="rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-foreground/70 hover:bg-white/[0.05]"
+          >
+            Upload Different JD
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HowItWorksModal({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+      <div className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#0f1720] p-5 shadow-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-white">How the workbench runs</h2>
+            <p className="mt-1 text-sm text-foreground/55">One resume flow, from evaluation to practice.</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-white/10 px-3 py-1 text-xs text-foreground/60 hover:bg-white/[0.05]"
+          >
+            Close
+          </button>
+        </div>
+        <div className="mt-5 grid gap-3">
+          {[
+            ["Upload", "The parser extracts readable resume text from PDF or DOCX."],
+            ["Evaluate", "The report scores ATS structure, content, role fit, LinkedIn URL readiness, and interview risks."],
+            ["Practice", "The interview simulation asks typed questions from the same resume evidence and target role."],
+          ].map(([title, text], index) => (
+            <div key={title} className="rounded-xl border border-white/10 bg-white/[0.025] p-4">
+              <p className="text-sm font-semibold text-white">
+                {index + 1}. {title}
+              </p>
+              <p className="mt-1 text-sm leading-relaxed text-foreground/55">{text}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function HistoryPanel({
@@ -385,7 +656,8 @@ function HistoryPanel({
             <div>
               <p className="text-sm font-medium text-foreground/85">{item.originalName || "Resume checker report"}</p>
               <p className="mt-1 text-xs text-foreground/40">
-                {item.overallScore ?? "--"}% score - updated {new Date(item.updatedAt).toLocaleString()}
+                {item.overallScore ?? "--"}% score
+                {item.targetRole ? ` for ${item.targetRole}` : ""} - updated {new Date(item.updatedAt).toLocaleString()}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -415,6 +687,7 @@ function HistoryPanel({
 
 function Report({
   report,
+  onReportChange,
   note,
   onReset,
   resumeText,
@@ -425,8 +698,14 @@ function Report({
   onSaved,
   historyAvailable,
   historyWarning,
+  targetRole,
+  jobDescription,
+  selectedJdSource,
+  initialBaseResume,
+  initialGithubScan,
 }: {
   report: ResumeReport;
+  onReportChange: (report: ResumeReport) => void;
   note?: string;
   onReset: () => void;
   resumeText: string;
@@ -437,6 +716,11 @@ function Report({
   onSaved: () => void | Promise<void>;
   historyAvailable: boolean;
   historyWarning: string;
+  targetRole: string;
+  jobDescription: string;
+  selectedJdSource: SelectedJdSource;
+  initialBaseResume: BaseResumeView | null;
+  initialGithubScan: GithubScanView | null;
 }) {
   const active = report.categories.filter((c) => c.checks.length > 0);
   const initialSettings = normalizeBuilderSettings(initialBuilderSettings);
@@ -444,8 +728,12 @@ function Report({
   const [editorRevision, setEditorRevision] = useState(0);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const [saveState, setSaveState] = useState<"session" | "pending" | "saving" | "saved" | "error">(
+    reportId ? "saved" : "session",
+  );
   const [exportingReport, setExportingReport] = useState(false);
   const [resumeExporting, setResumeExporting] = useState(false);
+  const [reanalyzing, setReanalyzing] = useState(false);
   const [density, setDensity] = useState<EditorDensity>(initialSettings.density);
   const [font, setFont] = useState<EditorFont>(initialSettings.font);
   const [bulletStyle, setBulletStyle] = useState<EditorBulletStyle>(initialSettings.bulletStyle);
@@ -458,6 +746,14 @@ function Report({
   const [selectedPreset, setSelectedPreset] = useState(initialSettings.templateId);
   const [hiddenSections, setHiddenSections] = useState<string[]>([]);
   const [severityFilter, setSeverityFilter] = useState<"all" | CheckResult["status"]>("all");
+  const [interviewSession, setInterviewSession] = useState<ResumeInterviewSession | null>(null);
+  const [interviewLoading, setInterviewLoading] = useState(false);
+  const [interviewAnswering, setInterviewAnswering] = useState(false);
+  const [baseResume, setBaseResume] = useState<BaseResumeView | null>(initialBaseResume);
+  const [githubScan, setGithubScan] = useState<GithubScanView | null>(initialGithubScan);
+  const [githubRefreshing, setGithubRefreshing] = useState(false);
+  const autosaveStarted = useRef(false);
+  const displayRole = targetRole || report.targetRole || "";
 
   const visibleMarkdown = filterMarkdownSections(builderMarkdown, hiddenSections);
   const filteredCategories = useMemo(
@@ -482,9 +778,43 @@ function Report({
     headingStyle,
     rulePosition,
   };
+  const builderSettingsKey = JSON.stringify(builderSettings);
+
+  useEffect(() => {
+    if (!reportId || !historyAvailable) return;
+    if (!autosaveStarted.current) {
+      autosaveStarted.current = true;
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      setSaveState("saving");
+      try {
+        const res = await fetch("/api/resume/check/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            reportId,
+            builderMarkdown,
+            builderSettings: JSON.parse(builderSettingsKey),
+          }),
+        });
+        setSaveState(res.ok ? "saved" : "error");
+      } catch {
+        setSaveState("error");
+      }
+    }, 1200);
+
+    return () => window.clearTimeout(timer);
+  }, [builderMarkdown, builderSettingsKey, historyAvailable, reportId]);
+
+  function changeBuilderMarkdown(next: string) {
+    setBuilderMarkdown(next);
+    if (reportId && historyAvailable) setSaveState("pending");
+  }
 
   function updateMarkdown(next: string, msg?: string) {
-    setBuilderMarkdown(next);
+    changeBuilderMarkdown(next);
     setEditorRevision((value) => value + 1);
     if (msg) setMessage(msg);
   }
@@ -509,6 +839,60 @@ function Report({
     setMessage(`${preset.label} layout applied.`);
   }
 
+  function applySafeFixes() {
+    const safeCheckIds = new Set(["writing_hygiene", "personal_pronouns", "buzzwords", "action_verbs", "bullet_length"]);
+    let next = builderMarkdown;
+    let applied = 0;
+
+    for (const category of report.categories) {
+      for (const check of category.checks) {
+        if (!safeCheckIds.has(check.id) || check.status === "pass") continue;
+        for (const evidence of check.evidence ?? []) {
+          const result = applyLocalCheckerFix(next, { evidence: evidence.text, checkId: check.id, fix: check.fix });
+          if (!result.changed) continue;
+          next = result.markdown;
+          applied += 1;
+        }
+      }
+    }
+
+    if (applied > 0) updateMarkdown(next, `${applied} safe fix${applied === 1 ? "" : "es"} applied. Re-analyze to refresh the score.`);
+    else setMessage("No deterministic fixes are available. Use the line-level AI action for the remaining issues.");
+  }
+
+  async function reanalyzeDraft() {
+    if (!displayRole || builderMarkdown.trim().length < 50) return;
+    setReanalyzing(true);
+    setMessage("");
+    const before = report.overallScore;
+    const form = new FormData();
+    form.append("resumeText", builderMarkdown);
+    form.append("targetRole", displayRole);
+    form.append("mode", "draft");
+    if (reportId) form.append("reportId", reportId);
+    if (originalName) form.append("filename", originalName);
+    if (jobDescription.trim().length >= 20) form.append("jobDescription", jobDescription.trim());
+
+    try {
+      const res = await fetch("/api/resume/check", { method: "POST", body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.report) {
+        setMessage(data.error ?? "The edited draft could not be re-analyzed.");
+        return;
+      }
+      onReportChange(data.report);
+      const after = Number(data.report.overallScore ?? before);
+      const delta = after - before;
+      setMessage(`Draft re-analyzed at ${after}/100${delta === 0 ? "" : ` (${delta > 0 ? "+" : ""}${delta})`}.`);
+      if (reportId) setSaveState("saved");
+      await onSaved();
+    } catch {
+      setMessage("Network error while re-analyzing the edited draft.");
+    } finally {
+      setReanalyzing(false);
+    }
+  }
+
   async function rewriteWithAi(evidence: string) {
     const block = findBlockForEvidence(builderMarkdown, evidence);
     if (!block) {
@@ -523,6 +907,7 @@ function Report({
         body: JSON.stringify({
           text: block.text,
           kind: block.type === "heading" ? "heading" : block.type === "bullet" ? "bullet" : "para",
+          jdText: jobDescription.trim() || undefined,
         }),
       });
       const data = await res.json();
@@ -544,6 +929,7 @@ function Report({
       return;
     }
     setSaving(true);
+    setSaveState("saving");
     setMessage("");
     try {
       const res = await fetch("/api/resume/check/save", {
@@ -553,9 +939,11 @@ function Report({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        setSaveState("error");
         setMessage(data.error ?? "Could not save the draft.");
         return;
       }
+      setSaveState("saved");
       setMessage("Draft saved to checker history.");
       await onSaved();
     } finally {
@@ -583,11 +971,11 @@ function Report({
     }
   }
 
-  async function downloadResumePdf() {
+  async function downloadResume(format: "pdf" | "docx") {
     setResumeExporting(true);
     setMessage("");
     try {
-      const res = await fetch(`/api/resume/export?format=pdf&template=${pdfTemplate}`, {
+      const res = await fetch(`/api/resume/export?format=${format}&template=${pdfTemplate}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -608,64 +996,197 @@ function Report({
       });
       const data = res.ok ? null : await res.json().catch(() => null);
       if (!res.ok) {
-        setMessage(data?.error ?? "Resume PDF export failed.");
+        setMessage(data?.error ?? `Resume ${format.toUpperCase()} export failed.`);
         return;
       }
-      await downloadBlob(res, "fixed-resume.pdf");
+      await downloadBlob(res, `fixed-resume.${format}`);
     } finally {
       setResumeExporting(false);
     }
   }
 
+  async function refreshGithubScan() {
+    setGithubRefreshing(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/resume/base/github-scan", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMessage(data.error ?? "GitHub scan could not refresh.");
+        return;
+      }
+      setBaseResume(data.baseResume ?? baseResume);
+      setGithubScan(data.githubScan ?? null);
+      setMessage(data.githubScan?.personalizedSummary ?? "GitHub scan refreshed.");
+    } catch {
+      setMessage("Network error while refreshing GitHub scan.");
+    } finally {
+      setGithubRefreshing(false);
+    }
+  }
+
+  async function startInterviewSimulation() {
+    if (!displayRole) {
+      setMessage("Rerun the checker with a target role before starting interview simulation.");
+      return;
+    }
+    setInterviewLoading(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/resume/interview/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reportId: reportId ?? undefined,
+          report,
+          resumeText: builderMarkdown,
+          targetRole: displayRole,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMessage(data.error ?? "Interview simulation could not start.");
+        return;
+      }
+      setInterviewSession(data.session ?? null);
+      setMessage("Interview simulation started.");
+    } finally {
+      setInterviewLoading(false);
+    }
+  }
+
+  async function submitInterviewAnswer(questionId: string, answer: string) {
+    if (!interviewSession) return;
+    setInterviewAnswering(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/resume/interview/answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: interviewSession.id, questionId, answer }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMessage(data.error ?? "Could not save that answer.");
+        return;
+      }
+      setInterviewSession(data.session ?? interviewSession);
+    } finally {
+      setInterviewAnswering(false);
+    }
+  }
+
+  async function finishInterviewSimulation() {
+    if (!interviewSession) return;
+    setInterviewLoading(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/resume/interview/finish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: interviewSession.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMessage(data.error ?? "Could not finish interview simulation.");
+        return;
+      }
+      setInterviewSession(data.session ?? interviewSession);
+      setMessage("Interview readiness report generated.");
+    } finally {
+      setInterviewLoading(false);
+    }
+  }
+
   return (
-    <div className="space-y-6" data-testid="checker-workbench">
-      {/* Score header */}
-      <div className="flex flex-col items-center gap-6 rounded-[22px] border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(61,129,227,0.16),rgba(255,255,255,0.025)_42%,rgba(255,255,255,0.02))] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.22)] sm:flex-row">
-        <ScoreGauge value={report.overallScore} />
-        <div className="flex-1 text-center sm:text-left">
-          <p className="inline-flex items-center gap-2 text-xs uppercase tracking-wider text-foreground/45">
-            <ClipboardCheck className="h-4 w-4 text-brand-light" />
-            Resume enhancement workbench
-          </p>
-          <h2 className="mt-1 text-2xl font-semibold">
-            {report.summary.headline}
-          </h2>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-foreground/55">{report.summary.narrative}</p>
-          {originalName && <p className="mt-1 text-xs text-foreground/35">{originalName}</p>}
-          <div className="mt-3 flex flex-wrap gap-2">
-            {active.map((c) => (
-              <a
-                key={c.id}
-                href={`#cat-${c.id}`}
-                className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-foreground/70 hover:border-white/25"
-              >
-                {c.name} <span className={`ml-1 tabular-nums ${scoreTone(c.score)}`}>{c.score}%</span>
-              </a>
-            ))}
+    <div className="min-w-0 space-y-3 overflow-x-clip" data-testid="checker-workbench">
+      <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#0c131b]/95 px-4 py-3 shadow-[0_18px_60px_rgba(0,0,0,0.22)] lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-base font-semibold tracking-tight">AI Resume Enhancement</h2>
+            <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300/85">
+              <span className="h-2 w-2 rounded-full bg-emerald-400" />
+              {saveState === "saving"
+                ? "Saving draft..."
+                : saveState === "pending"
+                  ? "Unsaved changes"
+                  : saveState === "error"
+                    ? "Autosave needs attention"
+                    : saveState === "saved"
+                      ? "Draft saved"
+                      : "Session draft"}
+            </span>
+            {originalName && <span className="text-xs text-foreground/35">{originalName}</span>}
+            {baseResume && (
+              <span className="rounded-full border border-emerald-400/15 bg-emerald-400/[0.07] px-2 py-0.5 text-xs text-emerald-200">
+                Base Resume v{baseResume.version}
+              </span>
+            )}
+            {displayRole && (
+              <span className="rounded-full border border-brand/20 bg-brand/10 px-2 py-0.5 text-xs text-brand-light">
+                {displayRole}
+              </span>
+            )}
+            {selectedJdSource && (
+              <span className="rounded-full border border-sky-400/20 bg-sky-400/[0.08] px-2 py-0.5 text-xs text-sky-100">
+                JD: {selectedJdSource.label}
+              </span>
+            )}
           </div>
+          <p className="mt-1 text-xs text-foreground/45">
+            {report.summary.headline} · {active.length} active report sections · LinkedIn URL checked · GitHub public scan
+          </p>
+          {githubScan && (
+            <p className="mt-1 text-xs text-emerald-200/75">
+              {githubScan.personalizedSummary}
+            </p>
+          )}
         </div>
-        <div className="flex flex-col gap-2 sm:items-end">
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={reanalyzeDraft}
+            disabled={reanalyzing || !displayRole}
+            data-testid="checker-reanalyze-draft"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${reanalyzing ? "animate-spin" : ""}`} />
+            {reanalyzing ? "Analyzing..." : "Re-analyze draft"}
+          </button>
+          <button
+            onClick={startInterviewSimulation}
+            disabled={interviewLoading || !displayRole}
+            data-testid="checker-start-interview"
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.08] px-3.5 py-2 text-xs font-medium text-emerald-100 hover:bg-emerald-400/[0.12] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <PlayCircle className="h-4 w-4" />
+            {interviewLoading ? "Starting..." : "Start interview simulation"}
+          </button>
+          <button
+            onClick={refreshGithubScan}
+            disabled={githubRefreshing}
+            data-testid="checker-refresh-github"
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-sky-400/20 bg-sky-400/[0.08] px-3.5 py-2 text-xs font-medium text-sky-100 hover:bg-sky-400/[0.12] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <GitBranch className="h-4 w-4" />
+            {githubRefreshing ? "Scanning..." : "Refresh GitHub"}
+          </button>
           <button
             onClick={downloadReportPdf}
             disabled={exportingReport}
             data-testid="checker-export-report"
-            className="inline-flex items-center justify-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2 text-xs font-medium text-foreground/75 hover:bg-white/[0.07] disabled:opacity-50"
           >
-            <FileText className="h-4 w-4" />
-            {exportingReport ? "Exporting..." : "Export report PDF"}
+            <FileText className="h-4 w-4 text-rose-300" />
+            {exportingReport ? "Exporting..." : "Report PDF"}
           </button>
           <button
             onClick={onReset}
-            className="inline-flex items-center justify-center gap-2 rounded-full border border-white/15 px-5 py-2.5 text-sm text-foreground/70 hover:bg-white/5"
+            data-testid="checker-update-resume"
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-semibold text-foreground/75 hover:bg-white/[0.07]"
           >
-            <RotateCcw className="h-4 w-4" />
-            Check another
+            <FileUp className="h-4 w-4" />
+            Update Your Resume
           </button>
-          {reportId ? (
-            <span className="text-[11px] text-foreground/35">Saved report</span>
-          ) : (
-            <span className="text-[11px] text-amber-300/70">Session only</span>
-          )}
         </div>
       </div>
 
@@ -687,89 +1208,447 @@ function Report({
         </p>
       )}
 
-      <div className="grid gap-5 xl:grid-cols-[260px_minmax(0,1fr)]">
+      <ReportStats report={report} />
+      <RecommendationBoard actions={report.summary.priorityActions} />
+
+      <div className="grid min-w-0 gap-3 2xl:grid-cols-[220px_360px_minmax(0,1fr)]">
         <ReportScoreRail report={report} />
-        <div className="space-y-5">
-          <ReportStats report={report} />
-          <PriorityPanel report={report} />
-          <ScanSnapshot report={report} />
+        <DiagnosticPanel
+          report={report}
+          categories={filteredCategories}
+          severityFilter={severityFilter}
+          onSeverityChange={setSeverityFilter}
+          onApplyFix={applyFix}
+          onAiRewrite={rewriteWithAi}
+          onApplySafeFixes={applySafeFixes}
+        />
+        <BuilderWorkspace
+          report={report}
+          markdown={builderMarkdown}
+          visibleMarkdown={visibleMarkdown}
+          reportId={reportId}
+          density={density}
+          font={font}
+          bulletStyle={bulletStyle}
+          margin={margin}
+          lineHeight={lineHeight}
+          headingCase={headingCase}
+          headingStyle={headingStyle}
+          rulePosition={rulePosition}
+          pdfTemplate={pdfTemplate}
+          selectedPreset={selectedPreset}
+          hiddenSections={hiddenSections}
+          saving={saving}
+          resumeExporting={resumeExporting}
+          historyAvailable={historyAvailable}
+          historyWarning={historyWarning}
+          onChange={changeBuilderMarkdown}
+          onSave={saveDraft}
+          onDownloadResume={downloadResume}
+          onDensityChange={setDensity}
+          onFontChange={setFont}
+          onBulletStyleChange={setBulletStyle}
+          onMarginChange={setMargin}
+          onLineHeightChange={setLineHeight}
+          onHeadingCaseChange={setHeadingCase}
+          onHeadingStyleChange={setHeadingStyle}
+          onRulePositionChange={setRulePosition}
+          onPdfTemplateChange={setPdfTemplate}
+          onApplyPreset={applyBuilderPreset}
+          onHiddenSectionsChange={setHiddenSections}
+          jdText={jobDescription}
+          onRevisionNeeded={() => setEditorRevision((value) => value + 1)}
+          editorRevision={editorRevision}
+          onError={setMessage}
+        />
+      </div>
 
-          <BuilderWorkspace
-            report={report}
-            markdown={builderMarkdown}
-            visibleMarkdown={visibleMarkdown}
-            reportId={reportId}
-            density={density}
-            font={font}
-            bulletStyle={bulletStyle}
-            margin={margin}
-            lineHeight={lineHeight}
-            headingCase={headingCase}
-            headingStyle={headingStyle}
-            rulePosition={rulePosition}
-            pdfTemplate={pdfTemplate}
-            selectedPreset={selectedPreset}
-            hiddenSections={hiddenSections}
-            saving={saving}
-            resumeExporting={resumeExporting}
-            historyAvailable={historyAvailable}
-            historyWarning={historyWarning}
-            onChange={setBuilderMarkdown}
-            onSave={saveDraft}
-            onDownloadResume={downloadResumePdf}
-            onDensityChange={setDensity}
-            onFontChange={setFont}
-            onBulletStyleChange={setBulletStyle}
-            onMarginChange={setMargin}
-            onLineHeightChange={setLineHeight}
-            onHeadingCaseChange={setHeadingCase}
-            onHeadingStyleChange={setHeadingStyle}
-            onRulePositionChange={setRulePosition}
-            onPdfTemplateChange={setPdfTemplate}
-            onApplyPreset={applyBuilderPreset}
-            onHiddenSectionsChange={setHiddenSections}
-            onRevisionNeeded={() => setEditorRevision((value) => value + 1)}
-            editorRevision={editorRevision}
-            onError={setMessage}
-          />
+      <InterviewPanel
+        targetRole={displayRole}
+        session={interviewSession}
+        loading={interviewLoading}
+        answering={interviewAnswering}
+        onStart={startInterviewSimulation}
+        onAnswer={submitInterviewAnswer}
+        onFinish={finishInterviewSimulation}
+      />
 
-          <ReportFilterBar value={severityFilter} onChange={setSeverityFilter} />
+    </div>
+  );
+}
 
-          {filteredCategories.map((cat) => (
-            <CategorySection key={cat.id} cat={cat} onApplyFix={applyFix} onAiRewrite={rewriteWithAi} />
-          ))}
-          {filteredCategories.length === 0 && (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-6 text-sm text-foreground/55">
-              No checks match this filter.
-            </div>
-          )}
+function InterviewPanel({
+  targetRole,
+  session,
+  loading,
+  answering,
+  onStart,
+  onAnswer,
+  onFinish,
+}: {
+  targetRole: string;
+  session: ResumeInterviewSession | null;
+  loading: boolean;
+  answering: boolean;
+  onStart: () => void;
+  onAnswer: (questionId: string, answer: string) => void | Promise<void>;
+  onFinish: () => void;
+}) {
+  const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
+  const activeQuestion = session?.questions.find((questionItem) => questionItem.id === activeQuestionId) ?? session?.questions[0] ?? null;
+  const activeAnswer = activeQuestion
+    ? session?.answers.find((answerItem) => answerItem.questionId === activeQuestion.id) ?? null
+    : null;
+  const answerDraft = activeQuestion ? answerDrafts[activeQuestion.id] ?? activeAnswer?.answer ?? "" : "";
+  const answeredCount = session?.answers.length ?? 0;
+
+  async function submitAnswer() {
+    if (!activeQuestion || answerDraft.trim().length < 12) return;
+    await onAnswer(activeQuestion.id, answerDraft);
+  }
+
+  return (
+    <section className="rounded-2xl border border-emerald-400/15 bg-[#0d1718]/95 p-4 shadow-[0_18px_60px_rgba(0,0,0,0.18)]">
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div>
+          <p className="inline-flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/[0.08] px-3 py-1 text-xs font-semibold uppercase tracking-wider text-emerald-200">
+            <MessageSquare className="h-4 w-4" />
+            Interview simulation
+          </p>
+          <h3 className="mt-3 text-lg font-semibold text-white">
+            {targetRole ? `${targetRole} readiness practice` : "Role readiness practice"}
+          </h3>
+          <p className="mt-1 max-w-2xl text-sm leading-6 text-foreground/55">
+            Typed Q&A grounded in your checker report, resume evidence, and target role. Voice can be layered in later without changing this session model.
+          </p>
         </div>
+        {!session && (
+          <button
+            type="button"
+            onClick={onStart}
+            disabled={loading || !targetRole}
+            className="inline-flex items-center justify-center gap-2 rounded-full bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <PlayCircle className="h-4 w-4" />
+            {loading ? "Starting..." : "Start simulation"}
+          </button>
+        )}
       </div>
 
-      <div className="flex flex-col items-center gap-3 rounded-2xl border border-brand/30 bg-brand/10 p-6 text-center">
-        <p className="text-sm text-foreground/80">
-          Ready to fix these? Run <span className="font-semibold text-white">Resume match</span> with a job
-          description and let the AI rewrite it — issues above get addressed automatically.
-        </p>
-        <Link
-          href="/dashboard/resume"
-          className="inline-flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
-        >
-          Match &amp; optimize →
-        </Link>
-      </div>
+      {!session && (
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          {[
+            ["Resume claims", "Questions probe exact bullets, weak evidence, and project claims."],
+            ["Role fit", "Prompts connect your skills to the role you selected."],
+            ["Readiness score", "The final report scores ownership, metrics, outcomes, and completion."],
+          ].map(([title, text]) => (
+            <div key={title} className="rounded-xl border border-white/10 bg-white/[0.025] p-3">
+              <p className="text-sm font-semibold text-white">{title}</p>
+              <p className="mt-1 text-xs leading-relaxed text-foreground/50">{text}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {session && (
+        <div className="mt-5 grid min-w-0 gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
+          <aside className="min-w-0 space-y-2">
+            {session.questions.map((questionItem, index) => {
+              const answered = session.answers.some((answerItem) => answerItem.questionId === questionItem.id);
+              const active = activeQuestion?.id === questionItem.id;
+              return (
+                <button
+                  key={questionItem.id}
+                  type="button"
+                  onClick={() => setActiveQuestionId(questionItem.id)}
+                  className={`w-full rounded-xl border px-3 py-3 text-left transition-colors ${
+                    active
+                      ? "border-emerald-400/35 bg-emerald-400/[0.08]"
+                      : "border-white/10 bg-black/10 hover:border-white/20"
+                  }`}
+                >
+                  <span className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold uppercase tracking-wider text-foreground/45">
+                      Q{index + 1} - {questionItem.kind.replace("_", " ")}
+                    </span>
+                    <span className={answered ? "text-emerald-300" : "text-foreground/35"}>
+                      {answered ? "Answered" : "Open"}
+                    </span>
+                  </span>
+                  <span className="mt-1 block text-sm leading-snug text-foreground/78">{questionItem.question}</span>
+                </button>
+              );
+            })}
+          </aside>
+
+          <div className="min-w-0 rounded-xl border border-white/10 bg-black/10 p-4">
+            {activeQuestion && (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-foreground/45">
+                    {activeQuestion.kind.replace("_", " ")}
+                  </span>
+                  <span className="text-xs text-foreground/40">
+                    {answeredCount}/{session.questions.length} answered
+                  </span>
+                </div>
+                <h4 className="mt-3 text-base font-semibold text-white">{activeQuestion.question}</h4>
+                <p className="mt-2 text-sm leading-6 text-foreground/55">{activeQuestion.whyAsked}</p>
+                {activeQuestion.evidence && (
+                  <p className="mt-3 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2 text-xs leading-relaxed text-foreground/62">
+                    Evidence: {activeQuestion.evidence}
+                  </p>
+                )}
+                <p className="mt-3 rounded-lg border border-sky-400/15 bg-sky-400/[0.05] px-3 py-2 text-xs leading-relaxed text-sky-100/75">
+                  Guide: {activeQuestion.answerGuide}
+                </p>
+                <textarea
+                  value={answerDraft}
+                  onChange={(e) => {
+                    if (!activeQuestion) return;
+                    setAnswerDrafts((drafts) => ({ ...drafts, [activeQuestion.id]: e.target.value }));
+                  }}
+                  data-testid="checker-interview-answer"
+                  rows={5}
+                  className="mt-4 w-full rounded-xl border border-white/10 bg-[#071015] px-3 py-3 text-sm leading-6 text-white outline-none placeholder:text-foreground/30 focus:border-emerald-400/50"
+                  placeholder="Answer in STAR format: situation, task, action, result..."
+                />
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={submitAnswer}
+                    disabled={answering || answerDraft.trim().length < 12 || session.status === "completed"}
+                    className="inline-flex items-center gap-2 rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Send className="h-4 w-4" />
+                    {answering ? "Scoring..." : activeAnswer ? "Update answer" : "Submit answer"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onFinish}
+                    disabled={loading || answeredCount === 0}
+                    className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-foreground/70 hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Trophy className="h-4 w-4" />
+                    {loading ? "Finishing..." : "Finish report"}
+                  </button>
+                </div>
+
+                {activeAnswer && (
+                  <div className="mt-4 rounded-xl border border-emerald-400/15 bg-emerald-400/[0.05] p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-sm font-semibold text-emerald-100">Answer score</p>
+                      <span className="text-2xl font-semibold tabular-nums text-emerald-300">{activeAnswer.score}</span>
+                    </div>
+                    <p className="mt-1 text-sm leading-6 text-foreground/65">{activeAnswer.feedback}</p>
+                    <div className="mt-3 grid gap-2 md:grid-cols-2">
+                      <FeedbackList title="Strengths" items={activeAnswer.strengths} tone="emerald" />
+                      <FeedbackList title="Risks" items={activeAnswer.risks} tone="amber" />
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {session?.finalReport && (
+        <div className="mt-4 rounded-2xl border border-brand/20 bg-brand/[0.07] p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-brand-light">Final readiness report</p>
+              <h4 className="mt-1 text-lg font-semibold text-white">{session.finalReport.summary}</h4>
+            </div>
+            <span className="text-4xl font-semibold tabular-nums text-white">{session.finalReport.readinessScore}</span>
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-3">
+            <FeedbackList title="Strengths" items={session.finalReport.strengths} tone="emerald" />
+            <FeedbackList title="Risks" items={session.finalReport.risks} tone="amber" />
+            <FeedbackList title="Next fixes" items={session.finalReport.nextFixes} tone="sky" />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FeedbackList({ title, items, tone }: { title: string; items: string[]; tone: "emerald" | "amber" | "sky" }) {
+  const toneClass = {
+    emerald: "border-emerald-400/15 bg-emerald-400/[0.05] text-emerald-100",
+    amber: "border-amber-400/15 bg-amber-400/[0.05] text-amber-100",
+    sky: "border-sky-400/15 bg-sky-400/[0.05] text-sky-100",
+  }[tone];
+  return (
+    <div className={`rounded-xl border p-3 ${toneClass}`}>
+      <p className="text-xs font-semibold uppercase tracking-wider opacity-80">{title}</p>
+      {items.length > 0 ? (
+        <ul className="mt-2 space-y-1.5 text-xs leading-relaxed">
+          {items.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-xs opacity-70">No items yet.</p>
+      )}
     </div>
   );
 }
 
 function ReportStats({ report }: { report: ResumeReport }) {
+  const quickWins = report.summary.quickWins.length;
+  const keywordCategory = report.categories.find((category) => category.id === "seniority");
+  const hasJdMatch = typeof report.jdMatchScore === "number";
+  const estimatedLift = report.summary.estimatedImpactPoints ?? Math.min(24, report.summary.failedChecks * 5 + report.summary.warningChecks * 2);
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <StatTile label="Checks run" value={report.summary.totalChecks.toString()} detail={`${report.summary.passedChecks} passed`} tone="text-foreground" />
-      <StatTile label="Critical" value={report.summary.failedChecks.toString()} detail="fix before applying" tone="text-rose-300" />
-      <StatTile label="Warnings" value={report.summary.warningChecks.toString()} detail="polish opportunities" tone="text-amber-300" />
-      <StatTile label="ATS score" value={`${report.overallScore}%`} detail={report.summary.verdict.replace("_", " ")} tone={scoreTone(report.overallScore)} />
+    <div className="grid min-w-0 gap-3 md:grid-cols-2 2xl:grid-cols-4">
+      <WorkbenchMetric
+        icon={<ClipboardCheck className="h-4 w-4" />}
+        label="Critical fixes"
+        value={report.summary.failedChecks.toString()}
+        detail="high priority issues blocking your score"
+        tone="rose"
+      />
+      <WorkbenchMetric
+        icon={<Zap className="h-4 w-4" />}
+        label="Quick wins"
+        value={quickWins.toString()}
+        detail="easy improvements with high impact"
+        tone="amber"
+      />
+      <WorkbenchMetric
+        icon={<Target className="h-4 w-4" />}
+        label={hasJdMatch ? "JD match" : "Keyword signals"}
+        value={`${hasJdMatch ? report.jdMatchScore : (keywordCategory?.score ?? report.overallScore)}%`}
+        detail={hasJdMatch ? "resume evidence against the selected JD" : "skills, evidence, and role fit"}
+        tone="sky"
+      />
+      <WorkbenchMetric
+        icon={<TrendingUp className="h-4 w-4" />}
+        label="Est. ATS improvement"
+        value={`+${estimatedLift} pts`}
+        detail="after applying all fixes"
+        tone="emerald"
+      />
     </div>
+  );
+}
+
+function RecommendationBoard({ actions }: { actions: ReportAction[] }) {
+  const groups: { id: ReportAction["priority"]; label: string; tone: string }[] = [
+    { id: "high", label: "High priority", tone: "text-rose-200 border-rose-400/20" },
+    { id: "medium", label: "Medium priority", tone: "text-amber-200 border-amber-400/20" },
+    { id: "low", label: "Nice to have", tone: "text-sky-200 border-sky-400/20" },
+  ];
+  if (!actions.length) return null;
+  return (
+    <section data-testid="checker-recommendations" className="grid gap-3 lg:grid-cols-3" aria-label="Prioritized recommendations">
+      {groups.map((group) => {
+        const rows = actions.filter((action) => (action.priority ?? (action.status === "fail" ? "high" : "medium")) === group.id).slice(0, 3);
+        return (
+          <div key={group.id} className={`rounded-lg border bg-white/[0.02] p-4 ${group.tone}`}>
+            <h3 className="text-xs font-semibold uppercase tracking-wider">{group.label}</h3>
+            <div className="mt-3 space-y-3">
+              {rows.map((action) => (
+                <div key={action.id} className="border-t border-white/8 pt-3 first:border-0 first:pt-0">
+                  <div className="flex items-start justify-between gap-3"><p className="text-sm font-medium text-foreground/85">{action.title}</p><span className="shrink-0 text-[11px] text-emerald-300">{action.expectedImpact?.label ?? "Review"}</span></div>
+                  <p className="mt-1 text-xs leading-relaxed text-foreground/50">{action.why ?? action.detail}</p>
+                  {action.evidence && <p className="mt-1 truncate text-[11px] text-foreground/35">Evidence: {action.evidence}</p>}
+                </div>
+              ))}
+              {rows.length === 0 && <p className="text-xs text-foreground/35">No recommendations in this group.</p>}
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function WorkbenchMetric({
+  icon,
+  label,
+  value,
+  detail,
+  tone,
+}: {
+  icon: ReactNode;
+  label: string;
+  value: string;
+  detail: string;
+  tone: "rose" | "amber" | "sky" | "emerald";
+}) {
+  const toneClass = {
+    rose: "text-rose-300 bg-rose-400/10 border-rose-400/15",
+    amber: "text-amber-300 bg-amber-400/10 border-amber-400/15",
+    sky: "text-sky-300 bg-sky-400/10 border-sky-400/15",
+    emerald: "text-emerald-300 bg-emerald-400/10 border-emerald-400/15",
+  }[tone];
+  return (
+    <div className="min-w-0 overflow-hidden rounded-xl border border-white/10 bg-[#101922]/80 p-4 shadow-[0_16px_44px_rgba(0,0,0,0.16)]">
+      <p className={`inline-flex items-center gap-2 rounded-md border px-2 py-1 text-[10px] font-semibold uppercase tracking-wider ${toneClass}`}>
+        {icon}
+        {label}
+      </p>
+      <div className="mt-3 flex items-end gap-3">
+        <span className="text-3xl font-semibold tabular-nums text-white">{value}</span>
+        <span className="pb-1 text-xs leading-snug text-foreground/48">{detail}</span>
+      </div>
+    </div>
+  );
+}
+
+function DiagnosticPanel({
+  report,
+  categories,
+  severityFilter,
+  onSeverityChange,
+  onApplyFix,
+  onAiRewrite,
+  onApplySafeFixes,
+}: {
+  report: ResumeReport;
+  categories: CategoryReport[];
+  severityFilter: "all" | CheckResult["status"];
+  onSeverityChange: (value: "all" | CheckResult["status"]) => void;
+  onApplyFix: (evidence: string, checkId?: string, fix?: string) => void;
+  onAiRewrite: (evidence: string) => void;
+  onApplySafeFixes: () => void;
+}) {
+  return (
+    <section className="min-h-0 min-w-0 overflow-hidden rounded-2xl border border-white/10 bg-[#0f1720]/95 shadow-[0_20px_70px_rgba(0,0,0,0.24)] 2xl:sticky 2xl:top-20 2xl:max-h-[calc(100vh-96px)]">
+      <div className="border-b border-white/10 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-sm font-semibold uppercase tracking-wider">Diagnostic report</h3>
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-brand/20 px-2 py-0.5 text-[10px] font-semibold text-brand-light">
+              {report.summary.failedChecks + report.summary.warningChecks}
+            </span>
+            <button
+              type="button"
+              onClick={onApplySafeFixes}
+              data-testid="checker-apply-safe-fixes"
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/20 bg-emerald-400/[0.08] px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-400/[0.13]"
+            >
+              <Sparkles className="h-3 w-3" />
+              Apply safe fixes
+            </button>
+          </div>
+        </div>
+        <ReportFilterBar value={severityFilter} onChange={onSeverityChange} />
+      </div>
+      <div className="min-w-0 space-y-3 overflow-y-auto p-3 2xl:max-h-[calc(100vh-190px)]">
+        {categories.map((cat) => (
+          <CategorySection key={cat.id} cat={cat} onApplyFix={onApplyFix} onAiRewrite={onAiRewrite} />
+        ))}
+        {categories.length === 0 && (
+          <div className="rounded-xl border border-white/10 bg-white/[0.025] p-5 text-sm text-foreground/55">
+            No checks match this filter.
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -777,24 +1656,26 @@ function ReportScoreRail({ report }: { report: ResumeReport }) {
   const active = report.categories.filter((c) => c.checks.length > 0);
   const issueCount = report.summary.failedChecks + report.summary.warningChecks;
   return (
-    <aside className="self-start rounded-2xl border border-white/10 bg-white/[0.025] p-4 xl:sticky xl:top-24">
-      <div className="rounded-xl border border-white/8 bg-black/10 p-4">
-        <p className="text-xs uppercase tracking-wider text-foreground/35">Resume score</p>
-        <p className={`mt-2 text-4xl font-semibold tabular-nums ${scoreTone(report.overallScore)}`}>
-          {report.overallScore}
-          <span className="text-base text-foreground/35">/100</span>
+    <aside className="min-w-0 self-start overflow-hidden rounded-2xl border border-white/10 bg-[#0f1720]/95 p-3 shadow-[0_20px_70px_rgba(0,0,0,0.24)] 2xl:sticky 2xl:top-20">
+      <div className="rounded-xl border border-white/8 bg-black/10 p-3 text-center">
+        <p className="text-xs uppercase tracking-wider text-sky-200/70">ATS score</p>
+        <div className="mt-2 flex justify-center">
+          <ScoreGauge value={report.overallScore} />
+        </div>
+        <p className={`mt-1 text-sm font-semibold ${scoreTone(report.overallScore)}`}>
+          {report.overallScore >= 85 ? "Excellent" : report.overallScore >= 70 ? "Strong" : "Needs work"}
         </p>
-        <p className="mt-2 text-xs leading-relaxed text-foreground/50">
-          {issueCount} issue{issueCount === 1 ? "" : "s"} found across parsing, content, sections, and role fit.
+        <p className="mt-2 text-xs leading-relaxed text-foreground/48">
+          {issueCount} issue{issueCount === 1 ? "" : "s"} found across parsing, content, LinkedIn, and role fit.
         </p>
       </div>
 
-      <nav className="mt-4 space-y-2" aria-label="Resume report sections">
+      <nav className="mt-3 space-y-2" aria-label="Resume report sections">
         {active.map((cat) => (
           <a
             key={cat.id}
             href={`#cat-${cat.id}`}
-            className="block rounded-lg border border-white/8 bg-black/10 p-3 transition-colors hover:border-white/18 hover:bg-white/[0.04]"
+            className="block rounded-lg border border-white/8 bg-black/10 px-3 py-2.5 transition-colors hover:border-white/18 hover:bg-white/[0.04]"
           >
             <span className="flex items-center justify-between gap-3 text-xs">
               <span className="font-medium text-foreground/75">{cat.name}</span>
@@ -809,55 +1690,27 @@ function ReportScoreRail({ report }: { report: ResumeReport }) {
               />
             </span>
             <span className="mt-1.5 block text-[11px] text-foreground/38">
-              {cat.issues} issue{cat.issues === 1 ? "" : "s"} - {cat.checks.length} checks
+              {cat.issues} issue{cat.issues === 1 ? "" : "s"} - {cat.checks.length} checks - {cat.confidence ?? "medium"} confidence
             </span>
           </a>
         ))}
       </nav>
 
-      <div className="mt-4 rounded-xl border border-sky-400/15 bg-sky-400/[0.05] p-3">
-        <p className="text-xs font-medium text-sky-100">Score model</p>
+      <div className="mt-3 rounded-xl border border-emerald-400/15 bg-emerald-400/[0.05] p-3">
+        <p className="flex items-center gap-2 text-xs font-medium text-emerald-100">
+          <Sparkles className="h-3.5 w-3.5" />
+          Resume tip
+        </p>
         <p className="mt-1 text-[11px] leading-relaxed text-sky-100/70">
-          We score parseability first, then writing quality, evidence, keywords, and recruiter red flags.
+          Apply the highest-priority fixes first; rerun the checker after changing metrics, links, and section structure.
         </p>
       </div>
+      <details className="mt-3 rounded-lg border border-white/10 bg-black/10 p-3">
+        <summary className="cursor-pointer text-xs font-medium text-foreground/65">How this score works</summary>
+        <p className="mt-2 text-[11px] leading-relaxed text-foreground/48">{report.methodology?.explanation ?? "The score combines weighted, active resume-check categories."}</p>
+        {report.methodology?.fairnessNote && <p className="mt-2 text-[11px] leading-relaxed text-foreground/48">{report.methodology.fairnessNote}</p>}
+      </details>
     </aside>
-  );
-}
-
-function StatTile({ label, value, detail, tone }: { label: string; value: string; detail: string; tone: string }) {
-  return (
-    <div className="rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3">
-      <p className="text-xs uppercase tracking-wider text-foreground/35">{label}</p>
-      <p className={`mt-1 text-2xl font-semibold tabular-nums ${tone}`}>{value}</p>
-      <p className="mt-1 text-xs text-foreground/45">{detail}</p>
-    </div>
-  );
-}
-
-function PriorityPanel({ report }: { report: ResumeReport }) {
-  return (
-    <section className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(260px,0.85fr)]">
-      <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold uppercase tracking-wider">Priority fixes</h3>
-          <span className="text-xs text-foreground/40">{report.summary.priorityActions.length} to review</span>
-        </div>
-        <div className="mt-4 space-y-3">
-          {report.summary.priorityActions.length ? (
-            report.summary.priorityActions.map((action) => <ActionRow key={action.id} action={action} />)
-          ) : (
-            <p className="rounded-xl border border-emerald-400/15 bg-emerald-400/[0.05] px-4 py-3 text-sm text-emerald-200">
-              No priority fixes. Keep tailoring the resume to each role.
-            </p>
-          )}
-        </div>
-      </div>
-      <div className="space-y-4">
-        <InsightBox title="Quick wins" actions={report.summary.quickWins} empty="No small cleanup items found." />
-        <InsightBox title="Strengths" actions={report.summary.strengths} empty="Strengths appear as checks pass." />
-      </div>
-    </section>
   );
 }
 
@@ -879,66 +1732,7 @@ function ActionRow({ action }: { action: ReportAction }) {
           <CopyButton value={action.fix} />
         </div>
       )}
-    </div>
-  );
-}
-
-function InsightBox({ title, actions, empty }: { title: string; actions: ReportAction[]; empty: string }) {
-  return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
-      <h3 className="text-sm font-semibold uppercase tracking-wider">{title}</h3>
-      <div className="mt-3 space-y-2">
-        {actions.length ? (
-          actions.slice(0, 4).map((action) => (
-            <div key={action.id} className="rounded-lg border border-white/8 bg-black/10 px-3 py-2">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-medium text-foreground/80">{action.title}</p>
-                <StatusBadge status={action.status} compact />
-              </div>
-              <p className="mt-1 text-xs text-foreground/45">{action.detail}</p>
-            </div>
-          ))
-        ) : (
-          <p className="text-xs text-foreground/45">{empty}</p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function ScanSnapshot({ report }: { report: ResumeReport }) {
-  const scan = report.scan;
-  const quant = scan.bulletCount ? Math.round((scan.quantifiedBulletCount / scan.bulletCount) * 100) : 0;
-  const verbs = scan.bulletCount ? Math.round((scan.actionVerbBulletCount / scan.bulletCount) * 100) : 0;
-  return (
-    <section className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
-      <h3 className="text-sm font-semibold uppercase tracking-wider">Resume scan</h3>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <ScanMetric label="Words" value={scan.wordCount.toString()} detail="content depth" />
-        <ScanMetric label="Bullets" value={scan.bulletCount.toString()} detail={`${quant}% quantified`} />
-        <ScanMetric label="Action verbs" value={`${verbs}%`} detail={`${scan.actionVerbBulletCount} strong openers`} />
-        <ScanMetric label="Contact" value={scan.contactDetected.length.toString()} detail={scan.contactDetected.join(", ") || "missing"} />
-      </div>
-      <div className="mt-4 grid gap-3 md:grid-cols-2">
-        <p className="rounded-xl border border-white/8 bg-black/10 px-4 py-3 text-xs text-foreground/60">
-          <span className="block font-medium text-foreground/80">Sections detected</span>
-          {scan.sectionsDetected.join(", ") || "No standard sections detected"}
-        </p>
-        <p className="rounded-xl border border-white/8 bg-black/10 px-4 py-3 text-xs text-foreground/60">
-          <span className="block font-medium text-foreground/80">Missing or thin sections</span>
-          {scan.missingSections.join(", ") || "No essential section gaps detected"}
-        </p>
-      </div>
-    </section>
-  );
-}
-
-function ScanMetric({ label, value, detail }: { label: string; value: string; detail: string }) {
-  return (
-    <div className="rounded-xl border border-white/8 bg-black/10 px-4 py-3">
-      <p className="text-xs uppercase tracking-wider text-foreground/35">{label}</p>
-      <p className="mt-1 text-xl font-semibold tabular-nums">{value}</p>
-      <p className="mt-1 truncate text-xs text-foreground/45">{detail}</p>
+      {action.expectedImpact && <p className="mt-2 text-[11px] text-emerald-300">{action.expectedImpact.label}</p>}
     </div>
   );
 }
@@ -1014,7 +1808,7 @@ function CategorySection({
   return (
     <section id={`cat-${cat.id}`} className="rounded-2xl border border-white/10 bg-white/[0.02]">
       <div className="flex items-center justify-between border-b border-white/5 px-5 py-4">
-        <h3 className="text-sm font-semibold uppercase tracking-wider">{cat.name}</h3>
+        <div><h3 className="text-sm font-semibold uppercase tracking-wider">{cat.name}</h3><p className="mt-1 text-[11px] text-foreground/35">{cat.rationale ?? `${cat.checks.length} evidence checks`} - {cat.confidence ?? "medium"} confidence</p></div>
         <div className="flex items-center gap-3">
           {cat.issues > 0 && (
             <span className="text-xs text-foreground/40">
@@ -1057,6 +1851,7 @@ function CheckCard({
                 AI
               </span>
             )}
+            <span className="rounded-full border border-white/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-foreground/45">{check.confidence ?? (check.engine === "rule" ? "high" : "medium")} confidence</span>
           </span>
           <span className="mt-0.5 block text-sm text-foreground/55">{check.summary}</span>
         </span>
@@ -1066,6 +1861,11 @@ function CheckCard({
       {open && (
         <div className="ml-8 mt-3 space-y-3">
           {check.detail && <p className="text-xs text-foreground/50">{check.detail}</p>}
+          {check.suggestedRewrite && (
+            <div className="rounded-lg border border-sky-400/15 bg-sky-400/[0.05] px-3 py-2 text-xs leading-relaxed text-sky-100/80">
+              <span className="font-semibold text-sky-300">Example: </span>{check.suggestedRewrite}
+            </div>
+          )}
 
           {check.evidence && check.evidence.length > 0 && (
             <div className="space-y-1.5">
@@ -1237,6 +2037,7 @@ function BuilderWorkspace({
   onPdfTemplateChange,
   onApplyPreset,
   onHiddenSectionsChange,
+  jdText,
   onRevisionNeeded,
   editorRevision,
   onError,
@@ -1262,7 +2063,7 @@ function BuilderWorkspace({
   historyWarning: string;
   onChange: (markdown: string) => void;
   onSave: () => void;
-  onDownloadResume: () => void;
+  onDownloadResume: (format: "pdf" | "docx") => void;
   onDensityChange: (density: EditorDensity) => void;
   onFontChange: (font: EditorFont) => void;
   onBulletStyleChange: (style: EditorBulletStyle) => void;
@@ -1274,6 +2075,7 @@ function BuilderWorkspace({
   onPdfTemplateChange: (template: ResumePdfTemplate) => void;
   onApplyPreset: (preset: ResumeTemplateConfig) => void;
   onHiddenSectionsChange: (sections: string[]) => void;
+  jdText: string;
   onRevisionNeeded: () => void;
   editorRevision: number;
   onError: (message: string) => void;
@@ -1283,6 +2085,16 @@ function BuilderWorkspace({
   const fixText = fixes.map((hint, index) => `${index + 1}. ${hint.title}: ${hint.fix}`).join("\n");
   const visibleWords = visibleMarkdown.split(/\s+/).filter(Boolean).length;
   const hidden = new Set(hiddenSections);
+  const [minorVisible, setMinorVisible] = useState(true);
+  const [contactLines, setContactLines] = useState("4");
+  const [centerBlock, setCenterBlock] = useState("2");
+  const [inspectorTab, setInspectorTab] = useState<"template" | "design" | "content">("template");
+  const [canvasZoom, setCanvasZoom] = useState<"fit" | "100">("fit");
+
+  const marginLevel = margin === "narrow" ? "2" : margin === "wide" ? "6" : "4";
+  const lineLevel = lineHeight === "tight" ? "2" : lineHeight === "relaxed" ? "6" : "4";
+  const onePageWordTarget = density === "compact" ? 760 : density === "spacious" ? 560 : 660;
+  const estimatedPages = Math.max(1, Math.ceil(visibleWords / onePageWordTarget));
 
   function toggleSection(section: string) {
     const next = hidden.has(section)
@@ -1297,255 +2109,350 @@ function BuilderWorkspace({
     onRevisionNeeded();
   }
 
+  function moveSection(section: string, direction: "up" | "down") {
+    const result = moveMarkdownSection(markdown, section, direction);
+    if (!result.changed) return;
+    onChange(result.markdown);
+    onRevisionNeeded();
+  }
+
   function resetTemplateControls() {
     onApplyPreset(RESUME_TEMPLATES[0]);
   }
 
+  function setMarginLevel(level: string) {
+    onMarginChange(Number(level) <= 2 ? "narrow" : Number(level) >= 5 ? "wide" : "normal");
+  }
+
+  function setLineLevel(level: string) {
+    onLineHeightChange(Number(level) <= 2 ? "tight" : Number(level) >= 5 ? "relaxed" : "normal");
+  }
+
   return (
     <section
-      className="rounded-[22px] border border-white/10 bg-white/[0.035] p-4 shadow-[0_24px_80px_rgba(0,0,0,0.24)]"
+      className="min-w-0 overflow-hidden rounded-2xl border border-white/10 bg-[#0d141d]/95 p-3 shadow-[0_24px_80px_rgba(0,0,0,0.24)]"
       data-testid="resume-builder-workspace"
     >
-      <div className="flex flex-col gap-3 border-b border-white/8 pb-4 xl:flex-row xl:items-start xl:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <LayoutTemplate className="h-4 w-4 text-brand-light" />
-            <h3 className="text-sm font-semibold uppercase tracking-wider">Resume canvas</h3>
+      <div className="grid min-w-0 gap-3 min-[1800px]:grid-cols-[minmax(560px,1fr)_320px]">
+        <div className="min-w-0">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/15 px-3 py-2">
+            <div className="flex items-center gap-2">
+              <LayoutTemplate className="h-4 w-4 text-brand-light" />
+              <h3 className="text-sm font-semibold uppercase tracking-wider">Resume canvas</h3>
+            </div>
+            <Segmented
+              label="Zoom"
+              value="fit"
+              options={[
+                ["fit", "Fit width"],
+                ["100", "100%"],
+              ]}
+              onChange={(value) => setCanvasZoom(value as "fit" | "100")}
+            />
           </div>
-          <p className="mt-1 text-xs leading-relaxed text-foreground/45">
-            Edit the resume directly, apply fixes to exact bullets, then save the draft or export the polished version.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Segmented
-            label="Export"
-            value={pdfTemplate}
-            options={[
-              ["classic", "Classic"],
-              ["modern", "Modern"],
-            ]}
-            onChange={(value) => onPdfTemplateChange(value as ResumePdfTemplate)}
-          />
-          <Segmented
-            label="Density"
-            value={density}
-            options={[
-              ["comfortable", "Comfort"],
-              ["compact", "Compact"],
-              ["spacious", "Spacious"],
-            ]}
-            onChange={(value) => onDensityChange(value as EditorDensity)}
-          />
-          <Segmented
-            label="Font"
-            value={font}
-            options={[
-              ["verdanaSans", "V-Sans"],
-              ["verdanaSerif", "V-Serif"],
-              ["roboto", "Roboto"],
-              ["droid", "Serif"],
-            ]}
-            onChange={(value) => onFontChange(value as EditorFont)}
-          />
-          <Segmented
-            label="Margin"
-            value={margin}
-            options={[
-              ["narrow", "Narrow"],
-              ["normal", "Normal"],
-              ["wide", "Wide"],
-            ]}
-            onChange={(value) => onMarginChange(value as EditorMargin)}
-          />
-          <Segmented
-            label="Line"
-            value={lineHeight}
-            options={[
-              ["tight", "Tight"],
-              ["normal", "Normal"],
-              ["relaxed", "Relaxed"],
-            ]}
-            onChange={(value) => onLineHeightChange(value as EditorLineHeight)}
-          />
-          <Segmented
-            label="Title"
-            value={headingStyle}
-            options={[
-              ["ruled", "Ruled"],
-              ["shaded", "Shaded"],
-            ]}
-            onChange={(value) => onHeadingStyleChange(value as EditorHeadingStyle)}
-          />
-          <Segmented
-            label="Case"
-            value={headingCase}
-            options={[
-              ["uppercase", "Upper"],
-              ["normal", "Normal"],
-            ]}
-            onChange={(value) => onHeadingCaseChange(value as EditorHeadingCase)}
-          />
-          <Segmented
-            label="Rule"
-            value={rulePosition}
-            options={[
-              ["below", "Below"],
-              ["above", "Above"],
-            ]}
-            onChange={(value) => onRulePositionChange(value as EditorRulePosition)}
-          />
-          <Segmented
-            label="Bullets"
-            value={bulletStyle}
-            options={[
-              ["dot", "Dot"],
-              ["dash", "Dash"],
-              ["square", "Square"],
-              ["circle", "Circle"],
-              ["decimal", "1. 2."],
-            ]}
-            onChange={(value) => onBulletStyleChange(value as EditorBulletStyle)}
+          <DocumentEditor
+            markdown={markdown}
+            onChange={onChange}
+            jdText={jdText}
+            canAi
+            onError={onError}
+            revision={editorRevision}
+            density={density}
+            font={font}
+            bulletStyle={bulletStyle}
+            margin={margin}
+            lineHeight={lineHeight}
+            headingCase={headingCase}
+            headingStyle={headingStyle}
+            rulePosition={rulePosition}
+            contactLines={contactLines}
+            centerBlock={centerBlock}
+            canvasZoom={canvasZoom}
           />
         </div>
-      </div>
 
-      <div className="mt-4 grid gap-2 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
-        {RESUME_TEMPLATES.map((preset) => (
-          <button
-            key={preset.templateId}
-            type="button"
-            data-testid={`resume-template-${preset.templateId}`}
-            aria-pressed={selectedPreset === preset.templateId}
-            onClick={() => onApplyPreset(preset)}
-            className={`group rounded-xl border p-3 text-left transition-colors ${
-              selectedPreset === preset.templateId
-                ? "border-brand/45 bg-brand/10 shadow-[0_0_0_1px_rgba(61,129,227,0.18)]"
-                : "border-white/10 bg-black/10 hover:border-white/20 hover:bg-white/[0.04]"
-            }`}
-          >
-            <span className="mb-3 block h-16 rounded-lg border border-white/10 bg-white/[0.04] p-2">
-              <span className="block h-2 w-16 rounded-full" style={{ backgroundColor: preset.accent }} />
-              <span className="mt-3 block h-1.5 w-full rounded-full bg-white/45" />
-              <span className="mt-1.5 block h-1.5 w-3/4 rounded-full bg-white/25" />
-              <span className="mt-2 block h-px w-full" style={{ backgroundColor: preset.accent }} />
-            </span>
-            <span className="text-[10px] uppercase tracking-wider text-foreground/35">{preset.group}</span>
-            <span className="mt-1 block text-sm font-semibold text-foreground/85">{preset.label}</span>
-            <span className="mt-1.5 block text-xs leading-relaxed text-foreground/50">{preset.description}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="mt-4 grid gap-4 2xl:grid-cols-[minmax(560px,1fr)_320px]">
-        <DocumentEditor
-          markdown={markdown}
-          onChange={onChange}
-          jdText=""
-          canAi
-          onError={onError}
-          revision={editorRevision}
-          density={density}
-          font={font}
-          bulletStyle={bulletStyle}
-          margin={margin}
-          lineHeight={lineHeight}
-          headingCase={headingCase}
-          headingStyle={headingStyle}
-          rulePosition={rulePosition}
-        />
-
-        <aside className="space-y-3">
-          <div className="rounded-xl border border-white/8 bg-black/10 p-4">
-            <p className="text-xs uppercase tracking-wider text-foreground/35">Builder stats</p>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <StatTile label="Words" value={visibleWords.toString()} detail="visible export" tone="text-foreground" />
-              <StatTile label="Sections" value={sections.length.toString()} detail="detected" tone="text-foreground" />
-            </div>
+        <aside className="min-w-0 space-y-4 overflow-hidden rounded-xl border border-white/10 bg-[#101923] p-3 min-[1800px]:max-h-[calc(100vh-116px)] min-[1800px]:overflow-y-auto">
+          <div className="flex border-b border-white/10 text-sm" role="tablist" aria-label="Resume inspector">
+            {(["template", "design", "content"] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === tab}
+                data-testid={`resume-inspector-${tab}`}
+                onClick={() => setInspectorTab(tab)}
+                className={`border-b px-2.5 pb-2 capitalize ${inspectorTab === tab ? "border-brand text-white" : "border-transparent text-foreground/55 hover:text-foreground/80"}`}
+              >
+                {tab}
+              </button>
+            ))}
           </div>
 
-          {sections.length > 0 && (
-            <div className="rounded-xl border border-white/8 bg-black/10 p-4">
-              <p className="text-xs uppercase tracking-wider text-foreground/35">Export sections</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {sections.map((section) => (
-                  <label
-                    key={section}
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-foreground/65"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={!hidden.has(section)}
-                      onChange={() => toggleSection(section)}
-                      className="h-3 w-3 accent-brand"
-                    />
-                    {section}
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="rounded-xl border border-white/8 bg-black/10 p-4">
-            <p className="text-xs uppercase tracking-wider text-foreground/35">Editor hints</p>
-            <div className="mt-3 space-y-2">
-              {report.summary.editorHints.slice(0, 5).map((hint) => (
-                <ActionRow key={hint.id} action={hint} />
+          {inspectorTab === "template" && (
+            <>
+          <InspectorSection title="Template">
+            <div className="grid grid-cols-2 gap-2">
+              {RESUME_TEMPLATES.map((preset) => (
+                <button
+                  key={preset.templateId}
+                  type="button"
+                  data-testid={`resume-template-${preset.templateId}`}
+                  aria-pressed={selectedPreset === preset.templateId}
+                  onClick={() => onApplyPreset(preset)}
+                  className={`group rounded-lg border p-2 text-left transition-colors ${
+                    selectedPreset === preset.templateId
+                      ? "border-brand bg-brand/10 shadow-[0_0_0_1px_rgba(61,129,227,0.18)]"
+                      : "border-white/10 bg-white/[0.03] hover:border-white/20"
+                  }`}
+                >
+                  <span className="block h-24 rounded-md border border-white/10 bg-white p-2 shadow-sm">
+                    <span className="block h-2 w-14 rounded-full" style={{ backgroundColor: preset.accent }} />
+                    <span className="mt-3 block h-px w-full bg-slate-300" />
+                    <span className="mt-2 block h-1.5 w-full rounded-full bg-slate-300" />
+                    <span className="mt-1.5 block h-1.5 w-4/5 rounded-full bg-slate-200" />
+                    <span className="mt-3 block h-px w-full" style={{ backgroundColor: preset.accent }} />
+                    <span className="mt-2 block h-1.5 w-3/4 rounded-full bg-slate-300" />
+                    <span className="mt-1.5 block h-1.5 w-full rounded-full bg-slate-200" />
+                  </span>
+                  <span className="mt-2 block truncate text-xs font-semibold text-foreground/85">{preset.label}</span>
+                </button>
               ))}
             </div>
-          </div>
+          </InspectorSection>
 
-          <div className="grid gap-2">
-            {!historyAvailable && historyWarning && (
+          <InspectorSection title="Template settings">
+            <CompactControlGroup
+              label="Template mode"
+              value={pdfTemplate}
+              options={[
+                ["classic", "ATS-safe"],
+                ["modern", "Custom"],
+              ]}
+              onChange={(value) => onPdfTemplateChange(value as ResumePdfTemplate)}
+            />
+            <CompactControlGroup
+              label="Minor"
+              value={minorVisible ? "show" : "hide"}
+              options={[
+                ["show", "Show"],
+                ["hide", "Hide"],
+              ]}
+              onChange={(value) => {
+                setMinorVisible(value === "show");
+                if (sections.includes("Minor")) {
+                  const shouldHide = value === "hide";
+                  const isHidden = hidden.has("Minor");
+                  if (shouldHide !== isHidden) toggleSection("Minor");
+                }
+              }}
+            />
+            <NumberStrip label="Contact lines" value={contactLines} values={["3", "4", "5"]} onChange={setContactLines} />
+            <NumberStrip label="Horizontal margin" value={marginLevel} values={["1", "2", "3", "4", "5", "6"]} onChange={setMarginLevel} />
+            <NumberStrip label="Line spacing" value={lineLevel} values={["1", "2", "3", "4", "5", "6"]} onChange={setLineLevel} />
+            <NumberStrip label="Center column no." value={centerBlock} values={["1", "2", "3", "4"]} onChange={setCenterBlock} />
+          </InspectorSection>
+            </>
+          )}
+
+          {inspectorTab === "design" && (
+          <InspectorSection title="Design">
+            <Segmented
+              label="Density"
+              value={density}
+              options={[
+                ["compact", "Compact"],
+                ["comfortable", "Balanced"],
+                ["spacious", "Spacious"],
+              ]}
+              onChange={(value) => onDensityChange(value as EditorDensity)}
+            />
+            <Segmented
+              label="Font"
+              value={font}
+              options={[
+                ["verdanaSans", "Sans"],
+                ["verdanaSerif", "Serif"],
+                ["roboto", "Roboto"],
+                ["droid", "Classic"],
+              ]}
+              onChange={(value) => onFontChange(value as EditorFont)}
+            />
+            <Segmented
+              label="Title"
+              value={headingStyle}
+              options={[
+                ["ruled", "Ruled"],
+                ["shaded", "Shaded"],
+              ]}
+              onChange={(value) => onHeadingStyleChange(value as EditorHeadingStyle)}
+            />
+            <Segmented
+              label="Case"
+              value={headingCase}
+              options={[
+                ["uppercase", "Upper"],
+                ["normal", "Normal"],
+              ]}
+              onChange={(value) => onHeadingCaseChange(value as EditorHeadingCase)}
+            />
+            <Segmented
+              label="Rule"
+              value={rulePosition}
+              options={[
+                ["below", "Below"],
+                ["above", "Above"],
+              ]}
+              onChange={(value) => onRulePositionChange(value as EditorRulePosition)}
+            />
+          </InspectorSection>
+          )}
+
+          {inspectorTab === "content" && (
+            <>
+          {sections.length > 0 && (
+            <InspectorSection title="Sections">
+              <div className="space-y-2">
+                {sections.map((section, index) => (
+                  <div key={section} className="flex items-center gap-1 rounded-lg border border-white/8 bg-white/[0.02] px-2 py-1.5 text-xs text-foreground/75">
+                    <input
+                      type="checkbox"
+                      aria-label={`Show ${section}`}
+                      checked={!hidden.has(section)}
+                      onChange={() => toggleSection(section)}
+                      className="h-4 w-4 shrink-0 accent-brand"
+                    />
+                    <span className="min-w-0 flex-1 truncate">{section}</span>
+                    <button
+                      type="button"
+                      title={`Move ${section} up`}
+                      aria-label={`Move ${section} up`}
+                      disabled={index === 0}
+                      onClick={() => moveSection(section, "up")}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground/45 hover:bg-white/5 hover:text-white disabled:opacity-20"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title={`Move ${section} down`}
+                      aria-label={`Move ${section} down`}
+                      disabled={index === sections.length - 1}
+                      onClick={() => moveSection(section, "down")}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground/45 hover:bg-white/5 hover:text-white disabled:opacity-20"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </InspectorSection>
+          )}
+
+          <InspectorSection title="Lists and points">
+            <div className="grid gap-2">
+              <button
+                type="button"
+                onClick={addSection}
+                className="rounded-lg border border-emerald-400/20 bg-emerald-400/10 px-3 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-400/15"
+              >
+                + Insert section
+              </button>
+              <Segmented
+                label="List style"
+                value={bulletStyle}
+                options={[
+                  ["dot", "●"],
+                  ["circle", "○"],
+                  ["square", "■"],
+                  ["dash", "-"],
+                  ["decimal", "1."],
+                ]}
+                onChange={(value) => onBulletStyleChange(value as EditorBulletStyle)}
+              />
+            </div>
+          </InspectorSection>
+
+          <InspectorSection title="Stats">
+            <div className="grid grid-cols-3 gap-2">
+              <MiniStat label="Words" value={visibleWords.toString()} />
+              <MiniStat label="Sections" value={sections.length.toString()} />
+              <MiniStat label="Page fit" value={`${estimatedPages}p`} />
+            </div>
+          </InspectorSection>
+            </>
+          )}
+
+          <InspectorSection title="Export">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="checker-save-draft"
+                onClick={onSave}
+                disabled={saving || !reportId || !historyAvailable}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand px-3 py-2 text-xs font-medium text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? "Saving..." : "Save"}
+              </button>
+              <button
+                type="button"
+                data-testid="checker-download-resume"
+                onClick={() => onDownloadResume("pdf")}
+                disabled={resumeExporting}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-xs text-foreground/75 hover:bg-white/5 disabled:opacity-50"
+              >
+                <Download className="h-4 w-4" />
+                {resumeExporting ? "..." : "PDF"}
+              </button>
+              <button
+                type="button"
+                data-testid="checker-download-docx"
+                onClick={() => onDownloadResume("docx")}
+                disabled={resumeExporting}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-xs text-foreground/75 hover:bg-white/5 disabled:opacity-50"
+              >
+                <Download className="h-4 w-4" />
+                {resumeExporting ? "..." : "DOCX"}
+              </button>
+              <CopyButton value={fixText || "No editor fixes found."} />
+              <button
+                type="button"
+                onClick={resetTemplateControls}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-xs text-foreground/60 hover:bg-white/5"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Reset
+              </button>
+            </div>
+          </InspectorSection>
+
+          <InspectorSection title="History">
+            {!historyAvailable && historyWarning ? (
               <p className="rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-100/75">
                 {historyWarning}
               </p>
+            ) : (
+              <p className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-foreground/55">
+                {reportId ? "Current version saved with this checker report." : "Session draft only until the checker saves a report."}
+              </p>
             )}
-            <button
-              type="button"
-              data-testid="checker-save-draft"
-              onClick={onSave}
-              disabled={saving || !reportId || !historyAvailable}
-              className="inline-flex items-center justify-center gap-2 rounded-full bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Save className="h-4 w-4" />
-              {saving ? "Saving..." : "Save draft"}
-            </button>
-            <button
-              type="button"
-              data-testid="checker-download-resume"
-              onClick={onDownloadResume}
-              disabled={resumeExporting}
-              className="inline-flex items-center justify-center gap-2 rounded-full border border-white/15 px-4 py-2 text-sm text-foreground/75 hover:bg-white/5 disabled:opacity-50"
-            >
-              <Download className="h-4 w-4" />
-              {resumeExporting ? "Preparing..." : "Download resume PDF"}
-            </button>
-            <CopyButton value={fixText || "No editor fixes found."} />
-            <button
-              type="button"
-              onClick={addSection}
-              className="inline-flex items-center justify-center gap-2 rounded-full border border-white/15 px-4 py-2 text-sm text-foreground/60 hover:bg-white/5"
-            >
-              <PencilLine className="h-4 w-4" />
-              Add section
-            </button>
-            <button
-              type="button"
-              onClick={onRevisionNeeded}
-              className="inline-flex items-center justify-center gap-2 rounded-full border border-white/15 px-4 py-2 text-sm text-foreground/60 hover:bg-white/5"
-            >
-              <RotateCcw className="h-4 w-4" />
-              Refresh editor
-            </button>
-            <button
-              type="button"
-              onClick={resetTemplateControls}
-              className="inline-flex items-center justify-center gap-2 rounded-full border border-white/15 px-4 py-2 text-sm text-foreground/60 hover:bg-white/5"
-            >
-              <RotateCcw className="h-4 w-4" />
-              Reset look
-            </button>
-          </div>
+          </InspectorSection>
+
+          <InspectorSection title="Editor hints">
+            <div className="space-y-2">
+              {report.summary.editorHints.slice(0, 3).map((hint) => (
+                <ActionRow key={hint.id} action={hint} />
+              ))}
+            </div>
+          </InspectorSection>
+
+          <button
+            type="button"
+            onClick={onRevisionNeeded}
+            className="w-full rounded-lg border border-white/15 px-3 py-2 text-xs text-foreground/60 hover:bg-white/5"
+          >
+            Refresh editor
+          </button>
         </aside>
       </div>
     </section>
@@ -1564,7 +2471,7 @@ function Segmented({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] p-1">
+      <div className="flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] p-1">
       <span className="pl-2 text-[10px] uppercase tracking-wider text-foreground/35">{label}</span>
       {options.map(([id, text]) => (
         <button
@@ -1578,6 +2485,88 @@ function Segmented({
           {text}
         </button>
       ))}
+    </div>
+  );
+}
+
+function InspectorSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-2 border-b border-white/10 pb-4 last:border-b-0 last:pb-0">
+      <h4 className="text-[10px] font-semibold uppercase tracking-wider text-foreground/45">{title}</h4>
+      {children}
+    </section>
+  );
+}
+
+function CompactControlGroup({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: [string, string][];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="grid grid-cols-[112px_minmax(0,1fr)] items-center gap-2 text-xs">
+      <span className="text-foreground/55">{label}</span>
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-white/10 bg-black/15">
+        {options.map(([id, text]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onChange(id)}
+            className={`px-2 py-1.5 transition-colors ${
+              value === id ? "bg-brand text-white" : "text-foreground/60 hover:bg-white/[0.05]"
+            }`}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function NumberStrip({
+  label,
+  value,
+  values,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  values: string[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="grid grid-cols-[112px_minmax(0,1fr)] items-center gap-2 text-xs">
+      <span className="text-foreground/55">{label}</span>
+      <div className="flex overflow-hidden rounded-lg border border-white/10 bg-black/15">
+        {values.map((item) => (
+          <button
+            key={item}
+            type="button"
+            onClick={() => onChange(item)}
+            className={`min-w-0 flex-1 px-2 py-1.5 tabular-nums transition-colors ${
+              value === item ? "bg-brand text-white" : "text-foreground/60 hover:bg-white/[0.05]"
+            }`}
+          >
+            {item}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function MiniStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border border-white/10 bg-black/15 px-3 py-2">
+      <p className="text-[10px] uppercase tracking-wider text-foreground/35">{label}</p>
+      <p className="mt-1 text-lg font-semibold tabular-nums text-white">{value}</p>
     </div>
   );
 }

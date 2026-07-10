@@ -4,6 +4,7 @@ import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
 import { getCurrentAdmin } from "@/lib/admin";
 import {
   CATEGORY_OPTIONS,
+  buildProjectExportJson,
   categoryLabel,
   emptyFilesJson,
   listAdminProjectDashboard,
@@ -14,22 +15,42 @@ import { filesToJson } from "@/lib/project-files";
 import {
   assignProjectAction,
   deleteProjectAction,
+  duplicateProjectAction,
+  setProjectStatusAction,
   unassignProjectAction,
   updateProjectAction,
 } from "./actions";
+
+const ADMIN_PROJECTS_PATH = "/dashboard/admin/projects";
+const MESSAGE_PARAMS = new Set([
+  "created",
+  "updated",
+  "assigned",
+  "deleted",
+  "unassigned",
+  "duplicated",
+  "projectStatus",
+  "error",
+]);
 
 type PageProps = {
   searchParams: Promise<{
     q?: string;
     category?: string;
     visibility?: string;
+    status?: string;
     creator?: string;
     tag?: string;
+    sort?: string;
+    page?: string;
+    pageSize?: string;
     created?: string;
     updated?: string;
     assigned?: string;
     deleted?: string;
     unassigned?: string;
+    duplicated?: string;
+    projectStatus?: string;
     error?: string;
   }>;
 };
@@ -64,8 +85,24 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
     listAssignableUsers(admin.id),
   ]);
   const message =
-    params.error ?? params.created ?? params.updated ?? params.assigned ?? params.deleted ?? params.unassigned;
+    params.error ??
+    params.created ??
+    params.updated ??
+    params.assigned ??
+    params.deleted ??
+    params.unassigned ??
+    params.duplicated ??
+    params.projectStatus;
   const isError = Boolean(params.error);
+  const pageHref = (page: number) => {
+    const next = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (!value || MESSAGE_PARAMS.has(key)) continue;
+      next.set(key, value);
+    }
+    next.set("page", String(page));
+    return `${ADMIN_PROJECTS_PATH}?${next.toString()}`;
+  };
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -93,8 +130,15 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
         </p>
       )}
 
-      <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-7">
+      <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <Metric label="Projects" value={dashboard.summary.totalProjects} />
+        <Metric label="Published" value={dashboard.summary.publishedProjects} />
+        <Metric label="Draft" value={dashboard.summary.draftProjects} />
+        <Metric label="Templates" value={dashboard.summary.totalTemplates} />
+        <Metric label="Tracks" value={dashboard.summary.totalTracks} />
+        <Metric label="Categories" value={dashboard.summary.totalCategories} />
+        <Metric label="Tags" value={dashboard.summary.totalTags} />
+        <Metric label="Files" value={dashboard.summary.totalFiles} />
         <Metric label="Public" value={dashboard.summary.publicProjects} />
         <Metric label="Assigned-only" value={dashboard.summary.assignedOnlyProjects} />
         <Metric label="Assignments" value={dashboard.summary.assignedUsers} />
@@ -103,7 +147,8 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
         <Metric label="Total pushes" value={dashboard.summary.totalPushes} />
       </div>
 
-      <form className="mt-6 grid gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-4 lg:grid-cols-[1.4fr_1fr_1fr_1fr_1fr_auto]">
+      <form className="mt-6 grid gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-4 lg:grid-cols-4 xl:grid-cols-[1.4fr_repeat(7,minmax(0,1fr))_auto]">
+        <input type="hidden" name="page" value="1" />
         <input name="q" defaultValue={params.q ?? ""} placeholder="Search title, repo, skill, creator" className="field" />
         <select name="category" defaultValue={params.category ?? "all"} className="field">
           <option value="all">All tracks</option>
@@ -117,6 +162,11 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
           <option value="all">All visibility</option>
           <option value="public">Public library</option>
           <option value="assigned">Assigned only</option>
+        </select>
+        <select name="status" defaultValue={params.status ?? "all"} className="field">
+          <option value="all">All status</option>
+          <option value="published">Published</option>
+          <option value="draft">Draft</option>
         </select>
         <select name="creator" defaultValue={params.creator ?? "all"} className="field">
           <option value="all">All creators</option>
@@ -134,6 +184,19 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
             </option>
           ))}
         </select>
+        <select name="sort" defaultValue={params.sort ?? "newest"} className="field">
+          <option value="newest">Newest</option>
+          <option value="updated">Recently updated</option>
+          <option value="pushes">Most pushes</option>
+          <option value="unlocks">Most unlocks</option>
+          <option value="title">Title A-Z</option>
+          <option value="oldest">Oldest</option>
+        </select>
+        <select name="pageSize" defaultValue={params.pageSize ?? "10"} className="field">
+          <option value="10">10 / page</option>
+          <option value="20">20 / page</option>
+          <option value="50">50 / page</option>
+        </select>
         <button className="rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90">
           Filter
         </button>
@@ -146,7 +209,8 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-semibold">Central project library</h2>
             <span className="text-xs text-foreground/40">
-              {dashboard.templates.length} matching project{dashboard.templates.length === 1 ? "" : "s"}
+              {dashboard.pagination.totalItems} matching of {dashboard.summary.totalProjects} project
+              {dashboard.summary.totalProjects === 1 ? "" : "s"}
             </span>
           </div>
 
@@ -165,7 +229,7 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                         <Badge>{categoryLabel(template.category)}</Badge>
                         <Badge>{visibilityLabel(template.visibility)}</Badge>
                         <Badge>{template.requires_unlock ? "Unlock required" : "No unlock"}</Badge>
-                        {!template.is_active && <Badge>Inactive</Badge>}
+                        <Badge>{template.is_active ? "Published" : "Draft"}</Badge>
                       </div>
                       <p className="mt-1 text-sm text-foreground/55">{template.description}</p>
                       <p className="mt-2 text-xs text-foreground/35">
@@ -173,15 +237,33 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                         {template.owner_email ?? template.owner_name ?? template.owner_user_id}
                       </p>
                     </div>
-                    <form action={deleteProjectAction}>
-                      <input type="hidden" name="templateId" value={template.id} />
-                      <ConfirmSubmitButton
-                        message={`Delete ${template.title}? This removes it from the admin library.`}
-                        className="rounded-full border border-rose-400/25 px-3 py-1 text-xs text-rose-300 hover:bg-rose-500/10"
-                      >
-                        Delete
-                      </ConfirmSubmitButton>
-                    </form>
+                    <div className="flex flex-wrap gap-2">
+                      <form action={setProjectStatusAction}>
+                        <input type="hidden" name="templateId" value={template.id} />
+                        <input type="hidden" name="isActive" value={String(!template.is_active)} />
+                        <ConfirmSubmitButton
+                          message={`${template.is_active ? "Move" : "Publish"} ${template.title}?`}
+                          className="rounded-full border border-white/10 px-3 py-1 text-xs text-foreground/60 hover:bg-white/5"
+                        >
+                          {template.is_active ? "Move to draft" : "Publish"}
+                        </ConfirmSubmitButton>
+                      </form>
+                      <form action={duplicateProjectAction}>
+                        <input type="hidden" name="templateId" value={template.id} />
+                        <button className="rounded-full border border-white/10 px-3 py-1 text-xs text-foreground/60 hover:bg-white/5">
+                          Duplicate
+                        </button>
+                      </form>
+                      <form action={deleteProjectAction}>
+                        <input type="hidden" name="templateId" value={template.id} />
+                        <ConfirmSubmitButton
+                          message={`Delete ${template.title}? This removes it from the admin library.`}
+                          className="rounded-full border border-rose-400/25 px-3 py-1 text-xs text-rose-300 hover:bg-rose-500/10"
+                        >
+                          Delete
+                        </ConfirmSubmitButton>
+                      </form>
+                    </div>
                   </div>
 
                   <div className="mt-3 flex flex-wrap gap-1.5">
@@ -336,10 +418,42 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                       </button>
                     </form>
                   </details>
+
+                  <details className="mt-3 rounded-xl border border-white/10 bg-black/15 p-3">
+                    <summary className="cursor-pointer text-xs font-medium text-foreground/60">
+                      Preview / export project JSON
+                    </summary>
+                    <textarea
+                      readOnly
+                      value={JSON.stringify(buildProjectExportJson(template), null, 2)}
+                      rows={10}
+                      className="field mt-3 font-mono text-xs"
+                    />
+                  </details>
                 </article>
               ))
             )}
           </div>
+
+          {dashboard.pagination.totalPages > 1 && (
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+              <p className="text-xs text-foreground/45">
+                Page {dashboard.pagination.page} of {dashboard.pagination.totalPages}
+              </p>
+              <div className="flex gap-2">
+                {dashboard.pagination.page > 1 && (
+                  <Link href={pageHref(dashboard.pagination.page - 1)} className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-foreground/60 hover:bg-white/5">
+                    Previous
+                  </Link>
+                )}
+                {dashboard.pagination.page < dashboard.pagination.totalPages && (
+                  <Link href={pageHref(dashboard.pagination.page + 1)} className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-foreground/60 hover:bg-white/5">
+                    Next
+                  </Link>
+                )}
+              </div>
+            </div>
+          )}
         </section>
       </div>
     </div>

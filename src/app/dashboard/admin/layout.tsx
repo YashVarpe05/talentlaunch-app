@@ -6,6 +6,7 @@ const adminNav = [
   { href: "/dashboard/admin", label: "Overview" },
   { href: "/dashboard/admin/projects", label: "Projects" },
   { href: "/dashboard/admin/users", label: "Users" },
+  { href: "/dashboard/admin/ai", label: "AI" },
   { href: "/dashboard/admin/integrations", label: "Integrations" },
   { href: "/dashboard/admin/pricing", label: "Pricing" },
   { href: "/dashboard/admin/payments", label: "Payments" },
@@ -60,12 +61,12 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         <div className="mt-5 rounded-xl border border-amber-400/25 bg-amber-400/[0.07] p-4 text-sm text-amber-100">
           <p className="font-medium">Admin database is not fully ready.</p>
           <p className="mt-1 text-amber-100/75">
-            {schemaHealth.message} Run{" "}
-            <code>supabase/migrations/20260708023000_admin_console_hardening.sql</code> in Supabase SQL editor.
+            {schemaHealth.message} Apply pending files in <code>supabase/migrations</code>, including{" "}
+            <code>20260709200629_admin_user_management.sql</code>, in Supabase SQL editor.
           </p>
           {schemaHealth.missingTables.length > 0 && (
             <p className="mt-2 text-xs text-amber-100/70">
-              Missing: {schemaHealth.missingTables.join(", ")}
+              Missing table or required columns: {schemaHealth.missingTables.join(", ")}
             </p>
           )}
           {schemaHealth.inaccessibleTables.length > 0 && (

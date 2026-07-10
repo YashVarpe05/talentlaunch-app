@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { getAuthUserId } from "@/lib/server-auth";
 import { matchResume, parseCategory } from "@/lib/ai";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
 
@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 
 // Live re-scoring while the user edits the optimized resume.
 export async function POST(req: Request) {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const body = await req.json().catch(() => ({}));

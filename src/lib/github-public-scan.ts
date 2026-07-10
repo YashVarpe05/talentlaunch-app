@@ -1,0 +1,461 @@
+import "server-only";
+import type { CheckResult } from "./resume-checker";
+import { firstNameFromText } from "./profile-personalization";
+import { githubUsernameFromUrl } from "./resume-links";
+import { structureResume } from "./resume-structured";
+
+const API = "https://api.github.com";
+
+export type GithubPublicRepoSummary = {
+  name: string;
+  url: string;
+  description: string | null;
+  language: string | null;
+  stars: number;
+  forks: number;
+  updatedAt: string | null;
+  pushedAt: string | null;
+};
+
+export type GithubTopLanguage = {
+  name: string;
+  lang: string;
+  repos: number;
+  pct: number;
+};
+
+export type GithubPublicScan = {
+  username: string;
+  profileUrl: string;
+  name: string | null;
+  bio: string | null;
+  company: string | null;
+  location: string | null;
+  blog: string | null;
+  followers: number;
+  following: number;
+  repoCount: number;
+  topLanguages: GithubTopLanguage[];
+  pinnedRepos: GithubPublicRepoSummary[];
+  featuredRepos: GithubPublicRepoSummary[];
+  contributionStats: {
+    publicEvents: number;
+    pushesLast90Days: number;
+    activeReposLast90Days: number;
+    totalCommitsLastYear: number;
+    activeMonths: number;
+    lastEventAt: string | null;
+  };
+  lastScannedAt: string;
+  rateLimit: {
+    limit: number | null;
+    remaining: number | null;
+    resetAt: string | null;
+    authenticated: boolean;
+  };
+  sourceNote: string;
+  personalizedSummary: string;
+};
+
+type GithubUserPayload = {
+  login: string;
+  html_url: string;
+  name: string | null;
+  bio: string | null;
+  company: string | null;
+  location: string | null;
+  blog: string | null;
+  followers: number;
+  following: number;
+  public_repos: number;
+};
+
+type GithubRepoPayload = {
+  name: string;
+  html_url: string;
+  description: string | null;
+  language: string | null;
+  stargazers_count: number;
+  forks_count: number;
+  updated_at: string | null;
+  pushed_at: string | null;
+  fork: boolean;
+};
+
+type GithubEventPayload = {
+  type: string;
+  created_at: string | null;
+  repo?: { name?: string };
+  payload?: {
+    commits?: unknown[];
+    distinct_size?: number;
+    size?: number;
+  };
+};
+
+export class GithubPublicScanError extends Error {
+  constructor(
+    message: string,
+    public status = 502,
+  ) {
+    super(message);
+    this.name = "GithubPublicScanError";
+  }
+}
+
+function githubToken(): string {
+  return process.env.GITHUB_PUBLIC_TOKEN || process.env.GITHUB_TOKEN || "";
+}
+
+function githubHeaders(token: string): Record<string, string> {
+  return {
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+function readRateLimit(res: Response, authenticated: boolean): GithubPublicScan["rateLimit"] {
+  const limit = Number(res.headers.get("x-ratelimit-limit"));
+  const remaining = Number(res.headers.get("x-ratelimit-remaining"));
+  const reset = Number(res.headers.get("x-ratelimit-reset"));
+  return {
+    limit: Number.isFinite(limit) ? limit : null,
+    remaining: Number.isFinite(remaining) ? remaining : null,
+    resetAt: Number.isFinite(reset) ? new Date(reset * 1000).toISOString() : null,
+    authenticated,
+  };
+}
+
+async function githubGet<T>(path: string): Promise<{ data: T; rateLimit: GithubPublicScan["rateLimit"] }> {
+  const token = githubToken();
+  const authenticated = Boolean(token);
+  const res = await fetch(`${API}${path}`, {
+    headers: githubHeaders(token),
+    next: { revalidate: 300 },
+  });
+  const rateLimit = readRateLimit(res, authenticated);
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    const status = res.status === 404 ? 404 : res.status === 403 || res.status === 429 ? 429 : 502;
+    throw new GithubPublicScanError(`GitHub public scan failed (${res.status}): ${body.slice(0, 160)}`, status);
+  }
+  return { data: (await res.json()) as T, rateLimit };
+}
+
+function repoSummary(repo: GithubRepoPayload): GithubPublicRepoSummary {
+  return {
+    name: repo.name,
+    url: repo.html_url,
+    description: repo.description,
+    language: repo.language,
+    stars: repo.stargazers_count,
+    forks: repo.forks_count,
+    updatedAt: repo.updated_at,
+    pushedAt: repo.pushed_at,
+  };
+}
+
+function summarizeLanguages(repos: GithubRepoPayload[]): GithubTopLanguage[] {
+  const counts = new Map<string, number>();
+  for (const repo of repos) {
+    if (!repo.language) continue;
+    counts.set(repo.language, (counts.get(repo.language) ?? 0) + 1);
+  }
+  const total = [...counts.values()].reduce((sum, count) => sum + count, 0) || 1;
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 8)
+    .map(([name, count]) => ({ name, lang: name, repos: count, pct: Math.round((count / total) * 100) }));
+}
+
+function contributionStats(events: GithubEventPayload[], repos: GithubRepoPayload[]): GithubPublicScan["contributionStats"] {
+  const ninetyDaysAgo = Date.now() - 90 * 86_400_000;
+  const oneYearAgo = Date.now() - 365 * 86_400_000;
+  const activeRepoNames = new Set(
+    repos
+      .filter((repo) => repo.pushed_at && Date.parse(repo.pushed_at) >= ninetyDaysAgo)
+      .map((repo) => repo.name),
+  );
+  const recentPushEvents = events.filter(
+    (event) => event.type === "PushEvent" && event.created_at && Date.parse(event.created_at) >= ninetyDaysAgo,
+  );
+  const lastEventAt = events
+    .map((event) => event.created_at)
+    .filter((value): value is string => Boolean(value))
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+  const activeMonths = new Set<string>();
+  for (const repo of repos) {
+    if (repo.pushed_at && Date.parse(repo.pushed_at) >= oneYearAgo) activeMonths.add(repo.pushed_at.slice(0, 7));
+  }
+  let totalCommitsLastYear = 0;
+  for (const event of events) {
+    if (!event.created_at || Date.parse(event.created_at) < oneYearAgo) continue;
+    activeMonths.add(event.created_at.slice(0, 7));
+    if (event.type === "PushEvent") {
+      totalCommitsLastYear +=
+        event.payload?.commits?.length ??
+        event.payload?.distinct_size ??
+        event.payload?.size ??
+        0;
+    }
+  }
+
+  return {
+    publicEvents: events.length,
+    pushesLast90Days: recentPushEvents.length,
+    activeReposLast90Days: activeRepoNames.size,
+    totalCommitsLastYear,
+    activeMonths: activeMonths.size,
+    lastEventAt,
+  };
+}
+
+function personalizedSummary(resumeText: string, scan: GithubPublicScan): string {
+  const firstName = firstNameFromText(resumeText);
+  const languageText = scan.topLanguages.slice(0, 3).map((lang) => lang.lang).join(", ");
+  if (languageText) {
+    return `Nice work, ${firstName} - your GitHub shows ${scan.repoCount} public repos with visible ${languageText} proof.`;
+  }
+  return `Nice work, ${firstName} - your GitHub profile is linked, but the resume will be stronger with more public project proof.`;
+}
+
+export async function scanGithubPublicProfile(input: {
+  githubUrl?: string | null;
+  username?: string | null;
+  resumeText: string;
+}): Promise<GithubPublicScan | null> {
+  const username = input.username ?? githubUsernameFromUrl(input.githubUrl);
+  if (!username) return null;
+
+  const [userResult, repoResult] = await Promise.all([
+    githubGet<GithubUserPayload>(`/users/${encodeURIComponent(username)}`),
+    githubGet<GithubRepoPayload[]>(`/users/${encodeURIComponent(username)}/repos?per_page=100&sort=updated&type=owner`),
+  ]);
+
+  const eventsResult = await githubGet<GithubEventPayload[]>(
+    `/users/${encodeURIComponent(username)}/events/public?per_page=100`,
+  ).catch(() => null);
+
+  const ownRepos = repoResult.data.filter((repo) => !repo.fork);
+  const rankedRepos = [...ownRepos].sort(
+    (a, b) =>
+      b.stargazers_count - a.stargazers_count ||
+      Date.parse(b.pushed_at ?? b.updated_at ?? "0") - Date.parse(a.pushed_at ?? a.updated_at ?? "0"),
+  );
+  const featuredRepos = rankedRepos.slice(0, 6).map(repoSummary);
+  const scan: GithubPublicScan = {
+    username: userResult.data.login,
+    profileUrl: userResult.data.html_url,
+    name: userResult.data.name,
+    bio: userResult.data.bio,
+    company: userResult.data.company,
+    location: userResult.data.location,
+    blog: userResult.data.blog,
+    followers: userResult.data.followers,
+    following: userResult.data.following,
+    repoCount: userResult.data.public_repos,
+    topLanguages: summarizeLanguages(ownRepos),
+    pinnedRepos: featuredRepos,
+    featuredRepos,
+    contributionStats: contributionStats(eventsResult?.data ?? [], ownRepos),
+    lastScannedAt: new Date().toISOString(),
+    rateLimit: userResult.rateLimit,
+    sourceNote: "GitHub REST reads public profile, repositories, and recent public events. It does not expose profile-pinned repositories directly, so Talent Launch ranks public repositories by stars and recent activity.",
+    personalizedSummary: "",
+  };
+  scan.personalizedSummary = personalizedSummary(input.resumeText, scan);
+  return scan;
+}
+
+const LANGUAGE_ALIASES: { label: string; patterns: RegExp[]; githubLanguages: string[] }[] = [
+  { label: "JavaScript", patterns: [/\bjavascript\b/i, /\bjs\b/i], githubLanguages: ["JavaScript"] },
+  { label: "TypeScript", patterns: [/\btypescript\b/i, /\bts\b/i], githubLanguages: ["TypeScript"] },
+  { label: "Python", patterns: [/\bpython\b/i], githubLanguages: ["Python", "Jupyter Notebook"] },
+  { label: "Java", patterns: [/\bjava\b/i], githubLanguages: ["Java"] },
+  { label: "Go", patterns: [/\bgolang\b/i, /\bgo\b/i], githubLanguages: ["Go"] },
+  { label: "Rust", patterns: [/\brust\b/i], githubLanguages: ["Rust"] },
+  { label: "C++", patterns: [/\bc\+\+\b/i], githubLanguages: ["C++"] },
+  { label: "C#", patterns: [/\bc#\b/i], githubLanguages: ["C#"] },
+  { label: "PHP", patterns: [/\bphp\b/i], githubLanguages: ["PHP"] },
+  { label: "Ruby", patterns: [/\bruby\b/i], githubLanguages: ["Ruby"] },
+  { label: "Swift", patterns: [/\bswift\b/i], githubLanguages: ["Swift"] },
+  { label: "Kotlin", patterns: [/\bkotlin\b/i], githubLanguages: ["Kotlin"] },
+  { label: "Dart", patterns: [/\bdart\b/i, /\bflutter\b/i], githubLanguages: ["Dart"] },
+  { label: "HTML/CSS", patterns: [/\bhtml\b/i, /\bcss\b/i, /\btailwind\b/i], githubLanguages: ["HTML", "CSS"] },
+];
+
+function claimedCodeLanguages(resumeText: string): string[] {
+  const structured = structureResume(resumeText);
+  const skillText = `${structured.skills.join(", ")} ${structured.projectsText} ${structured.experience.map((entry) => entry.bullets.join(" ")).join(" ")}`;
+  return LANGUAGE_ALIASES.filter((entry) => entry.patterns.some((pattern) => pattern.test(skillText))).map((entry) => entry.label);
+}
+
+function githubLanguageSet(scan: GithubPublicScan): Set<string> {
+  return new Set(scan.topLanguages.map((lang) => lang.lang.toLowerCase()));
+}
+
+const EXTRA_STACK_TERMS: { label: string; patterns: RegExp[]; githubLanguages?: string[] }[] = [
+  { label: "React", patterns: [/\breact(?:\.js)?\b/i, /\bnext(?:\.js)?\b/i], githubLanguages: ["JavaScript", "TypeScript"] },
+  { label: "Node.js", patterns: [/\bnode(?:\.js)?\b/i, /\bexpress(?:\.js)?\b/i], githubLanguages: ["JavaScript", "TypeScript"] },
+  { label: "SQL", patterns: [/\bsql\b/i, /\bpostgres(?:ql)?\b/i, /\bmysql\b/i] },
+  { label: "MongoDB", patterns: [/\bmongodb\b/i] },
+  { label: "Docker", patterns: [/\bdocker\b/i] },
+  { label: "AWS", patterns: [/\baws\b/i, /\bamazon web services\b/i] },
+  { label: "LLM", patterns: [/\bllm\b/i, /\bgenai\b/i, /\brag\b/i, /\blangchain\b/i] },
+  { label: "FastAPI", patterns: [/\bfastapi\b/i], githubLanguages: ["Python"] },
+];
+
+function detectStackTerms(text: string): { label: string; githubLanguages?: string[] }[] {
+  const combined = [...LANGUAGE_ALIASES, ...EXTRA_STACK_TERMS];
+  const seen = new Set<string>();
+  const found: { label: string; githubLanguages?: string[] }[] = [];
+  for (const entry of combined) {
+    if (seen.has(entry.label)) continue;
+    if (entry.patterns.some((pattern) => pattern.test(text))) {
+      seen.add(entry.label);
+      found.push({ label: entry.label, githubLanguages: entry.githubLanguages });
+    }
+  }
+  return found;
+}
+
+export function computeGithubJdMatchScore(
+  resumeText: string,
+  scan: GithubPublicScan | null,
+  jobDescription?: string | null,
+): number | null {
+  const jd = (jobDescription ?? "").replace(/\s+/g, " ").trim();
+  if (jd.length < 20) return null;
+  const jdTerms = detectStackTerms(jd);
+  if (jdTerms.length === 0) return null;
+  const resumeTerms = new Set(detectStackTerms(resumeText).map((term) => term.label.toLowerCase()));
+  const githubLangs = scan ? githubLanguageSet(scan) : new Set<string>();
+  const matched = jdTerms.filter((term) => {
+    if (resumeTerms.has(term.label.toLowerCase())) return true;
+    return term.githubLanguages?.some((lang) => githubLangs.has(lang.toLowerCase())) ?? false;
+  });
+  return Math.round((matched.length / jdTerms.length) * 100);
+}
+
+function buildGithubJdCheck(resumeText: string, scan: GithubPublicScan | null, jobDescription?: string | null): CheckResult | null {
+  const score = computeGithubJdMatchScore(resumeText, scan, jobDescription);
+  if (score == null) return null;
+  const jdTerms = detectStackTerms(jobDescription ?? "");
+  const resumeTerms = new Set(detectStackTerms(resumeText).map((term) => term.label.toLowerCase()));
+  const githubLangs = scan ? githubLanguageSet(scan) : new Set<string>();
+  const present = jdTerms.filter(
+    (term) => resumeTerms.has(term.label.toLowerCase()) || (term.githubLanguages?.some((lang) => githubLangs.has(lang.toLowerCase())) ?? false),
+  );
+  const missing = jdTerms.filter((term) => !present.includes(term));
+  return {
+    id: "github_jd_stack_alignment",
+    category: "github_compat",
+    title: "JD Stack Alignment",
+    status: score >= 70 ? "pass" : score >= 40 ? "warning" : "fail",
+    engine: "rule",
+    summary: `${score}% of detected job-description stack signals appear in the resume or public GitHub scan.`,
+    detail: "When a job description is provided, Talent Launch checks whether the role's technical signals are backed by resume text or public GitHub proof.",
+    evidence: [
+      { text: present.map((term) => term.label).join(", ") || "No matched stack signals", note: "matched" },
+      { text: missing.map((term) => term.label).join(", ") || "No missing stack signals", note: "missing" },
+    ],
+    fix:
+      missing.length > 0
+        ? `Add honest project or bullet evidence for: ${missing.slice(0, 5).map((term) => term.label).join(", ")}.`
+        : undefined,
+    faqs: [
+      { q: "Does this replace job matching?", a: "No. It is a quick role-fit signal inside the resume check; the full optimizer still handles deeper tailoring." },
+      { q: "Why include GitHub?", a: "Public GitHub languages can validate stack claims even when the resume wording is thin." },
+    ],
+    weight: 3,
+  };
+}
+
+export function buildGithubEnrichmentChecks(resumeText: string, scan: GithubPublicScan | null, jobDescription?: string | null): CheckResult[] {
+  if (!scan) {
+    const jdCheck = buildGithubJdCheck(resumeText, null, jobDescription);
+    return jdCheck ? [jdCheck] : [];
+  }
+
+  const claimed = claimedCodeLanguages(resumeText);
+  const githubLangs = githubLanguageSet(scan);
+  const aligned = claimed.filter((label) => {
+    const alias = LANGUAGE_ALIASES.find((entry) => entry.label === label);
+    return alias?.githubLanguages.some((lang) => githubLangs.has(lang.toLowerCase())) ?? false;
+  });
+  const languageStatus = claimed.length === 0 ? "info" : aligned.length > 0 ? "pass" : scan.repoCount > 0 ? "warning" : "info";
+  const active = scan.contributionStats.pushesLast90Days > 0 || scan.contributionStats.activeReposLast90Days > 0;
+
+  const checks: CheckResult[] = [
+    {
+      id: "github_profile_scan",
+      category: "github_compat",
+      title: "GitHub Profile Scan",
+      status: scan.repoCount > 0 ? "pass" : "warning",
+      engine: "rule",
+      summary: `${scan.username} has ${scan.repoCount} public repo${scan.repoCount === 1 ? "" : "s"} visible to recruiters.`,
+      detail: "Recruiters often open GitHub after the resume. Public repos, bio, and recent project activity help validate technical claims without OAuth.",
+      evidence: [
+        { text: scan.profileUrl, note: "public GitHub profile" },
+        ...(scan.bio ? [{ text: scan.bio, note: "bio" }] : []),
+      ],
+      fix: scan.repoCount > 0 ? undefined : "Add at least 2-3 public projects that prove the core skills listed on your resume.",
+      faqs: [
+        { q: "Did this need GitHub OAuth?", a: "No. This scan reads public GitHub profile data only." },
+        { q: "Does it change anything on GitHub?", a: "No. It stores the scan result in Talent Launch so your resume report can use it." },
+      ],
+      weight: 2,
+    },
+    {
+      id: "github_language_alignment",
+      category: "github_compat",
+      title: "GitHub Skill Proof",
+      status: languageStatus,
+      engine: "rule",
+      summary:
+        claimed.length === 0
+          ? "No major programming-language claims were detected for GitHub comparison."
+          : aligned.length > 0
+            ? `${aligned.join(", ")} show up in both resume claims and GitHub language signals.`
+            : "The main resume language claims do not show clearly in public GitHub language signals yet.",
+      detail: "A mismatch is not fatal, but it tells you which claimed skills need stronger public project evidence.",
+      evidence: [
+        { text: claimed.join(", ") || "No detected language claims", note: "resume claims" },
+        { text: scan.topLanguages.map((lang) => `${lang.lang} (${lang.pct}%)`).join(", ") || "No GitHub languages found", note: "GitHub top languages" },
+      ],
+      fix:
+        languageStatus === "warning"
+          ? "Pin or publish a project that demonstrates the strongest language/framework claims from your target role."
+          : undefined,
+      faqs: [
+        { q: "Can GitHub language stats be incomplete?", a: "Yes. They are a signal, not a verdict; READMEs and project descriptions still matter." },
+        { q: "What should I improve first?", a: "Make the target-role stack visible in one strong public project with a clear README." },
+      ],
+      weight: 2,
+    },
+    {
+      id: "github_activity_signal",
+      category: "github_compat",
+      title: "GitHub Activity Signal",
+      status: active ? "pass" : scan.repoCount > 0 ? "warning" : "info",
+      engine: "rule",
+      summary: active
+        ? `${scan.contributionStats.activeReposLast90Days} repo${scan.contributionStats.activeReposLast90Days === 1 ? "" : "s"} show activity in the last 90 days.`
+        : "No recent public GitHub activity was found in the last 90 days.",
+      detail: "Recent activity helps recruiters see that your technical work is current, especially for early-career roles.",
+      evidence: scan.featuredRepos.slice(0, 3).map((repo) => ({
+        text: `${repo.name}${repo.language ? ` - ${repo.language}` : ""}`,
+        note: repo.pushedAt ? `pushed ${repo.pushedAt.slice(0, 10)}` : "public repo",
+      })),
+      fix: active ? undefined : "Refresh one or two public projects: update the README, add screenshots, and push a small meaningful improvement.",
+      faqs: [
+        { q: "Does every repo need activity?", a: "No. One or two fresh, polished repos are better than many noisy repos." },
+        { q: "What counts as activity?", a: "Public pushes and recently updated repositories visible through GitHub's public API." },
+      ],
+      weight: 2,
+    },
+  ];
+  const jdCheck = buildGithubJdCheck(resumeText, scan, jobDescription);
+  return jdCheck ? [...checks, jdCheck] : checks;
+}

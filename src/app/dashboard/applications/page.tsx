@@ -1,6 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
-import { ensureAppUser } from "@/lib/users";
-import { planAllows } from "@/lib/plans";
+import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
 import { isUsingMockAi } from "@/lib/ai";
 import { listApplications, usingDevApplicationStore } from "@/lib/applications";
 import { ApplicationBoard } from "@/components/applications/application-board";
@@ -13,7 +12,7 @@ export const metadata = {
 export default async function ApplicationsPage() {
   const { userId } = await auth();
   const user = await ensureAppUser();
-  const canKit = planAllows(user?.current_plan ?? "free", "resume_optimize");
+  const canKit = await appUserAllowsConfiguredFeature(user, "application_kit");
   const applications = userId ? await listApplications(userId) : [];
   const usingMockAi = await isUsingMockAi();
 
@@ -38,8 +37,7 @@ export default async function ApplicationsPage() {
       )}
       {usingMockAi && (
         <p className="mt-2 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
-          Dev mode — kits use the built-in mock engine. Set <code>GEMINI_API_KEY</code> (free) or{" "}
-          <code>ANTHROPIC_API_KEY</code> for the real AI brain.
+          Dev mode — kits use the built-in mock engine. Configure an enabled provider and model in Admin → AI for generated kits.
         </p>
       )}
 

@@ -4,7 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
 import { Logo } from "@/components/logo";
 import { PoweredByDorkLab } from "@/components/powered-by-dorklab";
-import { PLANS } from "@/lib/plans";
+import { choosePlanPrice, formatPlanMoney, listSubscriptionPlans } from "@/lib/pricing";
 
 function TestAuthButton({
   children,
@@ -57,8 +57,9 @@ function SignUpCta({
 }
 
 export default async function Home() {
-  const { userId } = await auth();
+  const [{ userId }, configuredPlans] = await Promise.all([auth(), listSubscriptionPlans()]);
   const signedIn = Boolean(userId);
+  const pricingPlans = configuredPlans.filter((plan) => plan.id !== "free");
 
   return (
     <main className="flex min-h-screen flex-col">
@@ -136,7 +137,7 @@ export default async function Home() {
             {
               icon: "💼",
               title: "LinkedIn Optimization",
-              desc: "Upload your LinkedIn PDF and a target role. Get a JD-matched score and a prioritized checklist to boost discoverability.",
+              desc: "Upload your resume with a visible LinkedIn URL and target role. Get a role-fit score and a prioritized checklist to boost discoverability.",
             },
             {
               icon: "🐙",
@@ -196,14 +197,16 @@ export default async function Home() {
       {/* ─── Pricing preview ─── */}
       <section className="mx-auto w-full max-w-5xl px-6 py-20">
         <h2 className="text-center text-2xl font-semibold tracking-tight md:text-3xl">
-          Simple, one-time pricing
+          Clear pricing, configured in one place
         </h2>
         <p className="mx-auto mt-3 max-w-md text-center text-sm text-foreground/55">
-          Pay once, keep the features forever. No subscriptions, no recurring charges.
+          Compare current plans and choose the available billing period that fits you.
         </p>
 
         <div className="mt-12 grid gap-6 sm:grid-cols-3">
-          {Object.values(PLANS).map((plan) => (
+          {pricingPlans.map((plan) => {
+            const price = choosePlanPrice(plan);
+            return (
             <div
               key={plan.id}
               className={`rounded-2xl border p-6 transition-colors ${
@@ -212,11 +215,13 @@ export default async function Home() {
                   : "border-white/10 bg-white/[0.02]"
               }`}
             >
-              <h3 className="font-semibold">{plan.label}</h3>
-              <p className="mt-1 text-2xl font-bold tracking-tight">{plan.inr}</p>
-              <p className="mt-2 text-sm text-foreground/55">{plan.blurb}</p>
+              <h3 className="font-semibold">{plan.name}</h3>
+              <p className="mt-1 text-2xl font-bold tracking-tight">
+                {price ? formatPlanMoney(price.amount, price.currency) : "Contact us"}
+              </p>
+              <p className="mt-2 text-sm text-foreground/55">{plan.description}</p>
               <ul className="mt-4 space-y-2">
-                {plan.perks.map((perk) => (
+                {plan.benefits.map((perk) => (
                   <li key={perk} className="flex items-start gap-2 text-sm text-foreground/70">
                     <span className="mt-0.5 text-emerald-400">✓</span>
                     {perk}
@@ -224,7 +229,7 @@ export default async function Home() {
                 ))}
               </ul>
             </div>
-          ))}
+          )})}
         </div>
 
         <div className="mt-10 text-center">

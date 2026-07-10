@@ -1,7 +1,8 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "./supabase/admin";
-import type { Plan } from "./plans";
+import { DEFAULT_DAILY_LIMITS, type Plan } from "./plans";
+import { configuredDailyLimit } from "./pricing";
 
 export type UsageFeature =
   | "resume_match"
@@ -20,44 +21,6 @@ export type UsageFeature =
 // they cost real tokens and the Gemini free tier is ~10 req/min.
 // match/export are cheap (deterministic / CPU-only). Features a plan can't
 // reach (403 at the gate) simply have no entry.
-const DAILY_LIMITS: Record<Plan, Partial<Record<UsageFeature, number>>> = {
-  // resume_check is a free lead-magnet: the rule report is unlimited, this cap
-  // only governs the LLM HR-red-flags portion (skipped gracefully when hit).
-  free: { resume_match: 5, resume_export: 5, resume_check: 5, github_readme: 3, cover_letter: 3 },
-  resume_ats: {
-    resume_match: 20,
-    resume_optimize: 15,
-    resume_export: 30,
-    resume_check: 20,
-    application_kit: 10,
-    interview_prep: 10,
-    github_readme: 10,
-    cover_letter: 15,
-  },
-  resume_linkedin: {
-    resume_match: 20,
-    resume_optimize: 15,
-    resume_export: 30,
-    resume_check: 20,
-    linkedin_analyze: 10,
-    application_kit: 10,
-    interview_prep: 10,
-    github_readme: 10,
-    cover_letter: 15,
-  },
-  full_package: {
-    resume_match: 30,
-    resume_optimize: 20,
-    resume_export: 40,
-    resume_check: 30,
-    linkedin_analyze: 15,
-    application_kit: 15,
-    interview_prep: 15,
-    github_readme: 15,
-    cover_letter: 20,
-  },
-};
-
 function startOfUtcDay(): string {
   const d = new Date();
   d.setUTCHours(0, 0, 0, 0);
@@ -80,7 +43,9 @@ export async function enforceDailyLimit(
   plan: Plan,
   feature: UsageFeature,
 ): Promise<NextResponse | null> {
-  const limit = DAILY_LIMITS[plan]?.[feature];
+  const limit = await configuredDailyLimit(plan, feature)
+    ?? DEFAULT_DAILY_LIMITS[plan]?.[feature]
+    ?? null;
   if (!limit) return null;
 
   const supabase = getSupabaseAdmin();

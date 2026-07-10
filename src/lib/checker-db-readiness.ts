@@ -6,6 +6,10 @@ import {
 
 export const RESUME_CHECKER_MIGRATION_PATH =
   "supabase/migrations/20260709090000_resume_checker_reports.sql";
+export const RESUME_INTERVIEW_MIGRATION_PATH =
+  "supabase/migrations/20260709130000_resume_interview_sessions.sql";
+export const BASE_RESUME_MIGRATION_PATH =
+  "supabase/migrations/20260709143000_base_resume_enrichment.sql";
 
 export const POSTGREST_SCHEMA_RELOAD_SQL = "notify pgrst, 'reload schema';";
 export const POSTGREST_NOTIFICATION_QUEUE_SQL = "select pg_notification_queue_usage();";
@@ -20,6 +24,16 @@ const REQUIRED_CHECKER_TABLES = [
     table: "resume_checker_reports",
     column: "id",
     purpose: "stores checker report JSON, drafts, scores, and PDF paths",
+  },
+  {
+    table: "base_resumes",
+    column: "id",
+    purpose: "stores the user's current Base Resume, versions, extracted links, and enrichment scans",
+  },
+  {
+    table: "resume_interview_sessions",
+    column: "id",
+    purpose: "stores typed interview simulation sessions and final readiness reports",
   },
 ] as const;
 
@@ -144,7 +158,9 @@ export function formatResumeCheckerReadiness(
   for (const bucket of readiness.buckets) lines.push(lineForCheck("bucket", bucket));
 
   if (!readiness.ok) {
-    lines.push(`Next: run ${migrationPath} in the Supabase SQL editor, confirm the resumes bucket exists, then re-run ${command}.`);
+    lines.push(
+      `Next: run ${migrationPath}, ${BASE_RESUME_MIGRATION_PATH}, and ${RESUME_INTERVIEW_MIGRATION_PATH} in the Supabase SQL editor, confirm the resumes bucket exists, then re-run ${command}.`,
+    );
     if (readiness.missingTables.length > 0) {
       lines.push(
         `If SQL was already run and PGRST205 persists, run ${POSTGREST_SCHEMA_RELOAD_SQL} and then ${POSTGREST_NOTIFICATION_QUEUE_SQL}`,

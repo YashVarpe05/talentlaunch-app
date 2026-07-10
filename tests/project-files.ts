@@ -55,7 +55,7 @@ assert.throws(
 
 {
   const result = parseProjectFilesJson(JSON.stringify([{ path: "README.md", content: "custom readme" }, { path: "src/a.ts", content: "ok" }]));
-  assert.deepEqual(paths(result), ["src/a.ts"]);
+  assert.deepEqual(paths(result), ["README.md", "src/a.ts"]);
 }
 
 console.log("project-files tests passed");

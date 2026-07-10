@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { verifyWebhookSignature } from "@/lib/razorpay";
-import { getPaymentByOrderId, markPaymentPaid, recordPayment, upgradeUserPlan } from "@/lib/billing";
-import { isPaidPlanId } from "@/lib/plans";
+import { activatePaidPlan, getPaymentByOrderId, markPaymentPaid, recordPayment } from "@/lib/billing";
 import { getTemplateForUser } from "@/lib/admin-projects";
 import { grantProjectUnlock } from "@/lib/project-unlocks";
+import { recordAdminAudit } from "@/lib/admin-config";
 
 export const runtime = "nodejs";
+
+const MAX_WEBHOOK_BYTES = 256 * 1024;
 
 type RazorpayWebhookEntity = {
   id?: string;
@@ -30,10 +32,24 @@ function webhookMoney(
 // Configure this URL + secret in the Razorpay dashboard (Settings → Webhooks),
 // subscribe to `payment.captured` and `order.paid`.
 export async function POST(req: Request) {
+  const contentLength = Number(req.headers.get("content-length") ?? 0);
+  if (contentLength > MAX_WEBHOOK_BYTES) {
+    return NextResponse.json({ error: "Payload too large" }, { status: 413 });
+  }
   const raw = await req.text(); // raw body required for the HMAC
+  if (Buffer.byteLength(raw, "utf8") > MAX_WEBHOOK_BYTES) {
+    return NextResponse.json({ error: "Payload too large" }, { status: 413 });
+  }
   const signature = req.headers.get("x-razorpay-signature");
 
   if (!(await verifyWebhookSignature(raw, signature))) {
+    await recordAdminAudit(null, "payment.webhook_rejected", "payment", null, {
+      module: "payments",
+      method: "webhook",
+      success: false,
+      severity: "critical",
+      reason: "Invalid Razorpay webhook signature.",
+    });
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
   }
 
@@ -47,19 +63,40 @@ export async function POST(req: Request) {
   try {
     event = JSON.parse(raw);
   } catch {
+    await recordAdminAudit(null, "payment.webhook_rejected", "payment", null, {
+      module: "payments",
+      method: "webhook",
+      success: false,
+      severity: "warning",
+      reason: "Razorpay webhook body was not valid JSON.",
+    });
     return NextResponse.json({ error: "Bad JSON" }, { status: 400 });
   }
 
+  let processedOrderId: string | null = null;
+  let processedPaymentId: string | null = null;
+  let affectedUserId: string | null = null;
   if (event.event === "payment.captured" || event.event === "order.paid") {
     const payment = event.payload?.payment?.entity;
     const order = event.payload?.order?.entity;
     const orderId = payment?.order_id ?? order?.id;
     const paymentId = payment?.id ?? "";
     const notes = payment?.notes ?? order?.notes ?? {};
+    processedOrderId = orderId ?? null;
+    processedPaymentId = paymentId || null;
+    affectedUserId = notes.userId ?? null;
 
     if (orderId) {
       const existingPayment = await getPaymentByOrderId(orderId);
       if (existingPayment?.status === "refunded") {
+        await recordAdminAudit(null, "payment.webhook_skipped", "payment", orderId, {
+          affectedUserId: existingPayment.userId,
+          module: "payments",
+          method: "webhook",
+          feature: event.event,
+          reason: "The payment was already refunded.",
+          next: { orderId, paymentId, skipped: "refunded" },
+        });
         return NextResponse.json({ received: true, skipped: "refunded" });
       }
       let rec = await markPaymentPaid(orderId, paymentId);
@@ -80,7 +117,7 @@ export async function POST(req: Request) {
         });
         rec = await markPaymentPaid(orderId, paymentId);
       }
-      if (!rec && notes.userId && isPaidPlanId(notes.plan)) {
+      if (!rec && notes.userId && notes.plan) {
         await recordPayment({
           userId: notes.userId,
           planId: notes.plan,
@@ -89,16 +126,24 @@ export async function POST(req: Request) {
           amount: money.amount,
           currency: money.currency,
           status: "paid",
-          metadata: { recoveredFrom: "webhook" },
+          metadata: {
+            recoveredFrom: "webhook",
+            billingPeriod: notes.billingPeriod ?? "lifetime",
+            couponId: notes.couponId || null,
+            discountAmount: Number(notes.discountAmount ?? 0) || 0,
+            taxAmount: Number(notes.taxAmount ?? 0) || 0,
+            taxPercent: Number(notes.taxPercent ?? 0) || 0,
+          },
         });
         rec = await markPaymentPaid(orderId, paymentId);
       }
       const itemType = rec?.itemType ?? (notes.itemType === "project_unlock" ? "project_unlock" : "plan");
       const userId = rec?.userId ?? notes.userId;
+      affectedUserId = userId ?? affectedUserId;
       if (itemType === "plan") {
         const planId = rec?.planId ?? notes.plan;
-        if (userId && isPaidPlanId(planId)) {
-          await upgradeUserPlan(userId, planId);
+        if (userId && planId && rec) {
+          await activatePaidPlan(rec);
         }
       }
       if (itemType === "project_unlock" && userId) {
@@ -119,6 +164,14 @@ export async function POST(req: Request) {
       }
     }
   }
+
+  await recordAdminAudit(null, "payment.webhook_processed", "payment", processedOrderId, {
+    affectedUserId,
+    module: "payments",
+    method: "webhook",
+    feature: event.event ?? "unknown_event",
+    next: { orderId: processedOrderId, paymentId: processedPaymentId, event: event.event ?? "unknown" },
+  });
 
   return NextResponse.json({ received: true });
 }

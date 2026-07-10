@@ -46,13 +46,17 @@ function devRows(userId: string): Application[] {
   return devStore.get(userId)!;
 }
 
-export const usingDevApplicationStore = () => !getSupabaseAdmin();
+function devStoreAllowed(): boolean {
+  return process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_TEST === "true";
+}
+
+export const usingDevApplicationStore = () => !getSupabaseAdmin() && devStoreAllowed();
 
 // ── CRUD ────────────────────────────────────────────────────────────
 
 export async function listApplications(userId: string): Promise<Application[]> {
   const supabase = getSupabaseAdmin();
-  if (!supabase) return [...devRows(userId)];
+  if (!supabase) return devStoreAllowed() ? [...devRows(userId)] : [];
   const { data, error } = await supabase
     .from("applications")
     .select("id, company, role_title, jd_text, status, notes, kit, interview_prep, created_at, updated_at")
@@ -64,7 +68,7 @@ export async function listApplications(userId: string): Promise<Application[]> {
 
 export async function getApplication(userId: string, id: string): Promise<Application | null> {
   const supabase = getSupabaseAdmin();
-  if (!supabase) return devRows(userId).find((a) => a.id === id) ?? null;
+  if (!supabase) return devStoreAllowed() ? devRows(userId).find((a) => a.id === id) ?? null : null;
   const { data } = await supabase
     .from("applications")
     .select("id, company, role_title, jd_text, status, notes, kit, interview_prep, created_at, updated_at")
@@ -81,6 +85,7 @@ export async function createApplication(
   const now = new Date().toISOString();
   const supabase = getSupabaseAdmin();
   if (!supabase) {
+    if (!devStoreAllowed()) return null;
     const row: Application = {
       id: randomUUID(),
       company: input.company,
@@ -117,6 +122,7 @@ export async function updateApplication(
 ): Promise<Application | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
+    if (!devStoreAllowed()) return null;
     const row = devRows(userId).find((a) => a.id === id);
     if (!row) return null;
     Object.assign(row, patch, { updated_at: new Date().toISOString() });
@@ -136,6 +142,7 @@ export async function updateApplication(
 export async function deleteApplication(userId: string, id: string): Promise<boolean> {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
+    if (!devStoreAllowed()) return false;
     const rows = devRows(userId);
     const idx = rows.findIndex((a) => a.id === id);
     if (idx === -1) return false;

@@ -19,6 +19,7 @@ export type ParsedLinkedIn = {
   profileSlug?: string; // linkedin.com/in/<slug>
   hasCustomUrl: boolean; // custom slug vs auto-generated (trailing digits)
   topSkills: string[];
+  skills: string[];
   summary: string; // "" when absent
   experienceText: string; // raw text of the Experience section
   experienceCount: number; // company/role blocks detected
@@ -28,7 +29,7 @@ export type ParsedLinkedIn = {
 
 // Section headers as they appear in LinkedIn's PDF export (standalone lines).
 const SECTION_RE =
-  /^(Contact|Top Skills|Languages|Certifications|Honors-Awards|Publications|Patents|Summary|Experience|Education)$/i;
+  /^(Contact|Top Skills|Languages|Certifications|Honors-Awards|Publications|Patents|Projects|Summary|Experience|Education)$/i;
 
 export function parseLinkedIn(text: string): ParsedLinkedIn {
   const lines = text.split(/\r?\n/).map((l) => l.trim());
@@ -54,7 +55,8 @@ export function parseLinkedIn(text: string): ParsedLinkedIn {
 
   // LinkedIn's sidebar lists exactly the top 3 skills — anything beyond that
   // is the main column bleeding in (PDF text extraction interleaves columns).
-  const topSkills = (sections.get("top skills") ?? []).filter((l) => l.length < 60).slice(0, 3);
+  const skills = (sections.get("top skills") ?? []).filter((l) => l.length < 60).slice(0, 100);
+  const topSkills = skills.slice(0, 3);
 
   // Name + headline + location print as the 2-4 lines immediately BEFORE the
   // "Summary" (or "Experience") header. Scan backwards from that anchor —
@@ -90,7 +92,7 @@ export function parseLinkedIn(text: string): ParsedLinkedIn {
   const experienceText = expLines.join("\n");
   // Blocks are separated by date-range lines in the export.
   const experienceCount = expLines.filter((l) =>
-    /(\d{4})\s*[-–—]\s*(present|\d{4})|\(\d+\s+(year|month)/i.test(l),
+    /(?:[a-z]{3,9}\s+)?\d{4}\s*[-–—]\s*(?:present|(?:[a-z]{3,9}\s+)?\d{4})|\(\d+\s+(year|month)/i.test(l),
   ).length;
 
   return {
@@ -99,6 +101,7 @@ export function parseLinkedIn(text: string): ParsedLinkedIn {
     profileSlug,
     hasCustomUrl,
     topSkills,
+    skills,
     summary,
     experienceText,
     experienceCount,
@@ -166,7 +169,7 @@ export function auditLinkedIn(profileText: string, jdSkills: string[]): LinkedIn
   );
 
   // Skills — 20. LinkedIn's recruiter search leans on the Skills section.
-  const skillOverlap = jdSkills.filter((s) => p.topSkills.some((t) => contains(t, s) || contains(s, t)));
+  const skillOverlap = jdSkills.filter((s) => p.skills.some((t) => contains(t, s) || contains(s, t)));
   const skillsScore =
     (p.topSkills.length >= 3 ? 8 : p.topSkills.length > 0 ? 4 : 0) +
     Math.round((jdSkills.length ? skillOverlap.length / jdSkills.length : 0) * 12);

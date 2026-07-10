@@ -1,18 +1,18 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
 import { createApplication, listApplications } from "@/lib/applications";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
+import { getAuthUserId } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
 export async function GET() {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   return NextResponse.json({ applications: await listApplications(userId) });
 }
 
 export async function POST(req: Request) {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const body = await req.json().catch(() => null);

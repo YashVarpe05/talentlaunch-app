@@ -1,5 +1,8 @@
 import "server-only";
+import type { BaseResumeSummary } from "./base-resume";
+import type { GithubPublicScan } from "./github-public-scan";
 import type { ResumeReport } from "./resume-checker";
+import type { ResumeProfileLinks } from "./resume-links";
 import { signResumeUrl } from "./resume-storage";
 import { getSupabaseAdmin } from "./supabase/admin";
 import {
@@ -20,6 +23,8 @@ export type CheckerReportHistoryRow = {
   resumeText: string;
   builderMarkdown: string;
   builderSettings: ResumeBuilderSettings;
+  targetRole: string | null;
+  jobDescription: string | null;
 };
 
 export type SaveCheckerReportInput = {
@@ -30,9 +35,14 @@ export type SaveCheckerReportInput = {
   report: ResumeReport;
   redFlagsNote?: string | null;
   builderSettings?: ResumeBuilderSettings | null;
+  targetRole?: string | null;
+  jobDescription?: string | null;
+  links?: ResumeProfileLinks | null;
+  githubScan?: GithubPublicScan | null;
+  baseResume?: BaseResumeSummary | null;
 };
 
-type CheckerReportRecord = {
+export type CheckerReportRecord = {
   id: string;
   original_name: string | null;
   resume_text: string | null;
@@ -63,6 +73,26 @@ function readBuilderSettings(metadata: unknown): ResumeBuilderSettings {
   return normalizeBuilderSettings(raw ?? DEFAULT_BUILDER_SETTINGS);
 }
 
+function readTargetRole(metadata: unknown): string | null {
+  const raw =
+    metadata && typeof metadata === "object"
+      ? (metadata as Record<string, unknown>).targetRole
+      : null;
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  return cleaned || null;
+}
+
+function readJobDescription(metadata: unknown): string | null {
+  const raw =
+    metadata && typeof metadata === "object"
+      ? (metadata as Record<string, unknown>).jobDescription
+      : null;
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  return cleaned || null;
+}
+
 export async function saveCheckerReport(input: SaveCheckerReportInput): Promise<string | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
@@ -77,6 +107,13 @@ export async function saveCheckerReport(input: SaveCheckerReportInput): Promise<
     metadata: {
       redFlagsNote: input.redFlagsNote ?? null,
       builderSettings: normalizeBuilderSettings(input.builderSettings ?? DEFAULT_BUILDER_SETTINGS),
+      targetRole: input.targetRole ?? input.report.targetRole ?? null,
+      jobDescription: input.jobDescription ?? null,
+      links: input.links ?? null,
+      githubScan: input.githubScan ?? null,
+      baseResume: input.baseResume
+        ? { id: input.baseResume.id, version: input.baseResume.version, uploadedAt: input.baseResume.uploadedAt }
+        : null,
     },
   };
 
@@ -133,6 +170,37 @@ export async function updateCheckerReportDraft(
   return true;
 }
 
+export async function updateCheckerReportAnalysis(
+  userId: string,
+  reportId: string,
+  resumeText: string,
+  builderMarkdown: string,
+  report: ResumeReport,
+): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return false;
+
+  const { data, error } = await supabase
+    .from("resume_checker_reports")
+    .update({
+      resume_text: resumeText,
+      builder_markdown: builderMarkdown,
+      report,
+      overall_score: report.overallScore,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", reportId)
+    .eq("user_id", userId)
+    .select("id")
+    .maybeSingle();
+
+  if (error) {
+    if (!missingTable(error)) console.error("[resume-checker-history] analysis update failed:", error.message);
+    return false;
+  }
+  return Boolean(data?.id);
+}
+
 export async function getCheckerReport(userId: string, reportId: string): Promise<CheckerReportRecord | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
@@ -180,6 +248,8 @@ export async function listCheckerReports(userId: string, limit = 20): Promise<Ch
       resumeText: row.resume_text ?? "",
       builderMarkdown: row.builder_markdown ?? "",
       builderSettings: readBuilderSettings(row.metadata),
+      targetRole: readTargetRole(row.metadata),
+      jobDescription: readJobDescription(row.metadata),
     })),
   );
 }

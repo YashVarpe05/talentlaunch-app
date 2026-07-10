@@ -36,6 +36,7 @@ function priceLabel(amount: number, currency: string): string {
 type GhStatus = {
   connected: boolean;
   configured: boolean;
+  devModeAllowed?: boolean;
   revoked?: boolean;
   cached?: boolean;
   username?: string;
@@ -115,7 +116,13 @@ export function GithubFlow({
         </p>
       )}
 
-      {status && !status.connected && <ConnectCard configured={status.configured} revoked={status.revoked} />}
+      {status && !status.connected && (
+        <ConnectCard
+          configured={status.configured}
+          devModeAllowed={status.devModeAllowed !== false}
+          revoked={status.revoked}
+        />
+      )}
 
       {status?.connected && (
         <>
@@ -191,7 +198,15 @@ export function GithubFlow({
   );
 }
 
-function ConnectCard({ configured, revoked }: { configured: boolean; revoked?: boolean }) {
+function ConnectCard({
+  configured,
+  devModeAllowed,
+  revoked,
+}: {
+  configured: boolean;
+  devModeAllowed: boolean;
+  revoked?: boolean;
+}) {
   return (
     <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-8 text-center">
       {revoked && (
@@ -207,19 +222,26 @@ function ConnectCard({ configured, revoked }: { configured: boolean; revoked?: b
       <p className="mx-auto mt-2 max-w-md text-xs text-foreground/40">
         Permission requested: <code>public_repo</code> (public repositories only). Disconnect anytime.
       </p>
-      {!configured && (
+      {!configured && devModeAllowed && (
         <p className="mx-auto mt-4 max-w-md rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
           Dev mode — GitHub OAuth keys aren&apos;t set, so the connection and pushes are simulated.
           Add <code>GITHUB_CLIENT_ID</code>, <code>GITHUB_CLIENT_SECRET</code> and{" "}
           <code>TOKEN_ENCRYPTION_KEY</code> for real repos.
         </p>
       )}
-      <a
+      {!configured && !devModeAllowed && (
+        <p className="mx-auto mt-4 max-w-md rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
+          GitHub connection is temporarily unavailable while OAuth is being configured.
+        </p>
+      )}
+      {(configured || devModeAllowed) && (
+        <a
         href="/api/github/connect"
         className="mt-6 inline-block rounded-full bg-brand px-6 py-3 text-sm font-medium text-white hover:bg-brand/90"
       >
         {configured ? "Connect GitHub →" : "Continue in dev mode →"}
-      </a>
+        </a>
+      )}
     </div>
   );
 }

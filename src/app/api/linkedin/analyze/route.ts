@@ -6,8 +6,13 @@ import { requireFeature } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
+import { withAiRequestContext } from "@/lib/llm";
+import { linkedInArchiveToProfileText } from "@/lib/linkedin-export";
+import { normalizeLinkedInUrl } from "@/lib/resume-links";
 
 export const runtime = "nodejs";
+
+const MAX_LINKEDIN_ARCHIVE_BYTES = 20 * 1024 * 1024;
 
 export async function POST(req: Request) {
   const gate = await requireFeature("linkedin");
@@ -16,27 +21,60 @@ export async function POST(req: Request) {
   const form = await req.formData();
   const file = form.get("profile");
   const jdText = String(form.get("jd") ?? "").trim();
+  const profileUrlRaw = String(form.get("profileUrl") ?? "").trim();
+  const targetCount = Math.max(1, Math.min(3, Number(form.get("targetCount")) || 1));
   const category = parseCategory(form.get("category"));
 
   if (!(file instanceof File)) {
-    return NextResponse.json({ error: "Upload your LinkedIn profile PDF." }, { status: 400 });
+    return NextResponse.json({ error: "Upload your LinkedIn data export or profile PDF." }, { status: 400 });
   }
-  if (file.size > MAX_UPLOAD_BYTES) {
-    return NextResponse.json({ error: "File too large (max 5 MB)." }, { status: 400 });
+  const archiveUpload = file.name.toLowerCase().endsWith(".zip") || file.type === "application/zip";
+  const pdfUpload = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf";
+  if (!archiveUpload && !pdfUpload) {
+    return NextResponse.json({ error: "Upload a LinkedIn data-export ZIP or profile PDF." }, { status: 400 });
+  }
+  const maxBytes = archiveUpload ? MAX_LINKEDIN_ARCHIVE_BYTES : MAX_UPLOAD_BYTES;
+  if (file.size > maxBytes) {
+    return NextResponse.json({ error: `File too large (max ${archiveUpload ? 20 : 5} MB).` }, { status: 400 });
   }
   if (jdText.length < 30 || jdText.length > MAX_TEXT_CHARS) {
     return NextResponse.json({ error: "Paste the target job description." }, { status: 400 });
   }
 
+  const profileUrl = profileUrlRaw ? normalizeLinkedInUrl(profileUrlRaw) : null;
+  if (profileUrlRaw && !profileUrl) {
+    return NextResponse.json({ error: "LinkedIn URL must look like linkedin.com/in/your-name." }, { status: 400 });
+  }
+
   let profileText: string;
+  let source: "data_export" | "pdf";
+  let sourceDetails: Awaited<ReturnType<typeof linkedInArchiveToProfileText>>["counts"] | null = null;
   try {
-    profileText = await extractResumeText(file);
+    if (archiveUpload) {
+      const archive = await linkedInArchiveToProfileText(new Uint8Array(await file.arrayBuffer()));
+      profileText = archive.profileText;
+      sourceDetails = archive.counts;
+      source = "data_export";
+    } else {
+      profileText = await extractResumeText(file);
+      source = "pdf";
+    }
   } catch {
-    return NextResponse.json({ error: "Couldn't read that PDF." }, { status: 400 });
+    return NextResponse.json(
+      { error: archiveUpload ? "Couldn't read that LinkedIn data export." : "Couldn't read that PDF." },
+      { status: 400 },
+    );
+  }
+  if (profileUrl && !profileText.toLowerCase().includes(profileUrl.toLowerCase())) {
+    profileText = `${profileText.trim()}\n\nContact\n${profileUrl}\n`;
   }
   if (profileText.replace(/\s/g, "").length < 50) {
     return NextResponse.json(
-      { error: "That PDF looks empty or image-based — export your profile via LinkedIn's 'Save to PDF'." },
+      {
+        error: archiveUpload
+          ? "That data export does not contain enough profile information."
+          : "That PDF looks empty or image-based - export your profile with LinkedIn's Save to PDF action.",
+      },
       { status: 400 },
     );
   }
@@ -45,7 +83,10 @@ export async function POST(req: Request) {
   if (limited) return limited;
 
   try {
-    const result = await analyzeLinkedIn({ profileText, jdText, category });
+    const result = await withAiRequestContext(gate.user.id, () =>
+      analyzeLinkedIn({ profileText, jdText, category }),
+    );
+    const persistedResult = { ...result, source, sourceDetails, targetCount };
     // History persist after the response is sent — never delays the result.
     const userId = gate.user.id;
     after(async () => {
@@ -54,11 +95,11 @@ export async function POST(req: Request) {
       const { error } = await supabase.from("linkedin_audits").insert({
         user_id: userId,
         score: result.score,
-        checklist: result, // full report (checklist, rewrites, breakdown, post ideas)
+        checklist: persistedResult, // full report plus source and target metadata
       });
       if (error) console.error("[linkedin/analyze] history persist failed:", error.message);
     });
-    return NextResponse.json(result);
+    return NextResponse.json(persistedResult);
   } catch (e) {
     if (e instanceof AiBusyError) {
       return NextResponse.json({ error: e.message }, { status: 503 });

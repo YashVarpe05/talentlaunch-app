@@ -4,6 +4,8 @@ import { getSupabaseAdmin } from "./supabase/admin";
 import { planAllows, type Feature, type Plan } from "./plans";
 import { getMockUserPlan } from "./mock-db";
 import { getAuthUserId, getCurrentServerUser } from "./server-auth";
+import { isMissingSchemaError } from "./supabase-errors";
+import { configuredPlanAllows } from "./pricing";
 
 export type { Plan };
 
@@ -13,7 +15,36 @@ export type AppUser = {
   name: string | null;
   current_plan: Plan;
   is_admin?: boolean;
+  account_status: "active" | "deactivated" | "suspended" | "banned";
+  subscription_status: "inactive" | "active" | "trial" | "cancelled" | "expired";
+  plan_expires_at: string | null;
+  feature_overrides: Partial<Record<Feature, boolean>>;
 };
+
+type AppUserRow = Omit<AppUser, "current_plan"> & { current_plan: Plan };
+
+function effectivePlan(row: AppUserRow): Plan {
+  if (row.current_plan === "free") return "free";
+  if (row.subscription_status === "inactive" || row.subscription_status === "expired") return "free";
+  if (row.plan_expires_at && Date.parse(row.plan_expires_at) <= Date.now()) return "free";
+  return row.current_plan;
+}
+
+function normalizeUser(row: AppUserRow): AppUser {
+  return { ...row, current_plan: effectivePlan(row) };
+}
+
+export function appUserAllowsFeature(user: AppUser | null, feature: Feature): boolean {
+  if (!user || user.account_status !== "active") return false;
+  const override = user.feature_overrides?.[feature];
+  return typeof override === "boolean" ? override : planAllows(user.current_plan, feature);
+}
+
+export async function appUserAllowsConfiguredFeature(user: AppUser | null, feature: Feature): Promise<boolean> {
+  if (!user || user.account_status !== "active") return false;
+  const override = user.feature_overrides?.[feature];
+  return typeof override === "boolean" ? override : configuredPlanAllows(user.current_plan, feature);
+}
 
 /**
  * Get the signed-in Clerk user and their app row (plan) from Supabase.
@@ -33,6 +64,10 @@ export const ensureAppUser = cache(async (): Promise<AppUser | null> => {
     email,
     name,
     current_plan: process.env.PLAYWRIGHT_TEST === "true" ? getMockUserPlan(user.id) : "free",
+    account_status: "active",
+    subscription_status: "inactive",
+    plan_expires_at: null,
+    feature_overrides: {},
   };
 
   const supabase = getSupabaseAdmin();
@@ -41,29 +76,74 @@ export const ensureAppUser = cache(async (): Promise<AppUser | null> => {
   // Read-first — the common case after first sign-in.
   const { data: existing, error: readError } = await supabase
     .from("app_users")
-    .select("id, email, name, current_plan")
+    .select("id, email, name, current_plan, is_admin, account_status, subscription_status, plan_expires_at, feature_overrides, last_login_at, last_active_at")
     .eq("id", user.id)
     .maybeSingle();
-  if (existing) return existing as AppUser;
+  if (existing) {
+    const primaryEmail = user.emailAddresses.find((entry) => entry.id === user.primaryEmailAddressId) ?? user.emailAddresses[0];
+    const snapshot = {
+      email,
+      name,
+      username: user.username ?? null,
+      profile_picture_url: user.imageUrl || null,
+      email_verified: primaryEmail ? primaryEmail.verification?.status === "verified" : null,
+      last_login_at: user.lastSignInAt ? new Date(user.lastSignInAt).toISOString() : null,
+      last_active_at: user.lastActiveAt ? new Date(user.lastActiveAt).toISOString() : null,
+    };
+    const lastSnapshot = existing.last_active_at ? Date.parse(String(existing.last_active_at)) : 0;
+    const nextSnapshot = snapshot.last_active_at ? Date.parse(snapshot.last_active_at) : 0;
+    if (nextSnapshot > lastSnapshot || existing.email !== email || existing.name !== name) {
+      const { error: snapshotError } = await supabase
+        .from("app_users")
+        .update({ ...snapshot, updated_at: new Date().toISOString() })
+        .eq("id", user.id);
+      if (snapshotError) console.error("[users] identity snapshot update failed:", snapshotError.message);
+    }
+    return normalizeUser(existing as AppUserRow);
+  }
 
   if (!readError) {
     // Genuinely new user — create the row.
     const { data: created, error: insertError } = await supabase
       .from("app_users")
-      .upsert({ id: user.id, email, name }, { onConflict: "id" })
-      .select("id, email, name, current_plan")
+      .upsert({
+        id: user.id,
+        email,
+        name,
+        username: user.username ?? null,
+        profile_picture_url: user.imageUrl || null,
+        email_verified: user.primaryEmailAddress?.verification?.status === "verified",
+        last_login_at: user.lastSignInAt ? new Date(user.lastSignInAt).toISOString() : null,
+        last_active_at: user.lastActiveAt ? new Date(user.lastActiveAt).toISOString() : null,
+      }, { onConflict: "id" })
+      .select("id, email, name, current_plan, is_admin, account_status, subscription_status, plan_expires_at, feature_overrides")
       .single();
-    if (created) return created as AppUser;
+    if (created) return normalizeUser(created as AppUserRow);
     if (insertError) console.error("[users] insert failed:", insertError.message);
   } else {
-    console.error("[users] read failed:", readError.message);
+    if (isMissingSchemaError(readError)) {
+      const { data: legacy } = await supabase
+        .from("app_users")
+        .select("id, email, name, current_plan, is_admin")
+        .eq("id", user.id)
+        .maybeSingle();
+      if (legacy) {
+        return {
+          ...fallback,
+          ...legacy,
+          current_plan: legacy.current_plan as Plan,
+        };
+      }
+    } else {
+      console.error("[users] read failed:", readError.message);
+    }
     // One retry — a transient read error must not demote a paying user.
     const { data: retry } = await supabase
       .from("app_users")
-      .select("id, email, name, current_plan")
+      .select("id, email, name, current_plan, is_admin, account_status, subscription_status, plan_expires_at, feature_overrides")
       .eq("id", user.id)
       .maybeSingle();
-    if (retry) return retry as AppUser;
+    if (retry) return normalizeUser(retry as AppUserRow);
   }
   return fallback;
 });
@@ -81,7 +161,12 @@ export async function requireFeature(
     return { response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }
   const user = await ensureAppUser();
-  if (!user || !planAllows(user.current_plan, feature)) {
+  if (!user || user.account_status !== "active") {
+    return {
+      response: NextResponse.json({ error: "This account is not active." }, { status: 403 }),
+    };
+  }
+  if (!(await appUserAllowsConfiguredFeature(user, feature))) {
     return {
       response: NextResponse.json(
         { error: "This feature needs a paid plan — see Billing." },

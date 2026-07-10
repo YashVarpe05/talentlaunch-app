@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { auth } from "@clerk/nextjs/server";
-import { auditProfile, GhError, isGithubConfigured } from "@/lib/github";
+import { getAuthUserId } from "@/lib/server-auth";
+import { auditProfile, GhError, isGithubConfigured, isGithubDevModeAllowed } from "@/lib/github";
 import { getCachedAudit, getIntegration, saveAudit } from "@/lib/github-store";
 import { ensureAppUser } from "@/lib/users";
 
@@ -10,17 +10,22 @@ export const runtime = "nodejs";
 const AUDIT_TTL_MS = 60 * 60 * 1000; // re-audit at most hourly (or ?refresh=1)
 
 export async function GET(req: Request) {
-  const { userId } = await auth();
+  const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   await ensureAppUser();
 
   // Dev mode: simulate a connected account (set by /api/github/connect).
   if (!(await isGithubConfigured())) {
+    const devModeAllowed = isGithubDevModeAllowed();
+    if (!devModeAllowed) {
+      return NextResponse.json({ connected: false, configured: false, devModeAllowed: false });
+    }
     const dev = (await cookies()).get("gh_dev")?.value === "1";
-    if (!dev) return NextResponse.json({ connected: false, configured: false });
+    if (!dev) return NextResponse.json({ connected: false, configured: false, devModeAllowed });
     return NextResponse.json({
       connected: true,
       configured: false,
+      devModeAllowed,
       username: "dev-user",
       score: 58,
       repoCount: 4,

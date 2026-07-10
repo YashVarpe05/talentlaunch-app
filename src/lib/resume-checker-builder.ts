@@ -534,6 +534,25 @@ export function getMarkdownSections(markdown: string): string[] {
   return Array.from(new Set(sections));
 }
 
+export function moveMarkdownSection(
+  markdown: string,
+  section: string,
+  direction: "up" | "down",
+): { markdown: string; changed: boolean } {
+  const blocks = markdownToBlocks(markdown);
+  const starts = blocks.flatMap((block, index) => (block.type === "heading" ? [index] : []));
+  const current = starts.findIndex((start) => normalizeResumeLine(blocks[start].text) === normalizeResumeLine(section));
+  const target = direction === "up" ? current - 1 : current + 1;
+  if (current < 0 || target < 0 || target >= starts.length) return { markdown, changed: false };
+
+  const sections = starts.map((start, index) => blocks.slice(start, starts[index + 1] ?? blocks.length));
+  [sections[current], sections[target]] = [sections[target], sections[current]];
+  return {
+    markdown: blocksToMarkdown([...blocks.slice(0, starts[0]), ...sections.flat()]),
+    changed: true,
+  };
+}
+
 export function filterMarkdownSections(markdown: string, hiddenSections: string[]): string {
   if (hiddenSections.length === 0) return markdown;
   const hidden = new Set(hiddenSections.map(normalizeResumeLine));

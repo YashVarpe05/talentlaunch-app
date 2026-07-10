@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { MOCK_USER_ID, seedMockPlans, signInAsMockUser } from "./helpers";
+import { makeResumeDocx, MOCK_USER_ID, seedMockPlans, signInAsMockUser } from "./helpers";
 
 test.setTimeout(120_000);
 
@@ -31,17 +31,47 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   seedMockPlans({ [MOCK_USER_ID]: "resume_ats" });
   await signInAsMockUser(context);
 
-  await page.goto("/dashboard/checker");
+  await page.goto("/dashboard/applications");
+  const application = await page.evaluate(async () => {
+    const res = await fetch("/api/applications", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        company: "Google",
+        roleTitle: "Software Engineer Intern",
+        jdText:
+          "Software Engineer Intern\nWe are looking for a candidate with React, TypeScript, Node.js, PostgreSQL, Playwright, and strong product engineering instincts.",
+      }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return (await res.json()).application as { id: string };
+  });
+
+  await page.goto(`/dashboard/checker?applicationId=${application.id}`);
   await expect(page.getByRole("heading", { name: "Resume Checker" })).toBeVisible();
+  await expect(page.getByTestId("checker-application-jd-card")).toContainText("Application JD Found");
+  await expect(page.getByTestId("checker-application-jd-card")).toContainText("Software Engineer Intern");
+  await expect(page.getByTestId("checker-application-jd-card")).toContainText("Google");
+  await page.getByTestId("checker-use-application-jd").click();
+  await expect(page.getByTestId("checker-job-description")).toHaveValue(/React, TypeScript/);
+  await expect(page.getByTestId("checker-target-role")).toHaveValue("Software Engineer Intern");
+  const resumeBytes = Array.from(await makeResumeDocx(RESUME_TEXT));
 
   async function uploadAndRunCheck() {
-    const dataTransfer = await page.evaluateHandle((text) => {
+    if (!(await page.getByTestId("checker-target-role").inputValue())) {
+      await page.getByTestId("checker-target-role").fill("Full Stack Developer");
+    }
+    const dataTransfer = await page.evaluateHandle((bytes) => {
       const transfer = new DataTransfer();
-      transfer.items.add(new File([text], "checker-resume.txt", { type: "text/plain" }));
+      transfer.items.add(
+        new File([new Uint8Array(bytes)], "checker-resume.docx", {
+          type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }),
+      );
       return transfer;
-    }, RESUME_TEXT);
+    }, resumeBytes);
     await page.getByTestId("checker-upload-dropzone").dispatchEvent("drop", { dataTransfer });
-    await expect(page.getByText("checker-resume.txt")).toBeVisible();
+    await expect(page.getByText("checker-resume.docx")).toBeVisible();
     await expect(page.getByRole("button", { name: "Check my resume" })).toBeEnabled();
     await page.getByRole("button", { name: "Check my resume" }).click();
   }
@@ -58,12 +88,23 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   }
 
   await expect(page.getByTestId("checker-workbench")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("JD match")).toBeVisible();
+  await expect(page.getByTestId("checker-recommendations")).toBeVisible();
+  await expect(page.locator("#cat-job_match")).toBeVisible();
+  await expect(page.getByText("How this score works", { exact: true })).toBeVisible();
   await expect(page.getByTestId("resume-builder-workspace")).toBeVisible();
   await expect(page.getByTestId("resume-document-page")).toContainText("Yash Varpe");
   await expect(page.getByTestId("resume-document-page")).toContainText("I built dashboard features");
 
   await page.getByTestId("resume-template-tech-modern").click();
   await expect(page.getByTestId("resume-template-tech-modern")).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByTestId("resume-inspector-design").click();
+  await expect(page.getByTestId("resume-inspector-design")).toHaveAttribute("aria-selected", "true");
+  await page.getByTestId("resume-inspector-content").click();
+  await expect(page.getByTestId("resume-inspector-content")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Move Skills up" })).toBeVisible();
+  await page.getByTestId("resume-inspector-template").click();
 
   await page.getByTestId("checker-filter-warning").click();
   await expect(page.getByTestId("checker-filter-warning")).toHaveAttribute("aria-pressed", "true");
@@ -77,6 +118,9 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   await expect(page.getByTestId("resume-document-page")).toContainText("Built dashboard features");
   await expect(page.getByTestId("resume-document-page")).not.toContainText("I built dashboard features");
 
+  await page.getByTestId("checker-reanalyze-draft").click();
+  await expect(page.getByText(/Draft re-analyzed at \d+\/100/)).toBeVisible({ timeout: 45_000 });
+
   await expect(page.getByTestId("checker-save-draft")).toBeDisabled();
 
   const reportDownload = page.waitForEvent("download");
@@ -86,6 +130,10 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   const resumeDownload = page.waitForEvent("download");
   await page.getByTestId("checker-download-resume").click();
   expect((await resumeDownload).suggestedFilename()).toBe("fixed-resume.pdf");
+
+  const docxDownload = page.waitForEvent("download");
+  await page.getByTestId("checker-download-docx").click();
+  expect((await docxDownload).suggestedFilename()).toBe("fixed-resume.docx");
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId("checker-workbench")).toBeVisible();

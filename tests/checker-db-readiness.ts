@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   checkResumeCheckerDbReadiness,
@@ -36,6 +37,10 @@ function check(name: string, condition: unknown) {
 
 check("PGRST205 is schema missing", isMissingSchemaError({ code: "PGRST205", message: "schema cache miss" }));
 check("NoSuchBucket is bucket missing", isMissingStorageBucketError({ code: "NoSuchBucket", message: "not found" }));
+const baseResumeMigration = readFileSync("supabase/migrations/20260709143000_base_resume_enrichment.sql", "utf8");
+check("base resume migration creates table idempotently", baseResumeMigration.includes("create table if not exists public.base_resumes"));
+check("base resume migration keeps server-only grants", baseResumeMigration.includes("revoke all on table public.base_resumes from anon, authenticated"));
+check("base resume migration enables RLS", baseResumeMigration.includes("alter table public.base_resumes enable row level security"));
 
 async function main() {
   const ready = await checkResumeCheckerDbReadiness(fakeClient({}, {}));
@@ -59,6 +64,8 @@ async function main() {
   check("missing report table is listed", missing.missingTables.includes("resume_checker_reports"));
   check("missing resumes bucket is listed", missing.missingBuckets.includes("resumes"));
 check("formatter includes migration path", formatResumeCheckerReadiness(missing).includes("20260709090000_resume_checker_reports.sql"));
+check("formatter includes base resume migration path", formatResumeCheckerReadiness(missing).includes("20260709143000_base_resume_enrichment.sql"));
+check("formatter includes interview migration path", formatResumeCheckerReadiness(missing).includes("20260709130000_resume_interview_sessions.sql"));
 check("formatter includes schema reload SQL", formatResumeCheckerReadiness(missing).includes("notify pgrst, 'reload schema';"));
 check("formatter includes notification queue SQL", formatResumeCheckerReadiness(missing).includes("select pg_notification_queue_usage();"));
 

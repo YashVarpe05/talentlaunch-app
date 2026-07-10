@@ -1,14 +1,10 @@
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
-import { ensureAppUser, type Plan } from "@/lib/users";
+import { redirect } from "next/navigation";
+import { hasCurrentBaseResume } from "@/lib/base-resume";
+import { ensureAppUser } from "@/lib/users";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
-
-const planLabels: Record<Plan, string> = {
-  free: "Free",
-  resume_ats: "Resume ATS",
-  resume_linkedin: "Resume + LinkedIn",
-  full_package: "Full Package",
-};
+import { getSubscriptionPlan } from "@/lib/pricing";
 
 const pillars = [
   { href: "/dashboard/resume", title: "Resume", desc: "Match & rewrite your resume to a JD.", icon: "📄" },
@@ -48,17 +44,23 @@ export default async function DashboardOverview() {
   const user = await ensureAppUser();
   const { userId } = await auth();
   const plan = user?.current_plan ?? "free";
+  const configuredPlan = await getSubscriptionPlan(plan);
 
   const progress = userId
     ? await getUserProgress(userId)
     : { hasResume: false, hasMatch: false, hasGithub: false, isPaid: false };
+  const hasBaseResume = userId ? await hasCurrentBaseResume(userId) : null;
+  if (hasBaseResume === false) {
+    redirect("/dashboard/checker");
+  }
+  progress.hasResume = progress.hasResume || hasBaseResume === true;
   progress.isPaid = plan !== "free";
 
   const checklist: ChecklistItem[] = [
     {
       label: "Upload your resume",
       done: progress.hasResume,
-      href: "/dashboard/resume",
+      href: "/dashboard/checker",
       cta: "Upload →",
     },
     {
@@ -95,7 +97,7 @@ export default async function DashboardOverview() {
           </p>
         </div>
         <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs">
-          Plan: <span className="font-medium text-brand-light">{planLabels[plan]}</span>
+          Plan: <span className="font-medium text-brand-light">{configuredPlan?.name ?? plan}</span>
         </span>
       </div>
 

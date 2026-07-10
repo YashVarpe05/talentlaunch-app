@@ -8,6 +8,8 @@ import {
   assignAdminProjectTemplate,
   createAdminProjectTemplate,
   deleteAdminProjectTemplate,
+  duplicateAdminProjectTemplate,
+  setAdminProjectTemplateActive,
   updateAdminProjectTemplate,
   unassignAdminProjectTemplate,
 } from "@/lib/admin-projects";
@@ -15,10 +17,14 @@ import { importRepoFiles } from "@/lib/github-import";
 import { getIntegration } from "@/lib/github-store";
 import { suggestProjectMeta, type SuggestedProjectMeta } from "@/lib/ai";
 import { filesToJson } from "@/lib/project-files";
+import { withAiRequestContext } from "@/lib/llm";
 
 const ADMIN_PROJECTS_PATH = "/dashboard/admin/projects";
 
-function withMessage(type: "created" | "updated" | "assigned" | "deleted" | "unassigned" | "error", value: string): never {
+function withMessage(
+  type: "created" | "updated" | "assigned" | "deleted" | "unassigned" | "duplicated" | "projectStatus" | "error",
+  value: string,
+): never {
   const params = new URLSearchParams({ [type]: value });
   redirect(`${ADMIN_PROJECTS_PATH}?${params.toString()}`);
 }
@@ -55,7 +61,9 @@ export async function importProjectFromUrlAction(url: string): Promise<ImportRep
     // Use the admin's own OAuth token when connected (higher rate limit).
     const integration = await getIntegration(admin.id).catch(() => null);
     const imported = await importRepoFiles(url, integration?.token);
-    const suggested = await suggestProjectMeta(imported.files).catch(() => null);
+    const suggested = await withAiRequestContext(admin.id, () =>
+      suggestProjectMeta(imported.files),
+    ).catch(() => null);
     await recordAdminAudit(admin.id, "project_template.imported", "project_template", null, {
       repo: `${imported.meta.owner}/${imported.meta.repo}`,
       files: imported.files.length,
@@ -131,6 +139,36 @@ export async function deleteProjectAction(formData: FormData) {
   revalidatePath(ADMIN_PROJECTS_PATH);
   if (ok) await recordAdminAudit(adminId, "project_template.deleted", "project_template", templateId);
   withMessage(ok ? "deleted" : "error", ok ? "Project template deleted." : "Project template not found.");
+}
+
+export async function duplicateProjectAction(formData: FormData) {
+  const adminId = await requireAdminId();
+  const templateId = String(formData.get("templateId") ?? "");
+  const result = await duplicateAdminProjectTemplate(adminId, templateId);
+
+  revalidatePath(ADMIN_PROJECTS_PATH);
+  if (!result.ok) withMessage("error", result.error);
+  await recordAdminAudit(adminId, "project_template.duplicated", "project_template", templateId, {
+    duplicatedTemplateId: result.id,
+  });
+  withMessage("duplicated", "Project template duplicated as a draft.");
+}
+
+export async function setProjectStatusAction(formData: FormData) {
+  const adminId = await requireAdminId();
+  const templateId = String(formData.get("templateId") ?? "");
+  const isActive = String(formData.get("isActive") ?? "") === "true";
+  const result = await setAdminProjectTemplateActive(templateId, isActive);
+
+  revalidatePath(ADMIN_PROJECTS_PATH);
+  if (!result.ok) withMessage("error", result.error);
+  await recordAdminAudit(
+    adminId,
+    isActive ? "project_template.published" : "project_template.drafted",
+    "project_template",
+    templateId,
+  );
+  withMessage("projectStatus", isActive ? "Project template published." : "Project template moved to draft.");
 }
 
 export async function assignProjectAction(formData: FormData) {

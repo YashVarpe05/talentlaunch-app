@@ -1,6 +1,8 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
 import { auth as clerkAuth, currentUser as clerkCurrentUser } from "@clerk/nextjs/server";
+import { getSupabaseAdmin } from "./supabase/admin";
+import { isMissingSchemaError } from "./supabase-errors";
 
 type ServerUser = Awaited<ReturnType<typeof clerkCurrentUser>>;
 
@@ -30,7 +32,19 @@ export async function getAuthUserId(): Promise<string | null> {
   const testUserId = await mockUserId();
   if (testUserId) return testUserId;
   const { userId } = await clerkAuth();
-  return userId;
+  if (!userId) return null;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return userId;
+  const { data, error } = await supabase
+    .from("app_users")
+    .select("account_status")
+    .eq("id", userId)
+    .maybeSingle();
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("[server-auth] account status lookup failed:", error.message);
+    return process.env.NODE_ENV === "production" ? null : userId;
+  }
+  return data?.account_status && data.account_status !== "active" ? null : userId;
 }
 
 export async function getCurrentServerUser(): Promise<ServerUser> {

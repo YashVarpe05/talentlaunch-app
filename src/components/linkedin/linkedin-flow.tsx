@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { Archive, FileText, Plus, Trash2 } from "lucide-react";
 import type { LinkedInResult, LinkedInChecklistItem } from "@/lib/ai";
 import { ScoreGauge } from "@/components/score-gauge";
 
@@ -12,17 +13,31 @@ const categories = [
 
 type Status = "idle" | "loading" | "done" | "error";
 
-export function LinkedInFlow() {
+type LinkedInAnalysisResult = LinkedInResult & {
+  source?: "data_export" | "pdf";
+  targetCount?: number;
+  sourceDetails?: {
+    positions: number;
+    skills: number;
+    education: number;
+    projects: number;
+    certifications: number;
+  } | null;
+};
+
+export function LinkedInFlow({ initialProfileUrl = "" }: { initialProfileUrl?: string }) {
   const [category, setCategory] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [jd, setJd] = useState("");
+  const [jobDescriptions, setJobDescriptions] = useState([""]);
+  const [profileUrl, setProfileUrl] = useState(initialProfileUrl);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
-  const [result, setResult] = useState<LinkedInResult | null>(null);
+  const [result, setResult] = useState<LinkedInAnalysisResult | null>(null);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const canSubmit = !!file && jd.trim().length >= 30 && status !== "loading";
+  const validJobDescriptions = jobDescriptions.map((value) => value.trim()).filter((value) => value.length >= 30);
+  const canSubmit = !!file && validJobDescriptions.length > 0 && status !== "loading";
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -31,7 +46,12 @@ export function LinkedInFlow() {
     setError("");
     const fd = new FormData();
     fd.append("profile", file);
-    fd.append("jd", jd);
+    fd.append(
+      "jd",
+      validJobDescriptions.map((value, index) => `Target job ${index + 1}\n${value}`).join("\n\n---\n\n"),
+    );
+    fd.append("targetCount", String(validJobDescriptions.length));
+    if (profileUrl.trim()) fd.append("profileUrl", profileUrl.trim());
     if (category) fd.append("category", category);
     try {
       const res = await fetch("/api/linkedin/analyze", { method: "POST", body: fd });
@@ -54,7 +74,7 @@ export function LinkedInFlow() {
     setResult(null);
     setError("");
     setFile(null);
-    setJd("");
+    setJobDescriptions([""]);
   }
 
   if (status === "done" && result) {
@@ -63,9 +83,22 @@ export function LinkedInFlow() {
 
   return (
     <form onSubmit={onSubmit} className="space-y-6">
-      <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-3 text-xs text-foreground/55">
-        Export your profile from LinkedIn: <span className="text-foreground/80">Profile → More → Save to PDF</span>,
-        then upload it below. We analyze and advise — LinkedIn has no API to edit your profile for you.
+      <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-white/[0.02] px-4 py-3 text-xs text-foreground/55 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <Archive className="mt-0.5 h-4 w-4 shrink-0 text-brand-light" />
+          <p>
+            For the strongest scan, upload your LinkedIn data-export ZIP with Profile, Positions, Skills, Education,
+            Projects, and Certifications. A saved profile PDF also works.
+          </p>
+        </div>
+        <a
+          href="https://www.linkedin.com/help/linkedin/answer/a1339364/downloading-your-account-data"
+          target="_blank"
+          rel="noreferrer"
+          className="shrink-0 text-brand-light hover:text-white"
+        >
+          Export instructions
+        </a>
       </div>
 
       <div>
@@ -90,9 +123,25 @@ export function LinkedInFlow() {
         </div>
       </div>
 
+      <label className="block">
+        <span className="mb-2 block text-sm font-medium text-foreground/70">
+          LinkedIn profile URL <span className="text-foreground/35">(optional)</span>
+        </span>
+        <input
+          value={profileUrl}
+          onChange={(event) => setProfileUrl(event.target.value)}
+          placeholder="linkedin.com/in/your-name"
+          className="field"
+        />
+        {initialProfileUrl && profileUrl === initialProfileUrl && (
+          <span className="mt-1.5 block text-xs text-emerald-200/70">Detected from your Base Resume.</span>
+        )}
+      </label>
+
       <div>
-        <label className="mb-2 block text-sm font-medium text-foreground/70">LinkedIn profile PDF</label>
+        <label className="mb-2 block text-sm font-medium text-foreground/70">LinkedIn profile source</label>
         <div
+          data-testid="linkedin-upload-dropzone"
           onDragOver={(e) => {
             e.preventDefault();
             setDragging(true);
@@ -112,8 +161,10 @@ export function LinkedInFlow() {
           <input
             ref={inputRef}
             type="file"
-            accept=".pdf"
+            data-testid="linkedin-upload-input"
+            accept=".zip,.pdf,application/zip,application/pdf"
             className="hidden"
+            onInput={(e) => setFile(e.currentTarget.files?.[0] ?? null)}
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
           {file ? (
@@ -123,22 +174,65 @@ export function LinkedInFlow() {
             </p>
           ) : (
             <>
-              <p className="text-sm text-foreground/70">Drop your LinkedIn PDF here, or click to upload</p>
-              <p className="mt-1 text-xs text-foreground/40">PDF · max 5 MB</p>
+              <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-foreground/70">
+                <Archive className="h-4 w-4 text-brand-light" />
+                Data-export ZIP
+                <span className="text-foreground/30">or</span>
+                <FileText className="h-4 w-4" />
+                profile PDF
+              </div>
+              <p className="mt-1 text-xs text-foreground/40">ZIP up to 20 MB · PDF up to 5 MB</p>
             </>
           )}
         </div>
       </div>
 
       <div>
-        <label className="mb-2 block text-sm font-medium text-foreground/70">Job description</label>
-        <textarea
-          value={jd}
-          onChange={(e) => setJd(e.target.value)}
-          rows={6}
-          placeholder="Paste the role you're targeting…"
-          className="w-full resize-y rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm outline-none placeholder:text-foreground/30 focus:border-brand/50"
-        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="text-sm font-medium text-foreground/70">Target job descriptions</label>
+          {jobDescriptions.length < 3 && (
+            <button
+              type="button"
+              onClick={() => setJobDescriptions((current) => [...current, ""])}
+              className="inline-flex items-center gap-1.5 text-xs text-brand-light hover:text-white"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add another target
+            </button>
+          )}
+        </div>
+        <p className="mt-1 text-xs text-foreground/40">
+          Add up to three similar roles so one LinkedIn profile stays useful across your search.
+        </p>
+        <div className="mt-3 space-y-3">
+          {jobDescriptions.map((description, index) => (
+            <div key={index} className="flex items-start gap-2">
+              <textarea
+                value={description}
+                onChange={(event) =>
+                  setJobDescriptions((current) =>
+                    current.map((value, itemIndex) => (itemIndex === index ? event.target.value : value)),
+                  )
+                }
+                rows={5}
+                aria-label={`Target job description ${index + 1}`}
+                placeholder={index === 0 ? "Paste the role you're targeting…" : "Paste another similar role…"}
+                className="w-full resize-y rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm outline-none placeholder:text-foreground/30 focus:border-brand/50"
+              />
+              {jobDescriptions.length > 1 && (
+                <button
+                  type="button"
+                  title={`Remove target ${index + 1}`}
+                  aria-label={`Remove target ${index + 1}`}
+                  onClick={() => setJobDescriptions((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 text-foreground/45 hover:bg-white/5 hover:text-rose-300"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
       </div>
 
       {error && status === "error" && (
@@ -158,7 +252,7 @@ export function LinkedInFlow() {
   );
 }
 
-function Results({ result, onReset }: { result: LinkedInResult; onReset: () => void }) {
+function Results({ result, onReset }: { result: LinkedInAnalysisResult; onReset: () => void }) {
   return (
     <div className="space-y-6">
       <div className="flex flex-col items-center gap-6 rounded-2xl border border-white/10 bg-white/[0.02] p-6 sm:flex-row">
@@ -166,6 +260,19 @@ function Results({ result, onReset }: { result: LinkedInResult; onReset: () => v
         <div className="flex-1 text-center sm:text-left">
           <p className="text-xs uppercase tracking-wider text-foreground/40">LinkedIn match</p>
           <h2 className="mt-1 text-2xl font-semibold">{result.verdict}</h2>
+          <div className="mt-2 flex flex-wrap justify-center gap-2 text-xs sm:justify-start">
+            <span className="rounded-full border border-brand/20 bg-brand/10 px-2.5 py-1 text-brand-light">
+              {result.source === "data_export" ? "LinkedIn data export" : "Profile PDF"}
+            </span>
+            <span className="rounded-full border border-white/10 px-2.5 py-1 text-foreground/55">
+              {result.targetCount ?? 1} target role{(result.targetCount ?? 1) === 1 ? "" : "s"}
+            </span>
+          </div>
+          {result.sourceDetails && (
+            <p className="mt-2 text-xs text-foreground/45">
+              {result.sourceDetails.positions} positions · {result.sourceDetails.skills} skills · {result.sourceDetails.projects} projects
+            </p>
+          )}
           {result.breakdown ? (
             <div className="mt-4 space-y-1.5">
               {result.breakdown.map((b) => (

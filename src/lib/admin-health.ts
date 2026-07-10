@@ -16,15 +16,26 @@ export type AdminSchemaHealth = {
 };
 
 const REQUIRED_ADMIN_TABLES: RequiredAdminTable[] = [
-  { table: "app_users", column: "id" },
+  { table: "app_users", column: "id, account_status, role, feature_overrides" },
   { table: "admin_project_templates", column: "id" },
   { table: "user_project_assignments", column: "id" },
   { table: "generated_projects", column: "id" },
-  { table: "payments", column: "id" },
+  { table: "payments", column: "id, invoice_number, final_amount, verification_status" },
   { table: "admin_integration_configs", column: "id" },
   { table: "admin_pricing_configs", column: "key" },
   { table: "project_unlocks", column: "id" },
-  { table: "admin_audit_logs", column: "id" },
+  { table: "admin_audit_logs", column: "id, module, success, severity, request_id" },
+  { table: "notification_templates", column: "key, is_active" },
+  { table: "subscription_reminder_rules", column: "id, offset_days, is_active" },
+  { table: "notification_deliveries", column: "id, status, scheduled_for" },
+  { table: "user_notifications", column: "id, user_id, read_at" },
+  { table: "admin_audit_settings", column: "id, retention_days" },
+  { table: "admin_audit_archives", column: "id, original_log_id" },
+  { table: "ai_providers", column: "id, enabled, priority" },
+  { table: "ai_provider_keys", column: "id, provider_id, enabled" },
+  { table: "ai_models", column: "id, provider_id, enabled" },
+  { table: "ai_feature_routes", column: "feature, mode" },
+  { table: "ai_request_logs", column: "id, request_id, status" },
 ];
 
 export async function getAdminSchemaHealth(): Promise<AdminSchemaHealth> {

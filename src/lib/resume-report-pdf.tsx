@@ -264,6 +264,8 @@ function ActionBlock({ action }: { action: ResumeReport["summary"]["priorityActi
         <Text style={[styles.status, styles.muted]}>{action.category}</Text>
       </View>
       <Text style={styles.body}>{action.detail}</Text>
+      <Text style={styles.body}>Priority: {action.priority ?? "medium"} | {action.expectedImpact?.label ?? "Impact not estimated"}</Text>
+      {action.evidence ? <Text style={styles.evidence}>Evidence: {action.evidence}</Text> : null}
       {action.fix ? <Text style={styles.fix}>Fix: {action.fix}</Text> : null}
     </View>
   );
@@ -278,7 +280,7 @@ function CategoryScoreTile({ category }: { category: ResumeReport["categories"][
         <View style={[styles.categoryBarFill, { width: `${Math.max(3, Math.min(100, category.score))}%` }]} />
       </View>
       <Text style={[styles.metricLabel, { marginTop: 5 }]}>
-        {category.issues} issue{category.issues === 1 ? "" : "s"} | {category.checks.length} checks
+        {category.issues} issue{category.issues === 1 ? "" : "s"} | {category.checks.length} checks | {category.confidence ?? "medium"} confidence
       </Text>
     </View>
   );
@@ -298,12 +300,14 @@ function CheckBlock({ check }: { check: CheckResult }) {
       </View>
       <Text style={styles.body}>{check.summary}</Text>
       {check.detail ? <Text style={styles.body}>{check.detail}</Text> : null}
+      <Text style={styles.body}>Confidence: {check.confidence ?? (check.engine === "rule" ? "high" : "medium")}</Text>
       {evidence.map((item, index) => (
         <Text key={`${check.id}-${index}`} style={styles.evidence}>
           Evidence: {item}
         </Text>
       ))}
       {check.fix ? <Text style={styles.fix}>Fix: {check.fix}</Text> : null}
+      {check.suggestedRewrite ? <Text style={styles.fix}>Example: {check.suggestedRewrite}</Text> : null}
     </View>
   );
 }
@@ -385,7 +389,7 @@ function ReportDocument({ report, filename }: { report: ResumeReport; filename?:
       <Page size="A4" style={styles.page}>
         <Text style={styles.pageTitle}>Detailed checks and evidence</Text>
         <Text style={styles.appendixNote}>
-          Review failed and warning checks first. Evidence blocks quote resume text or parsed signals that triggered the finding, followed by the safest recommended fix.
+          Review failed and warning checks first. Evidence blocks quote resume text or parsed signals that triggered the finding. Scores are advisory and do not predict hiring outcomes.
         </Text>
         {activeCategories.map((category) => (
           <View key={category.id} style={styles.category}>

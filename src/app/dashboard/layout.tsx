@@ -4,6 +4,7 @@ import { PoweredByDorkLab } from "@/components/powered-by-dorklab";
 import { SidebarNav, type NavItem } from "@/components/sidebar-nav";
 import { MobileNav } from "@/components/mobile-nav";
 import { isCurrentUserAdmin } from "@/lib/admin";
+import { ensureAppUser } from "@/lib/users";
 
 const baseNav: NavItem[] = [
   { href: "/dashboard", label: "Overview" },
@@ -21,7 +22,20 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const isAdmin = await isCurrentUserAdmin();
+  const [isAdmin, user] = await Promise.all([isCurrentUserAdmin(), ensureAppUser()]);
+  if (user && user.account_status !== "active") {
+    return (
+      <div className="flex min-h-screen items-center justify-center p-6">
+        <div className="w-full max-w-xl border-y border-white/10 py-10 text-center">
+          <h1 className="text-2xl font-semibold">Account access is {user.account_status.replaceAll("_", " ")}</h1>
+          <p className="mt-3 text-sm text-foreground/55">
+            Your Talent Launch data remains stored, but dashboard actions are unavailable. Contact support if this status is unexpected.
+          </p>
+          <div className="mt-6 flex justify-center"><UserButton /></div>
+        </div>
+      </div>
+    );
+  }
   const nav: NavItem[] = isAdmin
     ? [...baseNav, { href: "/dashboard/admin", label: "Admin" }]
     : baseNav;

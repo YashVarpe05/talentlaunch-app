@@ -1,15 +1,14 @@
 "use client";
 
-type ConfirmSubmitButtonProps = {
+type ConfirmSubmitButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
   children: React.ReactNode;
   message: string;
-  className?: string;
 };
 
-export function ConfirmSubmitButton({ children, message, className }: ConfirmSubmitButtonProps) {
+export function ConfirmSubmitButton({ children, message, ...buttonProps }: ConfirmSubmitButtonProps) {
   return (
     <button
-      className={className}
+      {...buttonProps}
       onClick={(event) => {
         if (!window.confirm(message)) event.preventDefault();
       }}

@@ -1,4 +1,6 @@
 import type { BrowserContext, Page } from "@playwright/test";
+import { Document, Packer, Paragraph } from "docx";
+import JSZip from "jszip";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,6 +20,34 @@ export function resetMockDb() {
 
 export function seedMockPlans(plans: Record<string, MockPlan>) {
   fs.writeFileSync(MOCK_DB_PATH, JSON.stringify({ plans }, null, 2), "utf8");
+}
+
+export async function makeResumeDocx(text: string) {
+  const document = new Document({
+    sections: [
+      {
+        children: text.split("\n").map((line) => new Paragraph({ text: line })),
+      },
+    ],
+  });
+
+  return Packer.toBuffer(document);
+}
+
+export async function makeLinkedInExportZip() {
+  const zip = new JSZip();
+  zip.file(
+    "Profile.csv",
+    'First Name,Last Name,Headline,Summary,Geo Location\nYash,Varpe,"Full Stack Developer | React | AI","I build measurable AI and web products for recruiting teams.","Pune, India"\n',
+  );
+  zip.file(
+    "Positions.csv",
+    'Company Name,Title,Description,Location,Started On,Finished On\nTalent Launch,Software Engineer,"Built React and TypeScript workflows used by 1200 candidates.",Remote,Jan 2025,Jun 2025\n',
+  );
+  zip.file("Skills.csv", "Name\nReact\nTypeScript\nNode.js\nPostgreSQL\nAI\n");
+  zip.file("Education.csv", "School Name,Degree Name,Field Of Study,Start Date,End Date\nPune University,B.Tech,Computer Science,2022,2026\n");
+  zip.file("Projects.csv", "Title,Description,Url\nResume Workbench,ATS checker and editor,https://example.com\n");
+  return zip.generateAsync({ type: "nodebuffer" });
 }
 
 export async function signInAsMockUser(context: BrowserContext, userId = MOCK_USER_ID) {
