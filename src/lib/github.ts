@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "crypto";
 import { getIntegrationRuntimeConfig } from "./admin-config";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 
 // ─────────────────────────────────────────────────────────────────────
 // GitHub integration (Phase 5) — classic OAuth App, `public_repo` scope.
@@ -38,7 +39,7 @@ export async function isGithubConfigured(): Promise<boolean> {
 }
 
 export function isGithubDevModeAllowed(): boolean {
-  return process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_TEST === "true";
+  return process.env.NODE_ENV !== "production" || isLocalPlaywrightRuntime();
 }
 
 /** Canonical callback URL — must exactly match the URL registered on the
@@ -52,10 +53,17 @@ export function isGithubDevModeAllowed(): boolean {
 export async function callbackUrl(reqUrl: string): Promise<string> {
   const config = await getGithubRuntimeConfig();
   const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL;
-  const base =
-    config.appUrl ||
-    (vercelProd ? `https://${vercelProd}` : new URL(reqUrl).origin);
-  return new URL("/api/github/callback", base).toString();
+  if (process.env.NODE_ENV === "production" && !config.appUrl && !vercelProd) {
+    throw new Error("APP_URL is required for GitHub OAuth in production.");
+  }
+  const base = config.appUrl || (vercelProd ? `https://${vercelProd}` : new URL(reqUrl).origin);
+  const parsed = new URL(base);
+  const localDevelopment = process.env.NODE_ENV !== "production"
+    && parsed.protocol === "http:"
+    && ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname);
+  if (parsed.protocol !== "https:" && !localDevelopment) throw new Error("GitHub OAuth APP_URL must use HTTPS.");
+  if (parsed.username || parsed.password) throw new Error("GitHub OAuth APP_URL cannot contain credentials.");
+  return new URL("/api/github/callback", parsed.origin).toString();
 }
 
 /** Error with the GitHub HTTP status attached so callers can branch
@@ -75,18 +83,27 @@ export function makeState(): string {
   return crypto.randomBytes(16).toString("hex");
 }
 
-export async function authorizeUrl(state: string, redirectUri: string): Promise<string> {
+export function makePkceVerifier(): string {
+  return crypto.randomBytes(32).toString("base64url");
+}
+
+export function pkceChallenge(verifier: string): string {
+  return crypto.createHash("sha256").update(verifier).digest("base64url");
+}
+
+export async function authorizeUrl(state: string, redirectUri: string, codeChallenge?: string): Promise<string> {
   const config = await getGithubRuntimeConfig();
   const p = new URLSearchParams({
     client_id: config.clientId,
     redirect_uri: redirectUri,
     scope: "public_repo",
     state,
+    ...(codeChallenge ? { code_challenge: codeChallenge, code_challenge_method: "S256" } : {}),
   });
   return `https://github.com/login/oauth/authorize?${p.toString()}`;
 }
 
-export async function exchangeCode(code: string, redirectUri: string): Promise<string> {
+export async function exchangeCode(code: string, redirectUri: string, codeVerifier?: string): Promise<string> {
   const config = await getGithubRuntimeConfig();
   const res = await fetch("https://github.com/login/oauth/access_token", {
     method: "POST",
@@ -96,11 +113,16 @@ export async function exchangeCode(code: string, redirectUri: string): Promise<s
       client_secret: config.clientSecret,
       code,
       redirect_uri: redirectUri,
+      ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
     }),
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({})) as { access_token?: string; error_description?: string };
+  if (!res.ok) throw new Error("GitHub token exchange failed.");
   if (!data.access_token) throw new Error(data.error_description ?? "Token exchange failed.");
-  return data.access_token as string;
+  return data.access_token;
 }
 
 // ── API wrapper ──────────────────────────────────────────────────────
@@ -116,6 +138,9 @@ async function gh<T>(token: string, path: string, init?: RequestInit): Promise<T
   const res = await fetch(`${API}${path}`, {
     ...init,
     headers: { ...headers(token), ...(init?.headers ?? {}) },
+    cache: "no-store",
+    redirect: "error",
+    signal: init?.signal ?? AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
@@ -163,7 +188,12 @@ export async function listRepos(token: string): Promise<GhRepo[]> {
 /** true = has README, false = confirmed missing (404). Other errors throw —
  *  a rate limit must not be counted as "no README" and deflate the score. */
 async function repoHasReadme(token: string, owner: string, repo: string): Promise<boolean> {
-  const res = await fetch(`${API}/repos/${owner}/${repo}/readme`, { headers: headers(token) });
+  const res = await fetch(`${API}/repos/${owner}/${repo}/readme`, {
+    headers: headers(token),
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
   if (res.ok) return true;
   if (res.status === 404) return false;
   throw new GhError(`GitHub GET /repos/${owner}/${repo}/readme → ${res.status}`, res.status);

@@ -3,6 +3,7 @@ import { cookies, headers } from "next/headers";
 import { auth as clerkAuth, currentUser as clerkCurrentUser } from "@clerk/nextjs/server";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { isMissingSchemaError } from "./supabase-errors";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 
 type ServerUser = Awaited<ReturnType<typeof clerkCurrentUser>>;
 
@@ -17,7 +18,7 @@ function isLocalHost(host: string | null): boolean {
 }
 
 async function allowPlaywrightAuthBypass(): Promise<boolean> {
-  if (process.env.PLAYWRIGHT_TEST !== "true") return false;
+  if (!isLocalPlaywrightRuntime()) return false;
   const headerStore = await headers();
   return isLocalHost(headerStore.get("host"));
 }

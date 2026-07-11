@@ -5,7 +5,6 @@ import {
   RESUME_PARSER_NAME,
   RESUME_PARSER_VERSION,
 } from "./resume-parser";
-import type { StructuredResume } from "./resume-structured";
 import type { ResumeParserConfidence, ResumeParserRoute, ResumeParserValidation } from "./resume-parser-types";
 
 export {
@@ -190,7 +189,6 @@ export type CanonicalResumeDocument = {
   }>;
   aiMetadata?: Record<string, unknown>;
   extensions: {
-    "talentlaunch:structured": StructuredResume;
     "talentlaunch:parser"?: {
       parseResultId: string;
       parserSchemaVersion: string;
@@ -209,13 +207,12 @@ export function buildCanonicalResumeDocument(
     importedAt?: string;
     source?: "upload" | "builder" | "migration";
   } = {},
-): { document: CanonicalResumeDocument; documentText: string; structured: StructuredResume } {
+): { document: CanonicalResumeDocument; documentText: string } {
   const parsed = parseResumeTextDocument(text, input);
   if (!parsed.documentText) throw new Error("Resume text is empty.");
   return {
     document: parsed.document,
     documentText: parsed.documentText,
-    structured: parsed.document.extensions["talentlaunch:structured"],
   };
 }
 
@@ -223,7 +220,12 @@ export function validateCanonicalResumeDocument(value: unknown): value is Canoni
   if (!value || typeof value !== "object") return false;
   const document = value as Partial<CanonicalResumeDocument>;
   if (document.schemaVersion !== RESUME_DOCUMENT_SCHEMA_VERSION || typeof document.documentId !== "string") return false;
-  if (!document.basics || typeof document.basics !== "object" || !Array.isArray(document.sections)) return false;
+  if (!document.metadata || typeof document.metadata !== "object" || !document.basics || typeof document.basics !== "object" || !Array.isArray(document.sections) || !document.extensions || typeof document.extensions !== "object") return false;
+  if (typeof document.metadata.importedAt !== "string" || document.metadata.language !== "en") return false;
+  if (!document.metadata.parser || typeof document.metadata.parser.name !== "string" || typeof document.metadata.parser.version !== "string") return false;
+  if (typeof document.basics.name !== "string" && document.basics.name !== null) return false;
+  if (typeof document.basics.email !== "string" && document.basics.email !== null) return false;
+  if (typeof document.basics.phone !== "string" && document.basics.phone !== null) return false;
   return document.sections.every(
     (section) =>
       section &&
@@ -233,6 +235,50 @@ export function validateCanonicalResumeDocument(value: unknown): value is Canoni
       Array.isArray(section.items) &&
       section.items.every((item) => item && typeof item.id === "string" && typeof item.text === "string"),
   );
+}
+
+export function normalizeCanonicalResumeDocument(value: unknown): CanonicalResumeDocument {
+  if (!validateCanonicalResumeDocument(value)) throw new Error("Resume JSON does not match the canonical schema.");
+  const extensions = value.extensions as Record<string, unknown>;
+  if (!("talentlaunch:structured" in extensions) && !("talentlaunch:legacyParsedData" in extensions)) return value;
+  const canonicalExtensions = { ...extensions };
+  delete canonicalExtensions["talentlaunch:structured"];
+  delete canonicalExtensions["talentlaunch:legacyParsedData"];
+  return { ...value, extensions: canonicalExtensions as CanonicalResumeDocument["extensions"] };
+}
+
+function resumeContactValues(document: CanonicalResumeDocument): string[] {
+  const links = document.basics.links?.map((link) => link.url) ?? [];
+  const profiles = links.length ? links : [document.basics.linkedin, document.basics.github];
+  return [document.basics.email, document.basics.phone, ...profiles]
+    .filter((value, index, values): value is string => Boolean(value) && values.indexOf(value) === index)
+}
+
+export function resumeDocumentToText(document: CanonicalResumeDocument): string {
+  const contact = resumeContactValues(document).join(" | ");
+  const lines = [
+    document.basics.name,
+    document.basics.headline,
+    contact,
+    ...[...document.sections]
+      .sort((left, right) => left.position - right.position)
+      .flatMap((section) => [section.heading, ...[...section.items].sort((left, right) => left.position - right.position).map((item) => `${item.kind === "bullet" ? "- " : ""}${item.text}`)]),
+  ];
+  return lines.filter((line): line is string => Boolean(line?.trim())).join("\n").trim();
+}
+
+export function resumeDocumentToMarkdown(document: CanonicalResumeDocument): string {
+  const contact = resumeContactValues(document).join(" | ");
+  const header = [document.basics.name ? `# ${document.basics.name}` : "# Resume", document.basics.headline, contact].filter(Boolean);
+  const sections = [...document.sections]
+    .sort((left, right) => left.position - right.position)
+    .map((section) => [
+      `## ${section.heading}`,
+      ...[...section.items]
+        .sort((left, right) => left.position - right.position)
+        .map((item) => `${item.kind === "bullet" ? "- " : ""}${item.text}`),
+    ].join("\n"));
+  return `${[...header, ...sections].join("\n\n").trim()}\n`;
 }
 
 export function sanitizeResumeFilename(name?: string | null): string | null {

@@ -1,3 +1,4 @@
+import { withApiContract } from "@/lib/api-contract";
 import { getOwnedResumeFile } from "@/lib/resume-repository";
 import { handleResumeApiError, isResumeUuid, resumeData, resumeProblem } from "@/lib/resume-api";
 import { signResumeUrl } from "@/lib/resume-storage";
@@ -5,7 +6,7 @@ import { getAuthUserId } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
-export async function POST(request: Request, context: { params: Promise<{ fileId: string }> }) {
+async function POSTHandler(request: Request, context: { params: Promise<{ fileId: string }> }) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to download this resume file.");
   try {
@@ -20,3 +21,5 @@ export async function POST(request: Request, context: { params: Promise<{ fileId
     return handleResumeApiError(request, error);
   }
 }
+
+export const POST = withApiContract(POSTHandler);

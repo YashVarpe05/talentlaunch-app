@@ -26,7 +26,8 @@ export function isPrivateNetworkAddress(value: string): boolean {
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
       (a === 192 && b === 168) ||
-      (a === 192 && b === 0 && [0, 2].includes(c)) ||
+      (a === 192 && b === 0) ||
+      (a === 192 && b === 88 && c === 99) ||
       (a === 198 && [18, 19].includes(b)) ||
       (a === 198 && b === 51 && c === 100) ||
       (a === 203 && b === 0 && c === 113) ||
@@ -38,9 +39,13 @@ export function isPrivateNetworkAddress(value: string): boolean {
     return (
       address === "::" ||
       address === "::1" ||
+      address.startsWith("64:ff9b:") ||
       address.startsWith("fc") ||
       address.startsWith("fd") ||
       /^fe[89ab]/.test(address) ||
+      address.startsWith("2001:db8:") ||
+      address.startsWith("2001:2:") ||
+      address.startsWith("2002:") ||
       address.startsWith("ff")
     );
   }

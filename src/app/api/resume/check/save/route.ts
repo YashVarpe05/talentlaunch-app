@@ -1,3 +1,4 @@
+import { withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { updateCheckerReportDraft } from "@/lib/resume-checker-history";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
@@ -7,7 +8,7 @@ import { handleResumeApiError, isResumeUuid, readResumeJson } from "@/lib/resume
 
 export const runtime = "nodejs";
 
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -24,7 +25,7 @@ export async function POST(req: Request) {
   if (!isResumeUuid(reportId)) return NextResponse.json({ error: "A valid reportId is required." }, { status: 400 });
   if (!builderMarkdown.trim()) return NextResponse.json({ error: "builderMarkdown required" }, { status: 400 });
   if (builderMarkdown.length > MAX_TEXT_CHARS) {
-    return NextResponse.json({ error: "Draft too large to save." }, { status: 400 });
+    return NextResponse.json({ error: "Draft too large to save." }, { status: 413 });
   }
 
   const saved = await updateCheckerReportDraft(userId, reportId, builderMarkdown, builderSettings);
@@ -32,3 +33,5 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ ok: true });
 }
+
+export const POST = withApiContract(POSTHandler);

@@ -1,3 +1,4 @@
+import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import type { ResumeReport } from "@/lib/resume-checker";
 import { normalizeTargetRole } from "@/lib/resume-checker";
@@ -28,8 +29,8 @@ function isResumeReport(value: unknown): value is ResumeReport {
     Boolean(report.summary);
 }
 
-export async function POST(req: Request) {
-  const gate = await requireFeature("interview_prep");
+async function POSTHandler(req: Request) {
+  const gate = await requireFeature("interview_prep", req);
   if (gate.response) return gate.response;
   const userId = gate.user.id;
 
@@ -65,7 +66,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Resume text is too short for interview simulation." }, { status: 400 });
   }
   if (resumeText.length > MAX_TEXT_CHARS) {
-    return NextResponse.json({ error: "Resume text too large." }, { status: 400 });
+    return NextResponse.json({ error: "Resume text too large." }, { status: 413 });
   }
 
   const limited = await enforceDailyLimit(userId, gate.user.current_plan, "interview_prep");
@@ -84,7 +85,9 @@ export async function POST(req: Request) {
     if (error instanceof ResumeInterviewError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
-    console.error("[resume/interview/start] failed:", error);
+    apiLogError(req, "resume_interview.start_failed", error);
     return NextResponse.json({ error: "Interview simulation is unavailable." }, { status: 502 });
   }
 }
+
+export const POST = withApiContract(POSTHandler);

@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import type { CanonicalResumeDocument, ResumeCreationReason } from "./resume-foundation";
+import { buildCanonicalResumeDocument, normalizeCanonicalResumeDocument, type CanonicalResumeDocument, type ResumeCreationReason } from "./resume-foundation";
 import type { ResumeParseEnvelope } from "./resume-parser-types";
 import type { ValidatedResumeUpload } from "./resume-upload-security";
 import { getSupabaseAdmin } from "./supabase/admin";
@@ -82,7 +82,6 @@ export type PublishResumeVersionInput = {
   contentHash: string;
   creationReason: ResumeCreationReason;
   validationSummary: Record<string, unknown>;
-  legacyParsedData: unknown;
   legacyReport: unknown;
   overallScore: number | null;
   targetRole: string | null;
@@ -184,7 +183,7 @@ type VersionRow = {
   version_number: number;
   status: string;
   document_schema_version: string;
-  document_json: CanonicalResumeDocument;
+  document_json: unknown;
   document_text: string;
   document_hash: string;
   content_hash: string;
@@ -227,13 +226,23 @@ function fileResource(row: FileRow | null): ResumeFileRecord | null {
 }
 
 function versionResource(row: VersionRow, file: FileRow | null): ResumeVersionResource {
+  let document: CanonicalResumeDocument;
+  try {
+    document = normalizeCanonicalResumeDocument(row.document_json);
+  } catch {
+    document = buildCanonicalResumeDocument(row.document_text, {
+      documentId: row.id,
+      importedAt: row.ready_at ?? row.created_at,
+      source: "migration",
+    }).document;
+  }
   return {
     id: row.id,
     resumeId: row.resume_id,
     versionNumber: Number(row.version_number),
     status: row.status,
     documentSchemaVersion: row.document_schema_version,
-    document: row.document_json,
+    document,
     documentText: row.document_text,
     documentHash: row.document_hash,
     contentHash: row.content_hash,
@@ -322,7 +331,7 @@ export async function publishBaseResumeVersion(input: PublishResumeVersionInput)
     p_parser_version: input.document.metadata.parser.version,
     p_normalizer_version: input.document.metadata.normalizerVersion,
     p_validation_summary: input.validationSummary,
-    p_legacy_parsed_data: input.legacyParsedData,
+    p_legacy_parsed_data: input.document,
     p_legacy_report: input.legacyReport,
     p_overall_score: input.overallScore,
     p_target_role: input.targetRole,

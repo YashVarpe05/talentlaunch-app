@@ -2,8 +2,9 @@ import "server-only";
 import type { BaseResumeSummary } from "./base-resume";
 import type { GithubPublicScan } from "./github-public-scan";
 import type { ResumeReport } from "./resume-checker";
+import { buildCanonicalResumeDocument, normalizeCanonicalResumeDocument, type CanonicalResumeDocument } from "./resume-foundation";
 import { normalizeResumeProfileLinks, type ResumeProfileLinks } from "./resume-links";
-import { signResumeUrl } from "./resume-storage";
+import { signResumeUrls } from "./resume-storage";
 import { getSupabaseAdmin } from "./supabase/admin";
 import {
   DEFAULT_BUILDER_SETTINGS,
@@ -23,6 +24,7 @@ export type CheckerReportHistoryRow = {
   resumeText: string;
   builderMarkdown: string;
   builderSettings: ResumeBuilderSettings;
+  resumeDocument: CanonicalResumeDocument | null;
   targetRole: string | null;
   jobDescription: string | null;
   baseResume: {
@@ -42,6 +44,7 @@ export type SaveCheckerReportInput = {
   originalName?: string | null;
   resumeText: string;
   builderMarkdown: string;
+  resumeDocument: CanonicalResumeDocument;
   report: ResumeReport;
   redFlagsNote?: string | null;
   builderSettings?: ResumeBuilderSettings | null;
@@ -121,6 +124,15 @@ function readGithubScan(metadata: unknown): GithubPublicScan | null {
     : null;
 }
 
+function readResumeDocument(metadata: unknown): CanonicalResumeDocument | null {
+  if (!metadata || typeof metadata !== "object") return null;
+  try {
+    return normalizeCanonicalResumeDocument((metadata as Record<string, unknown>).resumeDocument);
+  } catch {
+    return null;
+  }
+}
+
 function readBaseResume(metadata: unknown) {
   const value = readMetadataObject(metadata, "baseResume");
   if (!value || typeof value.id !== "string" || typeof value.versionId !== "string") return null;
@@ -154,6 +166,7 @@ export async function saveCheckerReport(input: SaveCheckerReportInput): Promise<
     metadata: {
       redFlagsNote: input.redFlagsNote ?? null,
       builderSettings: normalizeBuilderSettings(input.builderSettings ?? DEFAULT_BUILDER_SETTINGS),
+      resumeDocument: input.resumeDocument,
       targetRole: input.targetRole ?? input.report.targetRole ?? null,
       jobDescription: input.jobDescription ?? null,
       links: input.links ?? null,
@@ -222,6 +235,7 @@ export async function updateCheckerReportDraft(
   const metadata = {
     ...((existing?.metadata as Record<string, unknown> | null) ?? {}),
     ...(builderSettings ? { builderSettings: normalizeBuilderSettings(builderSettings) } : {}),
+    resumeDocument: buildCanonicalResumeDocument(builderMarkdown, { source: "builder" }).document,
   };
 
   const { error } = await supabase
@@ -286,7 +300,7 @@ export async function getCheckerReport(userId: string, reportId: string): Promis
   return (data as CheckerReportRecord | null) ?? null;
 }
 
-export async function listCheckerReports(userId: string, limit = 20): Promise<CheckerReportHistoryRow[]> {
+export async function listCheckerReports(userId: string, limit = 20, offset = 0): Promise<CheckerReportHistoryRow[]> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return [];
 
@@ -295,32 +309,33 @@ export async function listCheckerReports(userId: string, limit = 20): Promise<Ch
     .select("id, original_name, resume_text, builder_markdown, report, overall_score, report_pdf_path, metadata, created_at, updated_at")
     .eq("user_id", userId)
     .order("updated_at", { ascending: false })
-    .limit(Math.max(1, Math.min(limit, 50)));
+    .range(Math.max(0, offset), Math.max(0, offset) + Math.max(1, Math.min(limit, 51)) - 1);
 
   if (error) {
     if (!missingTable(error)) console.error("[resume-checker-history] list failed:", error.message);
     return [];
   }
 
-  return Promise.all(
-    ((data ?? []) as CheckerReportRecord[]).map(async (row) => ({
+  const rows = (data ?? []) as CheckerReportRecord[];
+  const signedUrls = await signResumeUrls(rows.map((row) => row.report_pdf_path).filter((path): path is string => Boolean(path)));
+  return rows.map((row) => ({
       id: row.id,
       originalName: row.original_name,
       overallScore: row.overall_score,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
-      reportPdfUrl: row.report_pdf_path ? await signResumeUrl(row.report_pdf_path) : null,
+      reportPdfUrl: row.report_pdf_path ? signedUrls.get(row.report_pdf_path) ?? null : null,
       hasReportPdf: Boolean(row.report_pdf_path),
       report: row.report,
       resumeText: row.resume_text ?? "",
       builderMarkdown: row.builder_markdown ?? "",
       builderSettings: readBuilderSettings(row.metadata),
+      resumeDocument: readResumeDocument(row.metadata),
       targetRole: readTargetRole(row.metadata),
       jobDescription: readJobDescription(row.metadata),
       baseResume: readBaseResume(row.metadata),
       githubScan: readGithubScan(row.metadata),
-    })),
-  );
+    }));
 }
 
 export async function attachCheckerReportPdf(

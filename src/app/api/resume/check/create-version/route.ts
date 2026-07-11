@@ -1,3 +1,4 @@
+import { withApiContract } from "@/lib/api-contract";
 import { handleResumeApiError, readResumeJson, resumeData, resumeProblem, resumeRequestId } from "@/lib/resume-api";
 import { updateBaseResumeAnalysisProjection } from "@/lib/base-resume";
 import { normalizeTargetRole } from "@/lib/resume-checker";
@@ -10,7 +11,7 @@ import { getAuthUserId } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
-export async function POST(request: Request) {
+async function POSTHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to create a Resume Version.");
 
@@ -74,3 +75,5 @@ export async function POST(request: Request) {
     return handleResumeApiError(request, error);
   }
 }
+
+export const POST = withApiContract(POSTHandler);

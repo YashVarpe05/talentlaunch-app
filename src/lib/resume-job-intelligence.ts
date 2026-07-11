@@ -1,6 +1,7 @@
 import type { MatchResult } from "./ai";
 import type { CheckResult, ScoreConfidence } from "./resume-checker";
-import { structureResume, ymOrdinal } from "./resume-structured";
+import { structureCanonicalResume, structureResume, ymOrdinal } from "./resume-structured";
+import type { CanonicalResumeDocument } from "./resume-foundation";
 import { textHasSkill } from "./skill-match";
 
 export type JobSkillPriority = "required" | "preferred" | "optional";
@@ -38,15 +39,16 @@ const REQUIRED = /\b(required|must|minimum|at least|proficien(?:t|cy)|strong exp
 const PREFERRED = /\b(preferred|nice to have|bonus|desirable|a plus|good to have)\b/i;
 const RESPONSIBILITY = /\b(responsibilit|you will|you'll|the role will|duties include|day.to.day)\b/i;
 
-export function buildJobMatchIntelligence(input: {
-  resumeText: string;
+type JobMatchInput = {
   jobDescription: string;
   targetRole?: string | null;
   match: MatchResult;
-}): JobMatchIntelligence {
+} & ({ document: CanonicalResumeDocument; resumeText?: string } | { document?: never; resumeText: string });
+
+export function buildJobMatchIntelligence(input: JobMatchInput): JobMatchIntelligence {
   const sentences = splitSentences(input.jobDescription);
   const allSkills = [...new Set([...input.match.matched_skills, ...input.match.missing_skills])];
-  const structured = structureResume(input.resumeText);
+  const structured = input.document ? structureCanonicalResume(input.document) : structureResume(input.resumeText);
   const skills = allSkills.map((skill) => {
     const sentence = sentences.find((item) => textHasSkill(item, skill)) ?? "";
     const priority: JobSkillPriority = REQUIRED.test(sentence) ? "required" : PREFERRED.test(sentence) ? "preferred" : "optional";

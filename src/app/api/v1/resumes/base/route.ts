@@ -1,10 +1,11 @@
+import { withApiContract } from "@/lib/api-contract";
 import { handleResumeApiError, resumeData, resumeProblem } from "@/lib/resume-api";
 import { getBaseResumeWithLegacyFallback } from "@/lib/resume-service";
 import { getAuthUserId } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
-export async function GET(request: Request) {
+async function GETHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to view your Base Resume.");
   try {
@@ -16,3 +17,4 @@ export async function GET(request: Request) {
   }
 }
 
+export const GET = withApiContract(GETHandler);

@@ -1,13 +1,17 @@
+import { withApiContract } from "@/lib/api-contract";
 import { createResumeUploadSession } from "@/lib/resume-service";
 import { handleResumeApiError, readResumeJson, resumeData, resumeProblem } from "@/lib/resume-api";
 import { getAuthUserId } from "@/lib/server-auth";
 import { ensureAppUser } from "@/lib/users";
+import { enforceFixedWindowLimit } from "@/lib/usage";
 
 export const runtime = "nodejs";
 
-export async function POST(request: Request) {
+async function POSTHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to upload a resume.");
+  const limited = await enforceFixedWindowLimit(userId, "resume_upload", 20, 60 * 60);
+  if (limited) return limited;
   await ensureAppUser();
   try {
     const body = await readResumeJson(request);
@@ -36,3 +40,4 @@ export async function POST(request: Request) {
   }
 }
 
+export const POST = withApiContract(POSTHandler);

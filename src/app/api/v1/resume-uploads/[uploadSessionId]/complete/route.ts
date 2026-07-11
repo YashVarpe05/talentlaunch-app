@@ -1,10 +1,11 @@
+import { withApiContract } from "@/lib/api-contract";
 import { handleResumeApiError, isResumeUuid, resumeData, resumeProblem, resumeRequestId } from "@/lib/resume-api";
 import { completeResumeUploadSession } from "@/lib/resume-service";
 import { getAuthUserId } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
-export async function POST(request: Request, context: { params: Promise<{ uploadSessionId: string }> }) {
+async function POSTHandler(request: Request, context: { params: Promise<{ uploadSessionId: string }> }) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to complete this upload.");
   try {
@@ -28,3 +29,5 @@ export async function POST(request: Request, context: { params: Promise<{ upload
     return handleResumeApiError(request, error);
   }
 }
+
+export const POST = withApiContract(POSTHandler);

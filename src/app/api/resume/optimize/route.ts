@@ -1,3 +1,4 @@
+import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { extractResumeText } from "@/lib/extract";
 import { AiBusyError, optimizeResume, parseCategory } from "@/lib/ai";
@@ -6,11 +7,12 @@ import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
 import { enforceDailyLimit } from "@/lib/usage";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { withAiRequestContext } from "@/lib/llm";
+import { buildCanonicalResumeDocument, type CanonicalResumeDocument } from "@/lib/resume-foundation";
 
 export const runtime = "nodejs";
 
-export async function POST(req: Request) {
-  const gate = await requireFeature("resume_optimize");
+async function POSTHandler(req: Request) {
+  const gate = await requireFeature("resume_optimize", req);
   if (gate.response) return gate.response;
 
   const declaredLength = Number(req.headers.get("content-length") ?? 0);
@@ -34,7 +36,7 @@ export async function POST(req: Request) {
   let resumeText: string;
   if (resumeTextField) {
     if (resumeTextField.length > MAX_TEXT_CHARS) {
-      return NextResponse.json({ error: "Resume text too large." }, { status: 400 });
+      return NextResponse.json({ error: "Resume text too large." }, { status: 413 });
     }
     resumeText = resumeTextField;
   } else {
@@ -42,7 +44,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Resume file required." }, { status: 400 });
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      return NextResponse.json({ error: "File too large (max 5 MB)." }, { status: 400 });
+      return NextResponse.json({ error: "File too large (max 5 MB)." }, { status: 413 });
     }
     try {
       resumeText = await extractResumeText(file);
@@ -65,13 +67,14 @@ export async function POST(req: Request) {
     const result = await withAiRequestContext(gate.user.id, () =>
       optimizeResume({ resumeText, jdText, category }),
     );
-    if (resumeId) await persistOptimized(resumeId, gate.user.id, result);
-    return NextResponse.json(result);
+    const resumeDocument = buildCanonicalResumeDocument(result.markdown, { source: "builder" }).document;
+    if (resumeId) await persistOptimized(req, resumeId, gate.user.id, result, resumeDocument);
+    return NextResponse.json({ ...result, resumeDocument });
   } catch (e) {
     if (e instanceof AiBusyError) {
       return NextResponse.json({ error: e.message }, { status: 503 });
     }
-    console.error("[resume/optimize] failed:", e);
+    apiLogError(req, "resume_optimize.failed", e);
     return NextResponse.json({ error: "Optimization service is unavailable — try again." }, { status: 502 });
   }
 }
@@ -79,9 +82,11 @@ export async function POST(req: Request) {
 /** Merge the optimized markdown + change list into the resume's existing
  *  match_breakdown jsonb — best-effort, never blocks the response. */
 async function persistOptimized(
+  request: Request,
   resumeId: string,
   userId: string,
   result: Awaited<ReturnType<typeof optimizeResume>>,
+  document: CanonicalResumeDocument,
 ): Promise<void> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return;
@@ -93,9 +98,11 @@ async function persistOptimized(
       .eq("user_id", userId)
       .maybeSingle();
     if (!existing) return; // not this user's resume — don't write
-    const merged = { ...(existing.match_breakdown as object), optimized_markdown: result.markdown, changes: result.changes };
+    const merged = { ...(existing.match_breakdown as object), optimized_markdown: result.markdown, optimized_document: document, changes: result.changes };
     await supabase.from("resumes").update({ match_breakdown: merged }).eq("id", resumeId).eq("user_id", userId);
   } catch (e) {
-    console.error("[resume/optimize] history persist failed:", e);
+    apiLogError(request, "resume_optimize.history_persist_failed", e);
   }
 }
+
+export const POST = withApiContract(POSTHandler);

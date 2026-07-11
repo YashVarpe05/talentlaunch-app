@@ -11,16 +11,17 @@ import { MAX_UPLOAD_BYTES } from "./limits";
 import type { Plan } from "./plans";
 import { getSubscriptionPlan, recordSubscriptionEvent } from "./pricing";
 import { buildRuleReport, normalizeTargetRole } from "./resume-checker";
-import { resumeTextToMarkdown } from "./resume-checker-builder";
 import { saveCheckerReport } from "./resume-checker-history";
 import { extractResumeDocument } from "./resume-document-extractors";
+import { normalizeResumeDocument } from "./resume-parser";
+import { resumeDocumentToMarkdown } from "./resume-foundation";
 import {
   extractResumeProfileLinks,
   normalizeGithubUrl,
   normalizeLinkedInUrl,
   normalizeResumeProfileLinks,
 } from "./resume-links";
-import { signResumeUrl } from "./resume-storage";
+import { signResumeUrls } from "./resume-storage";
 import { DEFAULT_BUILDER_SETTINGS } from "./resume-templates";
 import { validateResumeUpload } from "./resume-upload-security";
 import { isMissingSchemaError } from "./supabase-errors";
@@ -381,19 +382,21 @@ export async function getAdminUserDetail(
       supabase.from("admin_audit_logs").select("id, admin_user_id, action, target_type, target_id, metadata, created_at", { count: "exact" }).eq("target_id", userId).order("created_at", { ascending: false }).limit(100),
     ]);
 
-  const baseRows = await Promise.all(
-    rows(base as QueryResult).map(async (row) => ({
+  const rawBaseRows = rows(base as QueryResult);
+  const rawLegacyRows = rows(legacy as QueryResult);
+  const signedUrls = await signResumeUrls([
+    ...rawBaseRows.map((row) => row.file_path),
+    ...rawLegacyRows.flatMap((row) => [row.storage_path, row.optimized_path]),
+  ].filter((path): path is string => typeof path === "string" && Boolean(path)));
+  const baseRows = rawBaseRows.map((row) => ({
       ...row,
-      file_url: typeof row.file_path === "string" ? await signResumeUrl(row.file_path) : null,
-    })),
-  );
-  const legacyRows = await Promise.all(
-    rows(legacy as QueryResult).map(async (row) => ({
+      file_url: typeof row.file_path === "string" ? signedUrls.get(row.file_path) ?? null : null,
+    }));
+  const legacyRows = rawLegacyRows.map((row) => ({
       ...row,
-      original_url: typeof row.storage_path === "string" ? await signResumeUrl(row.storage_path) : null,
-      optimized_url: typeof row.optimized_path === "string" ? await signResumeUrl(row.optimized_path) : null,
-    })),
-  );
+      original_url: typeof row.storage_path === "string" ? signedUrls.get(row.storage_path) ?? null : null,
+      optimized_url: typeof row.optimized_path === "string" ? signedUrls.get(row.optimized_path) ?? null : null,
+    }));
 
   return {
     error: null,
@@ -835,13 +838,17 @@ export async function uploadAdminUserResume(
     const resumeText = extractedDocument.text;
     if (resumeText.replace(/\s/g, "").length < 50) return { ok: false, error: "The resume is empty or image-based." };
     const links = extractResumeProfileLinks(resumeText);
+    const parserResult = normalizeResumeDocument(extractedDocument, { originalName: file.name, source: "upload" });
+    const resumeDocument = parserResult.document;
     const githubScan = await scanGithubPublicProfile({
       githubUrl: links.github?.url,
       username: links.github?.username,
       resumeText,
+      document: resumeDocument,
     }).catch(() => null);
     const report = buildRuleReport({
       resumeText,
+      document: resumeDocument,
       targetRole,
       file: { filename: file.name, sizeBytes: file.size, mime: file.type },
     });
@@ -863,7 +870,8 @@ export async function uploadAdminUserResume(
       userId: targetUserId,
       originalName: file.name,
       resumeText,
-      builderMarkdown: resumeTextToMarkdown(resumeText),
+      builderMarkdown: resumeDocumentToMarkdown(resumeDocument),
+      resumeDocument,
       report,
       builderSettings: DEFAULT_BUILDER_SETTINGS,
       targetRole,

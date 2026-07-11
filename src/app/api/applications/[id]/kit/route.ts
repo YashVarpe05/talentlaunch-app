@@ -1,3 +1,4 @@
+import { apiLogError, isApiUuid, readApiJson, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { AiBusyError, generateApplicationKit, parseCategory } from "@/lib/ai";
 import { getApplication, updateApplication } from "@/lib/applications";
@@ -10,17 +11,18 @@ export const runtime = "nodejs";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function POST(req: Request, ctx: Ctx) {
+async function POSTHandler(req: Request, ctx: Ctx) {
   // Kit generation is a paid feature (any paid plan); the tracker itself is free.
-  const gate = await requireFeature("application_kit");
+  const gate = await requireFeature("application_kit", req);
   if (gate.response) return gate.response;
   const userId = gate.user.id;
 
   const { id } = await ctx.params;
+  if (!isApiUuid(id)) return NextResponse.json({ error: "Invalid application ID." }, { status: 400 });
   const application = await getApplication(userId, id);
   if (!application) return NextResponse.json({ error: "Application not found." }, { status: 404 });
 
-  const body = await req.json().catch(() => null);
+  const body = await readApiJson(req, MAX_TEXT_CHARS + 4_096);
   const resumeText = String(body?.resumeText ?? "").trim();
   const category = parseCategory(body?.category);
 
@@ -31,7 +33,7 @@ export async function POST(req: Request, ctx: Ctx) {
     );
   }
   if (resumeText.length > MAX_TEXT_CHARS) {
-    return NextResponse.json({ error: "Resume text too large." }, { status: 400 });
+    return NextResponse.json({ error: "Resume text too large." }, { status: 413 });
   }
 
   const limited = await enforceDailyLimit(userId, gate.user.current_plan, "application_kit");
@@ -53,7 +55,9 @@ export async function POST(req: Request, ctx: Ctx) {
     if (e instanceof AiBusyError) {
       return NextResponse.json({ error: e.message }, { status: 503 });
     }
-    console.error("[applications/kit] failed:", e);
+    apiLogError(req, "application_kit.generation_failed", e);
     return NextResponse.json({ error: "Kit generation is unavailable — try again." }, { status: 502 });
   }
 }
+
+export const POST = withApiContract(POSTHandler);

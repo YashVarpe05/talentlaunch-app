@@ -1,3 +1,4 @@
+import { apiLogError, readApiJson, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { getAuthUserId } from "@/lib/server-auth";
 import { razorpay, verifyCheckoutSignature } from "@/lib/razorpay";
@@ -11,27 +12,42 @@ type RazorpayOrderDetails = {
   id?: string;
   amount?: number | string;
   currency?: string;
+  status?: string;
   notes?: Record<string, string>;
 };
 
-function orderMoney(order: RazorpayOrderDetails, fallback?: { amount: number; currency: string }) {
+type RazorpayPaymentDetails = {
+  id?: string;
+  order_id?: string;
+  amount?: number | string;
+  currency?: string;
+  status?: string;
+};
+
+function orderMoney(
+  payment: RazorpayPaymentDetails,
+  order: RazorpayOrderDetails,
+  fallback?: { amount: number; currency: string },
+) {
   return {
-    amount: Number(order.amount ?? fallback?.amount ?? 0) || 0,
-    currency: String(order.currency ?? fallback?.currency ?? "INR").toUpperCase(),
+    amount: Number(payment.amount ?? order.amount ?? fallback?.amount ?? 0) || 0,
+    currency: String(payment.currency ?? order.currency ?? fallback?.currency ?? "INR").toUpperCase(),
   };
 }
 
-export async function POST(req: Request) {
+function paymentField(value: unknown, pattern: RegExp): string | null {
+  return typeof value === "string" && pattern.test(value) ? value : null;
+}
+
+async function POSTHandler(req: Request) {
   const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const body = await req.json().catch(() => ({}));
-  const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = body;
-  if (
-    ![razorpay_order_id, razorpay_payment_id, razorpay_signature].every(
-      (value) => typeof value === "string" && value.length > 0 && value.length <= 256,
-    )
-  ) {
+  const body = await readApiJson(req, 8_192);
+  const razorpay_order_id = paymentField(body.razorpay_order_id, /^order_[A-Za-z0-9]{6,200}$/);
+  const razorpay_payment_id = paymentField(body.razorpay_payment_id, /^pay_[A-Za-z0-9]{6,200}$/);
+  const razorpay_signature = paymentField(body.razorpay_signature, /^[0-9a-f]{64}$/i);
+  if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
     return NextResponse.json({ error: "Missing payment fields." }, { status: 400 });
   }
 
@@ -45,6 +61,37 @@ export async function POST(req: Request) {
   }
   if (existingPayment?.status === "refunded") {
     return NextResponse.json({ error: "This payment has already been refunded." }, { status: 409 });
+  }
+
+  let order: RazorpayOrderDetails;
+  let payment: RazorpayPaymentDetails;
+  try {
+    const client = await razorpay();
+    [order, payment] = await Promise.all([
+      client.orders.fetch(razorpay_order_id) as Promise<RazorpayOrderDetails>,
+      client.payments.fetch(razorpay_payment_id) as Promise<RazorpayPaymentDetails>,
+    ]);
+  } catch (error) {
+    apiLogError(req, "payment.verify_provider_lookup_failed", error);
+    return NextResponse.json({ error: "Payment confirmation is temporarily unavailable." }, { status: 502 });
+  }
+
+  if (payment.id !== razorpay_payment_id || payment.order_id !== razorpay_order_id || order.id !== razorpay_order_id) {
+    return NextResponse.json({ error: "Payment attribution does not match this order." }, { status: 400 });
+  }
+  if (payment.status !== "captured") {
+    return NextResponse.json(
+      { ok: false, pending: true, error: "Payment is awaiting capture. Refresh shortly." },
+      { status: 202 },
+    );
+  }
+  const money = orderMoney(payment, order, existingPayment ?? undefined);
+  if (
+    existingPayment
+    && (existingPayment.amount !== money.amount || existingPayment.currency.toUpperCase() !== money.currency)
+  ) {
+    apiLogError(req, "payment.verify_amount_mismatch", new Error("Provider amount or currency did not match the stored order."));
+    return NextResponse.json({ error: "Payment amount does not match the order." }, { status: 409 });
   }
 
   // Primary path: our payments row tells us which plan this order was for.
@@ -68,12 +115,9 @@ export async function POST(req: Request) {
   }
 
   // Recovery path: the payments row is missing (insert failed at order time).
-  // The signature already proved this is a real payment — recover the plan
-  // from the order's notes on Razorpay itself.
+  // Provider lookup confirmed the captured payment; recover attribution from
+  // the order notes when our initial database insert was unavailable.
   try {
-    const client = await razorpay();
-    const order = (await client.orders.fetch(razorpay_order_id)) as RazorpayOrderDetails;
-    const money = orderMoney(order, rec ?? undefined);
     const notedPlan = order.notes?.plan;
     const notedUser = order.notes?.userId;
     if (notedUser === userId && notedPlan) {
@@ -135,7 +179,7 @@ export async function POST(req: Request) {
       }
     }
   } catch (e) {
-    console.error("[payments] verify recovery failed:", e);
+    apiLogError(req, "payment.verify_recovery_failed", e);
   }
 
   // Signature was valid but we couldn't attribute the payment — don't lie to
@@ -145,3 +189,5 @@ export async function POST(req: Request) {
     { status: 202 },
   );
 }
+
+export const POST = withApiContract(POSTHandler);

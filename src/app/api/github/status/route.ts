@@ -1,3 +1,4 @@
+import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getAuthUserId } from "@/lib/server-auth";
@@ -9,7 +10,7 @@ export const runtime = "nodejs";
 
 const AUDIT_TTL_MS = 60 * 60 * 1000; // re-audit at most hourly (or ?refresh=1)
 
-export async function GET(req: Request) {
+async function GETHandler(req: Request) {
   const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   await ensureAppUser();
@@ -75,10 +76,12 @@ export async function GET(req: Request) {
     if (e instanceof GhError && e.status === 401) {
       return NextResponse.json({ connected: false, configured: true, revoked: true });
     }
-    console.error("[github] audit failed:", e);
+    apiLogError(req, "github.audit_failed", e);
     return NextResponse.json(
       { error: "GitHub is temporarily unavailable (rate limit or outage) — try again shortly." },
       { status: 502 },
     );
   }
 }
+
+export const GET = withApiContract(GETHandler);

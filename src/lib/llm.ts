@@ -7,6 +7,7 @@ import {
   withAiRequestContext,
   type AiGenerateOptions,
 } from "./ai-orchestrator";
+import { parseStructuredAiResponse } from "./ai-json";
 
 export { testAiProvider, withAiRequestContext };
 
@@ -14,21 +15,24 @@ export async function isLlmConfigured(): Promise<boolean> {
   return isAiConfigured();
 }
 
-export async function generateText(opts: AiGenerateOptions): Promise<string> {
-  return orchestrateText(opts);
-}
+const TEXT_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: { content: { type: "string" } },
+  required: ["content"],
+  additionalProperties: false,
+} as const;
 
-function parseJsonResponse<T>(text: string): T {
-  const trimmed = text.trim();
-  const unfenced = trimmed
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-  return JSON.parse(unfenced) as T;
+export async function generateText(opts: AiGenerateOptions): Promise<string> {
+  const result = await generateJSON<{ content: string }>({ ...opts, schema: TEXT_RESPONSE_SCHEMA });
+  return result.content.trim();
 }
 
 export async function generateJSON<T>(
   opts: AiGenerateOptions & { schema: Record<string, unknown> },
 ): Promise<T> {
-  return parseJsonResponse<T>(await orchestrateText(opts));
+  const text = await orchestrateText({
+    ...opts,
+    validateResponse: (response) => void parseStructuredAiResponse<T>(response, opts.schema),
+  });
+  return parseStructuredAiResponse<T>(text, opts.schema);
 }

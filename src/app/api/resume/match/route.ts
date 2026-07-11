@@ -1,3 +1,4 @@
+import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { extractResumeText } from "@/lib/extract";
 import { matchResume, parseCategory } from "@/lib/ai";
@@ -8,10 +9,11 @@ import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { storeResumeFile } from "@/lib/resume-storage";
 import { analyzeProjectGap } from "@/lib/project-gap";
 import { getAuthUserId } from "@/lib/server-auth";
+import { buildCanonicalResumeDocument, type CanonicalResumeDocument } from "@/lib/resume-foundation";
 
 export const runtime = "nodejs";
 
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const userId = await getAuthUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -32,7 +34,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Please attach your resume." }, { status: 400 });
   }
   if (file.size > MAX_UPLOAD_BYTES) {
-    return NextResponse.json({ error: "File too large (max 5 MB)." }, { status: 400 });
+    return NextResponse.json({ error: "File too large (max 5 MB)." }, { status: 413 });
   }
   if (jdText.length < 30 || jdText.length > MAX_TEXT_CHARS) {
     return NextResponse.json(
@@ -45,7 +47,7 @@ export async function POST(req: Request) {
   try {
     resumeText = await extractResumeText(file);
   } catch (err) {
-    console.error("[api/resume/match] extract error:", err);
+    apiLogError(req, "resume_match.extraction_failed", err);
     return NextResponse.json(
       { error: "Couldn't read that file. Upload a text-based PDF or DOCX." },
       { status: 400 },
@@ -60,18 +62,19 @@ export async function POST(req: Request) {
 
   const limited = await enforceDailyLimit(userId, user?.current_plan ?? "free", "resume_match");
   if (limited) return limited;
+  const resumeDocument = buildCanonicalResumeDocument(resumeText, { originalName: file.name, source: "upload" }).document;
 
   try {
     const result = await matchResume({ resumeText, jdText, category });
-    const resumeId = await persistMatch({ userId, file, resumeText, jdText, category, result });
+    const resumeId = await persistMatch({ request: req, userId, file, resumeText, resumeDocument, jdText, category, result });
     const projectSuggestion = analyzeProjectGap({
       resumeText,
       jdSkills: [...result.matched_skills, ...result.missing_skills],
       category,
     });
-    return NextResponse.json({ ...result, resumeText, resumeId, projectSuggestion });
+    return NextResponse.json({ ...result, resumeText, resumeDocument, resumeId, projectSuggestion });
   } catch (e) {
-    console.error("[resume/match] failed:", e);
+    apiLogError(req, "resume_match.analysis_failed", e);
     return NextResponse.json({ error: "Scoring service is unavailable — try again." }, { status: 502 });
   }
 }
@@ -82,9 +85,11 @@ export async function POST(req: Request) {
  * history-write failure must not fail the match the user is waiting on.
  */
 async function persistMatch(args: {
+  request: Request;
   userId: string;
   file: File;
   resumeText: string;
+  resumeDocument: CanonicalResumeDocument;
   jdText: string;
   category?: string;
   result: Awaited<ReturnType<typeof matchResume>>;
@@ -119,6 +124,7 @@ async function persistMatch(args: {
         jd_id: jd.id,
         original_name: args.file.name,
         storage_path: storagePath,
+        parsed_data: args.resumeDocument,
         ats_score: args.result.total_score,
         match_breakdown: args.result,
       })
@@ -128,7 +134,9 @@ async function persistMatch(args: {
 
     return resume.id as string;
   } catch (e) {
-    console.error("[resume/match] history persist failed:", e);
+    apiLogError(args.request, "resume_match.history_persist_failed", e);
     return null;
   }
 }
+
+export const POST = withApiContract(POSTHandler);

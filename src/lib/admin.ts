@@ -1,9 +1,11 @@
 import "server-only";
 import { cache } from "react";
 import { currentUser } from "@clerk/nextjs/server";
+import { apiProblem } from "./api-contract";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { ensureAppUser } from "./users";
 import { isMissingSchemaError } from "./supabase-errors";
+import { getAuthUserId } from "./server-auth";
 
 export type AdminUser = {
   id: string;
@@ -77,4 +79,17 @@ export const getCurrentAdmin = cache(async (): Promise<AdminUser | null> => {
 
 export async function isCurrentUserAdmin(): Promise<boolean> {
   return Boolean(await getCurrentAdmin());
+}
+
+export async function requireAdminApi(
+  request: Request,
+): Promise<{ admin: AdminUser; response?: never } | { admin?: never; response: Response }> {
+  if (!(await getAuthUserId())) {
+    return { response: apiProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to use the admin API.") };
+  }
+  const admin = await getCurrentAdmin();
+  if (!admin) {
+    return { response: apiProblem(request, 403, "ADMIN_ACCESS_REQUIRED", "Admin access is required.") };
+  }
+  return { admin };
 }

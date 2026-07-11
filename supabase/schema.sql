@@ -1107,3 +1107,229 @@ revoke all on function public.resume_architecture_ready() from public, anon, aut
 grant execute on function public.resume_architecture_ready() to service_role;
 
 notify pgrst, 'reload schema';
+-- Application security hardening (webhook replay ledger + atomic usage caps).
+create table if not exists public.payment_webhook_events (
+  event_id text primary key check (length(event_id) between 8 and 200),
+  event_type text not null,
+  payload_sha256 text not null check (payload_sha256 ~ '^[0-9a-f]{64}$'),
+  status text not null default 'processing' check (status in ('processing', 'processed')),
+  created_at timestamptz not null default now(),
+  processed_at timestamptz
+);
+create index if not exists payment_webhook_events_created_idx on public.payment_webhook_events (created_at desc);
+alter table public.payment_webhook_events enable row level security;
+revoke all on table public.payment_webhook_events from public, anon, authenticated;
+grant select, insert, update, delete on table public.payment_webhook_events to service_role;
+
+create or replace function public.consume_usage_event(p_user_id text, p_feature text, p_limit integer, p_window_start timestamptz)
+returns boolean
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+begin
+  if p_user_id is null or length(p_user_id) < 3 or p_feature is null or p_feature !~ '^[a-z0-9_:-]{2,80}$'
+    or p_limit < 1 or p_limit > 100000 or p_window_start is null then
+    raise exception 'INVALID_USAGE_LIMIT_INPUT';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user_id || ':' || p_feature || ':' || p_window_start::text, 0));
+  if (select count(*) from public.usage_events where user_id = p_user_id and feature = p_feature and created_at >= p_window_start) >= p_limit then
+    return false;
+  end if;
+  insert into public.usage_events (user_id, feature) values (p_user_id, p_feature);
+  return true;
+end;
+$function$;
+revoke all on function public.consume_usage_event(text, text, integer, timestamptz) from public, anon, authenticated;
+grant execute on function public.consume_usage_event(text, text, integer, timestamptz) to service_role;
+
+do $block$
+begin
+  if pg_catalog.to_regprocedure('public.record_ai_attempt_result(uuid,uuid,boolean,text)') is not null then
+    execute $sql$alter function public.record_ai_attempt_result(uuid, uuid, boolean, text) set search_path = ''$sql$;
+  end if;
+  if pg_catalog.to_regprocedure('public.get_ai_admin_metrics(timestamp with time zone)') is not null then
+    execute $sql$alter function public.get_ai_admin_metrics(timestamptz) set search_path = ''$sql$;
+  end if;
+end
+$block$;
+
+-- Durable domain-event worker.
+alter table public.domain_event_outbox
+  add column if not exists locked_at timestamptz,
+  add column if not exists locked_by text;
+alter table public.domain_event_outbox drop constraint if exists domain_event_status_check;
+alter table public.domain_event_outbox add constraint domain_event_status_check
+  check (delivery_status in ('pending', 'delivering', 'delivered', 'failed', 'dead_letter'));
+create index if not exists domain_event_outbox_stale_lease_idx
+  on public.domain_event_outbox (locked_at)
+  where delivery_status = 'delivering';
+
+create or replace function public.claim_domain_events(p_worker_id text, p_limit integer default 25)
+returns setof public.domain_event_outbox
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+begin
+  if nullif(btrim(p_worker_id), '') is null then
+    raise exception 'worker id is required';
+  end if;
+  if p_limit = 0 then
+    return;
+  end if;
+  return query
+  with candidates as (
+    select event.id
+    from public.domain_event_outbox as event
+    where (event.delivery_status in ('pending', 'failed') and event.available_at <= now())
+       or (event.delivery_status = 'delivering' and (event.locked_at is null or event.locked_at < now() - interval '15 minutes'))
+    order by event.available_at, event.created_at
+    for update skip locked
+    limit least(greatest(p_limit, 1), 100)
+  )
+  update public.domain_event_outbox as event
+     set delivery_status = 'delivering', attempt_count = event.attempt_count + 1,
+         locked_at = now(), locked_by = left(p_worker_id, 120), last_error_code = null
+    from candidates
+   where event.id = candidates.id
+  returning event.*;
+end;
+$function$;
+revoke all on function public.claim_domain_events(text, integer) from public, anon, authenticated;
+grant execute on function public.claim_domain_events(text, integer) to service_role;
+revoke all on table public.domain_event_outbox from anon, authenticated;
+grant select, insert, update, delete on table public.domain_event_outbox to service_role;
+
+-- Canonical Resume JSON backfill and compatibility synchronization.
+create extension if not exists pgcrypto;
+create or replace function public._migration_stable_resume_json(value jsonb)
+returns text
+language sql
+immutable
+strict
+parallel safe
+security invoker
+set search_path = ''
+as $function$
+  select case pg_catalog.jsonb_typeof(value)
+    when 'object' then coalesce((
+      select '{' || pg_catalog.string_agg(
+        pg_catalog.to_jsonb(entry.key)::text || ':' || public._migration_stable_resume_json(entry.value),
+        ',' order by entry.key collate "C"
+      ) || '}'
+      from pg_catalog.jsonb_each(value) as entry(key, value)
+    ), '{}')
+    when 'array' then coalesce((
+      select '[' || pg_catalog.string_agg(
+        public._migration_stable_resume_json(item.value),
+        ',' order by item.ordinality
+      ) || ']'
+      from pg_catalog.jsonb_array_elements(value) with ordinality as item(value, ordinality)
+    ), '[]')
+    else value::text
+  end;
+$function$;
+revoke all on function public._migration_stable_resume_json(jsonb) from public, anon, authenticated;
+
+do $migration$
+declare
+  immutable_trigger_exists boolean;
+begin
+  select exists (
+    select 1 from pg_catalog.pg_trigger
+    where tgrelid = pg_catalog.to_regclass('public.resume_versions')
+      and tgname = 'resume_versions_immutable_ready'
+      and not tgisinternal
+  ) into immutable_trigger_exists;
+  if immutable_trigger_exists then
+    execute 'alter table public.resume_versions disable trigger resume_versions_immutable_ready';
+  end if;
+  begin
+    with candidates as (
+      select id,
+        (document_json #- array['extensions', 'talentlaunch:structured'])
+          #- array['extensions', 'talentlaunch:legacyParsedData'] as canonical_document
+      from public.resume_versions
+      where document_json #> array['extensions', 'talentlaunch:structured'] is not null
+         or document_json #> array['extensions', 'talentlaunch:legacyParsedData'] is not null
+    )
+    update public.resume_versions as version
+    set document_json = candidate.canonical_document,
+        document_hash = pg_catalog.encode(
+          digest(pg_catalog.convert_to(public._migration_stable_resume_json(candidate.canonical_document), 'UTF8'), 'sha256'),
+          'hex'
+        )
+    from candidates as candidate
+    where version.id = candidate.id;
+  exception when others then
+    if immutable_trigger_exists then
+      execute 'alter table public.resume_versions enable trigger resume_versions_immutable_ready';
+    end if;
+    raise;
+  end;
+  if immutable_trigger_exists then
+    execute 'alter table public.resume_versions enable trigger resume_versions_immutable_ready';
+  end if;
+end
+$migration$;
+drop function if exists public._migration_stable_resume_json(jsonb);
+
+update public.base_resumes as base
+set parsed_data = version.document_json
+from public.resume_versions as version
+where base.resume_version_id = version.id
+  and version.document_json ? 'documentId'
+  and version.document_json ? 'metadata'
+  and base.parsed_data is distinct from version.document_json;
+
+update public.resume_checker_reports as report
+set metadata = jsonb_set(coalesce(report.metadata, '{}'::jsonb), '{resumeDocument}', version.document_json, true)
+from public.resume_versions as version
+where report.resume_version_id = version.id
+  and version.document_json ? 'documentId'
+  and version.document_json ? 'metadata'
+  and report.metadata #> '{resumeDocument}' is distinct from version.document_json;
+
+create or replace function public.sync_base_resume_canonical_document()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  canonical_document jsonb;
+begin
+  if new.resume_version_id is null then return new; end if;
+  select version.document_json into canonical_document
+  from public.resume_versions as version
+  where version.id = new.resume_version_id and version.user_id = new.user_id;
+  if canonical_document is not null then new.parsed_data := canonical_document; end if;
+  return new;
+end
+$function$;
+drop trigger if exists base_resumes_canonical_document_sync on public.base_resumes;
+create trigger base_resumes_canonical_document_sync
+before insert or update of resume_version_id, parsed_data on public.base_resumes
+for each row execute function public.sync_base_resume_canonical_document();
+revoke all on function public.sync_base_resume_canonical_document() from public, anon, authenticated;
+grant execute on function public.sync_base_resume_canonical_document() to service_role;
+
+create or replace function public.resume_canonical_json_ready()
+returns boolean
+language sql
+stable
+security invoker
+set search_path = ''
+as $function$
+  select exists (
+    select 1 from pg_catalog.pg_trigger
+    where tgrelid = pg_catalog.to_regclass('public.base_resumes')
+      and tgname = 'base_resumes_canonical_document_sync'
+      and not tgisinternal
+  );
+$function$;
+revoke all on function public.resume_canonical_json_ready() from public, anon, authenticated;
+grant execute on function public.resume_canonical_json_ready() to service_role;
+
+notify pgrst, 'reload schema';

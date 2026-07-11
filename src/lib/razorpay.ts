@@ -5,6 +5,7 @@ import {
   verifyCheckoutSignature as verifyCheckoutSignatureWithSecret,
   verifyWebhookSignature as verifyWebhookSignatureWithSecret,
 } from "./signatures";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 
 export type RazorpayRuntimeConfig = {
   keyId: string;
@@ -27,7 +28,7 @@ export async function getRazorpayRuntimeConfig(): Promise<RazorpayRuntimeConfig>
 }
 
 export async function isPaymentsConfigured(): Promise<boolean> {
-  if (process.env.PLAYWRIGHT_TEST === "true") return false;
+  if (isLocalPlaywrightRuntime()) return false;
   return (await getRazorpayRuntimeConfig()).configured;
 }
 

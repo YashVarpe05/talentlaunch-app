@@ -160,9 +160,12 @@ function validateIntegrationField(
         parseOutboundHttpUrl(raw, { allowHttp: allowPrivateNetwork, allowPrivateNetwork });
       } else {
         const parsed = new URL(raw);
-        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-          return `${field.label} must be an HTTP or HTTPS URL.`;
-        }
+        const localDevelopment = process.env.NODE_ENV !== "production"
+          && parsed.protocol === "http:"
+          && ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname);
+        if (parsed.protocol !== "https:" && !localDevelopment) return `${field.label} must use HTTPS.`;
+        if (parsed.username || parsed.password || parsed.search || parsed.hash) return `${field.label} cannot contain credentials, query parameters, or fragments.`;
+        if (field.name === "app_url" && parsed.pathname !== "/") return `${field.label} must be an origin without a path.`;
       }
     } catch {
       return service === "ai_service"

@@ -1,4 +1,5 @@
 import "server-only";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 import { randomUUID } from "crypto";
 import { getSupabaseAdmin } from "./supabase/admin";
 import type { ApplicationKit, InterviewPrep } from "./ai";
@@ -39,7 +40,10 @@ export type Application = {
 };
 
 // ── In-memory dev fallback ──────────────────────────────────────────
-const devStore = new Map<string, Application[]>(); // userId → rows
+const applicationStoreGlobal = globalThis as typeof globalThis & {
+  __talentLaunchApplicationDevStore?: Map<string, Application[]>;
+};
+const devStore = applicationStoreGlobal.__talentLaunchApplicationDevStore ??= new Map<string, Application[]>();
 
 function devRows(userId: string): Application[] {
   if (!devStore.has(userId)) devStore.set(userId, []);
@@ -47,7 +51,7 @@ function devRows(userId: string): Application[] {
 }
 
 function devStoreAllowed(): boolean {
-  return process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_TEST === "true";
+  return process.env.NODE_ENV !== "production" || isLocalPlaywrightRuntime();
 }
 
 export const usingDevApplicationStore = () => !getSupabaseAdmin() && devStoreAllowed();
@@ -64,6 +68,27 @@ export async function listApplications(userId: string): Promise<Application[]> {
     .order("created_at", { ascending: false });
   if (error || !data) return [];
   return data as Application[];
+}
+
+export async function listApplicationsPage(
+  userId: string,
+  options: { limit: number; offset: number },
+): Promise<{ items: Application[]; hasMore: boolean }> {
+  const take = Math.max(1, Math.min(options.limit, 100));
+  const start = Math.max(0, options.offset);
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    const rows = devStoreAllowed() ? devRows(userId).slice(start, start + take + 1) : [];
+    return { items: rows.slice(0, take), hasMore: rows.length > take };
+  }
+  const { data, error } = await supabase
+    .from("applications")
+    .select("id, company, role_title, jd_text, status, notes, kit, interview_prep, created_at, updated_at")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .range(start, start + take);
+  if (error || !data) return { items: [], hasMore: false };
+  return { items: (data as Application[]).slice(0, take), hasMore: data.length > take };
 }
 
 export async function getApplication(userId: string, id: string): Promise<Application | null> {

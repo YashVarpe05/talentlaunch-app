@@ -10,6 +10,7 @@ import {
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { recordAdminAudit } from "./admin-config";
+import { safePostgrestSearchTerm } from "./postgrest-search";
 
 type RecentUnlock = {
   templateRef: string;
@@ -144,7 +145,7 @@ export async function listAdminUsers(filters: AdminUserFilters = {}): Promise<Ad
     .from("app_users")
     .select("id, email, name, current_plan, is_admin, role, account_status, created_at, last_active_at, profile_picture_url", { count: "exact" });
 
-  const term = (filters.q ?? "").replace(/[,()%]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  const term = safePostgrestSearchTerm(filters.q) ?? "";
   if (term) {
     query = query.or(`email.ilike.%${term}%,name.ilike.%${term}%,id.ilike.%${term}%`);
   }

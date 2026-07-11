@@ -1,29 +1,62 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
+import { isLocalPlaywrightRuntime } from "@/lib/runtime-mode";
 
 // Next 16 "proxy" file convention (renamed from the deprecated middleware.ts).
 // Routes that require a signed-in user.
 const isProtectedRoute = createRouteMatcher(["/dashboard(.*)"]);
 
+function httpsOrigin(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+const telemetryOrigins = [
+  httpsOrigin(process.env.NEXT_PUBLIC_SENTRY_DSN),
+  httpsOrigin(process.env.NEXT_PUBLIC_POSTHOG_HOST),
+].filter((origin): origin is string => Boolean(origin));
+
 function isLocalPlaywrightRequest(req: { nextUrl: URL }): boolean {
   return (
-    process.env.PLAYWRIGHT_TEST === "true" &&
+    isLocalPlaywrightRuntime() &&
     ["localhost", "127.0.0.1", "::1"].includes(req.nextUrl.hostname)
   );
 }
 
-export default clerkMiddleware(async (auth, req) => {
-  if (isProtectedRoute(req)) {
-    if (isLocalPlaywrightRequest(req)) {
-      if (req.cookies.get("mock_user")?.value) return;
-      const url = req.nextUrl.clone();
-      url.pathname = "/";
-      url.search = "";
-      return NextResponse.redirect(url);
+export default clerkMiddleware(
+  async (auth, req) => {
+    if (isProtectedRoute(req)) {
+      if (isLocalPlaywrightRequest(req)) {
+        if (req.cookies.get("mock_user")?.value) return;
+        const url = req.nextUrl.clone();
+        url.pathname = "/";
+        url.search = "";
+        return NextResponse.redirect(url);
+      }
+      await auth.protect();
     }
-    await auth.protect();
-  }
-});
+  },
+  {
+    contentSecurityPolicy: {
+      strict: process.env.NODE_ENV === "production",
+      directives: {
+        "base-uri": ["'self'"],
+        "form-action": ["'self'"],
+        "frame-ancestors": ["'none'"],
+        "object-src": ["'none'"],
+        "script-src": ["https://checkout.razorpay.com"],
+        "connect-src": ["https://api.razorpay.com", "https://lumberjack.razorpay.com", ...telemetryOrigins],
+        "frame-src": ["https://api.razorpay.com", "https://checkout.razorpay.com"],
+        "img-src": ["data:", "blob:", "https://*.razorpay.com"],
+      },
+    },
+  },
+);
 
 export const config = {
   matcher: [

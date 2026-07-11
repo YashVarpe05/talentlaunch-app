@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { DEFAULT_DAILY_LIMITS, type Plan } from "./plans";
 import { configuredDailyLimit } from "./pricing";
+import { isMissingSchemaError } from "./supabase-errors";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 
 export type UsageFeature =
   | "resume_match"
@@ -13,7 +15,11 @@ export type UsageFeature =
   | "application_kit"
   | "interview_prep"
   | "github_readme"
-  | "cover_letter";
+  | "cover_letter"
+  | "payment_order"
+  | "github_connect"
+  | "github_scan"
+  | "resume_upload";
 
 // Daily caps per plan. Free gets enough to genuinely evaluate the product;
 // paid tiers get generous limits sized for real usage, not scripted abuse.
@@ -30,13 +36,9 @@ function startOfUtcDay(): string {
 /**
  * Enforce + record one call to `feature` for `userId` on `plan`.
  * Returns a 429 response if the daily cap is hit, otherwise records the call
- * and returns null. Fails open (no Supabase configured, or a transient DB
- * error) so limiting never blocks the mock-mode dev flow or a real user on
- * a blip — the counter is a soft cap, not the last line of defense.
- *
- * Note: count-then-insert isn't atomic, so a burst of concurrent requests
- * could squeak one or two calls past the limit. Acceptable for a first cut;
- * revisit with a Postgres function (SELECT ... FOR UPDATE) if abuse shows up.
+ * and returns null. Production uses an atomic database claim and fails closed
+ * when the limiter is unavailable. Local development keeps a compatibility
+ * fallback until the security migration has been applied.
  */
 export async function enforceDailyLimit(
   userId: string,
@@ -48,30 +50,78 @@ export async function enforceDailyLimit(
     ?? null;
   if (!limit) return null;
 
+  return consumeUsageEvent(userId, feature, limit, startOfUtcDay(), "day");
+}
+
+export async function enforceFixedWindowLimit(
+  userId: string,
+  feature: UsageFeature,
+  limit: number,
+  windowSeconds: number,
+): Promise<NextResponse | null> {
+  if (!Number.isInteger(limit) || limit < 1 || !Number.isInteger(windowSeconds) || windowSeconds < 1) {
+    throw new Error("Invalid rate-limit configuration.");
+  }
+  const windowStart = new Date(Math.floor(Date.now() / (windowSeconds * 1000)) * windowSeconds * 1000).toISOString();
+  return consumeUsageEvent(userId, feature, limit, windowStart, `${windowSeconds} seconds`);
+}
+
+async function consumeUsageEvent(
+  userId: string,
+  feature: UsageFeature,
+  limit: number,
+  windowStart: string,
+  windowLabel: string,
+): Promise<NextResponse | null> {
   const supabase = getSupabaseAdmin();
-  if (!supabase) return null;
+  if (!supabase) {
+    return process.env.NODE_ENV === "production" && !isLocalPlaywrightRuntime()
+      ? NextResponse.json({ error: "Usage validation is temporarily unavailable." }, { status: 503 })
+      : null;
+  }
+
+  const atomic = await supabase.rpc("consume_usage_event", {
+    p_user_id: userId,
+    p_feature: feature,
+    p_limit: limit,
+    p_window_start: windowStart,
+  });
+  if (!atomic.error) {
+    return atomic.data === true ? null : rateLimitResponse(limit, windowLabel);
+  }
+  if (!isMissingSchemaError(atomic.error)) {
+    console.error("[usage] atomic limiter failed:", atomic.error.message);
+    return process.env.NODE_ENV === "production"
+      ? NextResponse.json({ error: "Usage validation is temporarily unavailable." }, { status: 503 })
+      : null;
+  }
 
   const { count, error } = await supabase
     .from("usage_events")
     .select("id", { count: "exact", head: true })
     .eq("user_id", userId)
     .eq("feature", feature)
-    .gte("created_at", startOfUtcDay());
+    .gte("created_at", windowStart);
 
   if (error) {
     console.error("[usage] count failed:", error.message);
-    return null;
+    return process.env.NODE_ENV === "production"
+      ? NextResponse.json({ error: "Usage validation is temporarily unavailable." }, { status: 503 })
+      : null;
   }
   if ((count ?? 0) >= limit) {
-    return NextResponse.json(
-      {
-        error: `Daily limit reached (${limit}/day on your plan). Try again after midnight UTC, or upgrade for a higher limit.`,
-      },
-      { status: 429 },
-    );
+    return rateLimitResponse(limit, windowLabel);
   }
 
   const { error: insertError } = await supabase.from("usage_events").insert({ user_id: userId, feature });
   if (insertError) console.error("[usage] record failed:", insertError.message);
   return null;
+}
+
+function rateLimitResponse(limit: number, windowLabel: string): NextResponse {
+  const description = windowLabel === "day" ? `${limit}/day on your plan` : `${limit} per ${windowLabel}`;
+  return NextResponse.json(
+    { error: `Usage limit reached (${description}). Try again later.` },
+    { status: 429, headers: { "Retry-After": windowLabel === "day" ? "3600" : windowLabel.split(" ")[0] } },
+  );
 }

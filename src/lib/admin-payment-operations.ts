@@ -66,6 +66,22 @@ export type PaymentOperationsData = {
 const CHANNELS = new Set(["email", "in_app", "push", "sms", "whatsapp"]);
 const PROOF_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "application/pdf"]);
 
+function detectedProofMime(bytes: Uint8Array): string | null {
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (bytes.length >= png.length && png.every((value, index) => bytes[index] === value)) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 12) {
+    const header = Buffer.from(bytes.subarray(0, 12)).toString("ascii");
+    if (header.startsWith("RIFF") && header.endsWith("WEBP")) return "image/webp";
+  }
+  if (bytes.length >= 5 && Buffer.from(bytes.subarray(0, 5)).toString("ascii") === "%PDF-") {
+    const source = Buffer.from(bytes).toString("latin1");
+    if (/\/(?:JavaScript|JS|Launch)\b/.test(source)) return null;
+    return "application/pdf";
+  }
+  return null;
+}
+
 export async function getPaymentOperationsData(userIds: string[] = []): Promise<PaymentOperationsData> {
   const supabase = getSupabaseAdmin();
   const empty = { ready: false, templates: [], rules: [], deliveries: [], timelines: {} };
@@ -166,13 +182,15 @@ export async function uploadPaymentProof(
   if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Choose a payment proof image or PDF." };
   if (file.size > 5 * 1024 * 1024) return { ok: false, error: "Payment proof must be 5 MB or smaller." };
   if (!PROOF_TYPES.has(file.type)) return { ok: false, error: "Payment proof must be PNG, JPEG, WebP, or PDF." };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (detectedProofMime(bytes) !== file.type) return { ok: false, error: "Payment proof contents do not match the selected file type." };
   const supabase = getSupabaseAdmin();
   if (!supabase) return { ok: false, error: "Supabase is not configured." };
   const payment = await getAdminPaymentById(paymentId);
   if (!payment) return { ok: false, error: "Payment not found." };
-  const extension = file.name.split(".").pop()?.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin";
+  const extension = file.type === "application/pdf" ? "pdf" : file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
   const path = `${payment.userId}/${paymentId}/${crypto.randomUUID()}.${extension}`;
-  const { error: uploadError } = await supabase.storage.from("payment-proofs").upload(path, new Uint8Array(await file.arrayBuffer()), { contentType: file.type, upsert: false });
+  const { error: uploadError } = await supabase.storage.from("payment-proofs").upload(path, bytes, { contentType: file.type, upsert: false });
   if (uploadError) return { ok: false, error: "Could not upload payment proof. Apply the latest migration first." };
   const { error } = await supabase.from("payments").update({
     proof_path: path,
@@ -453,6 +471,8 @@ async function deliverNotification(
         method: "POST",
         headers: { Authorization: `Bearer ${emailConfig.api_key}`, "Content-Type": "application/json" },
         body: JSON.stringify({ from: emailConfig.from_email, to: [email], subject: payload.subject, text: payload.body }),
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
       });
       const data = await response.json().catch(() => ({})) as { id?: string; message?: string };
       return response.ok

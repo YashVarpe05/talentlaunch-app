@@ -73,9 +73,41 @@ export async function listProjectUnlockStatuses(
   userId: string,
   templates: ProjectTemplate[],
 ): Promise<Map<string, ProjectUnlockStatus>> {
-  const entries = await Promise.all(
-    templates.map(async (template) => [template.id, await getProjectUnlockStatus(userId, template)] as const),
-  );
+  const globalPrice = globalForUnlocks.__talentLaunchProjectUnlockPrice ?? (await getProjectUnlockPricing());
+  const refs = templates
+    .filter((template) => template.requiresUnlock !== false && globalPrice.isActive)
+    .map(templateRef);
+  const unlockedRefs = new Set<string>();
+  const supabase = getSupabaseAdmin();
+
+  if (supabase && refs.length) {
+    const { data, error } = await supabase
+      .from("project_unlocks")
+      .select("template_ref")
+      .eq("user_id", userId)
+      .in("template_ref", [...new Set(refs)]);
+    if (error) console.error("[project-unlocks] batch lookup failed:", error.message);
+    else for (const row of data ?? []) unlockedRefs.add(String(row.template_ref));
+  } else if (!supabase) {
+    for (const unlock of devUnlocks) {
+      if (unlock.user_id === userId) unlockedRefs.add(unlock.template_ref);
+    }
+  }
+
+  const entries = templates.map((template) => {
+    const ref = templateRef(template);
+    const requiresUnlock = template.requiresUnlock !== false && globalPrice.isActive;
+    const amount = template.priceAmount ?? globalPrice.amount;
+    const currency = template.priceCurrency ?? globalPrice.currency;
+    return [template.id, {
+      templateRef: ref,
+      adminTemplateId: adminTemplateId(template),
+      requiresUnlock,
+      unlocked: !requiresUnlock || unlockedRefs.has(ref),
+      amount: requiresUnlock ? Math.max(0, Number(amount) || 0) : 0,
+      currency: currency || "INR",
+    }] as const;
+  });
   return new Map(entries);
 }
 

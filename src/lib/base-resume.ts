@@ -6,9 +6,8 @@ import { extractResumeProfileLinks, normalizeLinkedInUrl, normalizeResumeProfile
 import { removeResumeFiles, storeResumeFile } from "./resume-storage";
 import { ResumeFoundationUnavailableError } from "./resume-repository";
 import { saveResumeFoundation } from "./resume-service";
-import type { CanonicalResumeDocument } from "./resume-foundation";
+import { buildCanonicalResumeDocument, normalizeCanonicalResumeDocument, type CanonicalResumeDocument } from "./resume-foundation";
 import type { ExtractedResumeDocument, ResumeParseEnvelope } from "./resume-parser-types";
-import { structureResume } from "./resume-structured";
 import { getSupabaseAdmin } from "./supabase/admin";
 
 export type BaseResumeSummary = {
@@ -57,6 +56,7 @@ type BaseResumeRow = {
   links: ResumeProfileLinks | null;
   github_scan: GithubPublicScan | null;
   linkedin_scan: LinkedinUrlScan | null;
+  parsed_data: unknown;
 };
 
 type SavedBaseResumeRow = {
@@ -104,24 +104,8 @@ async function updateUserProfileLinks(userId: string, links: ResumeProfileLinks,
 export async function validateLinkedInUrl(value?: string | null): Promise<LinkedinUrlScan | null> {
   const url = normalizeLinkedInUrl(value);
   if (!url) return null;
-
-  const lastCheckedAt = new Date().toISOString();
-  if (process.env.NODE_ENV === "test" || process.env.PLAYWRIGHT_TEST === "true" || process.env.PLAYWRIGHT_TEST === "1") {
-    return { url, reachable: null, status: "unknown", lastCheckedAt };
-  }
-
-  try {
-    const res = await fetch(`https://${url}`, {
-      method: "HEAD",
-      redirect: "manual",
-      signal: AbortSignal.timeout(3500),
-      headers: { "User-Agent": "TalentLaunchResumeLinkValidator/1.0" },
-    });
-    const reachable = res.status >= 200 && res.status < 500;
-    return { url, reachable, status: reachable ? "reachable" : "unreachable", lastCheckedAt };
-  } catch {
-    return { url, reachable: false, status: "unreachable", lastCheckedAt };
-  }
+  // LinkedIn is URL-only: avoid a slow, unreliable request to a profile we do not scrape.
+  return { url, reachable: null, status: "unknown", lastCheckedAt: new Date().toISOString() };
 }
 
 async function saveBaseResumeCompat(
@@ -130,6 +114,7 @@ async function saveBaseResumeCompat(
   filePath: string | null,
   links: ResumeProfileLinks,
   linkedinScan: LinkedinUrlScan | null,
+  document: CanonicalResumeDocument,
 ): Promise<BaseResumeSummary | null> {
   const [latestResult, currentResult] = await Promise.all([
     supabase
@@ -159,7 +144,7 @@ async function saveBaseResumeCompat(
       file_mime: input.fileMime ?? null,
       file_size: input.fileSize ?? null,
       resume_text: input.resumeText,
-      parsed_data: structureResume(input.resumeText),
+      parsed_data: document,
       report: input.report,
       overall_score: input.report.overallScore,
       target_role: input.targetRole ?? input.report.targetRole ?? null,
@@ -266,6 +251,10 @@ export async function saveBaseResume(input: SaveBaseResumeInput): Promise<BaseRe
       )
     : null;
   if (input.fileBytes && !filePath) return null;
+  const document = buildCanonicalResumeDocument(input.resumeText, {
+    originalName: input.originalName,
+    source: "upload",
+  }).document;
 
   const { data, error } = await supabase.rpc("replace_base_resume", {
     p_user_id: input.userId,
@@ -274,7 +263,7 @@ export async function saveBaseResume(input: SaveBaseResumeInput): Promise<BaseRe
     p_file_mime: input.fileMime ?? null,
     p_file_size: input.fileSize ?? null,
     p_resume_text: input.resumeText,
-    p_parsed_data: structureResume(input.resumeText),
+    p_parsed_data: document,
     p_report: input.report,
     p_overall_score: input.report.overallScore,
     p_target_role: input.targetRole ?? input.report.targetRole ?? null,
@@ -285,7 +274,7 @@ export async function saveBaseResume(input: SaveBaseResumeInput): Promise<BaseRe
     .single();
 
   if (error && isMissingBaseResumeSchema(error)) {
-    const fallback = await saveBaseResumeCompat(supabase, input, filePath, links, linkedinScan);
+    const fallback = await saveBaseResumeCompat(supabase, input, filePath, links, linkedinScan, document);
     if (!fallback && filePath) await removeResumeFiles([filePath]);
     return fallback;
   }
@@ -318,7 +307,7 @@ export async function getCurrentBaseResume(userId: string): Promise<BaseResumeRo
   if (!supabase) return null;
   const { data, error } = await supabase
     .from("base_resumes")
-    .select("id, version, uploaded_at, file_path, resume_text, links, github_scan, linkedin_scan")
+    .select("id, version, uploaded_at, file_path, resume_text, parsed_data, links, github_scan, linkedin_scan")
     .eq("user_id", userId)
     .eq("is_current", true)
     .maybeSingle();
@@ -389,11 +378,18 @@ export async function refreshCurrentBaseGithubScan(userId: string): Promise<{
 
   const links = normalizeResumeProfileLinks(current.links ?? extractResumeProfileLinks(current.resume_text));
   if (!links.github) return null;
+  let document: CanonicalResumeDocument;
+  try {
+    document = normalizeCanonicalResumeDocument(current.parsed_data);
+  } catch {
+    document = buildCanonicalResumeDocument(current.resume_text, { source: "migration" }).document;
+  }
 
   const githubScan = await scanGithubPublicProfile({
     githubUrl: links.github.url,
     username: links.github.username,
     resumeText: current.resume_text,
+    document,
   });
   if (!githubScan) return null;
 

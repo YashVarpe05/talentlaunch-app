@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { auth } from "@clerk/nextjs/server";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
+import { safePostgrestSearchTerm } from "./postgrest-search";
 
 export type AuditSeverity = "info" | "warning" | "critical";
 export type AuditMethod = "manual" | "api" | "automation" | "scheduled_job" | "webhook" | "system";
@@ -136,7 +137,7 @@ export async function listAdminAuditLogsAdvanced(
   let query = supabase
     .from("admin_audit_logs")
     .select("id, admin_user_id, affected_user_id, action, module, target_type, target_id, reason, previous_value, new_value, ip_address, browser, device, session_id, request_id, success, severity, method, feature, metadata, created_at", { count: "exact" });
-  const q = safeSearch(filters.q);
+  const q = safePostgrestSearchTerm(filters.q);
   if (q) query = query.or(`action.ilike.%${q}%,module.ilike.%${q}%,target_id.ilike.%${q}%,reason.ilike.%${q}%`);
   if (validId(filters.admin)) query = query.eq("admin_user_id", filters.admin!);
   if (validId(filters.user)) query = query.eq("affected_user_id", filters.user!);
@@ -315,11 +316,6 @@ function isSeverity(value: unknown): value is AuditSeverity {
 
 function isMethod(value: unknown): value is AuditMethod {
   return value === "manual" || value === "api" || value === "automation" || value === "scheduled_job" || value === "webhook" || value === "system";
-}
-
-function safeSearch(value: unknown): string | null {
-  const text = String(value ?? "").replace(/[,()%]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
-  return text || null;
 }
 
 function safeToken(value: unknown): boolean {

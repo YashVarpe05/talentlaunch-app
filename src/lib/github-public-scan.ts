@@ -2,7 +2,9 @@ import "server-only";
 import type { CheckResult } from "./resume-checker";
 import { firstNameFromText } from "./profile-personalization";
 import { githubUsernameFromUrl } from "./resume-links";
-import { structureResume } from "./resume-structured";
+import type { CanonicalResumeDocument } from "./resume-foundation";
+import { structureCanonicalResume, structureResume } from "./resume-structured";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 
 const API = "https://api.github.com";
 
@@ -138,7 +140,8 @@ async function githubGet<T>(path: string): Promise<{ data: T; rateLimit: GithubP
   const authenticated = Boolean(token);
   const res = await fetch(`${API}${path}`, {
     headers: githubHeaders(token),
-    next: { revalidate: 300 },
+    cache: "no-store",
+    redirect: "error",
     signal: AbortSignal.timeout(8_000),
   });
   const rateLimit = readRateLimit(res, authenticated);
@@ -288,20 +291,19 @@ function mockGithubScan(username: string, resumeText: string): GithubPublicScan 
 export async function scanGithubPublicProfile(input: {
   githubUrl?: string | null;
   username?: string | null;
-  resumeText: string;
+  resumeText?: string;
+  document?: CanonicalResumeDocument;
 }): Promise<GithubPublicScan | null> {
   const username = input.username ?? githubUsernameFromUrl(input.githubUrl);
   if (!username) return null;
-  if (process.env.PLAYWRIGHT_TEST === "true") return mockGithubScan(username, input.resumeText);
+  const resumeText = input.resumeText ?? canonicalEvidenceText(input.document);
+  if (isLocalPlaywrightRuntime()) return mockGithubScan(username, resumeText);
 
-  const [userResult, repoResult] = await Promise.all([
+  const [userResult, repoResult, eventsResult] = await Promise.all([
     githubGet<GithubUserPayload>(`/users/${encodeURIComponent(username)}`),
     githubGet<GithubRepoPayload[]>(`/users/${encodeURIComponent(username)}/repos?per_page=100&sort=updated&type=owner`),
+    githubGet<GithubEventPayload[]>(`/users/${encodeURIComponent(username)}/events/public?per_page=100`).catch(() => null),
   ]);
-
-  const eventsResult = await githubGet<GithubEventPayload[]>(
-    `/users/${encodeURIComponent(username)}/events/public?per_page=100`,
-  ).catch(() => null);
 
   const ownRepos = repoResult.data.filter((repo) => !repo.fork);
   const rankedRepos = [...ownRepos].sort(
@@ -330,7 +332,7 @@ export async function scanGithubPublicProfile(input: {
     sourceNote: "GitHub REST reads public profile, repositories, and recent public events. It does not expose profile-pinned repositories directly, so Talent Launch ranks public repositories by stars and recent activity.",
     personalizedSummary: "",
   };
-  scan.personalizedSummary = personalizedSummary(input.resumeText, scan);
+  scan.personalizedSummary = personalizedSummary(resumeText, scan);
   return scan;
 }
 
@@ -351,8 +353,25 @@ const LANGUAGE_ALIASES: { label: string; patterns: RegExp[]; githubLanguages: st
   { label: "HTML/CSS", patterns: [/\bhtml\b/i, /\bcss\b/i, /\btailwind\b/i], githubLanguages: ["HTML", "CSS"] },
 ];
 
-function claimedCodeLanguages(resumeText: string): string[] {
-  const structured = structureResume(resumeText);
+type ResumeEvidence = string | CanonicalResumeDocument;
+
+function canonicalEvidenceText(document?: CanonicalResumeDocument): string {
+  if (!document) return "";
+  return [
+    document.basics.name,
+    document.basics.headline,
+    ...(document.skills ?? []).map((skill) => skill.displayName),
+    ...(document.experience ?? []).flatMap((entry) => [entry.role, entry.organization, entry.summary, ...entry.bullets.map((bullet) => bullet.text)]),
+    ...(document.projects ?? []).flatMap((project) => [project.name, project.description, ...project.technologies, ...project.bullets.map((bullet) => bullet.text)]),
+  ].filter(Boolean).join("\n");
+}
+
+function evidenceText(resume: ResumeEvidence): string {
+  return typeof resume === "string" ? resume : canonicalEvidenceText(resume);
+}
+
+function claimedCodeLanguages(resume: ResumeEvidence): string[] {
+  const structured = typeof resume === "string" ? structureResume(resume) : structureCanonicalResume(resume);
   const skillText = `${structured.skills.join(", ")} ${structured.projectsText} ${structured.experience.map((entry) => entry.bullets.join(" ")).join(" ")}`;
   return LANGUAGE_ALIASES.filter((entry) => entry.patterns.some((pattern) => pattern.test(skillText))).map((entry) => entry.label);
 }
@@ -387,7 +406,7 @@ function detectStackTerms(text: string): { label: string; githubLanguages?: stri
 }
 
 export function computeGithubJdMatchScore(
-  resumeText: string,
+  resume: ResumeEvidence,
   scan: GithubPublicScan | null,
   jobDescription?: string | null,
 ): number | null {
@@ -395,7 +414,7 @@ export function computeGithubJdMatchScore(
   if (jd.length < 20) return null;
   const jdTerms = detectStackTerms(jd);
   if (jdTerms.length === 0) return null;
-  const resumeTerms = new Set(detectStackTerms(resumeText).map((term) => term.label.toLowerCase()));
+  const resumeTerms = new Set(detectStackTerms(evidenceText(resume)).map((term) => term.label.toLowerCase()));
   const githubLangs = scan ? githubLanguageSet(scan) : new Set<string>();
   const matched = jdTerms.filter((term) => {
     if (resumeTerms.has(term.label.toLowerCase())) return true;
@@ -404,11 +423,11 @@ export function computeGithubJdMatchScore(
   return Math.round((matched.length / jdTerms.length) * 100);
 }
 
-function buildGithubJdCheck(resumeText: string, scan: GithubPublicScan | null, jobDescription?: string | null): CheckResult | null {
-  const score = computeGithubJdMatchScore(resumeText, scan, jobDescription);
+function buildGithubJdCheck(resume: ResumeEvidence, scan: GithubPublicScan | null, jobDescription?: string | null): CheckResult | null {
+  const score = computeGithubJdMatchScore(resume, scan, jobDescription);
   if (score == null) return null;
   const jdTerms = detectStackTerms(jobDescription ?? "");
-  const resumeTerms = new Set(detectStackTerms(resumeText).map((term) => term.label.toLowerCase()));
+  const resumeTerms = new Set(detectStackTerms(evidenceText(resume)).map((term) => term.label.toLowerCase()));
   const githubLangs = scan ? githubLanguageSet(scan) : new Set<string>();
   const present = jdTerms.filter(
     (term) => resumeTerms.has(term.label.toLowerCase()) || (term.githubLanguages?.some((lang) => githubLangs.has(lang.toLowerCase())) ?? false),
@@ -438,13 +457,13 @@ function buildGithubJdCheck(resumeText: string, scan: GithubPublicScan | null, j
   };
 }
 
-export function buildGithubEnrichmentChecks(resumeText: string, scan: GithubPublicScan | null, jobDescription?: string | null): CheckResult[] {
+export function buildGithubEnrichmentChecks(resume: ResumeEvidence, scan: GithubPublicScan | null, jobDescription?: string | null): CheckResult[] {
   if (!scan) {
-    const jdCheck = buildGithubJdCheck(resumeText, null, jobDescription);
+    const jdCheck = buildGithubJdCheck(resume, null, jobDescription);
     return jdCheck ? [jdCheck] : [];
   }
 
-  const claimed = claimedCodeLanguages(resumeText);
+  const claimed = claimedCodeLanguages(resume);
   const githubLangs = githubLanguageSet(scan);
   const aligned = claimed.filter((label) => {
     const alias = LANGUAGE_ALIASES.find((entry) => entry.label === label);
@@ -522,6 +541,6 @@ export function buildGithubEnrichmentChecks(resumeText: string, scan: GithubPubl
       weight: 2,
     },
   ];
-  const jdCheck = buildGithubJdCheck(resumeText, scan, jobDescription);
+  const jdCheck = buildGithubJdCheck(resume, scan, jobDescription);
   return jdCheck ? [...checks, jdCheck] : checks;
 }

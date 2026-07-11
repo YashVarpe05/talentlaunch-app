@@ -1,3 +1,4 @@
+import { withApiContract } from "@/lib/api-contract";
 import { createResumeVariant, listResumeVariants, ResumeBuilderError } from "@/lib/resume-builder-repository";
 import { isResumeUuid, readResumeJson, resumeData, resumeProblem } from "@/lib/resume-api";
 import { getAuthUserId } from "@/lib/server-auth";
@@ -9,13 +10,13 @@ function failure(request: Request, error: unknown) {
   return resumeProblem(request, 503, "DEPENDENCY_UNAVAILABLE", "Resume Variants are temporarily unavailable.", true);
 }
 
-export async function GET(request: Request) {
+async function GETHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to view Resume Variants.");
   try { return resumeData(request, await listResumeVariants(userId)); } catch (error) { return failure(request, error); }
 }
 
-export async function POST(request: Request) {
+async function POSTHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to create a Resume Variant.");
   try {
@@ -30,3 +31,6 @@ export async function POST(request: Request) {
     }), 201);
   } catch (error) { return failure(request, error); }
 }
+
+export const GET = withApiContract(GETHandler);
+export const POST = withApiContract(POSTHandler);

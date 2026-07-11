@@ -10,6 +10,7 @@
 // ─────────────────────────────────────────────────────────────────────
 
 import { parseResume, type ParsedResume, type ResumeSection } from "./resume-parse";
+import type { CanonicalPartialDate, CanonicalResumeDocument } from "./resume-foundation";
 
 /** A year/month point. month is 1–12, or null when only a year was given. */
 export type YearMonth = { year: number; month: number | null };
@@ -27,7 +28,7 @@ export type ExperienceEntry = {
   bullets: string[];
 };
 
-export type StructuredResume = {
+export type ResumeAnalysisProjection = {
   parsed: ParsedResume; // the underlying flat parse (reuse, don't duplicate)
   experience: ExperienceEntry[];
   educationText: string;
@@ -121,7 +122,7 @@ function entriesFromSection(section: ResumeSection): ExperienceEntry[] {
   return entries;
 }
 
-export function structureResume(text: string): StructuredResume {
+export function structureResume(text: string): ResumeAnalysisProjection {
   const parsed = parseResume(text);
   const experience = parsed.sections
     .filter((s) => s.kind === "experience")
@@ -149,6 +150,78 @@ export function structureResume(text: string): StructuredResume {
     projectsText: sectionText("projects"),
     skills,
     graduationYear,
+  };
+}
+
+function canonicalYearMonth(value: CanonicalPartialDate | null): YearMonth | null {
+  if (!value) return null;
+  const match = /^(\d{4})(?:-(\d{2}))?/.exec(value.value);
+  if (!match) return null;
+  const month = match[2] ? Number(match[2]) : null;
+  return { year: Number(match[1]), month: month && month >= 1 && month <= 12 ? month : null };
+}
+
+function canonicalText(document: CanonicalResumeDocument): string {
+  return [
+    document.basics.name,
+    document.basics.headline,
+    document.basics.email,
+    document.basics.phone,
+    document.basics.linkedin,
+    document.basics.github,
+    ...document.sections.flatMap((section) => [section.heading, ...section.items.map((item) => item.text)]),
+  ].filter(Boolean).join("\n");
+}
+
+export function structureCanonicalResume(document: CanonicalResumeDocument): ResumeAnalysisProjection {
+  const sections: ResumeSection[] = document.sections.map((section) => ({
+    kind: section.type,
+    heading: section.heading,
+    lines: section.items.map((item) => item.text),
+    bullets: section.items.filter((item) => item.kind === "bullet").map((item) => item.text),
+  }));
+  const bullets = sections.flatMap((section) => section.bullets);
+  const text = canonicalText(document);
+  const actionVerb = /^(built|developed|designed|implemented|created|led|launched|improved|reduced|increased|optimized|automated|migrated|architected|shipped|delivered|engineered|integrated|deployed|managed|mentored|collaborated|analyzed|researched|tested|debugged|refactored|scaled|streamlined|achieved|published|presented|trained|contributed)\b/i;
+  const metric = /\d+(?:\.\d+)?\s*(?:%|percent|x\b|k\b|lakh|crore)|[₹$€]\s*\d|\b\d{2,}\b|\[[^\]]{1,20}\]/i;
+  const parsed: ParsedResume = {
+    contact: {
+      ...(document.basics.email ? { email: document.basics.email } : {}),
+      ...(document.basics.phone ? { phone: document.basics.phone } : {}),
+      ...(document.basics.linkedin ? { linkedin: document.basics.linkedin } : {}),
+      ...(document.basics.github ? { github: document.basics.github } : {}),
+    },
+    sections,
+    bullets,
+    quantifiedBullets: bullets.filter((bullet) => metric.test(bullet)).length,
+    actionVerbBullets: bullets.filter((bullet) => actionVerb.test(bullet)).length,
+    hasDates: /\b(?:19|20)\d{2}\b/.test(text),
+    wordCount: text.split(/\s+/).filter(Boolean).length,
+  };
+  const experience: ExperienceEntry[] = (document.experience ?? []).map((entry) => {
+    const start = canonicalYearMonth(entry.dateRange?.start ?? null);
+    const end = canonicalYearMonth(entry.dateRange?.end ?? null);
+    return {
+      header: [entry.role, entry.organization, entry.location].filter(Boolean).join(" — "),
+      range: start ? {
+        start,
+        end,
+        isPresent: Boolean(entry.dateRange?.isCurrent),
+        raw: entry.dateRange?.display ?? [entry.dateRange?.start?.value, entry.dateRange?.end?.value].filter(Boolean).join(" - "),
+      } : null,
+      bullets: entry.bullets.map((bullet) => bullet.text),
+    };
+  });
+  const sectionText = (kind: ResumeSection["kind"]) => sections.filter((section) => section.kind === kind).flatMap((section) => section.lines).join("\n");
+  const educationText = sectionText("education");
+  const graduationYears = (document.education ?? []).flatMap((entry) => [entry.dateRange?.end?.value, entry.dateRange?.start?.value]).filter((value): value is string => Boolean(value)).map((value) => Number(value.slice(0, 4))).filter(Number.isFinite);
+  return {
+    parsed,
+    experience,
+    educationText,
+    projectsText: sectionText("projects"),
+    skills: (document.skills ?? []).map((skill) => skill.displayName),
+    graduationYear: graduationYears.length ? Math.max(...graduationYears) : (educationText.match(/\b20\d{2}\b/g)?.map(Number).sort((a, b) => b - a)[0] ?? null),
   };
 }
 

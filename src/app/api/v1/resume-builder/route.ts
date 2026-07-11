@@ -1,3 +1,4 @@
+import { withApiContract } from "@/lib/api-contract";
 import { discardResumeBuilderDraft, getResumeBuilderState, ResumeBuilderError, saveResumeBuilderDraft } from "@/lib/resume-builder-repository";
 import { readResumeJson, resumeData, resumeProblem } from "@/lib/resume-api";
 import { getAuthUserId } from "@/lib/server-auth";
@@ -9,13 +10,13 @@ function failure(request: Request, error: unknown) {
   return resumeProblem(request, 503, "DEPENDENCY_UNAVAILABLE", "Resume Builder is temporarily unavailable.", true);
 }
 
-export async function GET(request: Request) {
+async function GETHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to open Resume Builder.");
   try { return resumeData(request, await getResumeBuilderState(userId)); } catch (error) { return failure(request, error); }
 }
 
-export async function PUT(request: Request) {
+async function PUTHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to save a Resume Draft.");
   try {
@@ -31,8 +32,12 @@ export async function PUT(request: Request) {
   } catch (error) { return failure(request, error); }
 }
 
-export async function DELETE(request: Request) {
+async function DELETEHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to discard a Resume Draft.");
   try { await discardResumeBuilderDraft(userId); return resumeData(request, { discarded: true }); } catch (error) { return failure(request, error); }
 }
+
+export const GET = withApiContract(GETHandler);
+export const PUT = withApiContract(PUTHandler);
+export const DELETE = withApiContract(DELETEHandler);

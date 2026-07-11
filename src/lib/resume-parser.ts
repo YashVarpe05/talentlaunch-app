@@ -13,7 +13,6 @@ import {
   resumeSkillCategory,
 } from "./resume-skill-taxonomy";
 import { hashCanonicalResume } from "./resume-hash";
-import { structureResume } from "./resume-structured";
 import type {
   CanonicalBullet,
   CanonicalDateRange,
@@ -565,7 +564,6 @@ export function normalizeResumeDocument(extracted: ExtractedResumeDocument, inpu
   const skills = buildSkills(sections, byId, lines, extracted.dir.fileHash);
   const summarySection = sections.find((section) => section.type === "summary");
   const summaryLines = summarySection ? sectionLines(summarySection, byId) : [];
-  const legacyStructured = structureResume(documentText);
   const sourceByLineId = new Map(lines.map((line) => [line.id, sourceRef(line, extracted.dir.fileHash)]));
   const provenance: NonNullable<CanonicalResumeDocument["provenance"]> = {};
   const addProvenance = (path: string, sourceLineIds: string[], confidence: number) => {
@@ -642,7 +640,7 @@ export function normalizeResumeDocument(extracted: ExtractedResumeDocument, inpu
     presentation: {},
     provenance,
     aiMetadata: {},
-    extensions: { "talentlaunch:structured": legacyStructured },
+    extensions: {},
   };
   const timeline = timelineFromDocument(document);
   const entities = buildEntities({ name, email, phone, links, document, skills });

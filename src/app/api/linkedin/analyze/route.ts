@@ -1,3 +1,4 @@
+import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { after } from "next/server";
 import { extractResumeText } from "@/lib/extract";
@@ -14,8 +15,8 @@ export const runtime = "nodejs";
 
 const MAX_LINKEDIN_ARCHIVE_BYTES = 20 * 1024 * 1024;
 
-export async function POST(req: Request) {
-  const gate = await requireFeature("linkedin");
+async function POSTHandler(req: Request) {
+  const gate = await requireFeature("linkedin", req);
   if (gate.response) return gate.response;
 
   const declaredLength = Number(req.headers.get("content-length") ?? 0);
@@ -40,10 +41,10 @@ export async function POST(req: Request) {
   }
   const maxBytes = archiveUpload ? MAX_LINKEDIN_ARCHIVE_BYTES : MAX_UPLOAD_BYTES;
   if (file.size > maxBytes) {
-    return NextResponse.json({ error: `File too large (max ${archiveUpload ? 20 : 5} MB).` }, { status: 400 });
+    return NextResponse.json({ error: `File too large (max ${archiveUpload ? 20 : 5} MB).` }, { status: 413 });
   }
   if (jdText.length > MAX_TEXT_CHARS) {
-    return NextResponse.json({ error: "Target job description too large." }, { status: 400 });
+    return NextResponse.json({ error: "Target job description too large." }, { status: 413 });
   }
 
   const profileUrl = profileUrlRaw ? normalizeLinkedInUrl(profileUrlRaw) : null;
@@ -102,14 +103,16 @@ export async function POST(req: Request) {
         score: result.score,
         checklist: persistedResult, // full report plus source and target metadata
       });
-      if (error) console.error("[linkedin/analyze] history persist failed:", error.message);
+      if (error) apiLogError(req, "linkedin.history_persist_failed", error);
     });
     return NextResponse.json(persistedResult);
   } catch (e) {
     if (e instanceof AiBusyError) {
       return NextResponse.json({ error: e.message }, { status: 503 });
     }
-    console.error("[linkedin/analyze] failed:", e);
+    apiLogError(req, "linkedin.analysis_failed", e);
     return NextResponse.json({ error: "Analysis service is unavailable — try again." }, { status: 502 });
   }
 }
+
+export const POST = withApiContract(POSTHandler);

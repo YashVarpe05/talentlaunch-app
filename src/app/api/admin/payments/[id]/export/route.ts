@@ -1,17 +1,23 @@
+import { isApiUuid, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
-import { getCurrentAdmin } from "@/lib/admin";
+import { requireAdminApi } from "@/lib/admin";
 import { redactSensitive } from "@/lib/admin-audit";
 import { renderPaymentPdf } from "@/lib/admin-exports";
 import { getAdminPaymentById } from "@/lib/admin-payments";
 
 export const runtime = "nodejs";
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const admin = await getCurrentAdmin();
-  if (!admin) return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-  const payment = await getAdminPaymentById((await params).id);
+async function GETHandler(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const gate = await requireAdminApi(request);
+  if (gate.response) return gate.response;
+  const { id } = await params;
+  if (!isApiUuid(id)) return NextResponse.json({ error: "Invalid payment ID." }, { status: 400 });
+  const payment = await getAdminPaymentById(id);
   if (!payment) return NextResponse.json({ error: "Payment not found." }, { status: 404 });
   const format = new URL(request.url).searchParams.get("format") ?? "invoice";
+  if (!["invoice", "receipt", "json", "csv"].includes(format)) {
+    return NextResponse.json({ error: "Unsupported export format." }, { status: 400 });
+  }
   if (format === "json") {
     return new NextResponse(JSON.stringify(redactSensitive(payment), null, 2), {
       headers: downloadHeaders("application/json", `${payment.invoiceNumber}.json`),
@@ -40,3 +46,5 @@ function csvCell(value: unknown): string {
 function downloadHeaders(contentType: string, filename: string) {
   return { "Content-Type": contentType, "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "private, no-store" };
 }
+
+export const GET = withApiContract(GETHandler);

@@ -1,7 +1,8 @@
 import "server-only";
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { startActiveObservation } from "@langfuse/tracing";
 import { getIntegrationRuntimeConfig } from "./admin-config";
 import { decryptConfigSecret } from "./config-crypto";
 import {
@@ -14,7 +15,9 @@ import {
 } from "./ai-routing";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { isMissingSchemaError } from "./supabase-errors";
-import { allowPrivateAiEndpoints, parseOutboundHttpUrl } from "./network-security";
+import { allowPrivateAiEndpoints, assertSafeOutboundUrl, parseOutboundHttpUrl } from "./network-security";
+import { isStrictJsonSchema } from "./ai-json";
+import { AI_PROMPT_VERSION } from "./ai-prompt";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -98,6 +101,12 @@ type ResolvedRouting = {
   candidates: RuntimeCandidate[];
 };
 
+type DatabaseRouting = {
+  route: FeatureRouteRow | null;
+  candidates: RuntimeCandidate[];
+  knownProviderSlugs: string[];
+};
+
 export type AiGenerateOptions = {
   system: string;
   prompt: string;
@@ -107,6 +116,8 @@ export type AiGenerateOptions = {
   feature?: string;
   agent?: AiAgent;
   userId?: string;
+  cacheKey?: string;
+  validateResponse?: (text: string) => void;
 };
 
 type ProviderResult = {
@@ -127,6 +138,13 @@ class ProviderRequestError extends Error {
 }
 
 const requestContext = new AsyncLocalStorage<{ userId?: string }>();
+const inFlightRequests = new Map<string, Promise<string>>();
+const databaseRoutingCache = new Map<string, { expiresAt: number; value: Promise<DatabaseRouting> }>();
+const ROUTING_CACHE_TTL_MS = 15_000;
+const DEFAULT_MAX_OUTPUT_TOKENS = 2_048;
+const MAX_OUTPUT_TOKENS = 8_192;
+const MAX_SYSTEM_CHARS = 12_000;
+const MAX_PROMPT_CHARS = 64_000;
 
 const FEATURE_AGENTS: Record<string, AiAgent> = {
   resume_match: "resume",
@@ -267,11 +285,7 @@ async function loadEnvironmentCandidates(): Promise<RuntimeCandidate[]> {
 async function loadDatabaseRouting(
   feature: string,
   options: { providerId?: string; includeDisabled?: boolean } = {},
-): Promise<{
-  route: FeatureRouteRow | null;
-  candidates: RuntimeCandidate[];
-  knownProviderSlugs: string[];
-}> {
+): Promise<DatabaseRouting> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return { route: null, candidates: [], knownProviderSlugs: [] };
 
@@ -400,9 +414,22 @@ async function loadDatabaseRouting(
   return { route, candidates, knownProviderSlugs };
 }
 
+function loadCachedDatabaseRouting(feature: string): Promise<DatabaseRouting> {
+  const cached = databaseRoutingCache.get(feature);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+  const value = loadDatabaseRouting(feature);
+  databaseRoutingCache.set(feature, { expiresAt: Date.now() + ROUTING_CACHE_TTL_MS, value });
+  void value.catch(() => databaseRoutingCache.delete(feature));
+  return value;
+}
+
+export function clearAiRoutingCache(): void {
+  databaseRoutingCache.clear();
+}
+
 async function resolveRouting(feature: string, requestedAgent?: AiAgent): Promise<ResolvedRouting> {
   const [{ route, candidates: databaseCandidates, knownProviderSlugs }, environmentCandidates] = await Promise.all([
-    loadDatabaseRouting(feature),
+    loadCachedDatabaseRouting(feature),
     loadEnvironmentCandidates(),
   ]);
   const configuredSlugs = new Set(knownProviderSlugs);
@@ -434,14 +461,27 @@ function providerHeaders(candidate: RuntimeCandidate): Record<string, string> {
   return { "Content-Type": "application/json", Authorization: `Bearer ${candidate.apiKey}` };
 }
 
+function outputTokenLimit(opts: AiGenerateOptions): number {
+  const requested = typeof opts.maxTokens === "number" && Number.isFinite(opts.maxTokens)
+    ? Math.trunc(opts.maxTokens)
+    : DEFAULT_MAX_OUTPUT_TOKENS;
+  return Math.max(16, Math.min(MAX_OUTPUT_TOKENS, requested));
+}
+
 async function postJson(candidate: RuntimeCandidate, url: string, body: JsonRecord): Promise<JsonRecord> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), candidate.timeoutMs);
   try {
-    const response = await fetch(url, {
+    const allowPrivateNetwork = allowPrivateAiEndpoints();
+    const safeUrl = await assertSafeOutboundUrl(url, {
+      allowHttp: allowPrivateNetwork,
+      allowPrivateNetwork,
+    });
+    const response = await fetch(safeUrl, {
       method: "POST",
       headers: providerHeaders(candidate),
       body: JSON.stringify(body),
+      redirect: "error",
       signal: controller.signal,
     });
     const payload = (await response.json().catch(() => ({}))) as JsonRecord;
@@ -477,7 +517,7 @@ function toGeminiSchema(schema: unknown): unknown {
 async function callAnthropic(candidate: RuntimeCandidate, opts: AiGenerateOptions): Promise<ProviderResult> {
   const payload = await postJson(candidate, `${candidate.baseUrl}/messages`, {
     model: candidate.modelName,
-    max_tokens: opts.maxTokens ?? 8192,
+    max_tokens: outputTokenLimit(opts),
     system: opts.system,
     messages: [{ role: "user", content: opts.prompt }],
     ...(opts.schema ? { output_config: { format: { type: "json_schema", schema: opts.schema } } } : {}),
@@ -501,13 +541,14 @@ async function callGemini(candidate: RuntimeCandidate, opts: AiGenerateOptions):
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": candidate.apiKey },
+      redirect: "error",
       signal: controller.signal,
       body: JSON.stringify({
         system_instruction: { parts: [{ text: opts.system }] },
         contents: [{ role: "user", parts: [{ text: opts.prompt }] }],
         generationConfig: {
-          maxOutputTokens: opts.maxTokens ?? 8192,
-          thinkingConfig: { thinkingBudget: opts.thinkingBudget ?? (opts.maxTokens && opts.maxTokens <= 2048 ? 0 : -1) },
+          maxOutputTokens: outputTokenLimit(opts),
+          thinkingConfig: { thinkingBudget: opts.thinkingBudget ?? 0 },
           ...(opts.schema
             ? { responseMimeType: "application/json", responseSchema: toGeminiSchema(opts.schema) }
             : {}),
@@ -541,15 +582,17 @@ async function callGemini(candidate: RuntimeCandidate, opts: AiGenerateOptions):
 }
 
 async function callOpenAiResponses(candidate: RuntimeCandidate, opts: AiGenerateOptions): Promise<ProviderResult> {
+  const schemaName = `talentlaunch_${(opts.feature ?? "response").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48)}_v${AI_PROMPT_VERSION}`;
   const payload = await postJson(candidate, `${candidate.baseUrl}/responses`, {
     model: candidate.modelName,
     input: [
       { role: "developer", content: opts.system },
       { role: "user", content: opts.prompt },
     ],
-    max_output_tokens: opts.maxTokens ?? 8192,
+    max_output_tokens: outputTokenLimit(opts),
+    ...(opts.cacheKey ? { prompt_cache_key: opts.cacheKey } : {}),
     ...(opts.schema
-      ? { text: { format: { type: "json_schema", name: "talentlaunch_response", strict: false, schema: opts.schema } } }
+      ? { text: { format: { type: "json_schema", name: schemaName, strict: isStrictJsonSchema(opts.schema), schema: opts.schema } } }
       : {}),
   });
   const output = Array.isArray(payload.output) ? payload.output.map(asRecord) : [];
@@ -565,13 +608,16 @@ async function callOpenAiResponses(candidate: RuntimeCandidate, opts: AiGenerate
 
 async function callOpenAiCompatible(candidate: RuntimeCandidate, opts: AiGenerateOptions): Promise<ProviderResult> {
   const useJsonMode = Boolean(opts.schema) && candidate.capabilities.json_mode !== false;
+  const system = opts.schema
+    ? `${opts.system}\nReturn only JSON matching this schema exactly:\n${JSON.stringify(opts.schema)}`
+    : opts.system;
   const payload = await postJson(candidate, `${candidate.baseUrl}/chat/completions`, {
     model: candidate.modelName,
     messages: [
-      { role: "system", content: opts.schema ? `${opts.system}\nReturn valid JSON only.` : opts.system },
+      { role: "system", content: system },
       { role: "user", content: opts.prompt },
     ],
-    max_tokens: opts.maxTokens ?? 8192,
+    max_tokens: outputTokenLimit(opts),
     stream: false,
     ...(useJsonMode ? { response_format: { type: "json_object" } } : {}),
   });
@@ -595,6 +641,50 @@ async function callProvider(candidate: RuntimeCandidate, opts: AiGenerateOptions
         : await callOpenAiCompatible(candidate, opts);
   if (!result.text) throw new ProviderRequestError(`${candidate.providerName} returned no text`, 502, "empty_response");
   return result;
+}
+
+async function callProviderObserved(
+  candidate: RuntimeCandidate,
+  opts: AiGenerateOptions,
+  agent: AiAgent,
+  attemptNumber: number,
+): Promise<ProviderResult> {
+  const feature = opts.feature ?? "default";
+  return startActiveObservation(
+    `talentlaunch.ai.${feature}`,
+    async (generation) => {
+      generation.update({
+        model: candidate.modelName,
+        version: AI_PROMPT_VERSION,
+        metadata: {
+          feature,
+          agent,
+          provider: candidate.providerSlug,
+          attempt: attemptNumber,
+          structured: Boolean(opts.schema),
+        },
+      });
+      try {
+        const result = await callProvider(candidate, opts);
+        generation.update({
+          usageDetails: { input: result.tokensIn, output: result.tokensOut },
+          costDetails: {
+            total: estimateAiCost(
+              result.tokensIn,
+              result.tokensOut,
+              candidate.inputCostPerMillion,
+              candidate.outputCostPerMillion,
+            ),
+          },
+        });
+        return result;
+      } catch (error) {
+        generation.update({ level: "ERROR", statusMessage: "Provider request failed" });
+        throw error;
+      }
+    },
+    { asType: "generation" },
+  );
 }
 
 async function withinProviderRateLimit(candidate: RuntimeCandidate): Promise<boolean> {
@@ -696,7 +786,34 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function orchestrateText(opts: AiGenerateOptions): Promise<string> {
+function requestFingerprint(opts: AiGenerateOptions, userId: string | undefined): string {
+  return createHash("sha256")
+    .update(userId ?? "anonymous")
+    .update("\0")
+    .update(opts.feature ?? "default")
+    .update("\0")
+    .update(opts.agent ?? "default")
+    .update("\0")
+    .update(opts.system)
+    .update("\0")
+    .update(opts.prompt)
+    .update("\0")
+    .update(JSON.stringify(opts.schema ?? null))
+    .update("\0")
+    .update(String(outputTokenLimit(opts)))
+    .update("\0")
+    .update(String(opts.thinkingBudget ?? "default"))
+    .update("\0")
+    .update(opts.cacheKey ?? "default")
+    .digest("base64url");
+}
+
+function defaultPromptCacheKey(feature: string, agent: AiAgent, userId: string | undefined): string {
+  const partition = createHash("sha256").update(userId ?? "shared").digest("hex").slice(0, 2);
+  return `talentlaunch:${feature}:${agent}:v${AI_PROMPT_VERSION}:${partition}`;
+}
+
+async function orchestrateTextUncached(opts: AiGenerateOptions, userId: string | undefined): Promise<string> {
   const feature = opts.feature ?? "default";
   const routing = await resolveRouting(feature, opts.agent);
   const eligibleCandidates = routing.candidates.filter((candidate) =>
@@ -707,7 +824,6 @@ export async function orchestrateText(opts: AiGenerateOptions): Promise<string> 
   }
 
   const requestId = randomUUID();
-  const userId = opts.userId ?? requestContext.getStore()?.userId;
   let attemptNumber = 0;
   let fallbackFrom: string | null = null;
   let lastError: Error | null = null;
@@ -729,8 +845,15 @@ export async function orchestrateText(opts: AiGenerateOptions): Promise<string> 
 
       const logId = await startAttemptLog(requestId, feature, routing.agent, routing.mode, candidate, attemptNumber, retry, fallbackFrom, userId);
       const startedAt = Date.now();
+      let attemptResult: ProviderResult | undefined;
       try {
-        const result = await callProvider(candidate, opts);
+        const result = await callProviderObserved(candidate, opts, routing.agent, attemptNumber);
+        attemptResult = result;
+        try {
+          opts.validateResponse?.(result.text);
+        } catch {
+          throw new ProviderRequestError(`${candidate.providerName} returned an invalid structured response`, 502, "invalid_response");
+        }
         const cost = estimateAiCost(
           result.tokensIn,
           result.tokensOut,
@@ -748,13 +871,16 @@ export async function orchestrateText(opts: AiGenerateOptions): Promise<string> 
           : new ProviderRequestError("AI provider request failed");
         const classification = classifyAiError(providerError.status, `${providerError.code ?? ""} ${providerError.message}`);
         const safeMessage = `${candidate.providerName} ${classification.kind} failure`;
+        const failedCost = attemptResult
+          ? estimateAiCost(attemptResult.tokensIn, attemptResult.tokensOut, candidate.inputCostPerMillion, candidate.outputCostPerMillion)
+          : undefined;
         await Promise.all([
           finishAttemptLog(
             logId,
             "failed",
             Date.now() - startedAt,
-            undefined,
-            undefined,
+            attemptResult,
+            failedCost,
             providerError.code ?? classification.kind,
             safeMessage,
           ),
@@ -773,6 +899,31 @@ export async function orchestrateText(opts: AiGenerateOptions): Promise<string> 
   }
 
   throw new Error(lastError?.message ?? "All configured AI providers failed.");
+}
+
+export async function orchestrateText(opts: AiGenerateOptions): Promise<string> {
+  if (!opts.system.trim() || !opts.prompt.trim()) throw new Error("AI system and prompt are required.");
+  if (opts.system.length > MAX_SYSTEM_CHARS) throw new Error("AI system prompt exceeds the configured limit.");
+  if (opts.prompt.length > MAX_PROMPT_CHARS) throw new Error("AI prompt exceeds the configured context limit.");
+
+  const feature = opts.feature ?? "default";
+  const userId = opts.userId ?? requestContext.getStore()?.userId;
+  const agent = routeAgent(feature, opts.agent);
+  const requestOpts = {
+    ...opts,
+    cacheKey: opts.cacheKey ?? defaultPromptCacheKey(feature, agent, userId),
+  };
+  const fingerprint = requestFingerprint(requestOpts, userId);
+  const existing = inFlightRequests.get(fingerprint);
+  if (existing) return existing;
+
+  const request = orchestrateTextUncached(requestOpts, userId);
+  inFlightRequests.set(fingerprint, request);
+  try {
+    return await request;
+  } finally {
+    if (inFlightRequests.get(fingerprint) === request) inFlightRequests.delete(fingerprint);
+  }
 }
 
 export async function isAiConfigured(): Promise<boolean> {

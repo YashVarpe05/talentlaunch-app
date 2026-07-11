@@ -1,3 +1,4 @@
+import { withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import type { ResumeReport } from "@/lib/resume-checker";
 import { attachCheckerReportPdf, getCheckerReport } from "@/lib/resume-checker-history";
@@ -34,7 +35,7 @@ function safeBase(name: unknown): string {
   return raw.replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").slice(0, 80) || "resume-checker-report";
 }
 
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const userId = await getAuthUserId();
   if (!userId) return json({ error: "Unauthorized" }, 401);
 
@@ -87,3 +88,5 @@ export async function POST(req: Request) {
     },
   });
 }
+
+export const POST = withApiContract(POSTHandler);

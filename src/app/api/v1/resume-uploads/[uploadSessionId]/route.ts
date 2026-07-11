@@ -1,3 +1,4 @@
+import { withApiContract } from "@/lib/api-contract";
 import { getResumeUploadSession } from "@/lib/resume-repository";
 import { handleResumeApiError, isResumeUuid, resumeData, resumeProblem } from "@/lib/resume-api";
 import { publicUploadSession } from "@/lib/resume-service";
@@ -5,7 +6,7 @@ import { getAuthUserId } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
-export async function GET(request: Request, context: { params: Promise<{ uploadSessionId: string }> }) {
+async function GETHandler(request: Request, context: { params: Promise<{ uploadSessionId: string }> }) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to view this upload.");
   try {
@@ -18,3 +19,5 @@ export async function GET(request: Request, context: { params: Promise<{ uploadS
     return handleResumeApiError(request, error);
   }
 }
+
+export const GET = withApiContract(GETHandler);

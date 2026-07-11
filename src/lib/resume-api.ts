@@ -1,31 +1,17 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
+import { apiData, apiProblem, apiRequestId, isApiUuid, readApiJson } from "./api-contract";
 import { ResumeFoundationUnavailableError, ResumeRepositoryError } from "./resume-repository";
 import { ResumeServiceError } from "./resume-service";
 
-const requestIds = new WeakMap<Request, string>();
-
-export function resumeRequestId(request: Request): string {
-  const existing = requestIds.get(request);
-  if (existing) return existing;
-  const supplied = request.headers.get("x-request-id")?.trim();
-  const requestId = supplied && /^[A-Za-z0-9._:-]{8,128}$/.test(supplied) ? supplied : randomUUID();
-  requestIds.set(request, requestId);
-  return requestId;
-}
+export const resumeRequestId = apiRequestId;
 
 export function isResumeUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+  return isApiUuid(value);
 }
 
 export function resumeData<T>(request: Request, data: T, status = 200, extraMeta: Record<string, unknown> = {}): NextResponse {
-  const response = NextResponse.json(
-    { data, meta: { requestId: resumeRequestId(request), schemaVersion: "1.0", ...extraMeta } },
-    { status },
-  );
-  response.headers.set("Cache-Control", "private, no-store");
-  return response;
+  return apiData(request, data, status, extraMeta);
 }
 
 export function resumeProblem(
@@ -36,37 +22,18 @@ export function resumeProblem(
   retryable = false,
   fieldErrors?: Record<string, string>,
 ): NextResponse {
-  const requestId = resumeRequestId(request);
-  const response = NextResponse.json(
-    {
-      type: `https://talentlaunch.dev/problems/${code.toLowerCase().replace(/_/g, "-")}`,
-      title: status >= 500 ? "Resume service unavailable" : "Resume request could not be completed",
-      status,
-      detail,
-      instance: new URL(request.url).pathname,
-      code,
-      error: detail,
-      requestId,
-      retryable,
-      ...(fieldErrors ? { fieldErrors } : {}),
-    },
-    { status },
-  );
-  response.headers.set("Cache-Control", "private, no-store");
-  return response;
+  return apiProblem(request, status, code, detail, retryable, fieldErrors);
 }
 
 export async function readResumeJson(request: Request, maxBytes = 16_384): Promise<Record<string, unknown>> {
-  const declared = Number(request.headers.get("content-length") ?? 0);
-  if (declared > maxBytes) throw new ResumeServiceError("UPLOAD_TOO_LARGE", "The request body is too large.", 413);
-  const text = await request.text();
-  if (Buffer.byteLength(text) > maxBytes) throw new ResumeServiceError("UPLOAD_TOO_LARGE", "The request body is too large.", 413);
   try {
-    const value = JSON.parse(text || "{}") as unknown;
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("object required");
-    return value as Record<string, unknown>;
-  } catch {
-    throw new ResumeServiceError("DOCUMENT_SCHEMA_INVALID", "The request body must be a JSON object.", 400);
+    return await readApiJson(request, maxBytes);
+  } catch (error) {
+    if (error instanceof Error && "status" in error && "code" in error) {
+      const apiError = error as Error & { status: number; code: string };
+      throw new ResumeServiceError(apiError.code === "PAYLOAD_TOO_LARGE" ? "UPLOAD_TOO_LARGE" : "DOCUMENT_SCHEMA_INVALID", apiError.message, apiError.status);
+    }
+    throw error;
   }
 }
 

@@ -1,13 +1,18 @@
+import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { getCurrentBaseResume, refreshCurrentBaseGithubScan } from "@/lib/base-resume";
 import { buildGithubEnrichmentChecks } from "@/lib/github-public-scan";
 import { getAuthUserId } from "@/lib/server-auth";
+import { buildCanonicalResumeDocument, normalizeCanonicalResumeDocument } from "@/lib/resume-foundation";
+import { enforceFixedWindowLimit } from "@/lib/usage";
 
 export const runtime = "nodejs";
 
-export async function POST() {
+async function POSTHandler(req: Request) {
   const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const limited = await enforceFixedWindowLimit(userId, "github_scan", 30, 60 * 60);
+  if (limited) return limited;
 
   const current = await getCurrentBaseResume(userId);
   if (!current) {
@@ -22,13 +27,21 @@ export async function POST() {
     if (!refreshed) {
       return NextResponse.json({ error: "No GitHub profile URL was detected in your Base Resume." }, { status: 400 });
     }
+    let document;
+    try {
+      document = normalizeCanonicalResumeDocument(current.parsed_data);
+    } catch {
+      document = buildCanonicalResumeDocument(current.resume_text, { source: "migration" }).document;
+    }
     return NextResponse.json({
       baseResume: refreshed.baseResume,
       githubScan: refreshed.githubScan,
-      checks: buildGithubEnrichmentChecks(current.resume_text, refreshed.githubScan),
+      checks: buildGithubEnrichmentChecks(document, refreshed.githubScan),
     });
   } catch (error) {
-    console.error("[resume/base/github-scan] refresh failed:", error);
+    apiLogError(req, "base_resume.github_scan_failed", error);
     return NextResponse.json({ error: "GitHub scan failed. Check the profile URL or try again shortly." }, { status: 502 });
   }
 }
+
+export const POST = withApiContract(POSTHandler);

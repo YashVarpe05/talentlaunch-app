@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import type { Category } from "./ai";
 import { CATEGORIES, parseCategory } from "./ai";
 import { getSupabaseAdmin } from "./supabase/admin";
+import { isMissingSchemaError } from "./supabase-errors";
 import {
   filesToJson,
   parseProjectFilesJson,
@@ -568,12 +569,23 @@ export async function updateAdminProjectTemplate(
     return { ok: true };
   }
 
-  const { data, error } = await supabase
+  const update = { ...validated.value, updated_at: new Date().toISOString() };
+  let result = await supabase
     .from("admin_project_templates")
-    .update({ ...validated.value, updated_at: new Date().toISOString() })
+    .update(update)
     .eq("id", templateId)
+    .is("deleted_at", null)
     .select("id")
     .maybeSingle();
+  if (result.error && isMissingSchemaError(result.error)) {
+    result = await supabase
+      .from("admin_project_templates")
+      .update(update)
+      .eq("id", templateId)
+      .select("id")
+      .maybeSingle();
+  }
+  const { data, error } = result;
   if (error) {
     console.error("[admin-projects] update failed:", error.message);
     return { ok: false, error: "Couldn't update the project template." };
@@ -582,7 +594,7 @@ export async function updateAdminProjectTemplate(
   return { ok: true };
 }
 
-export async function deleteAdminProjectTemplate(templateId: string): Promise<boolean> {
+export async function deleteAdminProjectTemplate(templateId: string, deletedBy?: string | null): Promise<boolean> {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
     const idx = devStore.templates.findIndex((template) => template.id === templateId);
@@ -592,14 +604,28 @@ export async function deleteAdminProjectTemplate(templateId: string): Promise<bo
     return true;
   }
 
-  const { data, error } = await supabase
+  const now = new Date().toISOString();
+  const softDelete = await supabase
+    .from("admin_project_templates")
+    .update({ is_active: false, deleted_at: now, deleted_by: deletedBy ?? null, updated_at: now })
+    .eq("id", templateId)
+    .is("deleted_at", null)
+    .select("id")
+    .maybeSingle();
+  if (!softDelete.error) return Boolean(softDelete.data);
+  if (!isMissingSchemaError(softDelete.error)) {
+    console.error("[admin-projects] soft delete failed:", softDelete.error.message);
+    return false;
+  }
+
+  const legacyDelete = await supabase
     .from("admin_project_templates")
     .delete()
     .eq("id", templateId)
     .select("id")
     .maybeSingle();
-  if (error) console.error("[admin-projects] delete failed:", error.message);
-  return !error && Boolean(data);
+  if (legacyDelete.error) console.error("[admin-projects] legacy delete failed:", legacyDelete.error.message);
+  return !legacyDelete.error && Boolean(legacyDelete.data);
 }
 
 export async function setAdminProjectTemplateActive(
@@ -618,12 +644,23 @@ export async function setAdminProjectTemplateActive(
     return { ok: true };
   }
 
-  const { data, error } = await supabase
+  const update = { is_active: isActive, updated_at: new Date().toISOString() };
+  let result = await supabase
     .from("admin_project_templates")
-    .update({ is_active: isActive, updated_at: new Date().toISOString() })
+    .update(update)
     .eq("id", templateId)
+    .is("deleted_at", null)
     .select("id")
     .maybeSingle();
+  if (result.error && isMissingSchemaError(result.error)) {
+    result = await supabase
+      .from("admin_project_templates")
+      .update(update)
+      .eq("id", templateId)
+      .select("id")
+      .maybeSingle();
+  }
+  const { data, error } = result;
   if (error) {
     console.error("[admin-projects] active toggle failed:", error.message);
     return { ok: false, error: "Couldn't update the project status." };
@@ -810,11 +847,21 @@ async function listAllStoredTemplates(): Promise<StoredTemplate[]> {
 
   const templates: StoredTemplate[] = [];
   for (let from = 0; ; from += PAGE_READ_SIZE) {
-    const { data, error } = await supabase
+    let result = await supabase
       .from("admin_project_templates")
       .select(TEMPLATE_COLUMNS)
+      .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .range(from, from + PAGE_READ_SIZE - 1);
+
+    if (result.error && isMissingSchemaError(result.error)) {
+      result = await supabase
+        .from("admin_project_templates")
+        .select(TEMPLATE_COLUMNS)
+        .order("created_at", { ascending: false })
+        .range(from, from + PAGE_READ_SIZE - 1);
+    }
+    const { data, error } = result;
 
     if (error || !data) {
       if (error) console.error("[admin-projects] list templates failed:", error.message);
@@ -830,11 +877,20 @@ async function getStoredTemplateById(templateId: string): Promise<StoredTemplate
   const supabase = getSupabaseAdmin();
   if (!supabase) return devStore.templates.find((template) => template.id === templateId) ?? null;
 
-  const { data } = await supabase
+  let result = await supabase
     .from("admin_project_templates")
     .select(TEMPLATE_COLUMNS)
     .eq("id", templateId)
+    .is("deleted_at", null)
     .maybeSingle();
+  if (result.error && isMissingSchemaError(result.error)) {
+    result = await supabase
+      .from("admin_project_templates")
+      .select(TEMPLATE_COLUMNS)
+      .eq("id", templateId)
+      .maybeSingle();
+  }
+  const { data } = result;
   return data ? rowToTemplate(data as Record<string, unknown>) : null;
 }
 

@@ -1,7 +1,15 @@
+import {
+  apiData,
+  apiLogError,
+  decodeApiOffsetCursor,
+  encodeApiOffsetCursor,
+  parseApiPagination,
+  withApiContract,
+} from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { getAuthUserId } from "@/lib/server-auth";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
-import { signResumeUrl } from "@/lib/resume-storage";
+import { signResumeUrls } from "@/lib/resume-storage";
 import { getBaseResumeResource, listResumeVersions, ResumeFoundationUnavailableError } from "@/lib/resume-repository";
 import { isMissingSchemaError } from "@/lib/supabase-errors";
 
@@ -20,31 +28,39 @@ type Row = {
 
 // GET → the signed-in user's last 20 resume checks: JD, before/after score,
 // and time-limited download links for the original upload + optimized export.
-export async function GET() {
+async function GETHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+  const { limit, cursor } = parseApiPagination(request, { limit: 20, maxLimit: 100 });
+  const offset = decodeApiOffsetCursor(cursor);
+
   const supabase = getSupabaseAdmin();
-  if (!supabase) return NextResponse.json({ items: [] });
+  if (!supabase) {
+    return apiData(request, { items: [], baseResume: null }, 200, {
+      pagination: { limit, nextCursor: null, hasMore: false },
+    });
+  }
 
   const baseQuery = () => supabase
     .from("resumes")
     .select("id, original_name, storage_path, optimized_path, ats_score, match_breakdown, created_at, job_descriptions ( title, category )")
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
-    .limit(20);
+    .range(offset, offset + limit);
   let result = await baseQuery().is("kind", null);
   if (result.error && isMissingSchemaError(result.error)) result = await baseQuery();
   const { data, error } = result;
 
   if (error) {
-    console.error("[resume/history] query failed:", error.message);
+    apiLogError(request, "resume_history.query_failed", error);
     return NextResponse.json({ error: "Could not load history." }, { status: 502 });
   }
 
-  const rows = (data ?? []) as unknown as Row[];
-  const items = await Promise.all(
-    rows.map(async (r) => ({
+  const rows = ((data ?? []) as unknown as Row[]).slice(0, limit);
+  const hasMore = (data?.length ?? 0) > limit;
+  const signedUrls = await signResumeUrls(rows.flatMap((row) => [row.storage_path, row.optimized_path].filter((path): path is string => Boolean(path))));
+  const items = rows.map((r) => ({
       id: r.id,
       title: r.job_descriptions?.title || "Untitled role",
       category: r.job_descriptions?.category ?? null,
@@ -52,10 +68,9 @@ export async function GET() {
       beforeScore: r.ats_score,
       afterScore: r.match_breakdown?.after_score ?? null,
       createdAt: r.created_at,
-      originalUrl: r.storage_path ? await signResumeUrl(r.storage_path) : null,
-      optimizedUrl: r.optimized_path ? await signResumeUrl(r.optimized_path) : null,
-    })),
-  );
+      originalUrl: r.storage_path ? signedUrls.get(r.storage_path) ?? null : null,
+      optimizedUrl: r.optimized_path ? signedUrls.get(r.optimized_path) ?? null : null,
+    }));
 
   let baseResume: {
     id: string;
@@ -90,9 +105,17 @@ export async function GET() {
     }
   } catch (foundationError) {
     if (!(foundationError instanceof ResumeFoundationUnavailableError)) {
-      console.error("[resume/history] foundation query failed:", foundationError instanceof Error ? foundationError.message : "unknown error");
+      apiLogError(request, "resume_history.foundation_query_failed", foundationError);
     }
   }
 
-  return NextResponse.json({ items, baseResume });
+  return apiData(request, { items, baseResume }, 200, {
+    pagination: {
+      limit,
+      nextCursor: hasMore ? encodeApiOffsetCursor(offset + limit) : null,
+      hasMore,
+    },
+  });
 }
+
+export const GET = withApiContract(GETHandler);

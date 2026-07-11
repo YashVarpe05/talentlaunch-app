@@ -199,3 +199,20 @@ export async function signResumeUrl(path: string, expiresIn = 3600, downloadName
   }
   return data.signedUrl;
 }
+
+/** Sign a group of private resume objects with one Storage API request. */
+export async function signResumeUrls(paths: string[], expiresIn = 3600): Promise<Map<string, string>> {
+  const safePaths = [...new Set(paths.filter(isSafeObjectPath))];
+  const supabase = getSupabaseAdmin();
+  if (!supabase || !safePaths.length) return new Map();
+  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrls(safePaths, expiresIn);
+  if (error) {
+    console.error("[resume-storage] batch sign failed:", error.message);
+    return new Map();
+  }
+  return new Map(
+    (data ?? [])
+      .filter((entry): entry is typeof entry & { path: string; signedUrl: string } => Boolean(entry.path && entry.signedUrl))
+      .map((entry) => [entry.path, entry.signedUrl]),
+  );
+}

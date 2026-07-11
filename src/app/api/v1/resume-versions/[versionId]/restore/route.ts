@@ -1,10 +1,11 @@
+import { withApiContract } from "@/lib/api-contract";
 import { restoreResumeVersion } from "@/lib/resume-repository";
 import { handleResumeApiError, isResumeUuid, resumeData, resumeProblem, resumeRequestId } from "@/lib/resume-api";
 import { getAuthUserId } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
-export async function POST(request: Request, context: { params: Promise<{ versionId: string }> }) {
+async function POSTHandler(request: Request, context: { params: Promise<{ versionId: string }> }) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to restore this resume version.");
   const idempotencyKey = request.headers.get("idempotency-key")?.trim();
@@ -20,3 +21,5 @@ export async function POST(request: Request, context: { params: Promise<{ versio
     return handleResumeApiError(request, error);
   }
 }
+
+export const POST = withApiContract(POSTHandler);

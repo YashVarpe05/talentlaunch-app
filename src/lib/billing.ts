@@ -4,6 +4,7 @@ import { recordAdminAudit } from "./admin-config";
 import type { PaidPlanId, Plan } from "./plans";
 import { getSubscriptionPlan, recordCouponRedemption, recordSubscriptionEvent, type BillingPeriod } from "./pricing";
 import { isMissingSchemaError } from "./supabase-errors";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 
 export type PaymentItemType = "plan" | "project_unlock";
 export type PaymentStatus = "created" | "paid" | "failed" | "refunded";
@@ -59,7 +60,7 @@ export async function upgradeUserPlan(
     source?: string;
   } = {},
 ): Promise<{ ok: boolean; applied: boolean }> {
-  if (process.env.PLAYWRIGHT_TEST === "true") {
+  if (isLocalPlaywrightRuntime()) {
     setMockUserPlan(userId, plan);
     return { ok: true, applied: true };
   }
@@ -130,7 +131,7 @@ export async function recordPayment(row: {
   status: PaymentStatus;
   metadata?: Record<string, unknown>;
 }): Promise<boolean> {
-  if (process.env.PLAYWRIGHT_TEST === "true") return true;
+  if (isLocalPlaywrightRuntime()) return true;
   const supabase = getSupabaseAdmin();
   if (!supabase) return false;
   const basePayload = {

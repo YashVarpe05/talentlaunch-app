@@ -1,9 +1,9 @@
 import "server-only";
 
 import { DEFAULT_BUILDER_SETTINGS, normalizeBuilderSettings, type ResumeBuilderSettings } from "./resume-templates";
-import { resumeTextToMarkdown } from "./resume-checker-builder";
 import { applyResumeVariantPatch, buildPresentationPatch, buildResumeVariantPatch, compareResumeVariant, type ResumeVariantPatch } from "./resume-variants";
 import { getBaseResumeResource, getResumeVersion, listResumeVersions } from "./resume-repository";
+import { buildCanonicalResumeDocument, resumeDocumentToMarkdown, type CanonicalResumeDocument } from "./resume-foundation";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
 
@@ -14,6 +14,7 @@ export type ResumeBuilderDraft = {
   baseVersionId: string;
   title: string;
   markdown: string;
+  document: CanonicalResumeDocument;
   settings: ResumeBuilderSettings;
   hiddenSections: Record<string, string>;
   updatedAt: string;
@@ -58,7 +59,16 @@ async function currentBase(userId: string) {
   if (!lineage?.currentVersionId) throw new ResumeBuilderError("BASE_RESUME_REQUIRED", "Upload a Base Resume before opening the Builder.", 404);
   const version = await getResumeVersion(userId, lineage.currentVersionId);
   if (!version) throw new ResumeBuilderError("BASE_RESUME_REQUIRED", "The current Base Resume version is unavailable.", 404);
-  return { lineage, version, markdown: resumeTextToMarkdown(version.documentText) };
+  return { lineage, version, markdown: resumeDocumentToMarkdown(version.document) };
+}
+
+function builderDocument(markdown: string, base: CanonicalResumeDocument, settings: ResumeBuilderSettings): CanonicalResumeDocument {
+  const document = buildCanonicalResumeDocument(markdown, {
+    documentId: base.documentId,
+    originalName: base.metadata.originalName,
+    source: "builder",
+  }).document;
+  return { ...document, presentation: settings };
 }
 
 function variantSummary(row: Record<string, unknown>): ResumeVariantSummary {
@@ -93,15 +103,17 @@ export async function getResumeBuilderState(userId: string) {
   ]);
   if (draftResult.error && !isMissingSchemaError(draftResult.error)) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The Resume Builder draft could not be loaded.", 503);
   const row = draftResult.data;
+  const draftSettings = normalizeBuilderSettings(row?.builder_settings);
   const currentDraft = row?.status === "active" && row.base_version_id === base.version.id ? {
     id: String(row.id), baseResumeId: String(row.base_resume_id), baseVersionId: String(row.base_version_id), title: String(row.title),
-    markdown: String(row.builder_markdown), settings: normalizeBuilderSettings(row.builder_settings), hiddenSections: hiddenSections(row.hidden_sections), updatedAt: String(row.updated_at),
+    markdown: String(row.builder_markdown), document: builderDocument(String(row.builder_markdown), base.version.document, draftSettings), settings: draftSettings, hiddenSections: hiddenSections(row.hidden_sections), updatedAt: String(row.updated_at),
   } satisfies ResumeBuilderDraft : null;
   return {
     baseResumeId: base.lineage.id,
     baseVersionId: base.version.id,
     baseVersionNumber: base.version.versionNumber,
     baseMarkdown: base.markdown,
+    baseDocument: base.version.document,
     baseContentHash: base.version.contentHash,
     draft: currentDraft,
     staleDraft: Boolean(row && !currentDraft),
@@ -126,7 +138,7 @@ async function saveResumeBuilderDraftForBase(
     builder_markdown: markdown, builder_settings: settings, hidden_sections: hidden, status: "active", updated_at: new Date().toISOString(),
   }, { onConflict: "user_id,base_resume_id" }).select("id, base_resume_id, base_version_id, title, builder_markdown, builder_settings, hidden_sections, updated_at").single();
   if (error || !data) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The draft could not be saved.", 503);
-  return { id: String(data.id), baseResumeId: String(data.base_resume_id), baseVersionId: String(data.base_version_id), title: String(data.title), markdown: String(data.builder_markdown), settings: normalizeBuilderSettings(data.builder_settings), hiddenSections: hiddenSections(data.hidden_sections), updatedAt: String(data.updated_at) };
+  return { id: String(data.id), baseResumeId: String(data.base_resume_id), baseVersionId: String(data.base_version_id), title: String(data.title), markdown: String(data.builder_markdown), document: builderDocument(String(data.builder_markdown), base.version.document, settings), settings: normalizeBuilderSettings(data.builder_settings), hiddenSections: hiddenSections(data.hidden_sections), updatedAt: String(data.updated_at) };
 }
 
 export async function saveResumeBuilderDraft(input: { userId: string; baseVersionId: string; title: string; markdown: string; settings: unknown; hiddenSections: unknown }): Promise<ResumeBuilderDraft> {
@@ -182,11 +194,13 @@ async function loadResumeVariant(userId: string, variantId: string) {
   if (error || !data) throw new ResumeBuilderError("VARIANT_NOT_FOUND", "Resume Variant not found.", 404);
   const version = await getResumeVersion(userId, String(data.base_version_id));
   if (!version) throw new ResumeBuilderError("VARIANT_NOT_FOUND", "The variant's Base Resume version is unavailable.", 404);
-  const baseMarkdown = resumeTextToMarkdown(version.documentText);
+  const baseMarkdown = resumeDocumentToMarkdown(version.document);
   const patch = data.content_patch as ResumeVariantPatch;
+  const markdown = applyResumeVariantPatch(baseMarkdown, patch);
+  const settings = normalizeBuilderSettings({ ...DEFAULT_BUILDER_SETTINGS, ...(data.presentation_patch as object) });
   const variant = {
     ...variantSummary(data), baseResumeId: String(data.base_resume_id), baseVersionNumber: version.versionNumber,
-    markdown: applyResumeVariantPatch(baseMarkdown, patch), settings: normalizeBuilderSettings({ ...DEFAULT_BUILDER_SETTINGS, ...(data.presentation_patch as object) }),
+    markdown, document: builderDocument(markdown, version.document, settings), settings,
     comparison: compareResumeVariant(baseMarkdown, patch), tailoringReport: data.tailoring_report ?? null, createdAt: String(data.created_at),
   };
   return { variant, sourceMarkdown: baseMarkdown };

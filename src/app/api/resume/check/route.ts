@@ -1,3 +1,4 @@
+import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { extractResumeDocument } from "@/lib/resume-document-extractors";
 import type { ExtractedResumeDocument } from "@/lib/resume-parser-types";
@@ -9,7 +10,6 @@ import { AiBusyError, generateResumeRedFlags, matchResumeDeterministic } from "@
 import { saveBaseResume, updateBaseResumeAnalysisProjection } from "@/lib/base-resume";
 import { buildGithubEnrichmentChecks, computeGithubJdMatchScore, scanGithubPublicProfile } from "@/lib/github-public-scan";
 import { buildRuleReport, normalizeTargetRole, withExtraChecks, type CheckResult } from "@/lib/resume-checker";
-import { resumeTextToMarkdown } from "@/lib/resume-checker-builder";
 import { buildJobMatchChecks, buildJobMatchIntelligence } from "@/lib/resume-job-intelligence";
 import { saveCheckerReport, updateCheckerReportAnalysis } from "@/lib/resume-checker-history";
 import { unsavedCheckerHistoryWarning } from "@/lib/resume-checker-persistence";
@@ -23,13 +23,14 @@ import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
 import { withAiRequestContext } from "@/lib/llm";
 import { isResumeUuid } from "@/lib/resume-api";
+import { resumeDocumentToMarkdown } from "@/lib/resume-foundation";
 
 export const runtime = "nodejs";
 
 // POST (multipart) { resume: File } OR { resumeText: string }
 // The checked resume becomes the user's current Base Resume when persistence
 // is configured. LinkedIn is URL reachability-only; GitHub is public read-only enrichment.
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const user = await ensureAppUser();
@@ -55,7 +56,7 @@ export async function POST(req: Request) {
 
   if (resumeTextField) {
     if (resumeTextField.length > MAX_TEXT_CHARS) {
-      return NextResponse.json({ error: "Resume text too large." }, { status: 400 });
+      return NextResponse.json({ error: "Resume text too large." }, { status: 413 });
     }
     resumeText = resumeTextField;
     const draftFilename = String(form.get("filename") ?? "")
@@ -72,7 +73,7 @@ export async function POST(req: Request) {
     }
   } else if (file instanceof File) {
     if (file.size > MAX_UPLOAD_BYTES) {
-      return NextResponse.json({ error: "File too large (max 5 MB)." }, { status: 400 });
+      return NextResponse.json({ error: "File too large (max 5 MB)." }, { status: 413 });
     }
     try {
       fileBytes = new Uint8Array(await file.arrayBuffer());
@@ -111,51 +112,56 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: parserResult.validation.issues.find((issue) => issue.severity === "error")?.message ?? "The resume could not be normalized safely." }, { status: 422 });
   }
 
-  const ruleReport = buildRuleReport({ resumeText, file: fileMeta, targetRole });
-  let redFlagsNote: string | undefined;
+  const resumeDocument = parserResult.document;
+  const ruleReport = buildRuleReport({ resumeText, document: resumeDocument, file: fileMeta, targetRole });
   const extra: CheckResult[] = [];
   const links = extractResumeProfileLinks(resumeText);
-  const githubScan = await scanGithubPublicProfile({
+  const githubScanPromise = scanGithubPublicProfile({
     githubUrl: links.github?.url,
     username: links.github?.username,
     resumeText,
-  }).catch((error) => {
-    console.error("[resume/check] github public scan failed:", error);
-    redFlagsNote = "GitHub public scan is temporarily unavailable. Your resume report still ran.";
-    return null;
-  });
-  extra.push(...buildGithubEnrichmentChecks(resumeText, githubScan, jobDescription));
+    document: resumeDocument,
+  }).then((scan) => ({ scan, note: "" })).catch((error) => {
+      apiLogError(req, "resume_check.github_scan_failed", error);
+      return { scan: null, note: "GitHub public scan is temporarily unavailable. Your resume report still ran." };
+    });
+  const aiChecksPromise = (async (): Promise<{ checks: CheckResult[]; note: string }> => {
+    const overLimit = await enforceDailyLimit(userId, user?.current_plan ?? "free", "resume_check");
+    if (overLimit) {
+      return { checks: [], note: "Daily AI limit reached - the checks above are your full report. AI analysis resets tomorrow." };
+    }
+    try {
+      const checks = await withAiRequestContext(userId, () =>
+        generateResumeRedFlags({ resumeText, document: resumeDocument, targetRole }),
+      );
+      return { checks, note: "" };
+    } catch (error) {
+      if (error instanceof AiBusyError) {
+        return { checks: [], note: "AI credibility and interview-risk analysis is busy right now - the checks above are ready; try again in a minute." };
+      }
+      apiLogError(req, "resume_check.red_flags_failed", error);
+      return { checks: [], note: "AI red-flag analysis is temporarily unavailable." };
+    }
+  })();
+
+  let jobMatchNote = "";
   let jobMatch: ReturnType<typeof buildJobMatchIntelligence> | null = null;
   if (jobDescription) {
     try {
       const match = matchResumeDeterministic({ resumeText, jdText: jobDescription });
-      jobMatch = buildJobMatchIntelligence({ resumeText, jobDescription, targetRole, match });
+      jobMatch = buildJobMatchIntelligence({ document: resumeDocument, jobDescription, targetRole, match });
       extra.push(...buildJobMatchChecks(jobMatch));
     } catch (error) {
-      console.error("[resume/check] job match failed:", error);
-      redFlagsNote = [redFlagsNote, "Job-description matching is temporarily unavailable; the rest of the report is complete."].filter(Boolean).join(" ");
+      apiLogError(req, "resume_check.job_match_failed", error);
+      jobMatchNote = "Job-description matching is temporarily unavailable; the rest of the report is complete.";
     }
   }
 
-  const overLimit = await enforceDailyLimit(userId, user?.current_plan ?? "free", "resume_check");
-  if (overLimit) {
-    redFlagsNote = "Daily AI limit reached - the checks above are your full report. AI analysis resets tomorrow.";
-  } else {
-    try {
-      extra.push(...(await withAiRequestContext(userId, () =>
-        generateResumeRedFlags({ resumeText, targetRole }),
-      )));
-    } catch (e) {
-      if (e instanceof AiBusyError) {
-        redFlagsNote = "AI credibility and interview-risk analysis is busy right now - the checks above are ready; try again in a minute.";
-      } else {
-        console.error("[resume/check] red flags failed:", e);
-        redFlagsNote = "AI red-flag analysis is temporarily unavailable.";
-      }
-    }
-  }
+  const [{ scan: githubScan, note: githubNote }, aiResult] = await Promise.all([githubScanPromise, aiChecksPromise]);
+  extra.push(...buildGithubEnrichmentChecks(resumeDocument, githubScan, jobDescription), ...aiResult.checks);
+  const redFlagsNote = [githubNote, jobMatchNote, aiResult.note].filter(Boolean).join(" ") || undefined;
 
-  const jdMatchScore = jobMatch?.score ?? computeGithubJdMatchScore(resumeText, githubScan, jobDescription);
+  const jdMatchScore = jobMatch?.score ?? computeGithubJdMatchScore(resumeDocument, githubScan, jobDescription);
   const legacyReport = {
     ...withExtraChecks(ruleReport, extra),
     jdMatchScore,
@@ -166,7 +172,7 @@ export async function POST(req: Request) {
     runResumeIntelligence({ parserResult, targetRole, jobDescription, file: fileMeta }),
   );
   report = { ...report, resumeSnapshot: buildResumeReportSnapshot(parserResult) };
-  const builderMarkdown = draftOnly ? resumeText : resumeTextToMarkdown(resumeText);
+  const builderMarkdown = draftOnly ? resumeText : resumeDocumentToMarkdown(resumeDocument);
   let baseResume: Awaited<ReturnType<typeof saveBaseResume>> | null = null;
   let reportId: string | null = null;
 
@@ -217,6 +223,7 @@ export async function POST(req: Request) {
       originalName: fileMeta?.filename ?? null,
       resumeText,
       builderMarkdown,
+      resumeDocument,
       report,
       redFlagsNote,
       builderSettings: DEFAULT_BUILDER_SETTINGS,
@@ -233,6 +240,7 @@ export async function POST(req: Request) {
     intelligence: report.intelligence,
     redFlagsNote,
     resumeText,
+    resumeDocument,
     builderMarkdown,
     builderSettings: DEFAULT_BUILDER_SETTINGS,
     targetRole,
@@ -244,3 +252,5 @@ export async function POST(req: Request) {
     historyWarning: reportId ? null : unsavedCheckerHistoryWarning(),
   });
 }
+
+export const POST = withApiContract(POSTHandler);

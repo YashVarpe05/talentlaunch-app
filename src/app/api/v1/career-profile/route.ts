@@ -1,3 +1,4 @@
+import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { CareerIntelligenceError, getCareerIntelligence } from "@/lib/career-service";
 import { readResumeJson, resumeData, resumeProblem } from "@/lib/resume-api";
 import { getAuthUserId } from "@/lib/server-auth";
@@ -6,11 +7,11 @@ export const runtime = "nodejs";
 
 function failure(request: Request, error: unknown) {
   if (error instanceof CareerIntelligenceError) return resumeProblem(request, error.status, error.code, error.message, error.status >= 500);
-  console.error("[career-profile] request failed", { message: error instanceof Error ? error.message : "unknown" });
+  apiLogError(request, "career_profile.request_failed", error);
   return resumeProblem(request, 503, "DEPENDENCY_UNAVAILABLE", "Career Intelligence is temporarily unavailable.", true);
 }
 
-export async function GET(request: Request) {
+async function GETHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to view Career Intelligence.");
   try {
@@ -20,7 +21,7 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
+async function POSTHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to update Career Intelligence.");
   try {
@@ -30,3 +31,6 @@ export async function POST(request: Request) {
     return failure(request, error);
   }
 }
+
+export const GET = withApiContract(GETHandler);
+export const POST = withApiContract(POSTHandler);

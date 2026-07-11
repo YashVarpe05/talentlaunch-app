@@ -1,3 +1,4 @@
+import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { after } from "next/server";
 import { requireFeature } from "@/lib/users";
 import { markdownToDocx } from "@/lib/resume-docx";
@@ -8,6 +9,7 @@ import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { removeResumeFiles, storeResumeFile } from "@/lib/resume-storage";
 import { markdownToBlocks } from "@/lib/resume-blocks";
 import { handleResumeApiError, isResumeUuid, readResumeJson } from "@/lib/resume-api";
+import { buildCanonicalResumeDocument, normalizeCanonicalResumeDocument, resumeDocumentToMarkdown } from "@/lib/resume-foundation";
 
 export const runtime = "nodejs";
 
@@ -17,8 +19,8 @@ const json = (data: unknown, status: number) =>
 // POST { markdown, filename?, resumeId?, afterScore? } → .docx download
 //   ?format=md → raw markdown
 //   ?format=pdf&template=classic|modern → PDF (@react-pdf/renderer)
-export async function POST(req: Request) {
-  const gate = await requireFeature("resume_export");
+async function POSTHandler(req: Request) {
+  const gate = await requireFeature("resume_export", req);
   if (gate.response) return gate.response;
 
   let body: Record<string, unknown>;
@@ -27,12 +29,21 @@ export async function POST(req: Request) {
   } catch (error) {
     return handleResumeApiError(req, error);
   }
-  const { markdown, filename, resumeId, afterScore, options } = body;
-  if (typeof markdown !== "string" || !markdown.trim()) {
-    return json({ error: "markdown required" }, 400);
+  const { filename, resumeId, afterScore, options } = body;
+  let document;
+  try {
+    document = body.document
+      ? normalizeCanonicalResumeDocument(body.document)
+      : typeof body.markdown === "string" && body.markdown.trim()
+        ? buildCanonicalResumeDocument(body.markdown, { originalName: typeof filename === "string" ? filename : null, source: "builder" }).document
+        : null;
+  } catch {
+    return json({ error: "document must match the canonical Resume JSON schema" }, 400);
   }
+  if (!document) return json({ error: "document or markdown required" }, 400);
+  const markdown = typeof body.markdown === "string" && body.markdown.trim() ? body.markdown : resumeDocumentToMarkdown(document);
   if (markdown.length > MAX_TEXT_CHARS) {
-    return json({ error: "Document too large to export." }, 400);
+    return json({ error: "Document too large to export." }, 413);
   }
   const params = new URL(req.url).searchParams;
   const format = params.get("format");
@@ -51,8 +62,10 @@ export async function POST(req: Request) {
       },
     });
   }
+  const pdfOptions = parseResumePdfOptions(options);
+  document = { ...document, presentation: pdfOptions };
   if (format === "json") {
-    return new Response(JSON.stringify({ schemaVersion: "1.0", markdown, blocks: markdownToBlocks(markdown) }, null, 2), {
+    return new Response(JSON.stringify(document, null, 2), {
       headers: { "Content-Type": "application/json; charset=utf-8", "Content-Disposition": `attachment; filename="${base}.json"` },
     });
   }
@@ -62,7 +75,6 @@ export async function POST(req: Request) {
   }
 
   const isPdf = format === "pdf";
-  const pdfOptions = parseResumePdfOptions(options);
   const buffer = isPdf
     ? await markdownToPdf(markdown, {
         template: pdfOptions.template ?? parsePdfTemplate(params.get("template")),
@@ -79,7 +91,7 @@ export async function POST(req: Request) {
     // function alive for it — a bare floating promise can be frozen mid-write
     // on serverless.
     const userId = gate.user.id;
-    after(() => persistExport(resumeId, userId, `${base}.${ext}`, buffer, contentType, afterScore));
+    after(() => persistExport(req, resumeId, userId, `${base}.${ext}`, buffer, contentType, afterScore));
   }
 
   return new Response(new Uint8Array(buffer), {
@@ -93,6 +105,7 @@ export async function POST(req: Request) {
 /** Stash the exported file + latest "after" score against the resume's
  *  history row. Fire-and-forget — never delays the download response. */
 async function persistExport(
+  request: Request,
   resumeId: string,
   userId: string,
   filename: string,
@@ -125,6 +138,8 @@ async function persistExport(
       }
     }
   } catch (e) {
-    console.error("[resume/export] history persist failed:", e);
+    apiLogError(request, "resume_export.history_persist_failed", e);
   }
 }
+
+export const POST = withApiContract(POSTHandler);

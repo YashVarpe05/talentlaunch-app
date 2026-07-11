@@ -1,3 +1,4 @@
+import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { AiBusyError, generateCoverLetter } from "@/lib/ai";
 import { requireFeature } from "@/lib/users";
@@ -10,8 +11,8 @@ export const runtime = "nodejs";
 
 // POST { resumeText, jdText, company?, role? } → { coverLetter }
 // Paid (part of the resume optimization flow); rate-limited per plan.
-export async function POST(req: Request) {
-  const gate = await requireFeature("cover_letter");
+async function POSTHandler(req: Request) {
+  const gate = await requireFeature("cover_letter", req);
   if (gate.response) return gate.response;
 
   let body: Record<string, unknown>;
@@ -29,7 +30,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "A job description is required." }, { status: 400 });
   }
   if (resumeText.length > MAX_TEXT_CHARS || jdText.length > MAX_TEXT_CHARS) {
-    return NextResponse.json({ error: "Input too large." }, { status: 400 });
+    return NextResponse.json({ error: "Input too large." }, { status: 413 });
   }
 
   const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "cover_letter");
@@ -49,7 +50,9 @@ export async function POST(req: Request) {
     if (e instanceof AiBusyError) {
       return NextResponse.json({ error: e.message }, { status: 503 });
     }
-    console.error("[resume/cover-letter] failed:", e);
+    apiLogError(req, "resume_cover_letter.failed", e);
     return NextResponse.json({ error: "Cover letter is unavailable — try again." }, { status: 502 });
   }
 }
+
+export const POST = withApiContract(POSTHandler);

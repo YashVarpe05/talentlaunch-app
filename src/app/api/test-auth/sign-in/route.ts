@@ -1,4 +1,6 @@
+import { withApiContract } from "@/lib/api-contract";
 import { NextRequest, NextResponse } from "next/server";
+import { isLocalPlaywrightRuntime } from "@/lib/runtime-mode";
 
 const MOCK_USER_ID = "test_playwright_user";
 
@@ -10,12 +12,12 @@ function hostName(host: string | null): string {
 
 function isLocalPlaywrightRequest(req: NextRequest): boolean {
   return (
-    process.env.PLAYWRIGHT_TEST === "true" &&
+    isLocalPlaywrightRuntime() &&
     ["localhost", "127.0.0.1", "::1"].includes(hostName(req.headers.get("host")))
   );
 }
 
-export async function POST(req: NextRequest) {
+async function POSTHandler(req: NextRequest) {
   if (!isLocalPlaywrightRequest(req)) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
@@ -23,7 +25,11 @@ export async function POST(req: NextRequest) {
   const response = NextResponse.redirect(new URL("/dashboard", req.url), { status: 303 });
   response.cookies.set("mock_user", MOCK_USER_ID, {
     path: "/",
+    httpOnly: true,
     sameSite: "lax",
+    maxAge: 60 * 60,
   });
   return response;
 }
+
+export const POST = withApiContract(POSTHandler);

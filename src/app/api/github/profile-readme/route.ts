@@ -1,3 +1,4 @@
+import { apiLogError, readApiJson, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { getAuthUserId } from "@/lib/server-auth";
 import { ensureProfileRepo, isGithubConfigured, isGithubDevModeAllowed, listRepos, pushFiles } from "@/lib/github";
@@ -14,19 +15,22 @@ export const runtime = "nodejs";
 // POST { action: "push", markdown }  → { repoUrl, commitSha }
 // Generates/pushes the special USERNAME/USERNAME profile README from the
 // user's REAL repos. Free connected feature; generation is rate-limited.
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const user = await ensureAppUser();
 
-  const body = await req.json().catch(() => ({}));
-  const action = body.action === "push" ? "push" : "generate";
+  const body = await readApiJson(req, MAX_TEXT_CHARS + 4_096);
+  if (body.action !== "generate" && body.action !== "push") {
+    return NextResponse.json({ error: "action must be generate or push." }, { status: 400 });
+  }
+  const action = body.action;
 
   const configured = await isGithubConfigured();
   const devMode = !configured && isGithubDevModeAllowed();
   const integration = await getIntegration(userId) ?? (devMode ? { username: "dev-user", token: "" } : null);
   if (!integration) {
-    return NextResponse.json({ error: "Connect your GitHub account first." }, { status: 400 });
+    return NextResponse.json({ error: "Connect your GitHub account first." }, { status: 409 });
   }
 
   if (action === "generate") {
@@ -56,15 +60,18 @@ export async function POST(req: Request) {
       return NextResponse.json({ markdown, username: integration.username });
     } catch (error) {
       if (error instanceof AiBusyError) return NextResponse.json({ error: error.message }, { status: 503 });
-      console.error("[github/profile-readme] generate failed:", error);
+      apiLogError(req, "github.profile_readme_generate_failed", error);
       return NextResponse.json({ error: "Couldn't read your repos — try again shortly." }, { status: 502 });
     }
   }
 
   // ── push ──
-  const markdown = String(body.markdown ?? "");
+  if (typeof body.markdown !== "string") {
+    return NextResponse.json({ error: "markdown must be a string." }, { status: 400 });
+  }
+  const markdown = body.markdown;
   if (!markdown.trim()) return NextResponse.json({ error: "Nothing to push." }, { status: 400 });
-  if (markdown.length > MAX_TEXT_CHARS) return NextResponse.json({ error: "README too large." }, { status: 400 });
+  if (markdown.length > MAX_TEXT_CHARS) return NextResponse.json({ error: "README too large." }, { status: 413 });
 
   if (!configured) {
     if (!devMode) {
@@ -86,7 +93,9 @@ export async function POST(req: Request) {
     );
     return NextResponse.json({ repoUrl: repo.html_url, commitSha });
   } catch (e) {
-    console.error("[github/profile-readme] push failed:", e);
+    apiLogError(req, "github.profile_readme_push_failed", e);
     return NextResponse.json({ error: "GitHub push failed — please try again." }, { status: 502 });
   }
 }
+
+export const POST = withApiContract(POSTHandler);

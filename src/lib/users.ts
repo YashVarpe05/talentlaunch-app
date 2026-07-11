@@ -1,11 +1,12 @@
 import { cache } from "react";
-import { NextResponse } from "next/server";
+import { apiProblem } from "./api-contract";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { planAllows, type Feature, type Plan } from "./plans";
 import { getMockUserPlan } from "./mock-db";
 import { getAuthUserId, getCurrentServerUser } from "./server-auth";
 import { isMissingSchemaError } from "./supabase-errors";
 import { configuredPlanAllows } from "./pricing";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 
 export type { Plan };
 
@@ -63,7 +64,7 @@ export const ensureAppUser = cache(async (): Promise<AppUser | null> => {
     id: user.id,
     email,
     name,
-    current_plan: process.env.PLAYWRIGHT_TEST === "true" ? getMockUserPlan(user.id) : "free",
+    current_plan: isLocalPlaywrightRuntime() ? getMockUserPlan(user.id) : "free",
     account_status: "active",
     subscription_status: "inactive",
     plan_expires_at: null,
@@ -155,23 +156,21 @@ export const ensureAppUser = cache(async (): Promise<AppUser | null> => {
  */
 export async function requireFeature(
   feature: Feature,
-): Promise<{ user: AppUser; response?: never } | { user?: never; response: NextResponse }> {
+  request: Request,
+): Promise<{ user: AppUser; response?: never } | { user?: never; response: Response }> {
   const userId = await getAuthUserId();
   if (!userId) {
-    return { response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
+    return { response: apiProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to use this feature.") };
   }
   const user = await ensureAppUser();
   if (!user || user.account_status !== "active") {
     return {
-      response: NextResponse.json({ error: "This account is not active." }, { status: 403 }),
+      response: apiProblem(request, 403, "ACCOUNT_INACTIVE", "This account is not active."),
     };
   }
   if (!(await appUserAllowsConfiguredFeature(user, feature))) {
     return {
-      response: NextResponse.json(
-        { error: "This feature needs a paid plan — see Billing." },
-        { status: 403 },
-      ),
+      response: apiProblem(request, 403, "FEATURE_NOT_AVAILABLE", "This feature needs a paid plan. See Billing."),
     };
   }
   return { user };

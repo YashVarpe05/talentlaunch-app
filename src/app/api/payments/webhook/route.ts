@@ -1,9 +1,14 @@
+import { apiProblem, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 import { verifyWebhookSignature } from "@/lib/razorpay";
 import { activatePaidPlan, getPaymentByOrderId, markPaymentPaid, recordPayment } from "@/lib/billing";
 import { getTemplateForUser } from "@/lib/admin-projects";
 import { grantProjectUnlock } from "@/lib/project-unlocks";
 import { recordAdminAudit } from "@/lib/admin-config";
+import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { isMissingSchemaError } from "@/lib/supabase-errors";
+import { isLocalPlaywrightRuntime } from "@/lib/runtime-mode";
 
 export const runtime = "nodejs";
 
@@ -16,6 +21,67 @@ type RazorpayWebhookEntity = {
   currency?: string;
   notes?: Record<string, string>;
 };
+
+type WebhookClaim = "claimed" | "duplicate" | "in_progress" | "untracked";
+
+async function claimWebhookEvent(eventId: string, eventType: string, raw: string): Promise<WebhookClaim> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    if (process.env.NODE_ENV === "production" && !isLocalPlaywrightRuntime()) throw new Error("Webhook replay storage is unavailable.");
+    return "untracked";
+  }
+  const { error } = await supabase.from("payment_webhook_events").insert({
+    event_id: eventId,
+    event_type: eventType.slice(0, 120),
+    payload_sha256: createHash("sha256").update(raw).digest("hex"),
+    status: "processing",
+  });
+  if (!error) return "claimed";
+  if (error.code === "23505") {
+    const existing = await supabase
+      .from("payment_webhook_events")
+      .select("status, created_at")
+      .eq("event_id", eventId)
+      .maybeSingle();
+    if (existing.error) throw existing.error;
+    if (existing.data?.status === "processed") return "duplicate";
+    const staleBefore = new Date(Date.now() - 5 * 60_000).toISOString();
+    if (existing.data?.created_at && String(existing.data.created_at) < staleBefore) {
+      const reclaimed = await supabase
+        .from("payment_webhook_events")
+        .update({ created_at: new Date().toISOString() })
+        .eq("event_id", eventId)
+        .eq("status", "processing")
+        .lt("created_at", staleBefore)
+        .select("event_id")
+        .maybeSingle();
+      if (reclaimed.error) throw reclaimed.error;
+      if (reclaimed.data) return "claimed";
+    }
+    return "in_progress";
+  }
+  if (isMissingSchemaError(error)) {
+    if (process.env.NODE_ENV === "production" && !isLocalPlaywrightRuntime()) throw error;
+    return "untracked";
+  }
+  throw error;
+}
+
+async function finishWebhookEvent(eventId: string): Promise<void> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  const { error } = await supabase
+    .from("payment_webhook_events")
+    .update({ status: "processed", processed_at: new Date().toISOString() })
+    .eq("event_id", eventId);
+  if (error) throw error;
+}
+
+async function releaseWebhookEvent(eventId: string): Promise<void> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  await supabase.from("payment_webhook_events").delete().eq("event_id", eventId).eq("status", "processing");
+}
 
 function webhookMoney(
   payment: RazorpayWebhookEntity | undefined,
@@ -31,7 +97,7 @@ function webhookMoney(
 // Razorpay → us. The SOURCE OF TRUTH for unlocking a plan.
 // Configure this URL + secret in the Razorpay dashboard (Settings → Webhooks),
 // subscribe to `payment.captured` and `order.paid`.
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const contentLength = Number(req.headers.get("content-length") ?? 0);
   if (contentLength > MAX_WEBHOOK_BYTES) {
     return NextResponse.json({ error: "Payload too large" }, { status: 413 });
@@ -50,7 +116,7 @@ export async function POST(req: Request) {
       severity: "critical",
       reason: "Invalid Razorpay webhook signature.",
     });
-    return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
+    return apiProblem(req, 401, "INVALID_WEBHOOK_SIGNATURE", "The webhook signature is invalid.");
   }
 
   let event: {
@@ -62,6 +128,7 @@ export async function POST(req: Request) {
   };
   try {
     event = JSON.parse(raw);
+    if (!event || typeof event !== "object") throw new Error("object required");
   } catch {
     await recordAdminAudit(null, "payment.webhook_rejected", "payment", null, {
       module: "payments",
@@ -73,6 +140,17 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Bad JSON" }, { status: 400 });
   }
 
+  const eventId = req.headers.get("x-razorpay-event-id")?.trim() ?? "";
+  if (!/^[A-Za-z0-9_-]{8,200}$/.test(eventId)) {
+    return apiProblem(req, 400, "INVALID_WEBHOOK_EVENT_ID", "The webhook event ID is missing or invalid.");
+  }
+  const claim = await claimWebhookEvent(eventId, event.event ?? "unknown", raw);
+  if (claim === "duplicate") return NextResponse.json({ received: true, duplicate: true });
+  if (claim === "in_progress") {
+    return apiProblem(req, 503, "WEBHOOK_EVENT_IN_PROGRESS", "This webhook event is still being processed.", true, undefined, { "Retry-After": "30" });
+  }
+
+  try {
   let processedOrderId: string | null = null;
   let processedPaymentId: string | null = null;
   let affectedUserId: string | null = null;
@@ -97,6 +175,7 @@ export async function POST(req: Request) {
           reason: "The payment was already refunded.",
           next: { orderId, paymentId, skipped: "refunded" },
         });
+        if (claim === "claimed") await finishWebhookEvent(eventId);
         return NextResponse.json({ received: true, skipped: "refunded" });
       }
       let rec = await markPaymentPaid(orderId, paymentId);
@@ -173,5 +252,12 @@ export async function POST(req: Request) {
     next: { orderId: processedOrderId, paymentId: processedPaymentId, event: event.event ?? "unknown" },
   });
 
+  if (claim === "claimed") await finishWebhookEvent(eventId);
   return NextResponse.json({ received: true });
+  } catch (error) {
+    if (claim === "claimed") await releaseWebhookEvent(eventId);
+    throw error;
+  }
 }
+
+export const POST = withApiContract(POSTHandler, { csrfProtection: false });

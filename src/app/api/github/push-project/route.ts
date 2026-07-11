@@ -1,3 +1,4 @@
+import { apiLogError, readApiJson, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { getAuthUserId } from "@/lib/server-auth";
 import { createRepo, isGithubConfigured, isGithubDevModeAllowed, pushFiles } from "@/lib/github";
@@ -11,19 +12,22 @@ import { enforceDailyLimit } from "@/lib/usage";
 
 export const runtime = "nodejs";
 
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const user = await ensureAppUser();
 
-  const { templateId } = await req.json().catch(() => ({}));
-  const template = await getTemplateForUser(userId, String(templateId ?? ""));
-  if (!template) return NextResponse.json({ error: "Unknown project template." }, { status: 400 });
+  const { templateId } = await readApiJson(req, 4_096);
+  if (typeof templateId !== "string" || !templateId.trim() || templateId.length > 160) {
+    return NextResponse.json({ error: "A valid templateId is required." }, { status: 400 });
+  }
+  const template = await getTemplateForUser(userId, templateId);
+  if (!template) return NextResponse.json({ error: "Project template not found." }, { status: 404 });
 
   const configured = await isGithubConfigured();
   const integration = configured ? await getIntegration(userId) : null;
   if (configured && !integration) {
-    return NextResponse.json({ error: "Connect your GitHub account first." }, { status: 400 });
+    return NextResponse.json({ error: "Connect your GitHub account first." }, { status: 409 });
   }
 
   const unlock = await ensureFreeProjectUnlock(userId, template);
@@ -33,7 +37,7 @@ export async function POST(req: Request) {
       requiresPayment: unlock.status.amount > 0,
       amount: unlock.status.amount,
       currency: unlock.status.currency,
-    }, { status: unlock.status.amount > 0 ? 402 : 500 });
+    }, { status: unlock.status.amount > 0 ? 402 : 503 });
   }
 
   const limited = await enforceDailyLimit(userId, user?.current_plan ?? "free", "github_readme");
@@ -50,7 +54,7 @@ export async function POST(req: Request) {
     }));
   } catch (error) {
     if (error instanceof AiBusyError) return NextResponse.json({ error: error.message }, { status: 503 });
-    console.error("[github/push-project] README generation failed:", error);
+    apiLogError(req, "github.project_readme_failed", error);
     return NextResponse.json({ error: "Project README generation is temporarily unavailable." }, { status: 502 });
   }
   const sourceFiles = template.files.filter((file) => file.path.toLowerCase() !== "readme.md");
@@ -88,7 +92,7 @@ export async function POST(req: Request) {
   }
 
   // Real push.
-  if (!integration) return NextResponse.json({ error: "Connect your GitHub account first." }, { status: 400 });
+  if (!integration) return NextResponse.json({ error: "Connect your GitHub account first." }, { status: 409 });
   try {
     const repo = await createRepo(
       integration.token,
@@ -134,3 +138,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: friendly }, { status: 502 });
   }
 }
+
+export const POST = withApiContract(POSTHandler);

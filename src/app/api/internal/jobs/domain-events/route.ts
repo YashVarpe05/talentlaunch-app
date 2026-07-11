@@ -1,0 +1,18 @@
+import { NextResponse } from "next/server";
+import { withApiContract } from "@/lib/api-contract";
+import { processDomainEvents } from "@/lib/domain-event-worker";
+import { safeEqual } from "@/lib/signatures";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+async function POSTHandler(request: Request) {
+  const secret = process.env.CRON_SECRET?.trim();
+  if (!secret) return NextResponse.json({ error: "CRON_SECRET is not configured." }, { status: 503 });
+  if (!safeEqual(request.headers.get("authorization") ?? "", `Bearer ${secret}`)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  return NextResponse.json(await processDomainEvents());
+}
+
+export const POST = withApiContract(POSTHandler, { csrfProtection: false });

@@ -43,7 +43,12 @@ function ghHeaders(token?: string): Record<string, string> {
 }
 
 async function ghGet<T>(path: string, token?: string): Promise<T> {
-  const res = await fetch(`${API}${path}`, { headers: ghHeaders(token) });
+  const res = await fetch(`${API}${path}`, {
+    headers: ghHeaders(token),
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
   if (res.status === 404) throw new Error("Repo not found — check the URL and that it's public.");
   if (res.status === 403) throw new Error("GitHub rate limit hit — connect your GitHub in the app for a higher limit, or retry later.");
   if (!res.ok) {

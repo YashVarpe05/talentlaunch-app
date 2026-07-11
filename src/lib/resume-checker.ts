@@ -10,7 +10,8 @@
 // ─────────────────────────────────────────────────────────────────────
 
 import { hasSection } from "./resume-parse";
-import { structureResume, analyzeTimeline, type StructuredResume } from "./resume-structured";
+import { structureCanonicalResume, structureResume, analyzeTimeline, type ResumeAnalysisProjection } from "./resume-structured";
+import type { CanonicalResumeDocument } from "./resume-foundation";
 import { textHasSkill } from "./skill-match";
 import { benchmarkResume } from "./peer-benchmark";
 import type { JobMatchIntelligence } from "./resume-job-intelligence";
@@ -145,6 +146,7 @@ type FileMeta = { filename?: string; sizeBytes?: number; mime?: string };
 
 export type CheckerInput = {
   resumeText: string;
+  document?: CanonicalResumeDocument;
   file?: FileMeta;
   now?: Date;
   targetRole?: string | null;
@@ -235,7 +237,7 @@ function sentenceCount(text: string): number {
     .filter((s) => s.length > 20).length;
 }
 
-function linkedinProfileChecks(s: StructuredResume, text: string): CheckResult[] {
+function linkedinProfileChecks(s: ResumeAnalysisProjection, text: string): CheckResult[] {
   const p = s.parsed;
   const profileUrl = normalizeLinkedInUrl(p.contact.linkedin);
   const slug = profileUrl?.split("/").pop() ?? "";
@@ -354,7 +356,7 @@ function firstFix(check: CheckResult): string | undefined {
 // ── Rule checks ──────────────────────────────────────────────────────
 // Each returns a CheckResult. Pure functions of the structured resume.
 
-function contentChecks(s: StructuredResume, text: string): CheckResult[] {
+function contentChecks(s: ResumeAnalysisProjection, text: string): CheckResult[] {
   const p = s.parsed;
   const checks: CheckResult[] = [];
 
@@ -587,7 +589,7 @@ function contentChecks(s: StructuredResume, text: string): CheckResult[] {
   return checks;
 }
 
-function sectionChecks(s: StructuredResume): CheckResult[] {
+function sectionChecks(s: ResumeAnalysisProjection): CheckResult[] {
   const p = s.parsed;
   const checks: CheckResult[] = [];
 
@@ -703,7 +705,7 @@ function sectionChecks(s: StructuredResume): CheckResult[] {
   return checks;
 }
 
-function atsEssentialChecks(s: StructuredResume, file: FileMeta | undefined, text: string): CheckResult[] {
+function atsEssentialChecks(s: ResumeAnalysisProjection, file: FileMeta | undefined, text: string): CheckResult[] {
   const p = s.parsed;
   const checks: CheckResult[] = [];
 
@@ -837,7 +839,7 @@ function atsEssentialChecks(s: StructuredResume, file: FileMeta | undefined, tex
   return checks;
 }
 
-function discriminationChecks(s: StructuredResume, text: string, now: Date): CheckResult[] {
+function discriminationChecks(s: ResumeAnalysisProjection, text: string, now: Date): CheckResult[] {
   const checks: CheckResult[] = [];
   const t = text.toLowerCase();
 
@@ -909,7 +911,7 @@ function targetRoleKeywords(targetRole: string): string[] {
     .slice(0, 8);
 }
 
-function seniorityChecks(s: StructuredResume, now: Date, targetRole?: string | null): CheckResult[] {
+function seniorityChecks(s: ResumeAnalysisProjection, now: Date, targetRole?: string | null): CheckResult[] {
   const checks: CheckResult[] = [];
   const expProjText = `${s.experience.map((e) => e.bullets.join(" ")).join(" ")} ${s.projectsText}`.trim();
   const cleanTargetRole = normalizeTargetRole(targetRole);
@@ -1067,7 +1069,7 @@ function scoreCategory(checks: CheckResult[]): number {
  */
 export function buildRuleReport(input: CheckerInput): ResumeReport {
   const now = input.now ?? new Date();
-  const s = structureResume(input.resumeText);
+  const s = input.document ? structureCanonicalResume(input.document) : structureResume(input.resumeText);
   const scan = buildScanSnapshot(s);
   const targetRole = normalizeTargetRole(input.targetRole);
 
@@ -1102,7 +1104,7 @@ export function withExtraChecks(report: ResumeReport, extra: CheckResult[]): Res
   return assembleReport(byCategory, usingLlm, new Date(report.generatedAt), report.scan, report.targetRole ?? null);
 }
 
-function buildScanSnapshot(s: StructuredResume): ResumeScanSnapshot {
+function buildScanSnapshot(s: ResumeAnalysisProjection): ResumeScanSnapshot {
   const p = s.parsed;
   const sectionKinds = new Set(p.sections.filter((section) => section.kind !== "other").map((section) => section.kind));
   const hasExp = sectionKinds.has("experience") || sectionKinds.has("projects");

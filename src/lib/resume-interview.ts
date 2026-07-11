@@ -1,8 +1,10 @@
 import "server-only";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 import { randomUUID } from "node:crypto";
 import type { ResumeReport } from "./resume-checker";
 import { normalizeTargetRole } from "./resume-checker";
-import { structureResume } from "./resume-structured";
+import { buildCanonicalResumeDocument, type CanonicalResumeDocument } from "./resume-foundation";
+import { structureCanonicalResume, structureResume } from "./resume-structured";
 import { getSupabaseAdmin } from "./supabase/admin";
 
 export type ResumeInterviewQuestionKind = "intro" | "technical" | "behavioral" | "role_fit" | "risk";
@@ -89,7 +91,7 @@ type SessionRecord = {
 const memorySessions = new Map<string, ResumeInterviewSession & { userId: string }>();
 
 function memoryStoreAllowed(): boolean {
-  return process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_TEST === "true";
+  return process.env.NODE_ENV !== "production" || isLocalPlaywrightRuntime();
 }
 
 function compactText(value: string, max = 220): string {
@@ -147,13 +149,14 @@ function question(
   };
 }
 
-export function buildResumeInterviewQuestions(input: {
-  resumeText: string;
+type InterviewQuestionInput = {
   report: ResumeReport;
   targetRole: string;
-}): ResumeInterviewQuestion[] {
+} & ({ document: CanonicalResumeDocument; resumeText?: string } | { document?: never; resumeText: string });
+
+export function buildResumeInterviewQuestions(input: InterviewQuestionInput): ResumeInterviewQuestion[] {
   const targetRole = normalizeTargetRole(input.targetRole) ?? "target role";
-  const structured = structureResume(input.resumeText);
+  const structured = input.document ? structureCanonicalResume(input.document) : structureResume(input.resumeText);
   const topSkills = uniqueStrings(structured.skills, 5);
   const projectEvidence = uniqueStrings(
     [
@@ -385,8 +388,9 @@ export async function createResumeInterviewSession(input: CreateSessionInput): P
   if (input.resumeText.trim().length < 80) throw new ResumeInterviewError("Resume text is too short for interview simulation.", 400);
 
   const now = new Date().toISOString();
+  const document = buildCanonicalResumeDocument(input.resumeText, { source: "builder" }).document;
   const questions = buildResumeInterviewQuestions({
-    resumeText: input.resumeText,
+    document,
     report: input.report,
     targetRole,
   });

@@ -1,10 +1,11 @@
+import { withApiContract } from "@/lib/api-contract";
 import { getResumeVersion } from "@/lib/resume-repository";
 import { handleResumeApiError, isResumeUuid, resumeData, resumeProblem } from "@/lib/resume-api";
 import { getAuthUserId } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
-export async function GET(request: Request, context: { params: Promise<{ versionId: string }> }) {
+async function GETHandler(request: Request, context: { params: Promise<{ versionId: string }> }) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to view this resume version.");
   try {
@@ -17,3 +18,5 @@ export async function GET(request: Request, context: { params: Promise<{ version
     return handleResumeApiError(request, error);
   }
 }
+
+export const GET = withApiContract(GETHandler);

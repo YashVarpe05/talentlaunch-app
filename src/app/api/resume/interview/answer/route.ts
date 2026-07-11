@@ -1,3 +1,4 @@
+import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { answerResumeInterviewQuestion, ResumeInterviewError } from "@/lib/resume-interview";
 import { getAuthUserId } from "@/lib/server-auth";
@@ -5,7 +6,7 @@ import { handleResumeApiError, isResumeUuid, readResumeJson } from "@/lib/resume
 
 export const runtime = "nodejs";
 
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -22,7 +23,7 @@ export async function POST(req: Request) {
   if (!isResumeUuid(sessionId)) return NextResponse.json({ error: "A valid sessionId is required." }, { status: 400 });
   if (!questionId || questionId.length > 120) return NextResponse.json({ error: "A valid questionId is required." }, { status: 400 });
   if (answer.length < 12) return NextResponse.json({ error: "Answer is too short." }, { status: 400 });
-  if (answer.length > 8_000) return NextResponse.json({ error: "Answer is too long." }, { status: 400 });
+  if (answer.length > 8_000) return NextResponse.json({ error: "Answer is too long." }, { status: 413 });
 
   try {
     const session = await answerResumeInterviewQuestion({ userId, sessionId, questionId, answer });
@@ -31,7 +32,9 @@ export async function POST(req: Request) {
     if (error instanceof ResumeInterviewError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
-    console.error("[resume/interview/answer] failed:", error);
+    apiLogError(req, "resume_interview.answer_failed", error);
     return NextResponse.json({ error: "Could not save interview answer." }, { status: 502 });
   }
 }
+
+export const POST = withApiContract(POSTHandler);

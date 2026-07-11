@@ -67,6 +67,8 @@ import {
 import { countSkill, textHasSkill } from "./skill-match";
 import { RESUME_SKILL_NAMES } from "./resume-skill-taxonomy";
 import { structureResume, analyzeTimeline } from "./resume-structured";
+import { structureCanonicalResume } from "./resume-structured";
+import type { CanonicalResumeDocument } from "./resume-foundation";
 import type { CheckResult } from "./resume-checker";
 import { guessName } from "./profile-personalization";
 import { allowPrivateAiEndpoints, assertSafeOutboundUrl } from "./network-security";
@@ -75,6 +77,151 @@ import {
   type ResumeImprovementRequest,
   type ResumeImprovementSuggestion,
 } from "./resume-improvement";
+import { parseStructuredAiResponse } from "./ai-json";
+import { promptBlock, talentLaunchSystem } from "./ai-prompt";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
+
+const MATCH_RESULT_SCHEMA = {
+  type: "object",
+  properties: {
+    jd_title: { type: "string" },
+    total_score: { type: "number", minimum: 0, maximum: 100 },
+    verdict: { type: "string", enum: ["Great Match", "Good Match", "Needs Improvement"] },
+    breakdown: {
+      type: "object",
+      properties: {
+        skill_match: { type: "number" },
+        semantic_similarity: { type: "number" },
+        keyword_coverage: { type: "number" },
+        experience_match: { type: "number" },
+      },
+      required: ["skill_match", "semantic_similarity", "keyword_coverage", "experience_match"],
+      additionalProperties: false,
+    },
+    matched_skills: { type: "array", items: { type: "string" } },
+    missing_skills: { type: "array", items: { type: "string" } },
+    is_ats_friendly: { type: "boolean" },
+    ats_issues: { type: "array", items: { type: "string" } },
+    ats_checks: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          label: { type: "string" },
+          passed: { type: "boolean" },
+          detail: { type: "string" },
+        },
+        required: ["id", "label", "passed"],
+        additionalProperties: false,
+      },
+    },
+    keyword_rows: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          keyword: { type: "string" },
+          jd_count: { type: "number" },
+          resume_count: { type: "number" },
+        },
+        required: ["keyword", "jd_count", "resume_count"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["jd_title", "total_score", "verdict", "breakdown", "matched_skills", "missing_skills", "is_ats_friendly", "ats_issues"],
+  additionalProperties: false,
+} as const;
+
+const OPTIMIZE_RESULT_SCHEMA = {
+  type: "object",
+  properties: {
+    markdown: { type: "string", description: "The full rewritten resume as Markdown." },
+    changes: { type: "array", items: { type: "string" } },
+  },
+  required: ["markdown", "changes"],
+  additionalProperties: false,
+} as const;
+
+const LINKEDIN_RESULT_SCHEMA = {
+  type: "object",
+  properties: {
+    score: { type: "number" },
+    verdict: { type: "string", description: "Short label, max 5 words." },
+    checklist: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          section: { type: "string", enum: ["Headline", "About", "Skills", "Keywords", "Experience"] },
+          priority: { type: "string", enum: ["high", "medium", "low"] },
+          issue: { type: "string" },
+          suggestion: { type: "string" },
+        },
+        required: ["section", "priority", "issue", "suggestion"],
+        additionalProperties: false,
+      },
+    },
+    suggested_headline: { type: "string" },
+    suggested_about: { type: "string" },
+    missing_keywords: { type: "array", items: { type: "string" } },
+    post_ideas: { type: "array", items: { type: "string" } },
+  },
+  required: ["score", "verdict", "checklist", "suggested_headline", "suggested_about", "missing_keywords", "post_ideas"],
+  additionalProperties: false,
+} as const;
+
+const README_RESULT_SCHEMA = {
+  type: "object",
+  properties: { markdown: { type: "string" } },
+  required: ["markdown"],
+  additionalProperties: false,
+} as const;
+
+const APPLICATION_KIT_SCHEMA = {
+  type: "object",
+  properties: {
+    cover_letter: { type: "string", description: "Cover letter as Markdown." },
+    form_answers: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { question: { type: "string" }, answer: { type: "string" } },
+        required: ["question", "answer"],
+        additionalProperties: false,
+      },
+    },
+    resume_markdown: { type: "string", description: "Full JD-tailored resume as Markdown." },
+    highlights: { type: "array", items: { type: "string" } },
+  },
+  required: ["cover_letter", "form_answers", "resume_markdown", "highlights"],
+  additionalProperties: false,
+} as const;
+
+const INTERVIEW_PREP_SCHEMA = {
+  type: "object",
+  properties: {
+    questions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: ["behavioral", "technical", "role"] },
+          question: { type: "string" },
+          why_asked: { type: "string" },
+          answer_guide: { type: "string" },
+        },
+        required: ["kind", "question", "why_asked", "answer_guide"],
+        additionalProperties: false,
+      },
+    },
+    questions_to_ask: { type: "array", items: { type: "string" } },
+    prep_tips: { type: "array", items: { type: "string" } },
+  },
+  required: ["questions", "questions_to_ask", "prep_tips"],
+  additionalProperties: false,
+} as const;
 
 async function getAiServiceRuntimeConfig(): Promise<{ url: string; token: string }> {
   const config = await getIntegrationRuntimeConfig("ai_service");
@@ -93,6 +240,7 @@ async function requestAiService<T>(
   path: string,
   body: Record<string, unknown>,
   label: string,
+  schema: Record<string, unknown>,
 ): Promise<T | null> {
   const service = await getAiServiceRuntimeConfig();
   if (!service.url) return null;
@@ -112,7 +260,9 @@ async function requestAiService<T>(
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`AI service ${label} failed: ${res.status}`);
-  return (await res.json()) as T;
+  const response = await res.text();
+  if (response.length > 2_000_000) throw new Error(`AI service ${label} response is too large`);
+  return parseStructuredAiResponse<T>(response, schema);
 }
 // Resolution order: external AI service (override) → in-house LLM → mock.
 
@@ -129,11 +279,11 @@ export class AiBusyError extends Error {
 }
 
 function developmentFallbackAllowed(): boolean {
-  return process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_TEST === "true";
+  return process.env.NODE_ENV !== "production" || isLocalPlaywrightRuntime();
 }
 
 export async function matchResume(input: MatchInput): Promise<MatchResult> {
-  if (process.env.PLAYWRIGHT_TEST === "true") {
+  if (isLocalPlaywrightRuntime()) {
     return scoreResumeMatch(input);
   }
   const serviceResult = await requestAiService<MatchResult>(
@@ -144,6 +294,7 @@ export async function matchResume(input: MatchInput): Promise<MatchResult> {
       category: input.category,
     },
     "/match",
+    MATCH_RESULT_SCHEMA,
   );
   if (serviceResult) return serviceResult;
   return scoreResumeMatch(input);
@@ -383,6 +534,7 @@ export async function optimizeResume(input: OptimizeInput): Promise<OptimizeResu
       category: input.category,
     },
     "/resume/optimize",
+    OPTIMIZE_RESULT_SCHEMA,
   );
   if (serviceResult) return serviceResult;
   // Fail LOUD when the real LLM errors: silently handing a paying user the
@@ -522,7 +674,7 @@ export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInRes
   // Structural scoring is deterministic in every mode. AI only enriches the
   // wording, so provider changes cannot alter the audit itself.
   const audit = auditLinkedIn(input.profileText, jdSkills);
-  if (process.env.PLAYWRIGHT_TEST === "true") {
+  if (isLocalPlaywrightRuntime()) {
     return { ...buildDevelopmentLinkedInResult(input), score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
   }
   const serviceResult = await requestAiService<LinkedInResult>(
@@ -533,6 +685,7 @@ export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInRes
       category: input.category,
     },
     "/linkedin/analyze",
+    LINKEDIN_RESULT_SCHEMA,
   );
   if (serviceResult) {
     return { ...serviceResult, score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
@@ -641,7 +794,12 @@ export type ReadmeInput = {
 };
 
 export async function generateReadme(input: ReadmeInput): Promise<string> {
-  const serviceResult = await requestAiService<{ markdown: string }>("/readme/generate", input, "/readme/generate");
+  const serviceResult = await requestAiService<{ markdown: string }>(
+    "/readme/generate",
+    input,
+    "/readme/generate",
+    README_RESULT_SCHEMA,
+  );
   if (serviceResult) return serviceResult.markdown;
   // Exception to fail-loud: the README is one step inside a multi-step repo
   // push — failing the whole push over README flair is worse than shipping
@@ -730,44 +888,22 @@ ${tree}
 // instant, explainable and free (it re-runs on every editor keystroke).
 // ─────────────────────────────────────────────────────────────────────
 
-const HONESTY_RULES = `HARD RULES — NEVER VIOLATE:
-- Never invent employers, job titles, dates, degrees, or certifications that are not in the source resume.
-- Never fabricate metrics. If a bullet needs a number the source doesn't provide, write a bracketed placeholder like [X%] or [N users] for the candidate to fill in.
-- You may reframe, reorder and strengthen wording of real experience, and add missing JD keywords ONLY where the candidate plausibly has that exposure (e.g. in Skills) — never as claimed work history.`;
+const ATS_MARKDOWN_RULES = `Use one column and standard headings: Professional Summary, Skills, Experience, Projects, Education. Start with "# Full Name" and a contact line. Use concise action-led bullets. Keep unsupported target keywords out of claimed work history.`;
 
 async function llmOptimizeResume(input: OptimizeInput): Promise<OptimizeResult> {
   const gaps = scoreResumeMatch(input); // deterministic gap analysis feeds the prompt
   return generateJSON<OptimizeResult>({
     feature: "resume_optimize",
     agent: "resume",
-    system: `Act as a Senior Talent Acquisition Manager with 15+ years of Fortune 500 and Indian campus hiring experience. You rewrite resumes to be ATS-safe and tightly matched to a specific job description, and you explain every change you make.
-
-ATS rules: single column; standard section headings (Professional Summary, Skills, Experience, Projects, Education); simple bullet points starting with strong action verbs; STAR method (situation-task-action-result) with measurable outcomes; no tables, images or columns.
-
-Output the resume as clean Markdown: "# Full Name" then a contact line, then "## " sections in the order above.
-
-${HONESTY_RULES}`,
-    prompt: `TARGET JOB DESCRIPTION:
-${input.jdText}
-
-CANDIDATE'S CURRENT RESUME:
-${input.resumeText}
-
-GAP ANALYSIS (deterministic scan):
-- Matched skills: ${gaps.matched_skills.join(", ") || "none"}
-- Missing JD keywords to integrate honestly: ${gaps.missing_skills.join(", ") || "none"}
-- ATS issues: ${gaps.ats_issues.join("; ") || "none"}
-
-Rewrite the resume for this exact job. Mirror the JD's own vocabulary wherever it is truthful — name the tools, role terms and domain words the JD uses (e.g. if the JD says "dashboards" and the candidate built one, say "dashboard") so ATS keyword matching lands. Every missing JD skill the candidate plausibly has exposure to must appear verbatim somewhere honest (Skills, project descriptions). In "changes", list the concrete edits you made (one short sentence each).`,
-    schema: {
-      type: "object",
-      properties: {
-        markdown: { type: "string", description: "The full rewritten resume as Markdown." },
-        changes: { type: "array", items: { type: "string" } },
-      },
-      required: ["markdown", "changes"],
-      additionalProperties: false,
-    },
+    system: talentLaunchSystem(`Optimize an early-career resume for one job. ${ATS_MARKDOWN_RULES} Mirror role language only where the source supports it. Return the complete Markdown resume and a short list of concrete changes.`),
+    prompt: [
+      promptBlock("job_description", input.jdText, 14_000),
+      promptBlock("resume", input.resumeText, 18_000),
+      promptBlock("gap_analysis", `Matched: ${gaps.matched_skills.join(", ") || "none"}\nMissing: ${gaps.missing_skills.join(", ") || "none"}\nATS issues: ${gaps.ats_issues.join("; ") || "none"}`, 3_000),
+      "Rewrite for the job. Integrate only supported role vocabulary. Keep each change note to one sentence.",
+    ].join("\n\n"),
+    schema: OPTIMIZE_RESULT_SCHEMA,
+    maxTokens: 3_200,
   });
 }
 
@@ -779,49 +915,16 @@ async function llmAnalyzeLinkedIn(
   const result = await generateJSON<LinkedInResult>({
     feature: "linkedin_analyze",
     agent: "linkedin",
-    system: `Act as a senior tech recruiter who reviews hundreds of LinkedIn profiles for early-career hires in India. Recruiters find candidates via keyword search (headline and Skills weigh heaviest) and judge them in seconds via the headline and About section — they check LinkedIn before every interview.
-
-Produce a prioritized, concrete checklist — every suggestion must be copy-paste ready, not generic advice. Also produce 3 LinkedIn post ideas grounded ONLY in the candidate's real projects/experience (consistent posting about projects and learning is how students earn recruiter visibility). If the profile shows no projects, frame each idea as a build-and-share plan ("Build a small X this week, then post what you learned…") — never word an idea as if existing work exists when it doesn't.
-
-${HONESTY_RULES}`,
-    prompt: `${input.jdText ? `TARGET JOB DESCRIPTION:\n${input.jdText}\n\n` : ""}${input.category ? `TARGET TRACK:\n${input.category}\n\n` : ""}CANDIDATE'S LINKEDIN PROFILE (extracted from their profile PDF):
-${input.profileText}
-
-STRUCTURAL AUDIT (deterministic scan — address every failed item in your checklist):
-${failedChecks.length ? failedChecks.join("\n") : "- all structural checks passed"}
-
-Analyze and return: a 0-100 score, a verdict (a short punchy label of AT MOST 5 words, e.g. "Invisible to recruiters" or "Strong match, minor gaps" — it renders as a page title), a prioritized checklist (Headline/About/Skills/Keywords/Experience sections, high/medium/low priority, each with the issue and a copy-ready suggestion), a suggested headline (max 220 chars, format: Role | key skills | hook), a suggested About section (first person, 3-5 sentences, keyword-rich, no clichés), the missing keywords, and 3 post ideas (each one sentence describing what to post, grounded in their real projects — never invented work).`,
-    schema: {
-      type: "object",
-      properties: {
-        score: { type: "number" },
-        verdict: { type: "string", description: "Short label, max 5 words — rendered as a title." },
-        checklist: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              section: { type: "string", enum: ["Headline", "About", "Skills", "Keywords", "Experience"] },
-              priority: { type: "string", enum: ["high", "medium", "low"] },
-              issue: { type: "string" },
-              suggestion: { type: "string" },
-            },
-            required: ["section", "priority", "issue", "suggestion"],
-            additionalProperties: false,
-          },
-        },
-        suggested_headline: { type: "string" },
-        suggested_about: { type: "string" },
-        missing_keywords: { type: "array", items: { type: "string" } },
-        post_ideas: {
-          type: "array",
-          items: { type: "string" },
-          description: "3 post ideas grounded in the candidate's real projects.",
-        },
-      },
-      required: ["score", "verdict", "checklist", "suggested_headline", "suggested_about", "missing_keywords", "post_ideas"],
-      additionalProperties: false,
-    },
+    system: talentLaunchSystem(`Review an early-career LinkedIn profile for recruiter search and conversion. Prioritize headline, About, skills, keywords, and evidence. Make every suggestion copy-ready. Post ideas must use real work; when none exists, propose a build-and-share plan.`),
+    prompt: [
+      input.jdText ? promptBlock("job_description", input.jdText, 12_000) : "",
+      input.category ? promptBlock("target_track", input.category, 100) : "",
+      promptBlock("linkedin_profile", input.profileText, 20_000),
+      promptBlock("deterministic_audit", failedChecks.length ? failedChecks.join("\n") : "All structural checks passed.", 5_000),
+      "Return a 0-100 score; a verdict of at most 5 words; a prioritized checklist; a headline under 220 characters; a 3-5 sentence About; missing keywords; and exactly 3 grounded post ideas.",
+    ].filter(Boolean).join("\n\n"),
+    schema: LINKEDIN_RESULT_SCHEMA,
+    maxTokens: 2_200,
   });
   // JSON schema can't express min/max — clamp so a model returning 0.82 or
   // 9.2/10 can't render as "1 / 100" in the gauge.
@@ -841,19 +944,9 @@ async function llmGenerateReadme(input: ReadmeInput): Promise<string> {
   const markdown = await generateText({
     feature: "github_readme",
     agent: "github",
-    system: `You write professional GitHub READMEs that make student portfolio projects look credible to recruiters. Output ONLY the raw Markdown of the README — no preamble, no code fence around the whole document.`,
-    prompt: `Write a complete README.md for this project:
-
-Name: ${input.name}
-Title: ${input.title}
-Description: ${input.description}
-Tech stack: ${input.skills.join(", ")}
-Files:
-${input.fileTree.map((f) => `- ${f}`).join("\n")}
-
-Required sections: title with shields.io badges for the main technologies; Overview (2-3 sentences); Features (bullets); Tech Stack (table); Installation (exact commands inferred from the file list, e.g. requirements.txt → pip, package.json → npm); Usage; Project Structure (tree); Interview Q&A (3 realistic questions a recruiter could ask about THIS project, with strong answers); License (MIT).
-
-Make it specific to this project — no filler, no lorem ipsum, no placeholders except where a screenshot would go.`,
+    system: talentLaunchSystem(`Write a concise, recruiter-facing GitHub project README in Markdown. Include title, overview, evidence-backed features, tech stack, verified setup, usage, project structure, and three project-specific interview questions. Add badges only for supplied technologies. Add a license section only when a license file is listed.`),
+    prompt: promptBlock("project", `Name: ${input.name}\nTitle: ${input.title}\nDescription: ${input.description}\nTech stack: ${input.skills.join(", ") || "not provided"}\nFiles:\n${input.fileTree.map((file) => `- ${file}`).join("\n") || "none"}`, 14_000),
+    maxTokens: 2_000,
   });
   // Strip an accidental outer code fence if the model added one.
   return markdown.replace(/^```(?:markdown|md)?\n([\s\S]*)\n```$/m, "$1").trim() + "\n";
@@ -897,6 +990,7 @@ export async function generateApplicationKit(input: ApplicationKitInput): Promis
       category: input.category,
     },
     "/application/kit",
+    APPLICATION_KIT_SCHEMA,
   );
   if (serviceResult) return serviceResult;
   if (await isLlmConfigured()) {
@@ -1011,6 +1105,7 @@ export async function generateInterviewPrep(input: InterviewPrepInput): Promise<
       category: input.category,
     },
     "/interview/prep",
+    INTERVIEW_PREP_SCHEMA,
   );
   if (serviceResult) return serviceResult;
   if (await isLlmConfigured()) {
@@ -1096,49 +1191,15 @@ async function llmGenerateInterviewPrep(input: InterviewPrepInput): Promise<Inte
   return generateJSON<InterviewPrep>({
     feature: "interview_prep",
     agent: "career",
-    system: `You are an expert interview coach for Indian campus placements and early-career tech hiring. For one specific job, you predict the questions this interview is most likely to ask and prepare the candidate to answer them from their REAL experience.
-
-Questions: 8-10 total, mixed kinds — "technical" questions grounded in the JD's stack (including 1-2 probing skills the candidate is missing, to prep an honest answer), "behavioral" classics tailored to this candidate, and "role" questions (why this company/role). For each: why_asked (what the interviewer is really probing, one sentence) and answer_guide (a STAR outline that references the candidate's actual resume projects/experience — never a generic script).
-questions_to_ask: 3-5 smart, specific questions the candidate should ask the interviewer.
-prep_tips: 3-5 concrete actions for the days before the interview.
-
-${HONESTY_RULES}`,
-    prompt: `TARGET ROLE: ${role}${company ? `\nCOMPANY: ${company}` : ""}
-
-TARGET JOB DESCRIPTION:
-${input.jdText}
-
-CANDIDATE'S RESUME:
-${input.resumeText}
-
-GAP ANALYSIS (deterministic scan):
-- Matched skills: ${gaps.matched_skills.join(", ") || "none"}
-- Missing JD keywords: ${gaps.missing_skills.join(", ") || "none"}
-
-Produce the full Interview Prep for this exact job.`,
-    schema: {
-      type: "object",
-      properties: {
-        questions: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              kind: { type: "string", enum: ["behavioral", "technical", "role"] },
-              question: { type: "string" },
-              why_asked: { type: "string" },
-              answer_guide: { type: "string" },
-            },
-            required: ["kind", "question", "why_asked", "answer_guide"],
-            additionalProperties: false,
-          },
-        },
-        questions_to_ask: { type: "array", items: { type: "string" } },
-        prep_tips: { type: "array", items: { type: "string" } },
-      },
-      required: ["questions", "questions_to_ask", "prep_tips"],
-      additionalProperties: false,
-    },
+    system: talentLaunchSystem(`Prepare an early-career candidate for one interview. Return 8-10 mixed technical, behavioral, and role questions. Ground every answer guide in supplied resume evidence. Include 1-2 honest gap questions, 3-5 questions to ask, and 3-5 concise prep actions.`),
+    prompt: [
+      promptBlock("target", `Role: ${role}${company ? `\nCompany: ${company}` : ""}`, 500),
+      promptBlock("job_description", input.jdText, 14_000),
+      promptBlock("resume", input.resumeText, 18_000),
+      promptBlock("gap_analysis", `Matched: ${gaps.matched_skills.join(", ") || "none"}\nMissing: ${gaps.missing_skills.join(", ") || "none"}`, 2_000),
+    ].join("\n\n"),
+    schema: INTERVIEW_PREP_SCHEMA,
+    maxTokens: 2_600,
   });
 }
 
@@ -1149,49 +1210,15 @@ async function llmGenerateApplicationKit(input: ApplicationKitInput): Promise<Ap
   return generateJSON<ApplicationKit>({
     feature: "application_kit",
     agent: "job_description",
-    system: `You are an expert application coach for Indian campus placements and early-career tech hiring. For one specific job, you produce a complete Application Kit the candidate can copy-paste: a tailored ATS-safe resume, a cover letter, and answers to the standard application-form questions.
-
-Cover letter: Markdown, 150-220 words, specific to this company and role, no clichés ("esteemed organization", "dynamic environment"), confident but honest.
-Form answers: the 5 standard questions (why this company, why you fit, proudest project, expected salary, notice period/start date). Answers must be first person and copy-paste ready; where a personal fact is unknown (salary number, notice period, project choice), use a bracketed placeholder like [X LPA] with a one-line instruction.
-Resume: same ATS rules as before — single column, standard headings (Professional Summary, Skills, Experience, Projects, Education), STAR bullets, Markdown starting "# Full Name".
-Highlights: 3-5 short talking points the candidate can reuse across forms and interviews.
-
-${HONESTY_RULES}`,
-    prompt: `TARGET ROLE: ${role}${company ? `\nCOMPANY: ${company}` : ""}
-
-TARGET JOB DESCRIPTION:
-${input.jdText}
-
-CANDIDATE'S RESUME:
-${input.resumeText}
-
-GAP ANALYSIS (deterministic scan):
-- Matched skills: ${gaps.matched_skills.join(", ") || "none"}
-- Missing JD keywords: ${gaps.missing_skills.join(", ") || "none"}
-
-Produce the full Application Kit for this exact job.`,
-    schema: {
-      type: "object",
-      properties: {
-        cover_letter: { type: "string", description: "Cover letter as Markdown." },
-        form_answers: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              question: { type: "string" },
-              answer: { type: "string" },
-            },
-            required: ["question", "answer"],
-            additionalProperties: false,
-          },
-        },
-        resume_markdown: { type: "string", description: "Full JD-tailored resume as Markdown." },
-        highlights: { type: "array", items: { type: "string" } },
-      },
-      required: ["cover_letter", "form_answers", "resume_markdown", "highlights"],
-      additionalProperties: false,
-    },
+    system: talentLaunchSystem(`Create a copy-ready application kit for an early-career candidate. ${ATS_MARKDOWN_RULES} Include a 150-220 word role-specific cover letter, exactly five standard application answers, the complete tailored resume, and 3-5 reusable highlights. Use placeholders for unknown salary, notice period, or project choice.`),
+    prompt: [
+      promptBlock("target", `Role: ${role}${company ? `\nCompany: ${company}` : ""}`, 500),
+      promptBlock("job_description", input.jdText, 14_000),
+      promptBlock("resume", input.resumeText, 18_000),
+      promptBlock("gap_analysis", `Matched: ${gaps.matched_skills.join(", ") || "none"}\nMissing: ${gaps.missing_skills.join(", ") || "none"}`, 2_000),
+    ].join("\n\n"),
+    schema: APPLICATION_KIT_SCHEMA,
+    maxTokens: 4_200,
   });
 }
 
@@ -1215,14 +1242,15 @@ type RedFlagsRaw = {
 
 export async function generateResumeRedFlags(input: {
   resumeText: string;
+  document?: CanonicalResumeDocument;
   now?: Date;
   targetRole?: string | null;
 }): Promise<CheckResult[]> {
-  if (process.env.PLAYWRIGHT_TEST === "true") return [];
+  if (isLocalPlaywrightRuntime()) return [];
   if (!(await isLlmConfigured())) return []; // free rule report stands alone
 
   const now = input.now ?? new Date();
-  const s = structureResume(input.resumeText);
+  const s = input.document ? structureCanonicalResume(input.document) : structureResume(input.resumeText);
   const timeline = analyzeTimeline(s.experience, now);
   const facts = timeline.length ? timeline.map((t) => `- ${t.detail} (${t.raw})`).join("\n") : "- none detected";
   const today = now.toISOString().slice(0, 10);
@@ -1233,21 +1261,13 @@ export async function generateResumeRedFlags(input: {
     out = await generateJSON<RedFlagsRaw>({
       feature: "resume_check",
       agent: "resume",
-      system: `You are a skeptical technical recruiter reviewing a resume for internal consistency and interview readiness before a ${targetRole} screening call. Today's date is ${today}.
-
-Assess two things:
-1. CREDIBILITY — chronological problems (overlapping or future-dated roles), title/responsibility mismatches (does the described work match the seniority the title implies?), and claims with no supporting detail (a tool/scale/outcome named nowhere else).
-2. INTERVIEW RISKS — for each weak or unsupported claim, the exact follow-up question a recruiter would ask to probe it (natural spoken tone), plus a one-line resume fix that pre-empts the question.
-
-${HONESTY_RULES}
-Additional rules: quote ONLY text that appears in the resume — never paraphrase a quote or invent a fact. If a date looks wrong, say so; do not silently correct it. Ground your credibility findings in the deterministic timeline facts provided.`,
-      prompt: `DETERMINISTIC TIMELINE FACTS (already computed — treat as ground truth):
-${facts}
-
-CANDIDATE'S RESUME:
-${input.resumeText}
-
-Return: a short credibility verdict (max 12 words), up to 4 "what looks credible" trust signals, up to 5 credibility risks (title, the exact evidence text, a one-sentence explanation, a concrete fix), and up to 5 interview risks for ${targetRole} (the claim quoted from the resume, the recruiter's probing question, and a one-line fix).`,
+      system: talentLaunchSystem(`Act as a skeptical technical recruiter. Assess credibility from chronology, title-to-scope alignment, and supporting detail. Identify interview risks with natural follow-up questions and one-line fixes. Quotes must be exact resume text. Treat deterministic timeline facts as ground truth and never silently correct dates.`),
+      prompt: [
+        promptBlock("assessment_context", `Target role: ${targetRole}\nToday: ${today}`, 500),
+        promptBlock("timeline_facts", facts, 4_000),
+        promptBlock("resume", input.resumeText, 18_000),
+        `Return a credibility verdict under 12 words, up to 4 trust signals, up to 5 credibility risks, and up to 5 interview risks for ${targetRole}.`,
+      ].join("\n\n"),
       schema: {
         type: "object",
         properties: {
@@ -1291,6 +1311,7 @@ Return: a short credibility verdict (max 12 words), up to 4 "what looks credible
         required: ["credibility", "interview_risks"],
         additionalProperties: false,
       },
+      maxTokens: 1_800,
     });
   } catch (e) {
     console.error("[ai] resume red flags failed:", e);
@@ -1362,22 +1383,18 @@ export async function improveResumeLine(input: ImproveInput): Promise<string> {
     const out = await generateJSON<{ improved: string }>({
       feature: "resume_optimize",
       agent: "resume",
-      system: `You are an expert resume writer. Rewrite a SINGLE resume ${input.kind} to be sharper and ATS-friendly. Keep it ONE line (no line breaks), roughly the same length, first-person implied (no "I"). ${
-        input.kind === "bullet"
-          ? "Start with a strong action verb and show a measurable result."
-          : "Keep it concise and keyword-rich."
-      }
-
-${HONESTY_RULES}
-Return only the rewritten text as JSON { "improved": "..." } — no preamble, no quotes around it, no markdown headings.`,
-      prompt: `${input.jdText ? `TARGET JOB (for keyword alignment):\n${input.jdText.slice(0, 1500)}\n\n` : ""}REWRITE THIS ${input.kind.toUpperCase()}:\n${clean}`,
+      system: talentLaunchSystem(`Rewrite exactly one resume line. Preserve meaning and approximate length, imply first person without "I", and return one line. For bullets, start with a strong action verb and surface a supported result. For other content, improve clarity and truthful role language.`),
+      prompt: [
+        promptBlock("rewrite_request", `Kind: ${input.kind}\nText: ${clean}`, 2_500),
+        input.jdText ? promptBlock("job_description", input.jdText, 4_000) : "",
+      ].filter(Boolean).join("\n\n"),
       schema: {
         type: "object",
         properties: { improved: { type: "string" } },
         required: ["improved"],
         additionalProperties: false,
       },
-      maxTokens: 400,
+      maxTokens: 220,
     });
     const improved = out.improved.trim().replace(/\s*\n\s*/g, " ");
     return improved || clean;
@@ -1417,7 +1434,7 @@ type ResumeImprovementRaw = {
 export async function generateResumeImprovement(
   input: ResumeImprovementRequest,
 ): Promise<ResumeImprovementSuggestion> {
-  if (process.env.PLAYWRIGHT_TEST === "true") return buildDevelopmentResumeImprovement(input);
+  if (isLocalPlaywrightRuntime()) return buildDevelopmentResumeImprovement(input);
   if (!(await isLlmConfigured())) {
     if (!developmentFallbackAllowed()) throw new AiBusyError();
     return buildDevelopmentResumeImprovement(input);
@@ -1426,29 +1443,15 @@ export async function generateResumeImprovement(
     const raw = await generateJSON<ResumeImprovementRaw>({
       feature: "resume_optimize",
       agent: "resume",
-      system: `You are TalentLaunch's evidence-bound resume improvement engine. Improve only the requested resume content. The user must review the result before it is applied.
-
-Technique: ${input.technique}. Improvement kind: ${input.kind}. Summary style: ${input.summaryStyle}.
-
-For bullets and experience, strengthen the action, task, context, and result. Use STAR or XYZ structure only when the source supports it. For projects, clarify the problem, implementation, technologies, architecture, and result using visible evidence. For skills, group and order supported skills; place target-role skills that are not supported in suggestedKeywords, never in suggestedContent. For grammar and tone, preserve meaning. For ATS keywords, recommend only terms visible in the job description. For completeness issues without enough content, ask one precise clarification question.
-
-${HONESTY_RULES}
-Never invent employers, dates, education, certifications, technologies, responsibilities, achievements, or numbers. If a useful metric is missing, use a bracketed placeholder such as [users], [time saved], or [X%], set needsClarification to true, and ask for that fact. Keep suggestedContent concise and ready to paste. Return 3 to 5 alternatives only for summary improvements, each with a supported style.`,
-      prompt: `RECOMMENDATION
-Problem: ${input.recommendation.problem}
-Why it matters: ${input.recommendation.whyItMatters}
-Requested action: ${input.recommendation.action}
-
-CURRENT CONTENT
-${input.target.currentContent || "No current content was detected."}
-
-RESUME CONTEXT
-${input.resumeContext}
-${input.targetRole ? `\nTARGET ROLE\n${input.targetRole}` : ""}
-${input.jobDescription ? `\nJOB DESCRIPTION\n${input.jobDescription}` : ""}
-${input.missingDetails ? `\nUSER-CONFIRMED DETAILS\n${input.missingDetails}` : ""}
-
-Return the problem, why it matters, suggestedContent, expectedImprovement, confidenceAfterEstimate (0-1), confidenceRationale, factsUsed, suggestedKeywords, needsClarification, clarificationQuestion, and summary alternatives.`,
+      system: talentLaunchSystem(`Improve only the requested resume content and require user review before application. Strengthen supported action, context, technical depth, and outcomes. Preserve meaning for grammar and tone. Put unsupported target terms in suggestedKeywords, never suggestedContent. When a fact is missing, use a bracketed placeholder, request one precise clarification, and mark needsClarification. Return alternatives only for summary work.`),
+      prompt: [
+        promptBlock("request", `Technique: ${input.technique}\nKind: ${input.kind}\nSummary style: ${input.summaryStyle}\nProblem: ${input.recommendation.problem}\nWhy: ${input.recommendation.whyItMatters}\nAction: ${input.recommendation.action}`, 3_000),
+        promptBlock("current_content", input.target.currentContent || "No current content was detected.", 6_000),
+        promptBlock("resume_context", input.resumeContext, 16_000),
+        input.targetRole ? promptBlock("target_role", input.targetRole, 500) : "",
+        input.jobDescription ? promptBlock("job_description", input.jobDescription, 12_000) : "",
+        input.missingDetails ? promptBlock("confirmed_details", input.missingDetails, 2_000) : "",
+      ].filter(Boolean).join("\n\n"),
       schema: {
         type: "object",
         properties: {
@@ -1475,7 +1478,7 @@ Return the problem, why it matters, suggestedContent, expectedImprovement, confi
         required: ["suggestedContent", "expectedImprovement", "needsClarification"],
         additionalProperties: false,
       },
-      maxTokens: input.kind === "summary" ? 1_600 : 900,
+      maxTokens: input.kind === "summary" ? 1_200 : 700,
     });
     return sanitizeResumeImprovementSuggestion(raw, input);
   } catch (error) {
@@ -1567,9 +1570,12 @@ export async function suggestProjectMeta(
     const out = await generateJSON<SuggestedProjectMeta>({
       feature: "project_metadata",
       agent: "project",
-      system: `You classify a coding project for a student portfolio catalog. Given its files, produce concise, accurate metadata. category MUST be one of: dsa (data structures/algorithms/core CS), web_dev (web/frontend/backend/full-stack), ai_ml (AI/ML/data). skills = real technologies actually used (from manifests/imports), max 10. tags = 2-5 short lowercase labels (e.g. frontend, api, beginner). title = a clean human title. description = 1-2 recruiter-facing sentences on what it demonstrates. Never invent technologies not present in the files.`,
-      prompt: `FILE LIST:\n${fileList}\n\nFILE SAMPLES:\n${sample.join("\n\n")}`,
-      maxTokens: 1024,
+      system: talentLaunchSystem(`Classify one coding project for a student portfolio. Return a clean title, a 1-2 sentence recruiter-facing description, at most 10 evidenced technologies, 2-5 short lowercase tags, and one category: dsa, web_dev, or ai_ml.`),
+      prompt: [
+        promptBlock("file_list", fileList, 5_000),
+        promptBlock("file_samples", sample.join("\n\n"), 10_000),
+      ].join("\n\n"),
+      maxTokens: 600,
       schema: {
         type: "object",
         properties: {
@@ -1615,19 +1621,9 @@ export async function generateProfileReadme(input: ProfileReadmeInput): Promise<
   return generateText({
     feature: "github_readme",
     agent: "github",
-    system: `You write a professional GitHub PROFILE README (the special USERNAME/USERNAME repo shown on the profile page) for an early-career developer in India. Output GitHub-flavored Markdown only — no code fences around the whole thing, no preamble.
-
-Structure: a short header line with name/handle and a one-line tagline; a brief "About Me" (2-3 sentences); a "Tech Stack" section listing ONLY the languages/tools evident from their repos; a "Featured Projects" section linking 3-4 of their real repos with a one-line value statement each (link as https://github.com/${input.username}/REPO); and a "Connect" line.
-
-Rules: use ONLY the real repositories and languages provided — never invent a project, star count, or metric. Keep it tight and recruiter-facing. You may include shields.io tech badges (they render on GitHub). Do not fabricate employers or credentials.`,
-    prompt: `GitHub username: ${input.username}
-Languages seen across repos: ${input.languages.join(", ") || "unknown"}
-Repositories:
-${repoLines || "(none)"}
-${input.gaps?.length ? `\nProfile gaps to subtly address (don't list them literally): ${input.gaps.join("; ")}` : ""}
-
-Write the profile README now.`,
-    maxTokens: 2048,
+    system: talentLaunchSystem(`Write a concise GitHub profile README in Markdown for an early-career developer. Include a handle/tagline, a 2-3 sentence About, an evidence-only tech stack, 3-4 real featured repositories linked as https://github.com/USERNAME/REPO, and a Connect line. Never invent projects, metrics, employers, credentials, or repository activity.`),
+    prompt: promptBlock("github_profile", `Username: ${input.username}\nLanguages: ${input.languages.join(", ") || "unknown"}\nRepositories:\n${repoLines || "none"}${input.gaps?.length ? `\nProfile gaps to address subtly: ${input.gaps.join("; ")}` : ""}`, 12_000),
+    maxTokens: 1_400,
   });
 }
 
@@ -1652,20 +1648,13 @@ export async function generateCoverLetter(input: CoverLetterInput): Promise<stri
     return await generateText({
       feature: "cover_letter",
       agent: "career",
-      system: `Act as an executive career coach writing a cover letter for an early-career candidate in India. Write a natural, specific, confident letter (3-4 short paragraphs) that connects the candidate's REAL experience directly to this role, avoids clichés ("I am writing to apply…", "team player", "hard-working"), and ends with a confident call to action.
-
-${HONESTY_RULES}
-Use only facts present in the resume — never invent an employer, project, date, or metric. Output plain text/markdown (no letterhead placeholders like [Your Address]).`,
-      prompt: `TARGET ROLE: ${role}${company ? `\nCOMPANY: ${company}` : ""}
-
-JOB DESCRIPTION:
-${input.jdText}
-
-CANDIDATE'S RESUME:
-${input.resumeText}
-
-Write the cover letter now.`,
-      maxTokens: 1500,
+      system: talentLaunchSystem(`Write a natural, specific cover letter for an early-career candidate in 3-4 short paragraphs. Connect supplied resume evidence to the role, avoid clichés and letterhead placeholders, and end with a confident call to action.`),
+      prompt: [
+        promptBlock("target", `Role: ${role}${company ? `\nCompany: ${company}` : ""}`, 500),
+        promptBlock("job_description", input.jdText, 14_000),
+        promptBlock("resume", input.resumeText, 18_000),
+      ].join("\n\n"),
+      maxTokens: 900,
     });
   } catch (e) {
     if (e instanceof AiBusyError) throw e;
