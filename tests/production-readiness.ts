@@ -4,6 +4,7 @@ import path from "node:path";
 import { detectResumeFileKind } from "../src/lib/extract";
 import { isPrivateNetworkAddress, parseOutboundHttpUrl } from "../src/lib/network-security";
 import { readResumeJson } from "../src/lib/resume-api";
+import { safePostgrestSearchTerm } from "../src/lib/postgrest-search";
 
 const root = process.cwd();
 const source = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
@@ -21,14 +22,15 @@ assert.equal(parseOutboundHttpUrl("https://api.example.com/v1").hostname, "api.e
 assert.throws(() => parseOutboundHttpUrl("http://api.example.com"), /HTTPS/);
 assert.throws(() => parseOutboundHttpUrl("https://127.0.0.1"), /Private/);
 assert.throws(() => parseOutboundHttpUrl("https://user:pass@example.com"), /credentials/);
+assert.equal(safePostgrestSearchTerm("hello),status.eq.paid"), "hello status eq paid");
 
 async function verifyBoundedResumeJson(): Promise<void> {
   assert.deepEqual(
-    await readResumeJson(new Request("https://talentlaunch.test/api/resume", { method: "POST", body: '{"ok":true}' }), 64),
+    await readResumeJson(new Request("https://talentlaunch.test/api/resume", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"ok":true}' }), 64),
     { ok: true },
   );
   await assert.rejects(
-    readResumeJson(new Request("https://talentlaunch.test/api/resume", { method: "POST", body: '{"tooLarge":true}' }), 4),
+    readResumeJson(new Request("https://talentlaunch.test/api/resume", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"tooLarge":true}' }), 4),
     /too large/i,
   );
 }
@@ -38,6 +40,8 @@ const createOrderRoute = source("src/app/api/payments/create-order/route.ts");
 const ownershipCheck = verifyRoute.indexOf("existingPayment.userId !== userId");
 const paidMutation = verifyRoute.indexOf("markPaymentPaid(razorpay_order_id");
 assert.ok(ownershipCheck >= 0 && ownershipCheck < paidMutation, "payment ownership is checked before mutation");
+assert.ok(verifyRoute.indexOf('payment.status !== "captured"') < paidMutation, "payment capture is confirmed with Razorpay before entitlement mutation");
+assert.ok(verifyRoute.includes("payment.order_id !== razorpay_order_id"), "payment verification binds the payment to the expected order");
 assert.ok(
   createOrderRoute.includes('process.env.NODE_ENV !== "production"') &&
     createOrderRoute.includes("Payments are temporarily unavailable"),
@@ -59,6 +63,7 @@ assert.ok(migration.includes("to service_role"), "base resume function grants se
 
 const webhook = source("src/app/api/payments/webhook/route.ts");
 assert.ok(webhook.includes("MAX_WEBHOOK_BYTES"), "webhook body is bounded");
+assert.ok(webhook.includes("x-razorpay-event-id") && webhook.includes("claimWebhookEvent"), "webhook replay IDs are persisted before processing");
 
 const aiService = source("src/lib/ai.ts");
 assert.ok(aiService.includes('redirect: "error"'), "AI service redirects are blocked");
@@ -68,6 +73,8 @@ assert.ok(aiService.includes('process.env.NODE_ENV !== "production"') && aiServi
 const serverAuth = source("src/lib/server-auth.ts");
 const authenticatedFetch = source("src/lib/use-authenticated-fetch.ts");
 const github = source("src/lib/github.ts");
+const githubConnect = source("src/app/api/github/connect/route.ts");
+const githubCallback = source("src/app/api/github/callback/route.ts");
 const githubFlow = source("src/components/github/github-flow.tsx");
 const githubPush = source("src/app/api/github/push-project/route.ts");
 const applications = source("src/lib/applications.ts");
@@ -90,6 +97,8 @@ assert.ok(
   "account status lookup fails closed in production",
 );
 assert.ok(github.includes('process.env.NODE_ENV !== "production"'), "GitHub simulation is environment-gated");
+assert.ok(githubConnect.includes("pkceChallenge(verifier)"), "GitHub OAuth uses an S256 PKCE challenge");
+assert.ok(githubCallback.includes("safeEqual(state, cookieState)") && githubCallback.includes("gh_oauth_verifier"), "GitHub OAuth validates state and the PKCE verifier");
 assert.ok(authenticatedFetch.includes("useAuth()") && authenticatedFetch.includes("await getToken()"), "authenticated client requests use the current Clerk token");
 assert.ok(githubFlow.includes("useAuthenticatedFetch()") && githubFlow.includes("authenticatedFetch(`/api/github/status"), "GitHub status waits for an authenticated client request");
 assert.ok(githubFlow.includes("initialStatusRequest.current"), "GitHub status makes one initial hydration request");
@@ -97,7 +106,10 @@ assert.ok(githubPush.includes("isGithubDevModeAllowed()"), "production GitHub pu
 assert.ok(githubPush.indexOf("getIntegration(userId)") < githubPush.indexOf("generateReadme({"), "GitHub connection is verified before spending an AI generation call");
 assert.ok(githubPush.includes('enforceDailyLimit(userId, user?.current_plan ?? "free", "github_readme")'), "project README generation is rate limited");
 assert.ok(githubPublicScan.includes("AbortSignal.timeout(8_000)"), "public GitHub scans have a bounded network timeout");
-assert.ok(baseResume.includes('redirect: "manual"') && baseResume.includes("AbortSignal.timeout(3500)"), "LinkedIn URL validation does not follow redirects and has a timeout");
+assert.ok(
+  baseResume.includes('status: "unknown"') && !baseResume.includes("TalentLaunchResumeLinkValidator"),
+  "LinkedIn enrichment remains URL-only and does not probe or scrape profiles",
+);
 assert.ok(applications.includes("devStoreAllowed()"), "production applications cannot use ephemeral storage");
 assert.ok(
   checkerRoute.includes("if (draftOnly)") && checkerRoute.includes("updateCheckerReportAnalysis"),
@@ -116,7 +128,7 @@ for (const clientPath of [
   assert.ok(source(clientPath).includes("useAuthenticatedFetch()"), `${clientPath} uses the shared authenticated request path`);
 }
 assert.ok(checkerFlow.includes("The analysis completed, but the report response was incomplete"), "Resume Checker rejects an incomplete report payload explicitly");
-assert.ok(improvementRoute.indexOf('requireFeature("resume_optimize")') < improvementRoute.indexOf("generateResumeImprovement(parsed.value"), "structured AI suggestions remain behind the optimize feature gate");
+assert.ok(improvementRoute.indexOf('requireFeature("resume_optimize", req)') < improvementRoute.indexOf("generateResumeImprovement(parsed.value"), "structured AI suggestions remain behind the optimize feature gate");
 assert.ok(createVersionRoute.indexOf("getAuthUserId()") < createVersionRoute.indexOf("await saveResumeFoundation"), "Resume Version creation verifies ownership before persistence");
 assert.ok(createVersionRoute.indexOf("await getCheckerReport(userId, reportId)") < createVersionRoute.indexOf("await saveResumeFoundation"), "Resume Version metadata accepts only an owned checker report");
 assert.ok(documentEditor.includes("setPendingLine") && documentEditor.includes("acceptPendingLine"), "editor AI rewrites require explicit approval");
@@ -136,6 +148,16 @@ assert.ok(careerRoute.indexOf("getAuthUserId()") < careerRoute.indexOf("getCaree
 assert.ok(careerMigration.includes("enable row level security"), "Career Intelligence snapshots enable RLS");
 assert.ok(careerMigration.includes("revoke all on table public.career_intelligence_snapshots from anon, authenticated"), "Career Intelligence snapshots deny browser roles");
 assert.ok(careerMigration.includes("grant select, insert, delete on table public.career_intelligence_snapshots to service_role"), "Career Intelligence snapshots explicitly grant the server role");
+
+const apiContract = source("src/lib/api-contract.ts");
+const proxy = source("src/proxy.ts");
+const nextConfig = source("next.config.ts");
+const securityMigration = source("supabase/migrations/20260711170000_application_security_hardening.sql");
+assert.ok(apiContract.includes("enforceSameOrigin(request)"), "unsafe API methods share same-origin enforcement");
+assert.ok(proxy.includes("contentSecurityPolicy") && proxy.includes('"frame-ancestors"'), "Clerk-compatible CSP blocks framing");
+assert.ok(nextConfig.includes("X-Content-Type-Options") && nextConfig.includes("Strict-Transport-Security"), "production browser security headers are configured");
+assert.ok(securityMigration.includes("payment_webhook_events") && securityMigration.includes("consume_usage_event"), "security migration includes replay and atomic rate-limit state");
+assert.ok(securityMigration.includes("pg_advisory_xact_lock") && securityMigration.includes("set search_path = ''"), "security database functions serialize and pin their search path");
 
 verifyBoundedResumeJson()
   .then(() => console.log("production readiness tests passed"))

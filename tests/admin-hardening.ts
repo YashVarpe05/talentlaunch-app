@@ -78,7 +78,7 @@ check("project unlock refund revokes entitlement", billing.includes("project_unl
 check("legacy refunds do not downgrade plans", !billing.includes("setUserPlan(") || !/markPaymentRefunded[\s\S]*setUserPlan/.test(billing));
 
 check("verify recovery records missing payment rows", verifyRoute.includes("recordPayment({"));
-check("verify recovery preserves Razorpay amount and currency", verifyRoute.includes("orderMoney(order"));
+check("verify recovery preserves Razorpay amount and currency", verifyRoute.includes("orderMoney(payment, order"));
 check("webhook recovery records missing payment rows", webhookRoute.includes("recordPayment({"));
 check("webhook grants use event amount and currency", webhookRoute.includes("webhookMoney(payment, order, rec)"));
 
@@ -118,19 +118,19 @@ check("checker history save fails when row missing", checkerHistory.includes("if
 check("checker export loads saved report by owner", checkerExportRoute.includes("getCheckerReport(userId, reportId)"));
 check("checker page reads persistence status server-side", checkerPage.includes("getCheckerPersistenceStatus()"));
 check("checker page passes persistence to client flow", checkerPage.includes("persistence={persistence}"));
-check("checker page uses upload-only client flow", checkerPage.includes("<CheckerFlow persistence={persistence} />"));
+check("checker page passes an owned application JD to the client flow", checkerPage.includes("applicationJobDescription={application ?"));
 check("checker check response reports history availability", checkerCheckRoute.includes("historyAvailable: Boolean(reportId)"));
-check("checker history route avoids listing when persistence unavailable", checkerHistoryRoute.includes("persistence.available ? await listCheckerReports(userId) : []"));
+check("checker history route avoids listing when persistence unavailable", checkerHistoryRoute.includes("persistence.available ? await listCheckerReports(userId, limit + 1, offset) : []"));
 check("checker flow shows unavailable history panel", checkerFlow.includes("Saved checker history is temporarily unavailable."));
 check("checker flow disables save when history unavailable", checkerFlow.includes("disabled={saving || !reportId || !historyAvailable}"));
 check("checker flow has expanded neutral builder controls", checkerFlow.includes("onHeadingStyleChange"));
-check("checker onboarding has no mandatory role or JD fields", !checkerFlow.includes('data-testid="checker-target-role"') && !checkerFlow.includes('data-testid="checker-job-description"'));
+check("checker onboarding only offers role and JD fields for an application handoff", checkerFlow.includes("applicationJobDescription &&") && checkerFlow.includes('data-testid="checker-target-role"') && checkerFlow.includes('data-testid="checker-job-description"'));
 check("checker route accepts resume without target role", !checkerCheckRoute.includes("Add a target role before running the checker"));
 check("checker report includes career profile completeness", checkerFlow.includes('data-testid="career-profile-completeness"'));
 check("resume PDF option parsing omits invalid fields", resumePdf.includes("const parsed: Partial<ResumePdfOptions> = {}"));
 check("resume export preserves query template unless options override", resumeExportRoute.includes("pdfOptions.template ?? parsePdfTemplate"));
-check("admin project update verifies affected row", adminProjects.includes(".update({ ...validated.value") && adminProjects.includes(".select(\"id\")"));
-check("admin project delete verifies affected row", adminProjects.includes(".delete()") && adminProjects.includes("return !error && Boolean(data)"));
+check("admin project update verifies affected row", adminProjects.includes(".update(update)") && adminProjects.includes(".select(\"id\")") && adminProjects.includes(".maybeSingle()"));
+check("admin project delete is attributed and soft", adminProjects.includes("deleted_at: now") && adminProjects.includes("deleted_by: deletedBy ?? null") && adminProjects.includes("return Boolean(softDelete.data)"));
 check("admin project stats use paged database reads", adminProjects.includes(".range(from, from + PAGE_READ_SIZE - 1)") && !adminProjects.includes(".limit(500)") && !adminProjects.includes(".limit(1000)") && !adminProjects.includes(".limit(5000)"));
 check("admin project duplicate helper exists", adminProjects.includes("duplicateAdminProjectTemplate"));
 check("admin project publish helper exists", adminProjects.includes("setAdminProjectTemplateActive"));

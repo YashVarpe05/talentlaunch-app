@@ -22,6 +22,9 @@ test("Resume upload and ATS match scoring flow", async ({ page, context }) => {
 
   await page.goto("/dashboard/resume");
 
+  // Interact with a React control first so the file change cannot race hydration.
+  await page.getByRole("button", { name: "Web Dev" }).click();
+
   // Upload a real DOCX so the test exercises production file validation.
   const resume = await makeResumeDocx(RESUME_TEXT);
   await page.setInputFiles("input[type='file']", {
@@ -35,9 +38,6 @@ test("Resume upload and ATS match scoring flow", async ({ page, context }) => {
     "textarea",
     "We are looking for a Software Engineer with expertise in React, TypeScript, Node.js, and Kubernetes."
   );
-
-  // Click on a target category track
-  await page.click("text=Web Dev");
 
   // Submit scoring form
   await page.click("button:has-text('Check my match')");

@@ -74,6 +74,15 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   await expect(page.getByTestId("checker-recommendations")).toBeVisible();
   await expect(page.getByText("Category score chart")).toBeVisible();
   await expect(page.getByText("Section scores")).toBeVisible();
+  const overviewTab = page.getByTestId("report-tab-overview");
+  await overviewTab.focus();
+  await overviewTab.press("ArrowRight");
+  await expect(page.getByTestId("report-tab-skills")).toHaveAttribute("aria-selected", "true");
+  await page.getByTestId("report-tab-skills").press("Home");
+  await expect(overviewTab).toHaveAttribute("aria-selected", "true");
+  await page.getByTestId("resume-report-dashboard").getByTestId("report-explanation-toggle").first().click();
+  await expect(page.getByTestId("resume-report-dashboard").getByText("Expected improvement", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("resume-report-dashboard").getByText("Score impact", { exact: true }).first()).toBeVisible();
   await page.getByTestId("report-tab-skills").click();
   await expect(page.getByText("Detected skills")).toBeVisible();
   await page.getByTestId("report-tab-experience").click();
@@ -92,7 +101,7 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   await expect(page.getByText("No earlier version to compare")).toBeVisible();
   await page.getByTestId("report-tab-overview").click();
   await expect(page.getByText(/ATS compatibility is an estimate/)).toBeVisible();
-  await expect(page.getByText("How this score works", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("report-explanation-toggle").filter({ hasText: "How this score works" })).toBeVisible();
   await expect(page.getByTestId("resume-builder-workspace")).toBeVisible();
   await expect(page.getByTestId("resume-document-page")).toContainText("Yash Varpe");
   await expect(page.getByTestId("resume-document-page")).toContainText("I built dashboard features");

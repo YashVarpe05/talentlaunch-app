@@ -34,5 +34,6 @@ test("Billing checkout flow and feature gating validation", async ({ page, conte
   await gotoWithDevRetry(page, "/dashboard/linkedin");
   await expect(page.locator("text=LinkedIn optimization")).toBeVisible();
   await expect(page.locator("text=Unlock LinkedIn →")).not.toBeVisible();
-  await expect(page.locator("textarea[placeholder*='targeting']")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "LinkedIn profile URL (optional)" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Analyze my profile" })).toBeDisabled();
 });

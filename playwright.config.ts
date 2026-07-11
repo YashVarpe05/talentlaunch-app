@@ -33,6 +33,7 @@ export default defineConfig({
     timeout: 120 * 1000,
     env: {
       PLAYWRIGHT_TEST: "true",
+      TALENTLAUNCH_ADMIN_EMAILS: "test-playwright@example.com",
       NODE_OPTIONS: `--require "${path.resolve("./tests/_mock-clerk-preload.cjs").replace(/\\/g, "/")}"`,
     },
   },

@@ -8,6 +8,26 @@ test("Protected route redirection when unauthenticated", async ({ page }) => {
   await expect(page).toHaveURL(/\/$/);
 });
 
+test("Sign-in route creates a session and sign-out clears it", async ({ page, context }) => {
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL("**/dashboard");
+  await expect(page.getByRole("heading", { name: "Welcome, Playwright." })).toBeVisible();
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.waitForURL("**/");
+  const cookies = await context.cookies();
+  expect(cookies.find((cookie) => cookie.name === "mock_user")).toBeUndefined();
+});
+
+test("Sign-up route creates a new authenticated session", async ({ page, context }) => {
+  await page.goto("/sign-up");
+  await page.getByRole("button", { name: "Create your account" }).click();
+  await page.waitForURL("**/dashboard");
+  const cookies = await context.cookies();
+  expect(cookies.find((cookie) => cookie.name === "mock_user")?.value).toBe("test_playwright_user");
+});
+
 test("Authenticated dashboard features", async ({ page, context }) => {
   await signInAsMockUser(context);
 

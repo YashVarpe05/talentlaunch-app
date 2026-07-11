@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {
+      "file": "fixtures/multi-column.pdf",
+      "category": "multi_column",
+      "requiredText": ["candidate name", "experience", "education"],
+      "requiredSections": ["experience", "education", "skills"]
+    }
+  ]
+}

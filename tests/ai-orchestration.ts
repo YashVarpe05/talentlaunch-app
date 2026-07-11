@@ -15,6 +15,9 @@ import {
   validateAiProviderInput,
 } from "../src/lib/admin-ai";
 import { orchestrateText } from "../src/lib/ai-orchestrator";
+import { generateJSON } from "../src/lib/llm";
+import { isStrictJsonSchema, parseStructuredAiResponse } from "../src/lib/ai-json";
+import { compactAiContext, promptBlock, talentLaunchSystem } from "../src/lib/ai-prompt";
 
 const base: AiRoutingCandidate = {
   providerSlug: "alpha",
@@ -46,6 +49,25 @@ assert.deepEqual(classifyAiError(429), { kind: "rate_limit", retrySameCandidate:
 assert.deepEqual(classifyAiError(504), { kind: "timeout", retrySameCandidate: true });
 assert.deepEqual(classifyAiError(503), { kind: "provider", retrySameCandidate: true });
 assert.equal(estimateAiCost(1_000_000, 500_000, 2, 4), 4);
+
+const strictSchema = {
+  type: "object",
+  properties: { value: { type: "string" } },
+  required: ["value"],
+  additionalProperties: false,
+};
+assert.deepEqual(parseStructuredAiResponse('{"value":"ok"}', strictSchema), { value: "ok" });
+assert.throws(() => parseStructuredAiResponse("{}", strictSchema), /required/);
+assert.throws(() => parseStructuredAiResponse('{"value":"ok","extra":true}', strictSchema), /not allowed/);
+assert.equal(isStrictJsonSchema(strictSchema), true);
+assert.equal(isStrictJsonSchema({ ...strictSchema, required: [] }), false);
+
+const compacted = compactAiContext(`START${"x".repeat(2_000)}END`, 300);
+assert.ok(compacted.length <= 300, "AI context respects its character budget");
+assert.ok(compacted.startsWith("START") && compacted.endsWith("END"), "context compaction preserves both ends");
+assert.match(compacted, /context truncated/);
+assert.match(promptBlock("resume", "Evidence", 100), /^<resume>[\s\S]*<\/resume>$/);
+assert.match(talentLaunchSystem("Do the task."), /^You are TalentLaunch AI\./);
 
 assert.equal(validateAiProviderInput({
   slug: "openai_compatible",
@@ -144,6 +166,12 @@ assert.ok(
   "server-action buttons do not override React's action name",
 );
 
+const aiSource = fs.readFileSync(path.join(process.cwd(), "src/lib/ai.ts"), "utf8");
+const generationCalls = aiSource.match(/generate(?:JSON<[^>]+>|Text)\(/g) ?? [];
+assert.equal((aiSource.match(/maxTokens:/g) ?? []).length, generationCalls.length, "every feature prompt has an explicit output budget");
+assert.equal((aiSource.match(/system:\s*`/g) ?? []).length, 0, "feature prompts reuse the shared TalentLaunch system policy");
+assert.ok(!aiSource.includes("HONESTY_RULES"), "duplicate honesty prompts were removed");
+
 const migration = fs.readFileSync(
   path.join(process.cwd(), "supabase/migrations/20260709204154_ai_orchestration.sql"),
   "utf8",
@@ -216,7 +244,76 @@ async function checkFailover() {
   }
 }
 
+async function checkStructuredFallbackAndDeduplication() {
+  const savedEnv = { ...process.env };
+  const originalFetch = globalThis.fetch;
+  try {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    process.env.OPENAI_API_KEY = "test-openai-key";
+    process.env.OPENAI_MODEL = "test-openai-model";
+    process.env.GROQ_API_KEY = "test-groq-key";
+    process.env.GROQ_MODEL = "test-groq-model";
+
+    const calls: string[] = [];
+    const groqBodies: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("api.openai.com")) {
+        return new Response(JSON.stringify({
+          output: [{ content: [{ type: "output_text", text: "not-json" }] }],
+          usage: { input_tokens: 10, output_tokens: 2 },
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      groqBodies.push(String(init?.body ?? ""));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '{"value":"fallback"}' } }],
+        usage: { prompt_tokens: 8, completion_tokens: 3 },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+
+    const structured = await generateJSON<{ value: string }>({
+      system: "Stable system",
+      prompt: "Variable evidence",
+      schema: strictSchema,
+      feature: "project_metadata",
+      agent: "project",
+      maxTokens: 64,
+    });
+    assert.equal(structured.value, "fallback", "malformed primary output falls through to a valid provider");
+    assert.equal(calls.filter((url) => url.includes("api.openai.com")).length, 2, "invalid structured output retries once");
+    assert.match(groqBodies[0] ?? "", /\\\"value\\\"/, "compatible providers receive the output schema");
+
+    delete process.env.OPENAI_API_KEY;
+    calls.length = 0;
+    const duplicateRequest = {
+      system: "Stable system",
+      prompt: "Same evidence",
+      feature: "github_readme",
+      agent: "github" as const,
+      maxTokens: 32,
+    };
+    const [first, second] = await Promise.all([
+      orchestrateText(duplicateRequest),
+      orchestrateText(duplicateRequest),
+    ]);
+    assert.equal(first, second);
+    assert.equal(calls.length, 1, "identical in-flight requests share one provider call");
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const key of Object.keys(process.env)) {
+      if (!(key in savedEnv)) delete process.env[key];
+    }
+    Object.assign(process.env, savedEnv);
+  }
+}
+
 checkFailover()
+  .then(checkStructuredFallbackAndDeduplication)
   .then(() => console.log("AI orchestration tests passed"))
   .catch((error) => {
     console.error(error);

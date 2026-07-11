@@ -3,6 +3,7 @@ import { PROJECT_TEMPLATES } from "../src/lib/projects";
 import {
   ensureFreeProjectUnlock,
   getProjectUnlockStatus,
+  listProjectUnlockStatuses,
   setDevProjectUnlockPriceForTests,
 } from "../src/lib/project-unlocks";
 
@@ -22,6 +23,9 @@ async function main() {
   assert.equal(freeUnlock.ok, true);
   status = await getProjectUnlockStatus("user_free", template);
   assert.equal(status.unlocked, true);
+  const statuses = await listProjectUnlockStatuses("user_free", PROJECT_TEMPLATES.slice(0, 3));
+  assert.equal(statuses.get(template.id)?.unlocked, true);
+  assert.equal(statuses.size, 3);
 
   setDevProjectUnlockPriceForTests(49900);
   status = await getProjectUnlockStatus("user_paid", template);
