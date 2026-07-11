@@ -21,6 +21,7 @@ import { CAREER_TARGET_ROLES } from "@/lib/career-roles";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/form";
 import { Alert, Progress } from "@/components/ui/feedback";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 type ApiResponse = { data?: { report?: CareerIntelligenceReport; persisted?: boolean }; detail?: string; error?: string };
 
@@ -36,6 +37,7 @@ function scoreTone(score: number): string {
 }
 
 export function CareerDashboard({ initialReport, initialPersisted }: { initialReport: CareerIntelligenceReport; initialPersisted: boolean }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [report, setReport] = useState(initialReport);
   const [selectedRole, setSelectedRole] = useState(CAREER_TARGET_ROLES.includes(report.targetRole as (typeof CAREER_TARGET_ROLES)[number]) ? report.targetRole : "Custom Role");
   const [customRole, setCustomRole] = useState(selectedRole === "Custom Role" ? report.targetRole : "");
@@ -56,7 +58,7 @@ export function CareerDashboard({ initialReport, initialPersisted }: { initialRe
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch("/api/v1/career-profile", {
+      const response = await authenticatedFetch("/api/v1/career-profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ targetRole }),

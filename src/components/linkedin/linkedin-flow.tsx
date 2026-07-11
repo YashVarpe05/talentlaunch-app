@@ -7,6 +7,7 @@ import { ScoreGauge } from "@/components/score-gauge";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/feedback";
 import { Input, Label } from "@/components/ui/form";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 const categories = [
   { id: "dsa", label: "DSA / Core" },
@@ -29,6 +30,7 @@ type LinkedInAnalysisResult = LinkedInResult & {
 };
 
 export function LinkedInFlow({ initialProfileUrl = "" }: { initialProfileUrl?: string }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [category, setCategory] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [profileUrl, setProfileUrl] = useState(initialProfileUrl);
@@ -50,7 +52,7 @@ export function LinkedInFlow({ initialProfileUrl = "" }: { initialProfileUrl?: s
     if (profileUrl.trim()) fd.append("profileUrl", profileUrl.trim());
     if (category) fd.append("category", category);
     try {
-      const res = await fetch("/api/linkedin/analyze", { method: "POST", body: fd });
+      const res = await authenticatedFetch("/api/linkedin/analyze", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) {
         setError(data.error ?? "Something went wrong.");

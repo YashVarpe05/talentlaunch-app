@@ -135,8 +135,15 @@ for (const clientPath of [
   "src/components/resume/resume-history.tsx",
   "src/components/resume/optimizer-editor.tsx",
   "src/components/resume/match-flow.tsx",
+  "src/components/applications/application-board.tsx",
+  "src/components/billing/plans.tsx",
+  "src/components/career/career-dashboard.tsx",
+  "src/components/delete-account-button.tsx",
+  "src/components/linkedin/linkedin-flow.tsx",
 ]) {
-  assert.ok(source(clientPath).includes("useAuthenticatedFetch()"), `${clientPath} uses the shared authenticated request path`);
+  const clientSource = source(clientPath);
+  assert.ok(clientSource.includes("useAuthenticatedFetch()"), `${clientPath} uses the shared authenticated request path`);
+  assert.doesNotMatch(clientSource, /\bfetch\(/, `${clientPath} cannot bypass Clerk-aware requests`);
 }
 assert.ok(checkerFlow.includes("The analysis completed, but the report response was incomplete"), "Resume Checker rejects an incomplete report payload explicitly");
 assert.ok(improvementRoute.indexOf('requireFeature("resume_optimize", req)') < improvementRoute.indexOf("generateResumeImprovement(parsed.value"), "structured AI suggestions remain behind the optimize feature gate");

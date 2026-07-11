@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Alert } from "@/components/ui/feedback";
 import { Input, Label, Select } from "@/components/ui/form";
 import { trackProductEvent } from "@/lib/product-analytics";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 export type BillingPlanView = {
   id: string;
@@ -33,6 +34,7 @@ export function PlansGrid({
   mock: boolean;
 }) {
   const router = useRouter();
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [couponCode, setCouponCode] = useState("");
@@ -44,7 +46,7 @@ export function PlansGrid({
     setBusy(planId);
     setError("");
     try {
-      const res = await fetch("/api/payments/create-order", {
+      const res = await authenticatedFetch("/api/payments/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ planId, billingPeriod: periods[planId], couponCode: couponCode.trim() || undefined }),
@@ -73,7 +75,7 @@ export function PlansGrid({
         description: data.planLabel,
         theme: { color: "#3d81e3" },
         handler: async (response) => {
-          const verification = await fetch("/api/payments/verify", {
+          const verification = await authenticatedFetch("/api/payments/verify", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(response),

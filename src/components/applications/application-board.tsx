@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import type { ApplicationKit, InterviewPrep, InterviewQuestion } from "@/lib/ai";
 import type { Application, ApplicationStatus } from "@/lib/applications";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 const COLUMNS: { id: ApplicationStatus; label: string; hint: string }[] = [
   { id: "saved", label: "Saved", hint: "JDs you're targeting" },
@@ -28,6 +29,7 @@ export function ApplicationBoard({
   initialApplications: Application[];
   canKit: boolean;
 }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [apps, setApps] = useState<Application[]>(initialApplications);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -47,7 +49,7 @@ export function ApplicationBoard({
 
   async function moveTo(app: Application, status: ApplicationStatus) {
     upsert({ ...app, status }); // optimistic
-    const res = await fetch(`/api/applications/${app.id}`, {
+    const res = await authenticatedFetch(`/api/applications/${app.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
@@ -59,7 +61,7 @@ export function ApplicationBoard({
   async function remove(app: Application) {
     setApps((prev) => prev.filter((a) => a.id !== app.id));
     if (selectedId === app.id) setSelectedId(null);
-    const res = await fetch(`/api/applications/${app.id}`, { method: "DELETE" });
+    const res = await authenticatedFetch(`/api/applications/${app.id}`, { method: "DELETE" });
     if (!res.ok && res.status !== 404) upsert(app); // revert
   }
 
@@ -211,6 +213,7 @@ function AddForm({
   onCancel: () => void;
   onError: (msg: string) => void;
 }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [company, setCompany] = useState("");
   const [roleTitle, setRoleTitle] = useState("");
   const [jd, setJd] = useState("");
@@ -223,7 +226,7 @@ function AddForm({
     setBusy(true);
     onError("");
     try {
-      const res = await fetch("/api/applications", {
+      const res = await authenticatedFetch("/api/applications", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ company, roleTitle, jdText: jd }),
@@ -369,6 +372,7 @@ function InterviewPrepGenerator({
   canPrep: boolean;
   onUpdated: (app: Application) => void;
 }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [resume, setResume] = useState("");
   const [category, setCategory] = useState("");
   const [busy, setBusy] = useState(false);
@@ -387,7 +391,7 @@ function InterviewPrepGenerator({
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(`/api/applications/${app.id}/interview`, {
+      const res = await authenticatedFetch(`/api/applications/${app.id}/interview`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resumeText: resume, category: category || undefined }),
@@ -537,6 +541,7 @@ function KitGenerator({
   canKit: boolean;
   onUpdated: (app: Application) => void;
 }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [resume, setResume] = useState("");
   const [category, setCategory] = useState("");
   const [busy, setBusy] = useState(false);
@@ -563,7 +568,7 @@ function KitGenerator({
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(`/api/applications/${app.id}/kit`, {
+      const res = await authenticatedFetch(`/api/applications/${app.id}/kit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resumeText: resume, category: category || undefined }),

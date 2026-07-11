@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 export function DeleteAccountButton() {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -11,7 +13,7 @@ export function DeleteAccountButton() {
     setDeleting(true);
     setError(null);
     try {
-      const res = await fetch("/api/account/delete", {
+      const res = await authenticatedFetch("/api/account/delete", {
         method: "DELETE",
         headers: { "X-Confirm-Account-Deletion": "DELETE" },
       });
