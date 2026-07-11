@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { getCurrentAdmin } from "@/lib/admin";
 import { recordAdminAudit } from "@/lib/admin-config";
 import { markPaymentRefunded } from "@/lib/billing";
+import { getAdminPaymentById } from "@/lib/admin-payments";
 import { createRazorpayRefund } from "@/lib/razorpay";
 import {
   refreshPaymentGateway,
@@ -26,6 +27,10 @@ export async function refundPaymentAction(formData: FormData) {
   const reason = String(formData.get("reason") ?? "").trim().slice(0, 1000);
   if (!paymentRowId || !razorpayPaymentId) redirect(`${PAYMENTS_PATH}?error=Missing+payment+id`);
   if (!reason) redirect(`${PAYMENTS_PATH}?error=Refund+reason+is+required`);
+  const payment = await getAdminPaymentById(paymentRowId);
+  if (!payment || payment.razorpayPaymentId !== razorpayPaymentId) {
+    redirect(`${PAYMENTS_PATH}?error=Payment+identity+mismatch`);
+  }
 
   try {
     const refund = await createRazorpayRefund(razorpayPaymentId);

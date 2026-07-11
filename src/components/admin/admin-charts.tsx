@@ -3,6 +3,9 @@
 import { useState } from "react";
 import type { PaymentTrendPoint, PlanRevenue, SubscriptionCount } from "@/lib/admin-payments";
 import type { DailyTrend } from "@/lib/admin-users";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Progress } from "@/components/ui/feedback";
 
 type ChartTab = "day" | "week" | "month" | "year" | "paying";
 
@@ -78,7 +81,7 @@ export function AdminCharts({
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-6 shadow-xl">
+      <Card className="p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h3 className="text-sm font-semibold text-foreground/80">Revenue Analytics</h3>
@@ -94,18 +97,18 @@ export function AdminCharts({
               ["year", "Year"],
               ["paying", "Paying users"],
             ].map(([tab, label]) => (
-              <button
+              <Button
                 key={tab}
                 onClick={() => {
                   setActiveTab(tab as ChartTab);
                   setHoveredIdx(null);
                 }}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-all ${
-                  activeTab === tab ? "bg-brand text-white shadow" : "text-foreground/50 hover:text-foreground"
-                }`}
+                variant={activeTab === tab ? "primary" : "ghost"}
+                size="sm"
+                className="h-7"
               >
                 {label}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -213,7 +216,7 @@ export function AdminCharts({
 
           {hoveredIdx !== null && points[hoveredIdx] && (
             <div
-              className="pointer-events-none absolute z-20 rounded-xl border border-white/15 bg-black/85 p-3 text-xs shadow-2xl backdrop-blur-md"
+              className="pointer-events-none absolute z-20 rounded-lg border border-ui-strong bg-surface-elevated p-3 text-xs shadow-dialog"
               style={{
                 left: `${Math.min(Math.max(((points[hoveredIdx].x - paddingX) / chartW) * 100 - 10, 5), 80)}%`,
                 top: `${Math.max(((points[hoveredIdx].y - paddingY) / chartH) * 100 - 30, 0)}%`,
@@ -225,10 +228,10 @@ export function AdminCharts({
             </div>
           )}
         </div>
-      </div>
+      </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-6">
+        <Card className="p-6">
           <h3 className="text-sm font-semibold text-foreground/80">Revenue by Plan</h3>
           <div className="mt-4 space-y-3">
             {revenueByPlan.map((plan) => (
@@ -239,30 +242,25 @@ export function AdminCharts({
                     Rs {Math.round(plan.amount / 100).toLocaleString("en-IN")} · {plan.count}
                   </span>
                 </div>
-                <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/8">
-                  <div
-                    className="h-full rounded-full bg-emerald-400"
-                    style={{ width: `${Math.max(4, (plan.amount / maxPlanRevenue) * 100)}%` }}
-                  />
-                </div>
+                <Progress className="mt-1" value={plan.amount} max={maxPlanRevenue} />
               </div>
             ))}
             {revenueByPlan.length === 0 && <p className="text-xs text-foreground/40">No successful payments yet.</p>}
           </div>
-        </div>
+        </Card>
 
-        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-6">
+        <Card className="p-6">
           <h3 className="text-sm font-semibold text-foreground/80">Subscription Counts</h3>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {subscriptionCounts.map((plan) => (
-              <div key={plan.planId} className="rounded-xl border border-white/10 bg-black/15 p-3">
+              <div key={plan.planId} className="rounded-lg border border-ui bg-control p-3">
                 <p className="truncate text-xs text-foreground/45">{plan.label}</p>
                 <p className="mt-1 text-2xl font-semibold text-white">{plan.count}</p>
               </div>
             ))}
             {subscriptionCounts.length === 0 && <p className="text-xs text-foreground/40">No users found.</p>}
           </div>
-        </div>
+        </Card>
       </div>
 
       {showOperationalTrends && (
@@ -278,11 +276,11 @@ export function AdminCharts({
 function SmallTrend({ title, rows, suffix }: { title: string; rows: DailyTrend[]; suffix: string }) {
   const total = rows.reduce((sum, row) => sum + Number(row.count ?? 0), 0);
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-4">
+    <Card className="p-4">
       <p className="text-xs font-medium text-foreground/50">{title}</p>
       <p className="mt-1 text-xl font-semibold text-white">
         {total.toLocaleString("en-IN")} <span className="text-xs font-normal text-foreground/40">{suffix}</span>
       </p>
-    </div>
+    </Card>
   );
 }

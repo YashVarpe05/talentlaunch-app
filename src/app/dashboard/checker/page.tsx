@@ -1,17 +1,29 @@
 import { CheckerFlow } from "@/components/resume/checker-flow";
 import { isUsingMockAi } from "@/lib/ai";
+import { getApplication } from "@/lib/applications";
 import { getCheckerPersistenceStatus } from "@/lib/resume-checker-persistence";
+import { getAuthUserId } from "@/lib/server-auth";
 
 export const metadata = {
   title: "Resume Checker",
   description: "20+ checks across content, ATS readiness, HR red flags, bias signals, and seniority.",
 };
 
-export default async function CheckerPage() {
-  const [usingMockAi, persistence] = await Promise.all([
+export default async function CheckerPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ applicationId?: string }>;
+}) {
+  const [usingMockAi, persistence, userId, params] = await Promise.all([
     isUsingMockAi(),
     getCheckerPersistenceStatus(),
+    getAuthUserId(),
+    searchParams,
   ]);
+  const applicationId = params.applicationId?.trim();
+  const application = userId && applicationId && applicationId.length <= 100
+    ? await getApplication(userId, applicationId)
+    : null;
   return (
     <div className="mx-auto w-full min-w-0 max-w-[1800px] overflow-x-clip">
       <div className="flex items-center gap-3">
@@ -32,7 +44,16 @@ export default async function CheckerPage() {
       )}
 
       <div className="mt-8 min-w-0">
-        <CheckerFlow persistence={persistence} />
+        <CheckerFlow
+          persistence={persistence}
+          applicationJobDescription={application ? {
+            id: application.id,
+            company: application.company,
+            roleTitle: application.role_title,
+            jobDescription: application.jd_text,
+            uploadedAt: application.created_at,
+          } : null}
+        />
       </div>
     </div>
   );

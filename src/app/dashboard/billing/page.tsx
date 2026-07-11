@@ -2,6 +2,7 @@ import { ensureAppUser } from "@/lib/users";
 import { isPaymentsConfigured } from "@/lib/razorpay";
 import { formatPlanMoney, getSubscriptionPlan, listSubscriptionPlans, type BillingPeriod } from "@/lib/pricing";
 import { PlansGrid, type BillingPlanView } from "@/components/billing/plans";
+import { isLocalPlaywrightRuntime } from "@/lib/runtime-mode";
 
 export const metadata = {
   title: "Billing",
@@ -26,7 +27,7 @@ export default async function BillingPage() {
   ]);
   const mockCheckout =
     !paymentsConfigured &&
-    (process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_TEST === "true");
+    (process.env.NODE_ENV !== "production" || isLocalPlaywrightRuntime());
   const planViews: BillingPlanView[] = plans
     .filter((plan) => plan.id !== "free")
     .map((plan) => ({

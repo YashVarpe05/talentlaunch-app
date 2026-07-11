@@ -1,4 +1,8 @@
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
+import { buttonStyles } from "@/components/ui/button";
+import { Alert } from "@/components/ui/feedback";
+import { Page, PageHeader } from "@/components/ui/page";
 import { getCurrentAdmin } from "@/lib/admin";
 import { getAdminSchemaHealth } from "@/lib/admin-health";
 
@@ -17,87 +21,87 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const admin = await getCurrentAdmin();
   if (!admin) {
     return (
-      <div className="mx-auto max-w-3xl">
-        <h1 className="text-2xl font-semibold tracking-tight">Admin</h1>
-        <div className="mt-6 rounded-2xl border border-amber-400/25 bg-amber-400/[0.07] p-6">
-          <p className="text-sm text-amber-200">Admin access required.</p>
-          <p className="mt-2 text-sm text-foreground/55">
+      <Page size="narrow">
+        <PageHeader title="Admin" />
+        <Alert tone="warning" title="Admin access required" className="mt-6">
+          <p>
             Add your email/user id to the admin bootstrap env or set <code>app_users.is_admin</code>.
           </p>
           <Link
             href="/dashboard"
-            className="mt-4 inline-block rounded-full border border-white/15 px-4 py-2 text-sm text-foreground/70 hover:bg-white/5"
+            className={buttonStyles({ className: "mt-4" })}
           >
-            Back to dashboard
+            <ArrowLeft className="h-4 w-4" />Back to dashboard
           </Link>
-        </div>
-      </div>
+        </Alert>
+      </Page>
     );
   }
   const schemaHealth = await getAdminSchemaHealth();
   const coreSchemaIssue = schemaHealth.missingTables.length > 0 || schemaHealth.inaccessibleTables.length > 0;
+  const integrityIssueCount = schemaHealth.databaseIssues
+    ? Object.values(schemaHealth.databaseIssues).reduce((total, issues) => total + issues.length, 0)
+    : 0;
 
   return (
-    <div className="mx-auto max-w-7xl">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Admin console</h1>
-          <p className="mt-1 text-sm text-foreground/50">
-            Signed in as {admin.email ?? admin.id}
-          </p>
-        </div>
-      </div>
-      <nav className="mt-5 flex gap-2 overflow-x-auto border-b border-white/10 pb-3">
+    <Page>
+      <PageHeader title="Admin console" description={`Signed in as ${admin.email ?? admin.id}`} />
+      <nav className="mt-5 flex gap-1 overflow-x-auto border-b border-ui pb-3" aria-label="Admin sections">
         {adminNav.map((item) => (
           <Link
             key={item.href}
             href={item.href}
-            className="shrink-0 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-foreground/60 hover:bg-white/8 hover:text-foreground"
+            className={buttonStyles({ variant: "ghost", size: "sm", className: "shrink-0" })}
           >
             {item.label}
           </Link>
         ))}
       </nav>
       {!schemaHealth.ok && (
-        <div className="mt-5 rounded-xl border border-amber-400/25 bg-amber-400/[0.07] p-4 text-sm text-amber-100">
+        <Alert tone="warning" className="mt-5">
           <p className="font-medium">
             {coreSchemaIssue ? "Admin database is not fully ready." : "Analytics database upgrade pending."}
           </p>
-          <p className="mt-1 text-amber-100/75">
+          <p className="mt-1 text-current/80">
             {coreSchemaIssue
               ? schemaHealth.message
               : "Core admin data is ready. Current AI usage uses a bounded server fallback until the aggregate function is installed."}
           </p>
           {schemaHealth.pendingMigrations.length > 0 && (
-            <p className="mt-2 text-xs text-amber-100/80">
+            <p className="mt-2 text-xs text-current/80">
               Apply in Supabase SQL Editor: {schemaHealth.pendingMigrations.map((migration, index) => (
                 <span key={migration}>{index > 0 ? ", " : ""}<code>{migration}</code></span>
               ))}
             </p>
           )}
           {schemaHealth.missingTables.length > 0 && (
-            <p className="mt-2 text-xs text-amber-100/70">
+            <p className="mt-2 text-xs text-current/70">
               Missing table or required columns: {schemaHealth.missingTables.join(", ")}
             </p>
           )}
           {schemaHealth.inaccessibleTables.length > 0 && (
-            <p className="mt-2 text-xs text-amber-100/70">
+            <p className="mt-2 text-xs text-current/70">
               Check grants/RLS: {schemaHealth.inaccessibleTables.join(", ")}
             </p>
           )}
           {schemaHealth.missingFunctions.length > 0 && (
-            <p className="mt-2 text-xs text-amber-100/70">
+            <p className="mt-2 text-xs text-current/70">
               Missing database function: {schemaHealth.missingFunctions.join(", ")}
             </p>
           )}
           {schemaHealth.inaccessibleFunctions.length > 0 && (
-            <p className="mt-2 text-xs text-amber-100/70">
+            <p className="mt-2 text-xs text-current/70">
               Check function grants: {schemaHealth.inaccessibleFunctions.join(", ")}
             </p>
           )}
-        </div>
+          {integrityIssueCount > 0 && (
+            <p className="mt-2 text-xs text-current/70">
+              Database integrity findings: {integrityIssueCount}. Run <code>database_integrity_report()</code> in the SQL Editor for details.
+            </p>
+          )}
+        </Alert>
       )}
       <div className="mt-6">{children}</div>
-    </div>
+    </Page>
   );
 }

@@ -4,6 +4,9 @@ import { useRef, useState } from "react";
 import { Archive, FileText } from "lucide-react";
 import type { LinkedInResult, LinkedInChecklistItem } from "@/lib/ai";
 import { ScoreGauge } from "@/components/score-gauge";
+import { Button } from "@/components/ui/button";
+import { Alert } from "@/components/ui/feedback";
+import { Input, Label } from "@/components/ui/form";
 
 const categories = [
   { id: "dsa", label: "DSA / Core" },
@@ -99,36 +102,32 @@ export function LinkedInFlow({ initialProfileUrl = "" }: { initialProfileUrl?: s
         </label>
         <div className="flex flex-wrap gap-2">
           {categories.map((c) => (
-            <button
+            <Button
               key={c.id}
-              type="button"
               onClick={() => setCategory(category === c.id ? "" : c.id)}
-              className={`rounded-full border px-4 py-2 text-sm transition-colors ${
-                category === c.id
-                  ? "border-brand bg-brand/15 text-brand-light"
-                  : "border-white/10 text-foreground/60 hover:border-white/20"
-              }`}
+              variant={category === c.id ? "primary" : "secondary"}
+              size="sm"
             >
               {c.label}
-            </button>
+            </Button>
           ))}
         </div>
       </div>
 
-      <label className="block">
-        <span className="mb-2 block text-sm font-medium text-foreground/70">
+      <div>
+        <Label htmlFor="linkedin-profile-url">
           LinkedIn profile URL <span className="text-foreground/35">(optional)</span>
-        </span>
-        <input
+        </Label>
+        <Input
+          id="linkedin-profile-url"
           value={profileUrl}
           onChange={(event) => setProfileUrl(event.target.value)}
           placeholder="linkedin.com/in/your-name"
-          className="field"
         />
         {initialProfileUrl && profileUrl === initialProfileUrl && (
           <span className="mt-1.5 block text-xs text-emerald-200/70">Detected from your Base Resume.</span>
         )}
-      </label>
+      </div>
 
       <div>
         <label className="mb-2 block text-sm font-medium text-foreground/70">LinkedIn profile source</label>
@@ -146,8 +145,8 @@ export function LinkedInFlow({ initialProfileUrl = "" }: { initialProfileUrl?: s
             if (f) setFile(f);
           }}
           onClick={() => inputRef.current?.click()}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors ${
-            dragging ? "border-brand bg-brand/5" : "border-white/15 hover:border-white/25"
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-6 py-8 text-center transition-colors ${
+            dragging ? "border-brand bg-brand/5" : "border-ui-strong hover:border-brand/45"
           }`}
         >
           <input
@@ -179,19 +178,16 @@ export function LinkedInFlow({ initialProfileUrl = "" }: { initialProfileUrl?: s
         </div>
       </div>
 
-      {error && status === "error" && (
-        <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
-          {error}
-        </p>
-      )}
+      {error && status === "error" && <Alert tone="danger">{error}</Alert>}
 
-      <button
+      <Button
         type="submit"
+        variant="primary"
+        size="lg"
         disabled={!canSubmit}
-        className="inline-flex items-center gap-2 rounded-full bg-brand px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {status === "loading" ? "Analyzing…" : "Analyze my profile"}
-      </button>
+      </Button>
     </form>
   );
 }

@@ -3,7 +3,7 @@
 import { useId, type ReactNode } from "react";
 import { CircleHelp } from "lucide-react";
 
-export type ReportExplanationProps = {
+type ReportExplanationContent = {
   what: string;
   why: string;
   how: string;
@@ -12,7 +12,11 @@ export type ReportExplanationProps = {
   scoreImpact: string;
 };
 
-const EXPLANATION_FIELDS: Array<[keyof ReportExplanationProps, string]> = [
+export type ReportExplanationProps = ReportExplanationContent & {
+  summaryLabel?: string;
+};
+
+const EXPLANATION_FIELDS: Array<[keyof ReportExplanationContent, string]> = [
   ["what", "What"],
   ["why", "Why"],
   ["how", "How"],
@@ -21,13 +25,13 @@ const EXPLANATION_FIELDS: Array<[keyof ReportExplanationProps, string]> = [
   ["scoreImpact", "Score impact"],
 ];
 
-export function ReportExplanation(props: ReportExplanationProps) {
+export function ReportExplanation({ summaryLabel = "Explain this result", ...content }: ReportExplanationProps) {
   return (
     <details className="group/explanation border-t border-white/8 px-3.5 py-2.5">
-      <summary className="cursor-pointer list-none text-[11px] font-medium text-foreground/48 outline-none transition-colors hover:text-foreground/78 focus-visible:rounded focus-visible:ring-2 focus-visible:ring-brand/60 [&::-webkit-details-marker]:hidden">
+      <summary data-testid="report-explanation-toggle" className="cursor-pointer list-none text-[11px] font-medium text-foreground/48 outline-none transition-colors hover:text-foreground/78 focus-visible:rounded focus-visible:ring-2 focus-visible:ring-brand/60 [&::-webkit-details-marker]:hidden">
         <span className="inline-flex items-center gap-1.5">
           <CircleHelp className="h-3.5 w-3.5" aria-hidden="true" />
-          Explain this result
+          {summaryLabel}
           <span className="transition-transform group-open/explanation:rotate-90" aria-hidden="true">›</span>
         </span>
       </summary>
@@ -35,7 +39,7 @@ export function ReportExplanation(props: ReportExplanationProps) {
         {EXPLANATION_FIELDS.map(([key, label]) => (
           <div key={key} className="min-w-0">
             <dt className="text-[10px] font-semibold uppercase tracking-wider text-foreground/38">{label}</dt>
-            <dd className="mt-1 text-xs leading-relaxed text-foreground/68">{props[key]}</dd>
+            <dd className="mt-1 text-xs leading-relaxed text-foreground/68">{content[key]}</dd>
           </div>
         ))}
       </dl>

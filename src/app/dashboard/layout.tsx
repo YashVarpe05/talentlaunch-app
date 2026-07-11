@@ -7,16 +7,16 @@ import { isCurrentUserAdmin } from "@/lib/admin";
 import { ensureAppUser } from "@/lib/users";
 
 const baseNav: NavItem[] = [
-  { href: "/dashboard", label: "Overview" },
-  { href: "/dashboard/career", label: "Career" },
-  { href: "/dashboard/resume", label: "Resume" },
-  { href: "/dashboard/builder", label: "Builder" },
-  { href: "/dashboard/checker", label: "Resume Checker" },
-  { href: "/dashboard/linkedin", label: "LinkedIn" },
-  { href: "/dashboard/github", label: "GitHub" },
-  { href: "/dashboard/applications", label: "Applications" },
-  { href: "/dashboard/billing", label: "Billing" },
-  { href: "/dashboard/settings", label: "Settings" },
+  { href: "/dashboard", label: "Overview", icon: "overview" },
+  { href: "/dashboard/career", label: "Career", icon: "career" },
+  { href: "/dashboard/resume", label: "Resume", icon: "resume" },
+  { href: "/dashboard/builder", label: "Builder", icon: "builder" },
+  { href: "/dashboard/checker", label: "Resume Checker", icon: "checker" },
+  { href: "/dashboard/linkedin", label: "LinkedIn", icon: "linkedin" },
+  { href: "/dashboard/github", label: "GitHub", icon: "github" },
+  { href: "/dashboard/applications", label: "Applications", icon: "applications" },
+  { href: "/dashboard/billing", label: "Billing", icon: "billing" },
+  { href: "/dashboard/settings", label: "Settings", icon: "settings" },
 ];
 
 export default async function DashboardLayout({
@@ -39,13 +39,13 @@ export default async function DashboardLayout({
     );
   }
   const nav: NavItem[] = isAdmin
-    ? [...baseNav, { href: "/dashboard/admin", label: "Admin" }]
+    ? [...baseNav, { href: "/dashboard/admin", label: "Admin", icon: "admin" }]
     : baseNav;
 
   return (
     <div className="flex min-h-screen">
       {/* Desktop sidebar */}
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-white/10 bg-white/[0.02] p-4 md:flex">
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-ui bg-surface/55 p-4 md:flex">
         <div className="px-2 py-2">
           <Logo href="/dashboard" />
         </div>
@@ -57,15 +57,15 @@ export default async function DashboardLayout({
 
       {/* Main */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-white/10 px-6 py-3.5">
+        <header className="flex min-h-14 items-center justify-between border-b border-ui bg-background/90 px-4 backdrop-blur sm:px-6">
           <div className="flex items-center gap-3 md:hidden">
             <MobileNav items={nav} />
             <Logo href="/dashboard" />
           </div>
-          <span className="hidden text-sm text-foreground/50 md:block">Dashboard</span>
+          <span className="hidden text-xs font-medium text-muted md:block">Workspace</span>
           <UserButton />
         </header>
-        <main id="main-content" className="flex-1 p-6 md:p-8">{children}</main>
+        <main id="main-content" className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
     </div>
   );

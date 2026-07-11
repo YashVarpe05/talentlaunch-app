@@ -13,6 +13,7 @@ import {
 } from "@/lib/admin-config";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { allowPrivateAiEndpoints, assertSafeOutboundUrl } from "@/lib/network-security";
+import { clearAiRoutingCache } from "@/lib/ai-orchestrator";
 
 const INTEGRATIONS_PATH = "/dashboard/admin/integrations";
 
@@ -33,6 +34,7 @@ export async function saveIntegrationAction(formData: FormData) {
     if (key !== "service") values[key] = String(value);
   }
   const result = await saveIntegrationConfig(admin.id, service, values);
+  clearAiRoutingCache();
   revalidatePath(INTEGRATIONS_PATH);
   redirect(`${INTEGRATIONS_PATH}?${result.ok ? "updated=Integration+saved" : `error=${encodeURIComponent(result.error)}`}`);
 }
@@ -44,6 +46,7 @@ export async function clearIntegrationFieldAction(formData: FormData) {
   if (!service) redirect(`${INTEGRATIONS_PATH}?error=Unknown+integration`);
   const field = String(formData.get("field") ?? "");
   const result = await clearIntegrationConfigField(admin.id, service, field);
+  clearAiRoutingCache();
   revalidatePath(INTEGRATIONS_PATH);
   redirect(`${INTEGRATIONS_PATH}?${result.ok ? "updated=Integration+override+cleared" : `error=${encodeURIComponent(result.error)}`}`);
 }

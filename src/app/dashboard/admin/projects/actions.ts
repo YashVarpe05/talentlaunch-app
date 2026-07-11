@@ -134,7 +134,7 @@ export async function updateProjectAction(formData: FormData) {
 export async function deleteProjectAction(formData: FormData) {
   const adminId = await requireAdminId();
   const templateId = String(formData.get("templateId") ?? "");
-  const ok = await deleteAdminProjectTemplate(templateId);
+  const ok = await deleteAdminProjectTemplate(templateId, adminId);
 
   revalidatePath(ADMIN_PROJECTS_PATH);
   if (ok) await recordAdminAudit(adminId, "project_template.deleted", "project_template", templateId);

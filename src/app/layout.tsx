@@ -1,6 +1,8 @@
+import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { ClerkProvider } from "@clerk/nextjs";
+import { ProductAnalytics } from "@/components/telemetry/product-analytics";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -47,7 +49,7 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <ClerkProvider>
+    <ClerkProvider dynamic>
       <html
         lang="en"
         suppressHydrationWarning
@@ -61,6 +63,9 @@ export default function RootLayout({
           >
             Skip to content
           </a>
+          <Suspense fallback={null}>
+            <ProductAnalytics />
+          </Suspense>
           {children}
         </body>
       </html>

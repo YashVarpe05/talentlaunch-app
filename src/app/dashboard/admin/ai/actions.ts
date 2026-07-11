@@ -15,6 +15,7 @@ import {
   saveAiProvider,
   updateAiProviderKey,
 } from "@/lib/admin-ai";
+import { clearAiRoutingCache } from "@/lib/ai-orchestrator";
 
 const AI_PATH = "/dashboard/admin/ai";
 
@@ -27,6 +28,7 @@ function required(formData: FormData, field: string): string {
 }
 
 function finish(result: { ok: true } | { ok: false; error: string }, success: string): never {
+  clearAiRoutingCache();
   revalidatePath(AI_PATH);
   redirect(`${AI_PATH}?${result.ok ? `updated=${encodeURIComponent(success)}` : `error=${encodeURIComponent(result.error)}`}`);
 }

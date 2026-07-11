@@ -11,7 +11,10 @@ export function DeleteAccountButton() {
     setDeleting(true);
     setError(null);
     try {
-      const res = await fetch("/api/account/delete", { method: "DELETE" });
+      const res = await fetch("/api/account/delete", {
+        method: "DELETE",
+        headers: { "X-Confirm-Account-Deletion": "DELETE" },
+      });
       if (res.ok) {
         window.location.assign("/");
       } else {

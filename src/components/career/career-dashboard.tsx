@@ -18,6 +18,9 @@ import {
 } from "lucide-react";
 import type { CareerIntelligenceReport, CareerRecommendation, CareerSkill } from "@/lib/career-intelligence";
 import { CAREER_TARGET_ROLES } from "@/lib/career-roles";
+import { Button } from "@/components/ui/button";
+import { Input, Label, Select } from "@/components/ui/form";
+import { Alert, Progress } from "@/components/ui/feedback";
 
 type ApiResponse = { data?: { report?: CareerIntelligenceReport; persisted?: boolean }; detail?: string; error?: string };
 
@@ -30,10 +33,6 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 function scoreTone(score: number): string {
   return score >= 75 ? "text-emerald-300" : score >= 50 ? "text-amber-200" : "text-rose-300";
-}
-
-function barTone(score: number): string {
-  return score >= 75 ? "bg-emerald-400" : score >= 50 ? "bg-amber-300" : "bg-rose-400";
 }
 
 export function CareerDashboard({ initialReport, initialPersisted }: { initialReport: CareerIntelligenceReport; initialPersisted: boolean }) {
@@ -105,32 +104,32 @@ export function CareerDashboard({ initialReport, initialPersisted }: { initialRe
             </div>
           </div>
           <div className="space-y-3 border-t border-white/10 pt-5 xl:border-l xl:border-t-0 xl:pl-6 xl:pt-0">
-            <label className="block text-xs font-medium text-foreground/60" htmlFor="career-target-role">Target role</label>
-            <select id="career-target-role" value={selectedRole} onChange={(event) => setSelectedRole(event.target.value)} className="h-10 w-full rounded-md border border-white/10 bg-background px-3 text-sm outline-none focus:border-brand/60">
+            <Label htmlFor="career-target-role">Target role</Label>
+            <Select id="career-target-role" value={selectedRole} onChange={(event) => setSelectedRole(event.target.value)} className="h-10">
               {CAREER_TARGET_ROLES.map((role) => <option key={role}>{role}</option>)}
               <option>Custom Role</option>
-            </select>
-            {selectedRole === "Custom Role" && <input value={customRole} onChange={(event) => setCustomRole(event.target.value)} maxLength={80} placeholder="e.g. Robotics Engineer" className="h-10 w-full rounded-md border border-white/10 bg-background px-3 text-sm outline-none focus:border-brand/60" />}
-            <button type="button" onClick={refresh} disabled={busy} className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-brand px-4 text-sm font-medium text-white disabled:opacity-50">
+            </Select>
+            {selectedRole === "Custom Role" && <Input value={customRole} onChange={(event) => setCustomRole(event.target.value)} maxLength={80} placeholder="e.g. Robotics Engineer" className="h-10" />}
+            <Button variant="primary" onClick={refresh} disabled={busy} className="h-10 w-full">
               <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
               {busy ? "Refreshing" : "Refresh profile"}
-            </button>
+            </Button>
             <p className="text-[11px] text-foreground/35">{persisted ? "Saved as an evidence snapshot" : "Migration required to save snapshots"}</p>
           </div>
         </div>
-        {error && <p role="alert" className="mt-4 rounded-md border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-sm text-rose-200">{error}</p>}
+        {error && <Alert tone="danger" className="mt-4">{error}</Alert>}
       </section>
 
       <section aria-labelledby="readiness-heading">
         <div className="mb-3 flex items-center justify-between"><h2 id="readiness-heading" className="text-sm font-semibold uppercase text-foreground/60">Readiness signals</h2><span className="text-xs text-foreground/35">Updated {new Date(report.generatedAt).toLocaleString()}</span></div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-          {report.metrics.map((item) => <div key={item.id} className="min-w-0 rounded-md border border-white/10 bg-white/[0.02] p-4"><div className="flex items-start justify-between gap-2"><p className="text-xs text-foreground/50">{item.label}</p><span className={`text-lg font-semibold tabular-nums ${scoreTone(item.score)}`}>{item.score}</span></div><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/[0.06]"><div className={`h-full ${barTone(item.score)}`} style={{ width: `${item.score}%` }} /></div><p className="mt-3 line-clamp-3 text-[11px] leading-4 text-foreground/40">{item.explanation}</p></div>)}
+          {report.metrics.map((item) => <div key={item.id} className="min-w-0 rounded-lg border border-ui bg-surface p-4"><div className="flex items-start justify-between gap-2"><p className="text-xs text-muted">{item.label}</p><span className={`text-lg font-semibold tabular-nums ${scoreTone(item.score)}`}>{item.score}</span></div><Progress className="mt-3" value={item.score} /><p className="mt-3 line-clamp-3 text-[11px] leading-4 text-subtle">{item.explanation}</p></div>)}
         </div>
       </section>
 
       <section className="grid gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(320px,0.8fr)]">
         <div className="min-w-0 border-y border-white/10 py-5">
-          <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Skill evidence graph</h2><p className="mt-1 text-xs text-foreground/45">Confidence grows when a skill appears in applied evidence, not only a list.</p></div><select aria-label="Filter skill category" value={skillCategory} onChange={(event) => setSkillCategory(event.target.value)} className="h-9 rounded-md border border-white/10 bg-background px-3 text-xs"><option value="all">All categories</option>{categories.map((item) => <option key={item} value={item}>{CATEGORY_LABELS[item] ?? item}</option>)}</select></div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Skill evidence graph</h2><p className="mt-1 text-xs text-muted">Confidence grows when a skill appears in applied evidence, not only a list.</p></div><Select aria-label="Filter skill category" value={skillCategory} onChange={(event) => setSkillCategory(event.target.value)} className="w-auto min-w-40 text-xs"><option value="all">All categories</option>{categories.map((item) => <option key={item} value={item}>{CATEGORY_LABELS[item] ?? item}</option>)}</Select></div>
           <div className="mt-5 grid gap-x-5 gap-y-3 md:grid-cols-2">
             {visibleSkills.map((skill) => <SkillRow key={skill.id} skill={skill} />)}
             {!visibleSkills.length && <p className="text-sm text-foreground/45">No skills are available in this category.</p>}
@@ -139,7 +138,7 @@ export function CareerDashboard({ initialReport, initialPersisted }: { initialRe
         <div className="border-y border-white/10 py-5">
           <h2 className="font-semibold">Career completeness</h2>
           <div className="mt-4 space-y-3">
-            {report.completeness.map((item) => <div key={item.id}><div className="flex items-center justify-between text-xs"><span className="text-foreground/60">{item.label}</span><span className={scoreTone(item.score)}>{item.score}%</span></div><div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/[0.06]"><div className={`h-full ${barTone(item.score)}`} style={{ width: `${item.score}%` }} /></div>{item.missing && <p className="mt-1 text-[10px] leading-4 text-foreground/35">{item.missing}</p>}</div>)}
+            {report.completeness.map((item) => <div key={item.id}><div className="flex items-center justify-between text-xs"><span className="text-muted">{item.label}</span><span className={scoreTone(item.score)}>{item.score}%</span></div><Progress className="mt-1.5" value={item.score} />{item.missing && <p className="mt-1 text-[10px] leading-4 text-subtle">{item.missing}</p>}</div>)}
           </div>
         </div>
       </section>
@@ -196,7 +195,7 @@ export function CareerDashboard({ initialReport, initialPersisted }: { initialRe
 }
 
 function SkillRow({ skill }: { skill: CareerSkill }) {
-  return <div className="min-w-0"><div className="flex items-center gap-2"><span className="truncate text-sm font-medium">{skill.name}</span><span className="rounded border border-white/10 px-1.5 py-0.5 text-[9px] uppercase text-foreground/40">{skill.maturity}</span><span className={`ml-auto text-xs tabular-nums ${scoreTone(skill.evidenceScore)}`}>{skill.evidenceScore}</span></div><div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/[0.06]"><div className={`h-full ${barTone(skill.evidenceScore)}`} style={{ width: `${skill.evidenceScore}%` }} /></div><div className="mt-1.5 flex flex-wrap gap-2 text-[10px] text-foreground/35"><span>{CATEGORY_LABELS[skill.category]}</span>{skill.experienceCount > 0 && <span>{skill.experienceCount} exp</span>}{skill.projectCount > 0 && <span>{skill.projectCount} projects</span>}{skill.githubEvidence && <span>GitHub</span>}<span>{skill.trend}</span></div></div>;
+  return <div className="min-w-0"><div className="flex items-center gap-2"><span className="truncate text-sm font-medium">{skill.name}</span><span className="rounded border border-ui px-1.5 py-0.5 text-[9px] uppercase text-subtle">{skill.maturity}</span><span className={`ml-auto text-xs tabular-nums ${scoreTone(skill.evidenceScore)}`}>{skill.evidenceScore}</span></div><Progress className="mt-1.5" value={skill.evidenceScore} /><div className="mt-1.5 flex flex-wrap gap-2 text-[10px] text-subtle"><span>{CATEGORY_LABELS[skill.category]}</span>{skill.experienceCount > 0 && <span>{skill.experienceCount} exp</span>}{skill.projectCount > 0 && <span>{skill.projectCount} projects</span>}{skill.githubEvidence && <span>GitHub</span>}<span>{skill.trend}</span></div></div>;
 }
 
 function RecommendationRow({ item }: { item: CareerRecommendation }) {

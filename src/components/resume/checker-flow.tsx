@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   CheckCircle2,
   Copy,
   Download,
@@ -34,9 +36,10 @@ import {
   resumeTextToMarkdown,
 } from "@/lib/resume-checker-builder";
 import { ScoreGauge } from "@/components/score-gauge";
-import { ResumeIntelligenceDashboard } from "./resume-intelligence-dashboard";
-import { ResumeImprovementStudio } from "./resume-improvement-studio";
-import { DocumentEditor } from "./document-editor";
+import { Dialog } from "@/components/ui/dialog";
+import { Alert, Skeleton } from "@/components/ui/feedback";
+import { Card } from "@/components/ui/card";
+import { ReportExplanation } from "./report-explanation";
 import type { IntelligenceRecommendation } from "@/lib/resume-intelligence-types";
 import {
   applyResumeImprovementSuggestion,
@@ -59,6 +62,19 @@ import {
   type ResumeTemplateConfig,
 } from "@/lib/resume-templates";
 import { useAuthenticatedFetch, type AuthenticatedFetch } from "@/lib/use-authenticated-fetch";
+import { trackProductEvent } from "@/lib/product-analytics";
+
+const DocumentEditor = dynamic(() => import("./document-editor").then((module) => module.DocumentEditor), {
+  loading: () => <Skeleton className="h-[720px] w-full" />,
+});
+const ResumeIntelligenceDashboard = dynamic(
+  () => import("./resume-intelligence-dashboard").then((module) => module.ResumeIntelligenceDashboard),
+  { loading: () => <Skeleton className="h-72 w-full" /> },
+);
+const ResumeImprovementStudio = dynamic(
+  () => import("./resume-improvement-studio").then((module) => module.ResumeImprovementStudio),
+  { loading: () => <Skeleton className="h-80 w-full" /> },
+);
 
 type Status = "idle" | "loading" | "done" | "error";
 
@@ -128,6 +144,14 @@ type CheckerPersistenceStatus = {
   warning: string | null;
 };
 
+export type CheckerApplicationJobDescription = {
+  id: string;
+  company: string;
+  roleTitle: string;
+  jobDescription: string;
+  uploadedAt: string;
+};
+
 type GithubScanView = {
   username: string;
   profileUrl: string;
@@ -162,8 +186,10 @@ const DEFAULT_PERSISTENCE: CheckerPersistenceStatus = {
 
 export function CheckerFlow({
   persistence = DEFAULT_PERSISTENCE,
+  applicationJobDescription = null,
 }: {
   persistence?: CheckerPersistenceStatus;
+  applicationJobDescription?: CheckerApplicationJobDescription | null;
 }) {
   const { authenticatedFetch, isLoaded, isSignedIn } = useAuthenticatedFetch();
   const [file, setFile] = useState<File | null>(null);
@@ -186,6 +212,8 @@ export function CheckerFlow({
   const [note, setNote] = useState<string | undefined>();
   const [dragging, setDragging] = useState(false);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
+  const [usingApplicationJd, setUsingApplicationJd] = useState(false);
+  const [showDifferentJd, setShowDifferentJd] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -244,6 +272,10 @@ export function CheckerFlow({
   async function runCheck() {
     const cleanTargetRole = targetRole.replace(/\s+/g, " ").trim();
     if (!file) return;
+    trackProductEvent("resume_upload_started", {
+      file_type: file.name.split(".").pop()?.toLowerCase() || "unknown",
+      size_kb: Math.ceil(file.size / 1024),
+    });
     setStatus("loading");
     setError("");
     const fd = new FormData();
@@ -280,6 +312,11 @@ export function CheckerFlow({
       setOriginalName(file.name);
       setNote(data.redFlagsNote);
       setStatus("done");
+      trackProductEvent("resume_report_generated", {
+        score: Number(data.report.overallScore) || 0,
+        has_target_role: cleanTargetRole.length >= 2,
+        has_job_description: cleanJobDescription.length >= 20,
+      });
       void loadHistory();
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Network error - please try again.");
@@ -399,6 +436,88 @@ export function CheckerFlow({
         </div>
       </div>
 
+      {applicationJobDescription && (
+        <section
+          data-testid="checker-application-jd-card"
+          className="mt-5 rounded-xl border border-sky-400/20 bg-sky-400/[0.05] p-4"
+          aria-label="Job Description from Application"
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold text-sky-100">Job Description from Application</p>
+                <span className="rounded border border-emerald-400/20 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-medium uppercase text-emerald-200">
+                  Ready to use
+                </span>
+              </div>
+              <p className="mt-3 text-sm font-medium text-foreground/90">{applicationJobDescription.roleTitle}</p>
+              <p className="mt-0.5 text-xs text-foreground/55">{applicationJobDescription.company}</p>
+              <p className="mt-2 text-xs text-foreground/40">
+                Uploaded {new Date(applicationJobDescription.uploadedAt).toLocaleDateString()}
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTargetRole(applicationJobDescription.roleTitle);
+                  setJobDescription(applicationJobDescription.jobDescription);
+                  setUsingApplicationJd(true);
+                  setShowDifferentJd(false);
+                }}
+                className="rounded-md bg-brand px-3 py-2 text-xs font-medium text-white hover:bg-brand/90"
+              >
+                Use This JD
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUsingApplicationJd(false);
+                  setShowDifferentJd(true);
+                  setTargetRole("");
+                  setJobDescription("");
+                }}
+                className="rounded-md border border-white/10 px-3 py-2 text-xs text-foreground/70 hover:bg-white/5"
+              >
+                Upload Different JD
+              </button>
+            </div>
+          </div>
+          {usingApplicationJd && (
+            <p className="mt-4 flex items-center gap-2 border-t border-white/10 pt-3 text-xs text-emerald-200" role="status">
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Currently using this JD for ATS analysis, keyword matching, scoring, and suggestions.
+            </p>
+          )}
+          {showDifferentJd && (
+            <div className="mt-4 grid gap-3 border-t border-white/10 pt-4">
+              <label className="grid gap-1.5 text-xs text-foreground/60">
+                Target role
+                <input
+                  data-testid="checker-target-role"
+                  value={targetRole}
+                  onChange={(event) => setTargetRole(event.target.value)}
+                  maxLength={120}
+                  className="h-10 rounded-md border border-white/10 bg-background px-3 text-sm text-foreground outline-none focus:border-brand/60"
+                />
+              </label>
+              <label className="grid gap-1.5 text-xs text-foreground/60">
+                Job description
+                <textarea
+                  data-testid="checker-job-description"
+                  value={jobDescription}
+                  onChange={(event) => setJobDescription(event.target.value)}
+                  rows={6}
+                  maxLength={6_000}
+                  placeholder="Paste a different job description"
+                  className="resize-y rounded-md border border-white/10 bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-brand/60"
+                />
+              </label>
+            </div>
+          )}
+        </section>
+      )}
+
       {error && status === "error" && (
         <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
           {error}
@@ -451,6 +570,13 @@ function scoreTone(score: number): string {
   return score >= 80 ? "text-emerald-300" : score >= 55 ? "text-amber-300" : "text-rose-400";
 }
 
+function noticeTone(message: string): { role: "alert" | "status"; className: string } {
+  const isError = /could not|failed|error|expired|unavailable|network|needs attention|not saved|no exact matching/i.test(message);
+  return isError
+    ? { role: "alert", className: "border-rose-400/25 bg-rose-400/[0.07] text-rose-100" }
+    : { role: "status", className: "border-sky-400/25 bg-sky-400/[0.07] text-sky-100" };
+}
+
 async function downloadBlob(res: Response, filename: string) {
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
@@ -463,34 +589,34 @@ async function downloadBlob(res: Response, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+const CHECKER_LOADING_STEPS = [
+  "Resume uploaded",
+  "Validating file",
+  "Reading resume",
+  "Extracting sections",
+  "Identifying skills",
+  "Building Base Resume",
+  "Running ATS analysis",
+  "Evaluating content",
+  "Generating suggestions",
+  "Creating resume report",
+  "Saving resume version",
+] as const;
+
 function CheckerLoadingState() {
-  const steps = [
-    "Resume uploaded",
-    "Validating file",
-    "Reading resume",
-    "Extracting sections",
-    "Identifying skills",
-    "Building Base Resume",
-    "Running ATS analysis",
-    "Evaluating content",
-    "Generating suggestions",
-    "Creating resume report",
-    "Saving resume version",
-    "Complete",
-  ];
   const [activeStep, setActiveStep] = useState(1);
 
   useEffect(() => {
     const timer = window.setInterval(
-      () => setActiveStep((current) => Math.min(current + 1, steps.length - 2)),
+      () => setActiveStep((current) => Math.min(current + 1, CHECKER_LOADING_STEPS.length - 1)),
       650,
     );
     return () => window.clearInterval(timer);
-  }, [steps.length]);
+  }, []);
 
-  const progress = Math.round(((activeStep + 1) / steps.length) * 100);
+  const progress = Math.min(94, Math.round(((activeStep + 1) / CHECKER_LOADING_STEPS.length) * 100));
   return (
-    <div className="mt-5 rounded-lg border border-sky-400/15 bg-sky-400/[0.045] p-4" role="status" aria-live="polite" aria-label="Base Resume processing in progress">
+    <div className="mt-5 overflow-hidden rounded-xl border border-sky-400/15 bg-sky-400/[0.045] p-4" role="status" aria-live="polite" aria-label="Base Resume processing in progress">
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="text-sm font-medium text-sky-100">Building your Base Resume</p>
@@ -498,11 +624,11 @@ function CheckerLoadingState() {
         </div>
         <RefreshCw className="h-4 w-4 animate-spin text-sky-300" aria-hidden="true" />
       </div>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/8">
-        <span className="block h-full rounded-full bg-sky-400 transition-[width] duration-500" style={{ width: `${progress}%` }} />
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/8" role="progressbar" aria-label="Resume analysis progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+        <span className="report-progress block h-full rounded-full bg-sky-400" style={{ width: `${progress}%` }} />
       </div>
       <div className="mt-4 grid gap-x-4 gap-y-2 sm:grid-cols-2">
-        {steps.map((step, index) => (
+        {CHECKER_LOADING_STEPS.map((step, index) => (
           <div key={step} className={`flex min-w-0 items-center gap-2 text-xs ${index <= activeStep ? "text-foreground/78" : "text-foreground/28"}`}>
             {index < activeStep ? (
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
@@ -515,43 +641,31 @@ function CheckerLoadingState() {
           </div>
         ))}
       </div>
+      <div className="mt-5 grid gap-3 border-t border-white/8 pt-4 sm:grid-cols-3" aria-hidden="true">
+        <div className="h-24 animate-pulse rounded-lg bg-white/[0.045]" />
+        <div className="h-24 animate-pulse rounded-lg bg-white/[0.045]" />
+        <div className="h-24 animate-pulse rounded-lg bg-white/[0.045]" />
+      </div>
     </div>
   );
 }
 
 function HowItWorksModal({ onClose }: { onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#0f1720] p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold text-white">How Base Resume works</h2>
-            <p className="mt-1 text-sm text-foreground/55">Upload once, understand the result, then enrich only when useful.</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full border border-white/10 px-3 py-1 text-xs text-foreground/60 hover:bg-white/[0.05]"
-          >
-            Close
-          </button>
-        </div>
-        <div className="mt-5 grid gap-3">
-          {[
-            ["Upload", "A PDF or DOCX becomes your versioned Base Resume and normalized Resume JSON."],
-            ["Evaluate", "The report reviews ATS compatibility, structure, experience, projects, skills, education, and writing."],
-            ["Enrich", "Connect GitHub, add a target job, or complete other career details after the core report is ready."],
-          ].map(([title, text], index) => (
-            <div key={title} className="rounded-xl border border-white/10 bg-white/[0.025] p-4">
-              <p className="text-sm font-semibold text-white">
-                {index + 1}. {title}
-              </p>
-              <p className="mt-1 text-sm leading-relaxed text-foreground/55">{text}</p>
-            </div>
-          ))}
-        </div>
+    <Dialog open onClose={onClose} title="How Base Resume works" description="Upload once, understand the result, then enrich only when useful.">
+      <div className="grid gap-3">
+        {[
+          ["Upload", "A PDF or DOCX becomes your versioned Base Resume and normalized Resume JSON."],
+          ["Evaluate", "The report reviews ATS compatibility, structure, experience, projects, skills, education, and writing."],
+          ["Enrich", "Connect GitHub, add a target job, or complete other career details after the core report is ready."],
+        ].map(([title, text], index) => (
+          <Card key={title} className="p-4">
+            <p className="text-sm font-semibold">{index + 1}. {title}</p>
+            <p className="mt-1 text-sm leading-5 text-muted">{text}</p>
+          </Card>
+        ))}
       </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -570,35 +684,32 @@ function HistoryPanel({
 }) {
   if (loading) {
     return (
-      <section className="rounded-2xl border border-white/10 bg-white/[0.025] p-5" aria-busy="true">
+      <Card className="p-5" aria-busy="true">
         <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider"><History className="h-4 w-4 text-brand-light" />Recent checker reports</h2>
-        <div className="mt-4 space-y-3">{[0, 1].map((item) => <div key={item} className="h-12 animate-pulse rounded-lg bg-white/[0.04]" />)}</div>
-      </section>
+        <div className="mt-4 space-y-3">{[0, 1].map((item) => <Skeleton key={item} className="h-12" />)}</div>
+      </Card>
     );
   }
   if (!available) {
     return (
-      <section className="rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] p-5">
-        <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-amber-200/90">
-          <History className="h-4 w-4" />
-          Recent checker reports
-        </h2>
-        <p className="mt-2 text-sm leading-relaxed text-amber-100/75">
+      <Alert tone="warning" className="p-5">
+        <h2 className="text-sm font-semibold uppercase text-warning-light">Recent checker reports</h2>
+        <p className="mt-2 text-sm leading-relaxed text-current/80">
           {warning || "Saved checker history is temporarily unavailable."}
         </p>
-      </section>
+      </Alert>
     );
   }
   if (reports.length === 0) {
     return (
-      <section className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
+      <Card className="p-5">
         <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider"><History className="h-4 w-4 text-brand-light" />Recent checker reports</h2>
         <p className="mt-2 text-sm text-foreground/45">Your first saved report and Resume Version will appear here after analysis.</p>
-      </section>
+      </Card>
     );
   }
   return (
-    <section className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
+    <Card className="p-5">
       <div className="flex items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider">
           <History className="h-4 w-4 text-brand-light" />
@@ -637,7 +748,7 @@ function HistoryPanel({
           </div>
         ))}
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -729,6 +840,18 @@ function Report({
         .filter((cat) => cat.checks.length > 0),
     [report.categories, severityFilter],
   );
+  const reportVersions = useMemo(
+    () => history
+      .filter((item): item is CheckerHistoryItem & { report: ResumeReport } => Boolean(item.report))
+      .map((item) => ({
+        id: item.id,
+        label: `${item.originalName || "Resume"}${item.targetRole ? ` for ${item.targetRole}` : ""}`,
+        score: item.overallScore,
+        updatedAt: item.updatedAt,
+        report: item.report,
+      })),
+    [history],
+  );
   const builderSettings: ResumeBuilderSettings = {
     templateId: selectedPreset,
     pdfTemplate,
@@ -790,10 +913,10 @@ function Report({
     if (msg) setMessage(msg);
   }
 
-  function openImprovementStudio(recommendation: IntelligenceRecommendation) {
+  const openImprovementStudio = useCallback((recommendation: IntelligenceRecommendation) => {
     setSelectedRecommendation(recommendation);
     window.requestAnimationFrame(() => document.getElementById("resume-improvement-studio")?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  }
+  }, []);
 
   function acceptImprovement(suggestion: ResumeImprovementSuggestion) {
     const result = applyResumeImprovementSuggestion(builderMarkdown, suggestion);
@@ -841,7 +964,10 @@ function Report({
 
   function applyFix(evidence: string, checkId?: string, fix?: string) {
     const result = applyLocalCheckerFix(builderMarkdown, { evidence, checkId, fix });
-    if (result.changed) updateMarkdown(result.markdown, result.message);
+    if (result.changed) {
+      updateMarkdown(result.markdown, result.message);
+      trackProductEvent("resume_fix_applied", { check_id: checkId || "unknown", mode: "deterministic" });
+    }
     else setMessage(result.message);
   }
 
@@ -972,6 +1098,7 @@ function Report({
         return;
       }
       await downloadBlob(res, "resume-checker-report.pdf");
+      trackProductEvent("resume_exported", { format: "pdf", artifact: "report" });
       await onSaved();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Report PDF export failed.");
@@ -1009,6 +1136,7 @@ function Report({
         return;
       }
       await downloadBlob(res, `fixed-resume.${format}`);
+      trackProductEvent("resume_exported", { format, artifact: "resume", template: selectedPreset });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : `Resume ${format.toUpperCase()} export failed.`);
     } finally {
@@ -1116,7 +1244,7 @@ function Report({
   }
 
   return (
-    <div className="min-w-0 space-y-3 overflow-x-clip" data-testid="checker-workbench">
+    <div className="min-w-0 space-y-4 overflow-x-clip" data-testid="checker-workbench" aria-busy={reanalyzing || exportingReport || resumeExporting}>
       <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#0c131b]/95 px-4 py-3 shadow-[0_18px_60px_rgba(0,0,0,0.22)] lg:flex-row lg:items-center lg:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-3">
@@ -1202,6 +1330,27 @@ function Report({
         </div>
       </div>
 
+      <nav aria-label="Resume report workspace" className="flex max-w-full gap-1 overflow-x-auto rounded-xl border border-white/8 bg-white/[0.02] p-1 [scrollbar-width:thin]">
+        {[
+          ["#report-overview", "Report"],
+          ["#report-improvements", "Improvements"],
+          ["#report-diagnostics", "Detailed checks"],
+          ["#resume-builder", "Resume editor"],
+          ["#report-interview", "Interview"],
+        ].map(([href, label]) => (
+          <a key={href} href={href} className="inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 text-xs font-medium text-foreground/52 outline-none transition-colors hover:bg-white/[0.05] hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-brand/65">
+            {label}
+          </a>
+        ))}
+      </nav>
+
+      {reanalyzing && (
+        <div role="status" aria-live="polite" className="overflow-hidden rounded-lg border border-brand/20 bg-brand/[0.07] px-4 py-3 text-sm text-sky-100">
+          <div className="flex items-center justify-between gap-3"><span>Re-analyzing the edited draft and recalculating report scores...</span><RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /></div>
+          <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10"><span className="report-indeterminate block h-full w-1/3 rounded-full bg-brand-light" /></div>
+        </div>
+      )}
+
       {note && (
         <p className="rounded-lg border border-amber-400/25 bg-amber-400/[0.07] px-4 py-2.5 text-sm text-amber-300">
           {note}
@@ -1209,7 +1358,7 @@ function Report({
       )}
 
       {message && (
-        <p className="rounded-lg border border-sky-400/25 bg-sky-400/[0.07] px-4 py-2.5 text-sm text-sky-200">
+        <p role={noticeTone(message).role} aria-live="polite" className={`rounded-lg border px-4 py-2.5 text-sm ${noticeTone(message).className}`}>
           {message}
         </p>
       )}
@@ -1222,35 +1371,29 @@ function Report({
 
       <ResumeIntelligenceDashboard
         report={report}
-        versions={history
-          .filter((item): item is CheckerHistoryItem & { report: ResumeReport } => Boolean(item.report))
-          .map((item) => ({
-            id: item.id,
-            label: `${item.originalName || "Resume"}${item.targetRole ? ` for ${item.targetRole}` : ""}`,
-            score: item.overallScore,
-            updatedAt: item.updatedAt,
-            report: item.report,
-          }))}
+        versions={reportVersions}
         onImproveRecommendation={openImprovementStudio}
       />
 
       {report.intelligence && (
-        <ResumeImprovementStudio
-          key={selectedRecommendation?.recommendationId ?? report.intelligence.recommendations[0]?.recommendationId ?? "improvement-studio"}
-          recommendations={report.intelligence.recommendations}
-          selectedRecommendation={selectedRecommendation}
-          markdown={builderMarkdown}
-          targetRole={displayRole}
-          jobDescription={jobDescription}
-          saving={saving}
-          versioning={versioning}
-          hasDraftChanges={builderMarkdown.trim() !== draftBaseline.trim()}
-          onSelectRecommendation={setSelectedRecommendation}
-          onAccept={acceptImprovement}
-          onSaveDraft={() => void saveDraft()}
-          onCreateVersion={() => void createResumeVersion()}
-          onDiscard={discardDraftChanges}
-        />
+        <div id="report-improvements" className="scroll-mt-20">
+          <ResumeImprovementStudio
+            key={selectedRecommendation?.recommendationId ?? report.intelligence.recommendations[0]?.recommendationId ?? "improvement-studio"}
+            recommendations={report.intelligence.recommendations}
+            selectedRecommendation={selectedRecommendation}
+            markdown={builderMarkdown}
+            targetRole={displayRole}
+            jobDescription={jobDescription}
+            saving={saving}
+            versioning={versioning}
+            hasDraftChanges={builderMarkdown.trim() !== draftBaseline.trim()}
+            onSelectRecommendation={setSelectedRecommendation}
+            onAccept={acceptImprovement}
+            onSaveDraft={() => void saveDraft()}
+            onCreateVersion={() => void createResumeVersion()}
+            onDiscard={discardDraftChanges}
+          />
+        </div>
       )}
 
       <CareerProfileCompleteness
@@ -1259,7 +1402,7 @@ function Report({
         hasTargetJob={Boolean(displayRole || jobDescription.trim())}
       />
 
-      <div className="grid min-w-0 gap-3 2xl:grid-cols-[220px_360px_minmax(0,1fr)]">
+      <div id="report-diagnostics" className="grid min-w-0 scroll-mt-20 gap-3 2xl:grid-cols-[220px_360px_minmax(0,1fr)]">
         <ReportScoreRail report={report} />
         <DiagnosticPanel
           report={report}
@@ -1353,8 +1496,8 @@ function CareerProfileCompleteness({
         </div>
         <p className="text-2xl font-semibold tabular-nums text-emerald-300">{percentage}%</p>
       </div>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
-        <span className="block h-full rounded-full bg-emerald-400" style={{ width: `${percentage}%` }} />
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="Career profile completeness" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage}>
+        <span className="report-progress block h-full rounded-full bg-emerald-400" style={{ width: `${percentage}%` }} />
       </div>
       <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
         {items.map((item) => (
@@ -1403,7 +1546,7 @@ function InterviewPanel({
   }
 
   return (
-    <section className="rounded-2xl border border-emerald-400/15 bg-[#0d1718]/95 p-4 shadow-[0_18px_60px_rgba(0,0,0,0.18)]">
+    <section id="report-interview" className="scroll-mt-20 rounded-2xl border border-emerald-400/15 bg-[#0d1718]/95 p-4 shadow-[0_18px_60px_rgba(0,0,0,0.18)]">
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
           <p className="inline-flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/[0.08] px-3 py-1 text-xs font-semibold uppercase tracking-wider text-emerald-200">
@@ -1608,7 +1751,7 @@ function DiagnosticPanel({
   onApplySafeFixes: () => void;
 }) {
   return (
-    <section className="min-h-0 min-w-0 overflow-hidden rounded-2xl border border-white/10 bg-[#0f1720]/95 shadow-[0_20px_70px_rgba(0,0,0,0.24)] 2xl:sticky 2xl:top-20 2xl:max-h-[calc(100vh-96px)]">
+    <section aria-label="Detailed resume checks" className="min-h-0 min-w-0 overflow-hidden rounded-2xl border border-white/10 bg-[#0f1720]/95 shadow-[0_20px_70px_rgba(0,0,0,0.24)] 2xl:sticky 2xl:top-20 2xl:max-h-[calc(100vh-96px)]">
       <div className="border-b border-white/10 p-4">
         <div className="flex items-center justify-between gap-3">
           <h3 className="text-sm font-semibold uppercase tracking-wider">Diagnostic report</h3>
@@ -1634,8 +1777,11 @@ function DiagnosticPanel({
           <CategorySection key={cat.id} cat={cat} onApplyFix={onApplyFix} onAiRewrite={onAiRewrite} />
         ))}
         {categories.length === 0 && (
-          <div className="rounded-xl border border-white/10 bg-white/[0.025] p-5 text-sm text-foreground/55">
-            No checks match this filter.
+          <div className="rounded-xl border border-dashed border-white/12 bg-white/[0.02] p-5 text-center">
+            <Filter className="mx-auto h-5 w-5 text-foreground/30" aria-hidden="true" />
+            <p className="mt-2 text-sm font-medium text-foreground/70">No checks match this filter</p>
+            <p className="mt-1 text-xs text-foreground/42">The report still contains checks in other status groups.</p>
+            <button type="button" onClick={() => onSeverityChange("all")} className="mt-3 min-h-9 rounded-lg border border-white/12 px-3 text-xs font-medium text-foreground/65 transition-colors hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/65">Show all checks</button>
           </div>
         )}
       </div>
@@ -1696,35 +1842,49 @@ function ReportScoreRail({ report }: { report: ResumeReport }) {
           Apply the highest-priority fixes first; rerun the checker after changing metrics, links, and section structure.
         </p>
       </div>
-      <details className="mt-3 rounded-lg border border-white/10 bg-black/10 p-3">
-        <summary className="cursor-pointer text-xs font-medium text-foreground/65">How this score works</summary>
-        <p className="mt-2 text-[11px] leading-relaxed text-foreground/48">{report.methodology?.explanation ?? "The score combines weighted, active resume-check categories."}</p>
-        {report.methodology?.fairnessNote && <p className="mt-2 text-[11px] leading-relaxed text-foreground/48">{report.methodology.fairnessNote}</p>}
-      </details>
+      <div className="mt-3 overflow-hidden rounded-lg border border-white/10 bg-black/10">
+        <ReportExplanation
+          summaryLabel="How this score works"
+          what={report.methodology?.explanation ?? "The score combines weighted, active resume-check categories."}
+          why="A consistent weighted score makes changes comparable across resume versions."
+          how="Fix failed checks first, then warnings, and re-analyze after editing the underlying evidence."
+          expectedImprovement={report.summary.estimatedImpactPoints > 0 ? `Current recommendations estimate up to ${report.summary.estimatedImpactPoints} points of improvement.` : "Maintain the current evidence and structure."}
+          evidence={`${report.summary.passedChecks} passed, ${report.summary.warningChecks} warning, and ${report.summary.failedChecks} failed checks.`}
+          scoreImpact="Category scores roll into the final Resume Quality score using the published methodology."
+        />
+        {report.methodology?.fairnessNote && <p className="border-t border-white/8 px-3 py-2 text-[11px] leading-relaxed text-foreground/48">{report.methodology.fairnessNote}</p>}
+      </div>
     </aside>
   );
 }
 
 function ActionRow({ action }: { action: ReportAction }) {
   return (
-    <div className="rounded-xl border border-white/10 bg-black/10 p-3.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <StatusBadge status={action.status} />
-        <p className="text-sm font-medium">{action.title}</p>
-        <span className="text-xs text-foreground/35">{action.category}</span>
-      </div>
-      <p className="mt-2 text-xs leading-relaxed text-foreground/55">{action.detail}</p>
-      {action.fix && (
-        <div className="mt-3 flex items-start justify-between gap-3 rounded-lg border border-emerald-400/15 bg-emerald-400/[0.05] px-3 py-2">
-          <p className="text-xs leading-relaxed text-foreground/75">
-            <span className="font-semibold text-emerald-300">Fix: </span>
-            {action.fix}
-          </p>
-          <CopyButton value={action.fix} />
+    <article className="report-card overflow-hidden rounded-xl border border-white/10 bg-black/10">
+      <div className="p-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={action.status} />
+          <p className="text-sm font-medium">{action.title}</p>
+          <span className="text-xs text-foreground/35">{action.category}</span>
         </div>
-      )}
-      {action.expectedImpact && <p className="mt-2 text-[11px] text-emerald-300">{action.expectedImpact.label}</p>}
-    </div>
+        <p className="mt-2 text-xs leading-relaxed text-foreground/55">{action.detail}</p>
+        {action.fix && (
+          <div className="mt-3 flex items-start justify-between gap-3 rounded-lg border border-emerald-400/15 bg-emerald-400/[0.05] px-3 py-2">
+            <p className="text-xs leading-relaxed text-foreground/75"><span className="font-semibold text-emerald-300">Fix: </span>{action.fix}</p>
+            <CopyButton value={action.fix} />
+          </div>
+        )}
+        {action.expectedImpact && <p className="mt-2 text-[11px] text-emerald-300">{action.expectedImpact.label}</p>}
+      </div>
+      <ReportExplanation
+        what={action.detail}
+        why={action.why}
+        how={action.fix ?? "Review the associated diagnostic check and preserve only claims supported by your experience."}
+        expectedImprovement={action.expectedImpact.label}
+        evidence={action.evidence ?? "This recommendation is based on the report checks associated with this category."}
+        scoreImpact={`${action.expectedImpact.minPoints}-${action.expectedImpact.maxPoints} estimated points; confirm by re-analyzing the edited resume.`}
+      />
+    </article>
   );
 }
 
@@ -1756,7 +1916,7 @@ function ReportFilterBar({
             data-testid={`checker-filter-${id}`}
             aria-pressed={value === id}
             onClick={() => onChange(id)}
-            className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${
+            className={`min-h-9 rounded-full border px-3 py-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/65 ${
               value === id
                 ? "border-brand/45 bg-brand/15 text-brand-light"
                 : "border-white/10 bg-black/10 text-foreground/55 hover:border-white/20 hover:text-foreground/80"
@@ -1797,8 +1957,8 @@ function CategorySection({
   onAiRewrite: (evidence: string) => void;
 }) {
   return (
-    <section id={`cat-${cat.id}`} className="rounded-2xl border border-white/10 bg-white/[0.02]">
-      <div className="flex items-center justify-between border-b border-white/5 px-5 py-4">
+    <section id={`cat-${cat.id}`} className="report-card scroll-mt-20 rounded-2xl border border-white/10 bg-white/[0.02]">
+      <div className="flex flex-col gap-2 border-b border-white/5 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div><h3 className="text-sm font-semibold uppercase tracking-wider">{cat.name}</h3><p className="mt-1 text-[11px] text-foreground/35">{cat.rationale ?? `${cat.checks.length} evidence checks`} - {cat.confidence ?? "medium"} confidence</p></div>
         <div className="flex items-center gap-3">
           {cat.issues > 0 && (
@@ -1829,28 +1989,33 @@ function CheckCard({
 }) {
   const [open, setOpen] = useState(check.status === "fail" || check.status === "warning");
   const icon = STATUS_ICON[check.status];
+  const panelId = `check-details-${check.category}-${check.id}`.replace(/[^a-zA-Z0-9_-]/g, "-");
+  const evidenceSummary = [
+    ...(check.evidence ?? []).map((item) => item.text),
+    ...(check.items ?? []).map((item) => item.evidence).filter((item): item is string => Boolean(item)),
+  ].slice(0, 2).join(" | ") || "No direct resume quote was required for this check.";
 
   return (
-    <div className="px-5 py-4">
-      <button onClick={() => setOpen(!open)} className="flex w-full items-start gap-3 text-left">
-        <span className={`mt-0.5 text-base ${icon.cls}`}>{icon.glyph}</span>
+    <article className="px-4 py-4 transition-colors hover:bg-white/[0.018] sm:px-5">
+      <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)} className="flex w-full items-start gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-brand/65">
+        <span className={`mt-0.5 text-base ${icon.cls}`} aria-hidden="true">{icon.glyph}</span>
         <span className="flex-1">
           <span className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium">{check.title}</span>
             {check.engine === "llm" && (
-              <span className="rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-brand-light">
+              <span title="This check includes AI-assisted analysis grounded in the visible resume evidence." className="rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-brand-light">
                 AI
               </span>
             )}
-            <span className="rounded-full border border-white/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-foreground/45">{check.confidence ?? (check.engine === "rule" ? "high" : "medium")} confidence</span>
+            <span title="Confidence describes evidence reliability, not the quality score itself." className="rounded-full border border-white/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-foreground/45">{check.confidence ?? (check.engine === "rule" ? "high" : "medium")} confidence</span>
           </span>
           <span className="mt-0.5 block text-sm text-foreground/55">{check.summary}</span>
         </span>
-        <span className="mt-1 text-foreground/30">{open ? "▾" : "▸"}</span>
+        <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-foreground/35 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
 
       {open && (
-        <div className="ml-8 mt-3 space-y-3">
+        <div id={panelId} className="report-section-enter ml-0 mt-3 space-y-3 sm:ml-8">
           {check.detail && <p className="text-xs text-foreground/50">{check.detail}</p>}
           {check.suggestedRewrite && (
             <div className="rounded-lg border border-sky-400/15 bg-sky-400/[0.05] px-3 py-2 text-xs leading-relaxed text-sky-100/80">
@@ -1933,10 +2098,21 @@ function CheckCard({
             </div>
           )}
 
+          <div className="overflow-hidden rounded-lg border border-white/10 bg-black/10">
+            <ReportExplanation
+              what={check.summary}
+              why={check.detail ?? `This check evaluates ${check.title.toLocaleLowerCase()} as part of ${check.category.replaceAll("_", " ")}.`}
+              how={check.fix ?? check.suggestedRewrite ?? (check.status === "pass" ? "Keep the current evidence and structure." : "Review the evidence and make a truthful, specific correction.")}
+              expectedImprovement={check.status === "pass" ? "Maintains the current category result." : check.status === "info" ? "Improves clarity without a guaranteed score change." : "Improves this check when the underlying evidence passes on re-analysis."}
+              evidence={evidenceSummary}
+              scoreImpact={`Weight ${check.weight} within the ${check.category.replaceAll("_", " ")} category; the exact overall change is recalculated after editing.`}
+            />
+          </div>
+
           {check.faqs.length > 0 && <FaqList faqs={check.faqs} />}
         </div>
       )}
-    </div>
+    </article>
   );
 }
 
@@ -1956,7 +2132,7 @@ function EvidenceFixRow({
   onAiRewrite: (evidence: string) => void;
 }) {
   return (
-    <div className="rounded-xl border border-rose-400/15 bg-rose-400/[0.06] p-3" data-testid="checker-evidence-fix-row">
+    <div className="report-card rounded-xl border border-rose-400/15 bg-rose-400/[0.06] p-3" data-testid="checker-evidence-fix-row">
       <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="rounded-lg border border-white/8 bg-black/10 px-3 py-2">
           <p className="text-[10px] uppercase tracking-wider text-rose-200/55">Evidence</p>
@@ -1975,7 +2151,7 @@ function EvidenceFixRow({
         <button
           type="button"
           onClick={() => onApplyFix(text, checkId, fix)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/[0.08] px-2.5 py-1 text-[11px] text-emerald-200 hover:bg-emerald-400/[0.12]"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/[0.08] px-2.5 py-1 text-[11px] text-emerald-200 outline-none transition-colors hover:bg-emerald-400/[0.12] focus-visible:ring-2 focus-visible:ring-emerald-400/60"
         >
           <CheckCircle2 className="h-3.5 w-3.5" />
           Apply exact line
@@ -1983,7 +2159,7 @@ function EvidenceFixRow({
         <button
           type="button"
           onClick={() => onAiRewrite(text)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-brand/30 bg-brand/10 px-2.5 py-1 text-[11px] text-brand-light hover:bg-brand/15"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-brand/30 bg-brand/10 px-2.5 py-1 text-[11px] text-brand-light outline-none transition-colors hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-brand/65"
         >
           <Sparkles className="h-3.5 w-3.5" />
           Rewrite with AI
@@ -2121,7 +2297,8 @@ function BuilderWorkspace({
 
   return (
     <section
-      className="min-w-0 overflow-hidden rounded-2xl border border-white/10 bg-[#0d141d]/95 p-3 shadow-[0_24px_80px_rgba(0,0,0,0.24)]"
+      id="resume-builder"
+      className="min-w-0 scroll-mt-20 overflow-hidden rounded-2xl border border-white/10 bg-[#0d141d]/95 p-3 shadow-[0_24px_80px_rgba(0,0,0,0.24)]"
       data-testid="resume-builder-workspace"
     >
       <div className="grid min-w-0 gap-3 min-[1800px]:grid-cols-[minmax(560px,1fr)_320px]">

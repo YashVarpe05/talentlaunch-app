@@ -2,9 +2,13 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { auth } from "@clerk/nextjs/server";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
+import { ArrowRight, Check, Code2, Contact, FileCheck2 } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { PoweredByDorkLab } from "@/components/powered-by-dorklab";
+import { buttonStyles } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { choosePlanPrice, formatPlanMoney, listSubscriptionPlans } from "@/lib/pricing";
+import { isLocalPlaywrightRuntime } from "@/lib/runtime-mode";
 
 function TestAuthButton({
   children,
@@ -29,7 +33,7 @@ function SignInCta({
   children: ReactNode;
   className: string;
 }) {
-  if (process.env.PLAYWRIGHT_TEST === "true") {
+  if (isLocalPlaywrightRuntime()) {
     return <TestAuthButton className={className}>{children}</TestAuthButton>;
   }
   return (
@@ -46,7 +50,7 @@ function SignUpCta({
   children: ReactNode;
   className: string;
 }) {
-  if (process.env.PLAYWRIGHT_TEST === "true") {
+  if (isLocalPlaywrightRuntime()) {
     return <TestAuthButton className={className}>{children}</TestAuthButton>;
   }
   return (
@@ -70,16 +74,16 @@ export default async function Home() {
           {signedIn ? (
             <Link
               href="/dashboard"
-              className="rounded-full bg-white px-4 py-2 font-medium text-black hover:bg-white/90"
+              className={buttonStyles({ variant: "primary" })}
             >
               Go to dashboard
             </Link>
           ) : (
             <>
-              <SignInCta className="rounded-full px-4 py-2 text-foreground/70 hover:text-foreground">
+              <SignInCta className={buttonStyles({ variant: "ghost" })}>
                 Sign in
               </SignInCta>
-              <SignUpCta className="rounded-full bg-white px-4 py-2 font-medium text-black hover:bg-white/90">
+              <SignUpCta className={buttonStyles({ variant: "primary" })}>
                 Get started
               </SignUpCta>
             </>
@@ -106,12 +110,12 @@ export default async function Home() {
           {signedIn ? (
             <Link
               href="/dashboard"
-              className="rounded-full bg-brand px-6 py-3 font-medium text-white hover:bg-brand/90"
+              className={buttonStyles({ variant: "primary", size: "lg" })}
             >
               Open dashboard
             </Link>
           ) : (
-            <SignUpCta className="rounded-full bg-brand px-6 py-3 font-medium text-white hover:bg-brand/90">
+            <SignUpCta className={buttonStyles({ variant: "primary", size: "lg" })}>
               Create your account
             </SignUpCta>
           )}
@@ -130,29 +134,29 @@ export default async function Home() {
         <div className="mt-12 grid gap-6 sm:grid-cols-3">
           {[
             {
-              icon: "📄",
+              icon: FileCheck2,
               title: "Resume ATS Match",
               desc: "Upload your resume and a JD. Get an instant ATS score, keyword gaps, and AI-powered STAR rewrites — then export an ATS-safe DOCX.",
             },
             {
-              icon: "💼",
+              icon: Contact,
               title: "LinkedIn Optimization",
               desc: "Upload your resume with a visible LinkedIn URL and target role. Get a role-fit score and a prioritized checklist to boost discoverability.",
             },
             {
-              icon: "🐙",
+              icon: Code2,
               title: "GitHub Portfolio",
               desc: "Audit your GitHub for free. Then push recruiter-ready projects with auto-generated READMEs — real code, one commit.",
             },
           ].map((f) => (
-            <div
+            <Card
               key={f.title}
-              className="rounded-2xl border border-white/10 bg-white/[0.02] p-6 transition-colors hover:border-brand/30 hover:bg-white/[0.04]"
+              className="p-6 transition-colors hover:border-brand/30 hover:bg-surface-raised"
             >
-              <span className="text-2xl">{f.icon}</span>
+              <f.icon className="h-5 w-5 text-brand-light" aria-hidden="true" />
               <h3 className="mt-3 font-semibold">{f.title}</h3>
               <p className="mt-2 text-sm leading-relaxed text-foreground/55">{f.desc}</p>
-            </div>
+            </Card>
           ))}
         </div>
       </section>
@@ -207,12 +211,12 @@ export default async function Home() {
           {pricingPlans.map((plan) => {
             const price = choosePlanPrice(plan);
             return (
-            <div
+            <Card
               key={plan.id}
-              className={`rounded-2xl border p-6 transition-colors ${
+              className={`p-6 transition-colors ${
                 plan.id === "full_package"
                   ? "border-brand/40 bg-brand/[0.06]"
-                  : "border-white/10 bg-white/[0.02]"
+                  : ""
               }`}
             >
               <h3 className="font-semibold">{plan.name}</h3>
@@ -223,12 +227,12 @@ export default async function Home() {
               <ul className="mt-4 space-y-2">
                 {plan.benefits.map((perk) => (
                   <li key={perk} className="flex items-start gap-2 text-sm text-foreground/70">
-                    <span className="mt-0.5 text-emerald-400">✓</span>
+                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-success-light" aria-hidden="true" />
                     {perk}
                   </li>
                 ))}
               </ul>
-            </div>
+            </Card>
           )})}
         </div>
 
@@ -236,12 +240,12 @@ export default async function Home() {
           {signedIn ? (
             <Link
               href="/dashboard/billing"
-              className="rounded-full bg-brand px-6 py-3 font-medium text-white hover:bg-brand/90"
+              className={buttonStyles({ variant: "primary", size: "lg" })}
             >
-              View plans →
+              View plans <ArrowRight className="h-4 w-4" />
             </Link>
           ) : (
-            <SignUpCta className="rounded-full bg-brand px-6 py-3 font-medium text-white hover:bg-brand/90">
+            <SignUpCta className={buttonStyles({ variant: "primary", size: "lg" })}>
               Get started free
             </SignUpCta>
           )}

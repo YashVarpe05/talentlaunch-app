@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Menu, X } from "lucide-react";
 import type { NavItem } from "./sidebar-nav";
 
 export function MobileNav({ items }: { items: NavItem[] }) {
@@ -26,21 +27,11 @@ export function MobileNav({ items }: { items: NavItem[] }) {
       {/* Hamburger button */}
       <button
         onClick={() => setOpen(true)}
-        className="flex h-9 w-9 items-center justify-center rounded-lg text-foreground/70 transition-colors hover:bg-white/5 hover:text-foreground md:hidden"
+        className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground md:hidden"
         aria-label="Open navigation menu"
         aria-expanded={open}
       >
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 20 20"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-        >
-          <path d="M3 5h14M3 10h14M3 15h14" />
-        </svg>
+        <Menu className="h-5 w-5" aria-hidden="true" />
       </button>
 
       {/* Backdrop */}
@@ -54,7 +45,7 @@ export function MobileNav({ items }: { items: NavItem[] }) {
 
       {/* Drawer */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-white/10 bg-background p-4 transition-transform duration-300 ease-in-out md:hidden ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-ui bg-background p-4 transition-transform duration-200 ease-out motion-reduce:transition-none md:hidden ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}
         aria-label="Mobile navigation"
@@ -65,20 +56,10 @@ export function MobileNav({ items }: { items: NavItem[] }) {
           </span>
           <button
             onClick={close}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-foreground/60 transition-colors hover:bg-white/5 hover:text-foreground"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground"
             aria-label="Close navigation menu"
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            >
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 

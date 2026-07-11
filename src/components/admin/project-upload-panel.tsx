@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import JSZip from "jszip";
 import {
   MAX_PROJECT_IMPORT_BYTES,
   normalizeProjectFiles,
@@ -107,6 +106,7 @@ export function ProjectUploadPanel({
     setBusy(true);
     setError("");
     try {
+      const JSZip = (await import("jszip")).default;
       const zip = await JSZip.loadAsync(await file.arrayBuffer());
       const entries: ProjectFileInput[] = [];
       const importWarnings: string[] = [];

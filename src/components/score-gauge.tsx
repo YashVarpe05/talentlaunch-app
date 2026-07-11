@@ -15,6 +15,7 @@ export function ScoreGauge({ value }: { value: number }) {
       <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" aria-hidden="true">
         <circle cx="60" cy="60" r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="10" />
         <circle
+          className="score-gauge-progress"
           cx="60"
           cy="60"
           r={r}
@@ -24,7 +25,6 @@ export function ScoreGauge({ value }: { value: number }) {
           strokeLinecap="round"
           strokeDasharray={c}
           strokeDashoffset={c * (1 - Math.min(value, 100) / 100)}
-          style={{ transition: "stroke-dashoffset 1s cubic-bezier(0.22,1,0.36,1)" }}
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center" aria-hidden="true">

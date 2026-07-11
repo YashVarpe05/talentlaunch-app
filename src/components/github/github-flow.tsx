@@ -6,6 +6,7 @@ import { ScoreGauge } from "@/components/score-gauge";
 import type { Category } from "@/lib/ai";
 import { loadRazorpayCheckout } from "@/lib/razorpay-client";
 import { useAuthenticatedFetch, type AuthenticatedFetch } from "@/lib/use-authenticated-fetch";
+import { trackProductEvent } from "@/lib/product-analytics";
 import { ProfileReadmeCard } from "./profile-readme-card";
 
 /** Client-safe template metadata — the file contents stay server-side. */
@@ -292,6 +293,12 @@ function ProjectCard({ template, apiFetch }: { template: TemplateMeta; apiFetch:
       }
       if (data.unlocked || data.mock) {
         setUnlocked(true);
+        trackProductEvent("project_unlocked", {
+          template_id: template.id,
+          amount: template.unlock.amount,
+          currency: template.unlock.currency,
+          mode: data.mock ? "mock" : "free",
+        });
         if (continueToPush) {
           await pushUnlocked();
         } else {
@@ -321,6 +328,12 @@ function ProjectCard({ template, apiFetch }: { template: TemplateMeta; apiFetch:
           const verified = await verify.json().catch(() => ({}));
           if (verify.ok && verified.ok) {
             setUnlocked(true);
+            trackProductEvent("project_unlocked", {
+              template_id: template.id,
+              amount: template.unlock.amount,
+              currency: template.unlock.currency,
+              mode: "razorpay",
+            });
             if (continueToPush) {
               await pushUnlocked();
             } else {

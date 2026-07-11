@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { Card, StatCard } from "@/components/ui/card";
+import { buttonStyles } from "@/components/ui/button";
 import { getCurrentAdmin } from "@/lib/admin";
 import { getAdminOverview } from "@/lib/admin-users";
 import { getProjectUnlockPricing, listIntegrationAdminViews } from "@/lib/admin-config";
@@ -331,7 +333,7 @@ function AiUsageOverviewPanel({ usage }: { usage: AiUsageOverview }) {
   const maxTokens = Math.max(1, ...usage.timeline.map((point) => point.tokensIn + point.tokensOut));
   return (
     <section className="border-t border-white/10 pt-6">
-      <div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="text-lg font-semibold">AI and API usage</h3><p className="mt-1 text-sm text-foreground/45">Last 24 hours of provider requests, token consumption, cost, and Talent Launch feature events.</p></div><Link href="/dashboard/admin/ai" className="rounded-lg border border-white/10 px-3 py-2 text-xs text-foreground/60 hover:bg-white/5">Open AI dashboard</Link></div>
+      <div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="text-lg font-semibold">AI and API usage</h3><p className="mt-1 text-sm text-muted">Last 24 hours of provider requests, token consumption, cost, and Talent Launch feature events.</p></div><Link href="/dashboard/admin/ai" className={buttonStyles({ size: "sm" })}>Open AI dashboard</Link></div>
       {!usage.ready && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-sm text-amber-200">{usage.error}</p>}
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-6"><ResumeMetric label="AI requests" value={usage.metrics.requests} /><ResumeMetric label="Active AI users" value={usage.metrics.activeUsers} /><ResumeMetric label="Total tokens" value={tokens.toLocaleString()} /><ResumeMetric label="Success rate" value={`${successRate}%`} /><ResumeMetric label="Product events" value={usage.metrics.productEvents} /><ResumeMetric label="Estimated cost" value={`$${usage.metrics.estimatedCost.toFixed(4)}`} /></div>
       <div className="mt-4 grid gap-4 xl:grid-cols-[1.4fr_1fr]">
@@ -343,7 +345,7 @@ function AiUsageOverviewPanel({ usage }: { usage: AiUsageOverview }) {
 }
 
 function AnalyticsList({ title, items }: { title: string; items: AdminCareerAnalytics["requestedRoles"] }) {
-  return <div className="rounded-lg border border-white/10 bg-white/[0.02] p-5"><h4 className="text-sm font-medium">{title}</h4><div className="mt-4 divide-y divide-white/10">{items.map((item) => <div key={item.id} className="flex items-center justify-between py-2 text-xs"><span>{item.label}</span><span className="text-foreground/40">{item.count}</span></div>)}{!items.length && <p className="text-xs text-foreground/40">No data yet.</p>}</div></div>;
+  return <Card className="p-5"><h4 className="text-sm font-medium">{title}</h4><div className="mt-4 divide-y divide-ui">{items.map((item) => <div key={item.id} className="flex items-center justify-between py-2 text-xs"><span>{item.label}</span><span className="text-subtle">{item.count}</span></div>)}{!items.length && <p className="text-xs text-subtle">No data yet.</p>}</div></Card>;
 }
 
 function CheckerHistoryPanel({
@@ -359,7 +361,7 @@ function CheckerHistoryPanel({
   ];
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-6 shadow-lg">
+    <Card className="p-6">
       <div className="flex items-center justify-between gap-3">
         <h4 className="text-sm font-semibold text-foreground/80">Checker History</h4>
         <span
@@ -405,7 +407,7 @@ function CheckerHistoryPanel({
           )}
         </div>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -413,29 +415,13 @@ function MetricCard({
   label,
   value,
   icon,
-  glowColor,
 }: {
   label: string;
   value: React.ReactNode;
   icon: React.ReactNode;
   glowColor: string;
 }) {
-  return (
-    <div
-      className="relative overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02] p-5 transition-all duration-300 hover:border-white/20 hover:scale-[1.02]"
-      style={{
-        boxShadow: `0 4px 30px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 20px ${glowColor}`,
-      }}
-    >
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-foreground/40 uppercase tracking-wider">{label}</span>
-        <div className="rounded-lg bg-white/5 p-2 border border-white/5">
-          {icon}
-        </div>
-      </div>
-      <p className="mt-4 text-3xl font-bold tracking-tight text-white tabular-nums">{value}</p>
-    </div>
-  );
+  return <StatCard label={label} value={value} icon={icon} />;
 }
 
 function PanelCard({
@@ -452,11 +438,8 @@ function PanelCard({
   return (
     <Link
       href={href}
-      className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02] p-6 shadow-lg transition-all duration-300 hover:border-brand/40 hover:bg-white/[0.04]"
+      className="group flex flex-col justify-between overflow-hidden rounded-lg border border-ui bg-surface p-6 shadow-card transition-colors hover:border-brand/40 hover:bg-surface-raised"
     >
-      {/* Soft gradient background glow on hover */}
-      <div className="absolute inset-0 -z-10 bg-gradient-to-br from-brand/5 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
-      
       <div>
         <div className="flex items-center justify-between">
           <h4 className="text-sm font-semibold text-foreground/80">{title}</h4>
