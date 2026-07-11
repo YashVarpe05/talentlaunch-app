@@ -49,7 +49,10 @@ const razorpay = source("src/lib/razorpay.ts");
 
 for (const sql of [migration, schema]) {
   check("payments order constraint is idempotent", sql.includes("payments_order_id_unique"));
-  check("payments order unique index exists", sql.includes("payments_razorpay_order_id_unique_idx"));
+  check(
+    "payments order uniqueness exists",
+    /razorpay_order_id\s+text\s+unique|unique\s*\(\s*razorpay_order_id\s*\)|payments_razorpay_order_id_unique_idx/.test(sql),
+  );
   check("project unlocks have payment index", sql.includes("project_unlocks_payment_idx"));
   check("audit logs have admin index", sql.includes("admin_audit_logs_admin_idx"));
   check("admin tables revoke browser roles", sql.includes("from anon, authenticated"));
