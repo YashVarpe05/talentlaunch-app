@@ -17,6 +17,10 @@ const securityMigration = readFileSync(
   resolve(root, "supabase/migrations/20260711170000_application_security_hardening.sql"),
   "utf8",
 );
+const integrityCleanupMigration = readFileSync(
+  resolve(root, "supabase/migrations/20260711190001_release_integrity_cleanup.sql"),
+  "utf8",
+);
 const schema = readFileSync(resolve(root, "supabase/schema.sql"), "utf8");
 
 for (const required of [
@@ -43,6 +47,15 @@ assert.match(workerMigration, /grant execute on function public\.claim_domain_ev
 assert.doesNotMatch(securityMigration, /alter function if exists/i, "Postgres ALTER FUNCTION has no IF EXISTS form");
 assert.doesNotMatch(schema, /alter function if exists/i, "schema snapshot cannot contain invalid ALTER FUNCTION syntax");
 assert.match(securityMigration, /to_regprocedure\('public\.record_ai_attempt_result\(uuid,uuid,boolean,text\)'\)/i);
+assert.match(integrityCleanupMigration, /drop constraint payments_order_id_unique/i);
+for (const required of [
+  "resume_versions_resume_owner_idx",
+  "resume_parse_results_version_owner_idx",
+  "resume_parse_results_resume_owner_idx",
+  "resume_intelligence_version_owner_idx",
+]) {
+  assert.match(integrityCleanupMigration, new RegExp(required), `missing integrity cleanup index: ${required}`);
+}
 
 for (const required of [
   "20260710124404_career_intelligence_engine.sql",

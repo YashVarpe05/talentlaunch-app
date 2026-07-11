@@ -370,7 +370,9 @@ begin
       on delete set null;
   end if;
   if not exists (
-    select 1 from pg_constraint where conname = 'payments_order_id_unique'
+    select 1 from pg_constraint
+    where conrelid = 'public.payments'::regclass
+      and conname in ('payments_razorpay_order_id_key', 'payments_order_id_unique')
   ) then
     alter table public.payments
       add constraint payments_order_id_unique
@@ -379,8 +381,6 @@ begin
 end $$;
 create index if not exists payments_item_idx on public.payments (item_type, item_id, created_at desc);
 create index if not exists payments_user_idx on public.payments (user_id, created_at desc);
-create unique index if not exists payments_razorpay_order_id_unique_idx
-  on public.payments (razorpay_order_id);
 
 create table if not exists public.admin_integration_configs (
   id                 uuid primary key default gen_random_uuid(),
