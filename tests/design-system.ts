@@ -18,6 +18,8 @@ for (const primitive of ["button", "card", "dialog", "feedback", "form", "page",
 
 assert.match(dialog, /aria-modal="true"/);
 assert.match(dialog, /event\.key === "Escape"/);
+assert.match(dialog, /event\.key !== "Tab"/);
+assert.match(dialog, /querySelectorAll<HTMLElement>/);
 assert.match(dialog, /previousFocus\?\.focus\(\)/);
 assert.doesNotMatch(mobileNav, /<svg\b/, "mobile navigation should use the shared icon library");
 

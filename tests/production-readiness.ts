@@ -2,12 +2,23 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { detectResumeFileKind } from "../src/lib/extract";
+import { getAppOrigin } from "../src/lib/app-url";
 import { isPrivateNetworkAddress, parseOutboundHttpUrl } from "../src/lib/network-security";
 import { readResumeJson } from "../src/lib/resume-api";
 import { safePostgrestSearchTerm } from "../src/lib/postgrest-search";
 
 const root = process.cwd();
 const source = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
+
+const previousAppUrl = process.env.APP_URL;
+const previousVercelUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+process.env.APP_URL = "https://talentlaunch.example/path/";
+assert.equal(getAppOrigin(), "https://talentlaunch.example");
+delete process.env.APP_URL;
+process.env.VERCEL_PROJECT_PRODUCTION_URL = "talentlaunch.vercel.app";
+assert.equal(getAppOrigin(), "https://talentlaunch.vercel.app");
+if (previousAppUrl === undefined) delete process.env.APP_URL; else process.env.APP_URL = previousAppUrl;
+if (previousVercelUrl === undefined) delete process.env.VERCEL_PROJECT_PRODUCTION_URL; else process.env.VERCEL_PROJECT_PRODUCTION_URL = previousVercelUrl;
 
 assert.equal(detectResumeFileKind(new TextEncoder().encode("%PDF-1.7\n")), "pdf");
 assert.equal(detectResumeFileKind(Uint8Array.from([0x50, 0x4b, 0x03, 0x04])), "docx");

@@ -37,6 +37,16 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   await expect(page.getByTestId("checker-target-role")).toHaveCount(0);
   await expect(page.getByTestId("checker-job-description")).toHaveCount(0);
   await expect(page.getByTestId("checker-application-jd-card")).toHaveCount(0);
+  await page.getByRole("button", { name: "How it works" }).click();
+  const howItWorks = page.getByRole("dialog", { name: "How Base Resume works" });
+  const closeDialog = howItWorks.getByRole("button", { name: "Close dialog" });
+  await expect(howItWorks).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(closeDialog).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(closeDialog).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(howItWorks).toBeHidden();
   const resumeBytes = Array.from(await makeResumeDocx(RESUME_TEXT));
 
   async function uploadAndRunCheck() {

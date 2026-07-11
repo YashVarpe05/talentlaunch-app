@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { getAppOrigin } from "@/lib/app-url";
 
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -9,11 +10,6 @@ export default function robots(): MetadataRoute.Robots {
         disallow: ["/dashboard/", "/api/"],
       },
     ],
-    sitemap: `${
-      process.env.APP_URL ||
-      (process.env.VERCEL_PROJECT_PRODUCTION_URL
-        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-        : "http://localhost:3000")
-    }/sitemap.xml`,
+    sitemap: `${getAppOrigin()}/sitemap.xml`,
   };
 }

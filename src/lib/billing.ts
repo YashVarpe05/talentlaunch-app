@@ -327,64 +327,6 @@ export async function markPaymentRefunded(input: {
   return true;
 }
 
-export async function listAdminPayments(limit = 100): Promise<
-  {
-    id: string;
-    userId: string;
-    userEmail: string | null;
-    planId: string | null;
-    itemType: string;
-    itemId: string | null;
-    templateRef: string | null;
-    adminTemplateId: string | null;
-    amount: number;
-    currency: string;
-    status: string;
-    provider: string;
-    razorpayOrderId: string | null;
-    razorpayPaymentId: string | null;
-    refundId: string | null;
-    metadata: Record<string, unknown>;
-    createdAt: string;
-  }[]
-> {
-  const supabase = getSupabaseAdmin();
-  if (!supabase) return [];
-  const { data, error } = await supabase
-    .from("payments")
-    .select("id, user_id, plan_id, item_type, item_id, template_ref, admin_template_id, amount, currency, status, provider, razorpay_order_id, razorpay_payment_id, refund_id, metadata, created_at")
-    .order("created_at", { ascending: false })
-    .limit(limit);
-  if (error || !data) {
-    if (error) console.error("[billing] list payments failed:", error.message);
-    return [];
-  }
-  const userIds = [...new Set(data.map((row) => String(row.user_id)))];
-  const { data: users } = userIds.length
-    ? await supabase.from("app_users").select("id, email").in("id", userIds)
-    : { data: [] };
-  const userMap = new Map((users ?? []).map((row) => [String(row.id), row.email ? String(row.email) : null]));
-  return data.map((row) => ({
-    id: String(row.id),
-    userId: String(row.user_id),
-    userEmail: userMap.get(String(row.user_id)) ?? null,
-    planId: row.plan_id ? String(row.plan_id) : null,
-    itemType: String(row.item_type ?? "plan"),
-    itemId: row.item_id ? String(row.item_id) : null,
-    templateRef: row.template_ref ? String(row.template_ref) : null,
-    adminTemplateId: row.admin_template_id ? String(row.admin_template_id) : null,
-    amount: Number(row.amount ?? 0),
-    currency: String(row.currency ?? "INR"),
-    status: String(row.status ?? "created"),
-    provider: String(row.provider ?? "razorpay"),
-    razorpayOrderId: row.razorpay_order_id ? String(row.razorpay_order_id) : null,
-    razorpayPaymentId: row.razorpay_payment_id ? String(row.razorpay_payment_id) : null,
-    refundId: row.refund_id ? String(row.refund_id) : null,
-    metadata: (row.metadata && typeof row.metadata === "object" ? row.metadata : {}) as Record<string, unknown>,
-    createdAt: String(row.created_at),
-  }));
-}
-
 function normalizePaymentRecord(row: {
   id: unknown;
   user_id: unknown;
