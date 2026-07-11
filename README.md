@@ -17,6 +17,11 @@ particular, apply every migration, use Clerk production keys, set the canonical 
 configure Razorpay before enabling paid prices. Mock checkout, GitHub pushes, and in-memory
 application storage are disabled automatically in production.
 
+Current implementation and operations documentation:
+
+- [Engineering architecture](docs/ENGINEERING.md)
+- [Environment, deployment, and production operations](docs/OPERATIONS.md)
+
 ### 1. Clerk (auth)
 Create an app at [dashboard.clerk.com](https://dashboard.clerk.com) → API keys → copy:
 - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
