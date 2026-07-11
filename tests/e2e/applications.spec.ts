@@ -23,7 +23,11 @@ test("application CRUD hands the selected JD to Resume Checker", async ({ page, 
   await expect(page.getByTestId("checker-application-jd-card")).toContainText(ROLE);
 
   await page.getByRole("button", { name: "Use This JD" }).click();
-  await expect(page.getByRole("status")).toContainText("Currently using this JD");
+  await expect(
+    page.getByText("Currently using this JD for ATS analysis, keyword matching, scoring, and suggestions.", {
+      exact: true,
+    }),
+  ).toBeVisible();
 
   await page.getByRole("button", { name: "Upload Different JD" }).click();
   await expect(page.getByTestId("checker-target-role")).toBeVisible();
