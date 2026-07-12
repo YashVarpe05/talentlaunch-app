@@ -3,9 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   buildOnboardingResumeMarkdown,
+  detectedResumeFieldCount,
   EMPTY_RESUME_ONBOARDING,
+  mergeDetectedResumeAnswers,
   missingOnboardingSections,
   onboardingAnswerIsValid,
+  type ResumeBuilderSourceContext,
 } from "../src/lib/resume-builder-onboarding";
 
 const answers = {
@@ -36,6 +39,26 @@ assert.equal(onboardingAnswerIsValid("linkedin", "https://example.com/yash"), fa
 assert.equal(onboardingAnswerIsValid("github", "github.com/yash"), true);
 assert.equal(onboardingAnswerIsValid("portfolio", "javascript:alert(1)"), false);
 
+const detected: ResumeBuilderSourceContext = {
+  generatedAt: "2026-07-12T00:00:00.000Z",
+  detectedAnswers: {
+    ...EMPTY_RESUME_ONBOARDING,
+    fullName: "Detected Name",
+    email: "detected@example.com",
+    github: "github.com/detected",
+    targetRole: "Backend Engineer",
+    skills: "TypeScript, PostgreSQL",
+  },
+  sources: [],
+  recommendations: [],
+  coverage: 38,
+};
+const merged = mergeDetectedResumeAnswers({ ...EMPTY_RESUME_ONBOARDING, fullName: "Confirmed Name", targetRole: "Frontend Engineer" }, detected.detectedAnswers);
+assert.equal(merged.fullName, "Confirmed Name", "confirmed answers must not be overwritten by detected data");
+assert.equal(merged.targetRole, "Frontend Engineer", "user-selected role must remain authoritative");
+assert.equal(merged.github, "github.com/detected", "missing fields should be filled from detected evidence");
+assert.equal(detectedResumeFieldCount(detected.detectedAnswers), 5);
+
 const workspace = fs.readFileSync(path.join(process.cwd(), "src/components/resume/builder-workspace.tsx"), "utf8");
 assert.match(workspace, /TALENT LAUNCH PREVIEW/);
 assert.match(workspace, /if \(!canExport\) event\.preventDefault\(\)/);
@@ -45,10 +68,47 @@ assert.match(workspace, /Unsaved changes/);
 assert.match(workspace, /warnBeforeUnsavedExit/);
 assert.match(workspace, /aspect-\[0\.77\]/);
 assert.match(workspace, /data-save-state=\{state\}/);
+assert.match(workspace, /PageFitStatus/);
+assert.match(workspace, /fontSize=\{settings\.fontSize\}/);
+assert.match(workspace, /contactAlignment=\{settings\.contactAlignment\}/);
+assert.match(workspace, /Custom accent color/);
+assert.match(workspace, /BuilderReviewPanel/);
+assert.match(workspace, /ResumeImprovementStudio/);
+assert.match(workspace, /applyResumeImprovementSuggestion/);
+assert.match(workspace, /The score is optimization guidance|This score is optimization guidance/);
+assert.match(workspace, /evidenceTarget\?\.quote/);
+assert.match(workspace, /signal: controller\.signal/);
+
+const onboarding = fs.readFileSync(path.join(process.cwd(), "src/components/resume/builder-onboarding.tsx"), "utf8");
+assert.match(onboarding, /Nothing is applied until you approve it/);
+assert.match(onboarding, /LinkedIn profiles are never scraped/);
+assert.match(onboarding, /Review detected details/);
+
+const sources = fs.readFileSync(path.join(process.cwd(), "src/lib/resume-builder-sources.ts"), "utf8");
+assert.match(sources, /getLatestLinkedInAnalysis/);
+assert.match(sources, /scanGithubPublicProfile/);
+assert.doesNotMatch(sources, /fetch\([^)]*linkedin/i);
+
+const sourceRoute = fs.readFileSync(path.join(process.cwd(), "src/app/api/v1/resume-builder/sources/route.ts"), "utf8");
+assert.match(sourceRoute, /withApiContract/);
+assert.match(sourceRoute, /getAuthUserId/);
+assert.match(sourceRoute, /enforceFixedWindowLimit/);
 
 const editor = fs.readFileSync(path.join(process.cwd(), "src/components/resume/document-editor.tsx"), "utf8");
 assert.match(editor, /font === "verdanaSerif"\) return "Georgia/);
 assert.match(editor, /return "'Droid Sans', Arial, Helvetica, sans-serif"/);
+assert.match(editor, /pageWidth = 794/);
+assert.match(editor, /min-h-\[1123px\] w-\[794px\]/);
+assert.match(editor, /transformOrigin: "top left"/);
+assert.match(editor, /setTextSelection\(match\)\.scrollIntoView/);
+assert.match(editor, /targetRole: targetRole \|\| null/);
+
+const builderRoute = fs.readFileSync(path.join(process.cwd(), "src/app/api/v1/resume-builder/route.ts"), "utf8");
+assert.match(builderRoute, /export const POST = withApiContract\(POSTHandler\)/);
+assert.match(builderRoute, /parseResumeTextDocument/);
+assert.match(builderRoute, /runResumeIntelligence/);
+assert.match(builderRoute, /resume_builder_analysis/);
+assert.match(builderRoute, /recommendations: intelligence\.recommendations/);
 
 const pdf = fs.readFileSync(path.join(process.cwd(), "src/lib/resume-pdf.tsx"), "utf8");
 assert.match(pdf, /if \(font === "verdanaSerif"\)/);

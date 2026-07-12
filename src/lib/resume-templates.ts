@@ -7,6 +7,8 @@ export type EditorLineHeight = "tight" | "normal" | "relaxed";
 export type EditorHeadingCase = "normal" | "uppercase";
 export type EditorHeadingStyle = "ruled" | "shaded";
 export type EditorRulePosition = "above" | "below";
+export type EditorFontSize = "small" | "normal" | "large";
+export type EditorContactAlignment = "left" | "center" | "right";
 
 export type ResumeTemplateId =
   | "ats-clean"
@@ -31,6 +33,8 @@ export type ResumeBuilderSettings = {
   headingCase: EditorHeadingCase;
   headingStyle: EditorHeadingStyle;
   rulePosition: EditorRulePosition;
+  fontSize: EditorFontSize;
+  contactAlignment: EditorContactAlignment;
   accentColor?: string;
 };
 
@@ -59,6 +63,8 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     headingCase: "uppercase",
     headingStyle: "ruled",
     rulePosition: "below",
+    fontSize: "normal",
+    contactAlignment: "center",
   },
   {
     templateId: "tech-modern",
@@ -76,6 +82,8 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     headingCase: "uppercase",
     headingStyle: "ruled",
     rulePosition: "below",
+    fontSize: "normal",
+    contactAlignment: "left",
   },
   {
     templateId: "compact-impact",
@@ -93,6 +101,8 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     headingCase: "uppercase",
     headingStyle: "ruled",
     rulePosition: "below",
+    fontSize: "small",
+    contactAlignment: "center",
   },
   {
     templateId: "executive-polished",
@@ -110,6 +120,8 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     headingCase: "normal",
     headingStyle: "ruled",
     rulePosition: "above",
+    fontSize: "normal",
+    contactAlignment: "center",
   },
   {
     templateId: "product-focused",
@@ -127,21 +139,23 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     headingCase: "normal",
     headingStyle: "shaded",
     rulePosition: "below",
+    fontSize: "normal",
+    contactAlignment: "left",
   },
   {
-    templateId: "classic", label: "Classic", group: "Traditional", description: "A familiar single-column format with restrained typography and clear hierarchy.", accent: "#1f2937", previewSections: ["Summary", "Experience", "Education"], pdfTemplate: "classic", density: "comfortable", font: "verdanaSerif", bulletStyle: "dot", margin: "normal", lineHeight: "normal", headingCase: "normal", headingStyle: "ruled", rulePosition: "below",
+    templateId: "classic", label: "Classic", group: "Traditional", description: "A familiar single-column format with restrained typography and clear hierarchy.", accent: "#1f2937", previewSections: ["Summary", "Experience", "Education"], pdfTemplate: "classic", density: "comfortable", font: "verdanaSerif", bulletStyle: "dot", margin: "normal", lineHeight: "normal", headingCase: "normal", headingStyle: "ruled", rulePosition: "below", fontSize: "normal", contactAlignment: "center",
   },
   {
-    templateId: "engineering", label: "Engineering", group: "Technical", description: "Compact technical evidence, project depth, and stack visibility for engineering roles.", accent: "#0f766e", previewSections: ["Skills", "Projects", "Experience"], pdfTemplate: "modern", density: "compact", font: "roboto", bulletStyle: "dash", margin: "narrow", lineHeight: "tight", headingCase: "uppercase", headingStyle: "ruled", rulePosition: "below",
+    templateId: "engineering", label: "Engineering", group: "Technical", description: "Compact technical evidence, project depth, and stack visibility for engineering roles.", accent: "#0f766e", previewSections: ["Skills", "Projects", "Experience"], pdfTemplate: "modern", density: "compact", font: "roboto", bulletStyle: "dash", margin: "narrow", lineHeight: "tight", headingCase: "uppercase", headingStyle: "ruled", rulePosition: "below", fontSize: "small", contactAlignment: "left",
   },
   {
-    templateId: "student", label: "Student", group: "Early career", description: "Education and project-forward hierarchy for internships, placements, and graduate roles.", accent: "#1d4ed8", previewSections: ["Education", "Projects", "Skills"], pdfTemplate: "classic", density: "comfortable", font: "droid", bulletStyle: "dot", margin: "normal", lineHeight: "normal", headingCase: "uppercase", headingStyle: "ruled", rulePosition: "below",
+    templateId: "student", label: "Student", group: "Early career", description: "Education and project-forward hierarchy for internships, placements, and graduate roles.", accent: "#1d4ed8", previewSections: ["Education", "Projects", "Skills"], pdfTemplate: "classic", density: "comfortable", font: "droid", bulletStyle: "dot", margin: "normal", lineHeight: "normal", headingCase: "uppercase", headingStyle: "ruled", rulePosition: "below", fontSize: "normal", contactAlignment: "center",
   },
   {
-    templateId: "academic", label: "Academic", group: "Research", description: "A spacious research-focused format for publications, education, and technical work.", accent: "#4338ca", previewSections: ["Research", "Publications", "Education"], pdfTemplate: "classic", density: "spacious", font: "verdanaSerif", bulletStyle: "circle", margin: "wide", lineHeight: "relaxed", headingCase: "normal", headingStyle: "ruled", rulePosition: "above",
+    templateId: "academic", label: "Academic", group: "Research", description: "A spacious research-focused format for publications, education, and technical work.", accent: "#4338ca", previewSections: ["Research", "Publications", "Education"], pdfTemplate: "classic", density: "spacious", font: "verdanaSerif", bulletStyle: "circle", margin: "wide", lineHeight: "relaxed", headingCase: "normal", headingStyle: "ruled", rulePosition: "above", fontSize: "normal", contactAlignment: "center",
   },
   {
-    templateId: "designer", label: "Designer", group: "Creative", description: "A polished but ATS-safe layout with stronger visual section cues for design portfolios.", accent: "#be185d", previewSections: ["Profile", "Experience", "Portfolio"], pdfTemplate: "modern", density: "comfortable", font: "verdanaSans", bulletStyle: "square", margin: "normal", lineHeight: "normal", headingCase: "normal", headingStyle: "shaded", rulePosition: "below",
+    templateId: "designer", label: "Designer", group: "Creative", description: "A polished but ATS-safe layout with stronger visual section cues for design portfolios.", accent: "#be185d", previewSections: ["Profile", "Experience", "Portfolio"], pdfTemplate: "modern", density: "comfortable", font: "verdanaSans", bulletStyle: "square", margin: "normal", lineHeight: "normal", headingCase: "normal", headingStyle: "shaded", rulePosition: "below", fontSize: "normal", contactAlignment: "left",
   },
 ];
 
@@ -156,6 +170,8 @@ export const DEFAULT_BUILDER_SETTINGS: ResumeBuilderSettings = {
   headingCase: "uppercase",
   headingStyle: "ruled",
   rulePosition: "below",
+  fontSize: "normal",
+  contactAlignment: "center",
   accentColor: "#1f5fa8",
 };
 
@@ -187,6 +203,8 @@ export function normalizeBuilderSettings(raw: unknown): ResumeBuilderSettings {
     headingCase: oneOf(input.headingCase, ["normal", "uppercase"], base.headingCase),
     headingStyle: oneOf(input.headingStyle, ["ruled", "shaded"], base.headingStyle),
     rulePosition: oneOf(input.rulePosition, ["above", "below"], base.rulePosition),
+    fontSize: oneOf(input.fontSize, ["small", "normal", "large"], base.fontSize),
+    contactAlignment: oneOf(input.contactAlignment, ["left", "center", "right"], base.contactAlignment),
     accentColor: typeof input.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(input.accentColor) ? input.accentColor : base.accent,
   };
 }

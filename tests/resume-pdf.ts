@@ -28,8 +28,10 @@ B.Tech Computer Science, Pune University — 2022 – 2026 (CGPA 8.4)
 
 async function main() {
   let fail = 0;
-  const parsedOptions = parseResumePdfOptions({ templateId: "tech-modern", template: "invalid" });
+  const parsedOptions = parseResumePdfOptions({ templateId: "tech-modern", template: "invalid", fontSize: "large", contactAlignment: "right" });
   assert.equal(parsedOptions.templateId, "tech-modern");
+  assert.equal(parsedOptions.fontSize, "large");
+  assert.equal(parsedOptions.contactAlignment, "right");
   assert.equal(Object.hasOwn(parsedOptions, "template"), false);
 
   for (const template of ["classic", "modern"] as const) {
@@ -50,6 +52,8 @@ async function main() {
     headingCase: "normal",
     headingStyle: "shaded",
     rulePosition: "above",
+    fontSize: "large",
+    contactAlignment: "right",
   });
   const styledMagic = styledBuf.subarray(0, 5).toString("latin1");
   const styledOk = styledMagic === "%PDF-" && styledBuf.length > 1500;

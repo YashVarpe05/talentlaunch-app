@@ -11,6 +11,7 @@ export type UsageFeature =
   | "resume_optimize"
   | "resume_export"
   | "resume_check"
+  | "resume_builder_analysis"
   | "linkedin_analyze"
   | "linkedin_connect"
   | "linkedin_content"

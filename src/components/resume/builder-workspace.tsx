@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   Archive,
   CheckCircle2,
   ChevronDown,
@@ -14,6 +17,7 @@ import {
   FileClock,
   FileText,
   FilePlus2,
+  Gauge,
   GripVertical,
   History,
   LoaderCircle,
@@ -21,15 +25,19 @@ import {
   MoveUp,
   Plus,
   Printer,
+  RotateCcw,
   Save,
   Settings2,
   Sparkles,
   Trash2,
   Undo2,
 } from "lucide-react";
-import { DocumentEditor, type EditorAiPreset } from "./document-editor";
+import { DocumentEditor, type DocumentFocusRequest, type DocumentPageMetrics, type EditorAiPreset } from "./document-editor";
+import { ResumeImprovementStudio } from "./resume-improvement-studio";
 import { DEFAULT_BUILDER_SETTINGS, RESUME_TEMPLATES, getResumeTemplate, normalizeBuilderSettings, type ResumeBuilderSettings } from "@/lib/resume-templates";
 import { joinResumeMarkdown, splitResumeMarkdown, type ResumeMarkdownSection } from "@/lib/resume-variants";
+import { applyResumeImprovementSuggestion, type ResumeImprovementSuggestion } from "@/lib/resume-improvement";
+import type { IntelligenceRecommendation, ResumeIntelligenceReport } from "@/lib/resume-intelligence-types";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 type Variant = { id: string; name: string; type: string; targetRole: string | null; company: string | null; baseVersionId: string; applicationId: string | null; status: string; updatedAt: string };
@@ -39,12 +47,18 @@ type BuilderState = {
   baseVersionId: string;
   baseVersionNumber: number;
   baseMarkdown: string;
+  baseDocument: { basics: { headline?: string | null } };
   baseContentHash: string;
   draft: { id: string; title: string; markdown: string; settings: ResumeBuilderSettings; hiddenSections: Record<string, string>; updatedAt: string } | null;
   staleDraft: boolean;
   variants: Variant[];
   versions: Version[];
   profileSuggestions: { id: string; status: "pending" | "approved" | "rejected"; whatChanged: string; why: string; expectedImprovement: string; confidence: number }[];
+};
+
+type BuilderAnalysis = Pick<ResumeIntelligenceReport, "overallScore" | "categoryScores" | "sectionScores" | "recommendations"> & {
+  confidence: number;
+  analyzedAt: string;
 };
 
 type ApiEnvelope<T> = { data?: T; detail?: string; error?: string };
@@ -73,6 +87,7 @@ const AI_PRESETS: EditorAiPreset[] = [
 ];
 
 const INSPECTOR_PANELS = [
+  { id: "review", label: "Review", icon: Gauge },
   { id: "design", label: "Design", icon: Settings2 },
   { id: "ai", label: "AI", icon: Sparkles },
   { id: "variants", label: "Variants", icon: FilePlus2 },
@@ -96,7 +111,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
   const [title, setTitle] = useState(initialState.draft?.title ?? "Master Resume Draft");
   const [variants, setVariants] = useState(initialState.variants);
   const [versions, setVersions] = useState(initialState.versions);
-  const [activePanel, setActivePanel] = useState<"design" | "ai" | "variants" | "history">("design");
+  const [activePanel, setActivePanel] = useState<"review" | "design" | "ai" | "variants" | "history">("review");
   const [revision, setRevision] = useState(0);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "unsaved" | "error">("saved");
   const [message, setMessage] = useState(initialState.staleDraft ? "A draft from an older Base Resume was not reopened." : "");
@@ -110,11 +125,19 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
   const [variantDetail, setVariantDetail] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
   const [mobileSurface, setMobileSurface] = useState<"outline" | "document" | "tools">("document");
+  const [pageMetrics, setPageMetrics] = useState<DocumentPageMetrics | null>(null);
+  const [analysis, setAnalysis] = useState<BuilderAnalysis | null>(null);
+  const [analysisState, setAnalysisState] = useState<"waiting" | "analyzing" | "ready" | "error">("waiting");
+  const [analysisError, setAnalysisError] = useState("");
+  const [selectedRecommendation, setSelectedRecommendation] = useState<IntelligenceRecommendation | null>(null);
+  const [focusRequest, setFocusRequest] = useState<DocumentFocusRequest | null>(null);
+  const [targetRole] = useState(initialState.baseDocument.basics.headline ?? "");
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const latestSave = useRef(draftFingerprint({ baseVersionId, markdown, settings, hiddenSections, title }));
   const saveStateRef = useRef(saveState);
   const sections = useMemo(() => splitResumeMarkdown(markdown).sections, [markdown]);
   const wordCount = useMemo(() => markdown.replace(/[#*_`>|-]/g, " ").trim().split(/\s+/).filter(Boolean).length, [markdown]);
+  const hasDraftChanges = saveState !== "saved";
 
   useEffect(() => {
     saveStateRef.current = saveState;
@@ -164,10 +187,61 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
     return () => window.clearTimeout(timer);
   }, [baseVersionId, hiddenSections, markdown, queueDraftSave, settings, title]);
 
+  useEffect(() => {
+    if (markdown.trim().length < 50) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setAnalysisState("analyzing");
+      setAnalysisError("");
+      try {
+        const response = await authenticatedFetch("/api/v1/resume-builder", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ markdown, targetRole: targetRole || null }),
+          signal: controller.signal,
+        });
+        const payload = await response.json().catch(() => ({})) as ApiEnvelope<BuilderAnalysis>;
+        if (!response.ok || !payload.data) throw new Error(payload.detail ?? payload.error ?? "Draft analysis failed.");
+        setAnalysis(payload.data);
+        setSelectedRecommendation((current) => current
+          ? payload.data?.recommendations.find((item) => item.recommendationId === current.recommendationId) ?? null
+          : null);
+        setAnalysisState("ready");
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setAnalysisState("error");
+        setAnalysisError(error instanceof Error ? error.message : "Draft analysis failed.");
+      }
+    }, 1_000);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [authenticatedFetch, markdown, targetRole]);
+
   function replaceMarkdown(next: string, note?: string) {
     setMarkdown(next);
     setRevision((value) => value + 1);
     if (note) setMessage(note);
+  }
+
+  function locateRecommendation(recommendation: IntelligenceRecommendation) {
+    const quote = recommendation.evidenceTarget?.quote?.trim();
+    if (quote) setFocusRequest({ id: Date.now(), text: quote });
+    else setMessage("This recommendation applies to the overall Resume structure rather than one exact line.");
+    setMobileSurface("document");
+  }
+
+  function reviewRecommendation(recommendation: IntelligenceRecommendation) {
+    locateRecommendation(recommendation);
+    setSelectedRecommendation(recommendation);
+    window.setTimeout(() => document.getElementById("resume-improvement-studio")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+  }
+
+  function acceptImprovement(suggestion: ResumeImprovementSuggestion) {
+    const result = applyResumeImprovementSuggestion(markdown, suggestion);
+    if (result.changed) replaceMarkdown(result.markdown, "AI suggestion accepted into the Resume Draft.");
+    return result;
   }
 
   function updateSections(next: ResumeMarkdownSection[], note: string) {
@@ -266,7 +340,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
   async function publishVersion() {
     setBusy(true); setMessage("");
     try {
-      const response = await authenticatedFetch("/api/resume/check/create-version", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ builderMarkdown: markdown }) });
+      const response = await authenticatedFetch("/api/resume/check/create-version", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ builderMarkdown: markdown, targetRole: targetRole || null }) });
       const payload = await response.json() as ApiEnvelope<{ versionId: string; versionNumber: number; createdAt: string }>;
       if (!response.ok || !payload.data) throw new Error(payload.detail ?? "Version creation failed.");
       setBaseVersionId(payload.data.versionId); setBaseVersionNumber(payload.data.versionNumber); setBaseMarkdown(markdown);
@@ -279,7 +353,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
   async function createVariant() {
     setBusy(true); setMessage("");
     try {
-      const response = await authenticatedFetch("/api/v1/resume-variants", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: variantName, type: variantType, markdown, settings }) });
+      const response = await authenticatedFetch("/api/v1/resume-variants", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: variantName, type: variantType, targetRole: targetRole || null, markdown, settings }) });
       const payload = await response.json() as ApiEnvelope<Variant>;
       if (!response.ok || !payload.data) throw new Error(payload.detail ?? "Variant creation failed.");
       setVariants((current) => [payload.data!, ...current]); setMessage(`${payload.data.name} created.`);
@@ -357,7 +431,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
   }
 
   return (
-    <div className="min-w-0">
+    <div className="min-w-0" data-testid="standalone-resume-builder">
       <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center justify-between gap-3 border-y border-ui bg-background/95 px-4 py-3 backdrop-blur sm:mx-0 sm:px-0" aria-label="Resume builder actions">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <input aria-label="Draft title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={100} className="h-9 min-w-36 max-w-64 flex-1 border-b border-ui bg-transparent px-1 text-sm font-medium outline-none focus:border-brand" />
@@ -395,10 +469,11 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
           {Object.keys(hiddenSections).length > 0 && <div className="mt-5 border-t border-white/10 pt-4"><h3 className="text-xs font-medium text-foreground/50">Hidden</h3>{Object.entries(hiddenSections).map(([key, content]) => <button type="button" key={key} onClick={() => showSection(key)} className="mt-2 flex w-full items-center justify-between rounded-md border border-white/10 px-2 py-2 text-left text-xs"><span className="truncate">{content.match(/^##\s+(.+)$/m)?.[1] ?? key}</span><Plus className="h-3.5 w-3.5" /></button>)}</div>}
         </aside>
 
-        <main className={`${mobileSurface === "document" ? "block" : "hidden"} min-w-0 xl:block`} aria-label="Resume canvas"><div className="mb-3 flex items-center justify-between gap-3"><div className="flex items-center gap-1 rounded-lg border border-ui bg-control p-1"><button type="button" onClick={() => setZoom("fit")} aria-pressed={zoom === "fit"} className={`rounded-md px-3 py-1.5 text-xs ${zoom === "fit" ? "bg-surface-raised text-foreground" : "text-muted"}`}>Fit</button><button type="button" onClick={() => setZoom("100")} aria-pressed={zoom === "100"} className={`rounded-md px-3 py-1.5 text-xs ${zoom === "100" ? "bg-surface-raised text-foreground" : "text-muted"}`}>100%</button></div><span className="text-xs text-muted">{wordCount.toLocaleString()} words | {sections.length} sections | {canExport ? "Editable" : "Preview"}</span></div><div className="relative" onCopy={(event) => { if (!canExport) event.preventDefault(); }}><DocumentEditor markdown={markdown} onChange={setMarkdown} jdText="" canAi={canAi} onError={setMessage} revision={revision} density={settings.density} font={settings.font} bulletStyle={settings.bulletStyle} margin={settings.margin} lineHeight={settings.lineHeight} headingCase={settings.headingCase} headingStyle={settings.headingStyle} rulePosition={settings.rulePosition} canvasZoom={zoom} accentColor={settings.accentColor} aiPreset={aiPreset} />{!canExport && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"><span className="rotate-[-24deg] select-none whitespace-nowrap text-4xl font-semibold text-black/10 sm:text-6xl">TALENT LAUNCH PREVIEW</span></div>}</div></main>
+        <main className={`${mobileSurface === "document" ? "block" : "hidden"} min-w-0 xl:block`} aria-label="Resume canvas"><div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-1 rounded-lg border border-ui bg-control p-1"><button type="button" onClick={() => setZoom("fit")} aria-pressed={zoom === "fit"} className={`rounded-md px-3 py-1.5 text-xs ${zoom === "fit" ? "bg-surface-raised text-foreground" : "text-muted"}`}>Fit</button><button type="button" onClick={() => setZoom("100")} aria-pressed={zoom === "100"} className={`rounded-md px-3 py-1.5 text-xs ${zoom === "100" ? "bg-surface-raised text-foreground" : "text-muted"}`}>100%</button></div><div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-muted"><span>{wordCount.toLocaleString()} words</span><span>{sections.length} sections</span><PageFitStatus metrics={pageMetrics} /><span>{canExport ? "Editable" : "Preview"}</span></div></div><div className="relative" onCopy={(event) => { if (!canExport) event.preventDefault(); }}><DocumentEditor markdown={markdown} onChange={setMarkdown} jdText="" targetRole={targetRole} canAi={canAi} onError={setMessage} revision={revision} density={settings.density} font={settings.font} fontSize={settings.fontSize} contactAlignment={settings.contactAlignment} bulletStyle={settings.bulletStyle} margin={settings.margin} lineHeight={settings.lineHeight} headingCase={settings.headingCase} headingStyle={settings.headingStyle} rulePosition={settings.rulePosition} canvasZoom={zoom} accentColor={settings.accentColor} aiPreset={aiPreset} onPageMetrics={setPageMetrics} focusRequest={focusRequest} />{!canExport && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"><span className="rotate-[-24deg] select-none whitespace-nowrap text-4xl font-semibold text-black/10 sm:text-6xl">TALENT LAUNCH PREVIEW</span></div>}</div></main>
 
         <aside className={`${mobileSurface === "tools" ? "block" : "hidden"} min-w-0 xl:block xl:max-h-[calc(100vh-150px)] xl:overflow-y-auto xl:border-l xl:border-ui xl:pl-4`} aria-label="Resume tools">
-          <div className="grid grid-cols-4 border-b border-ui" aria-label="Resume tool panels">{INSPECTOR_PANELS.map(({ id, label, icon: Icon }) => <button type="button" key={id} onClick={() => setActivePanel(id)} aria-label={label} aria-pressed={activePanel === id} className={`flex h-12 min-w-0 flex-col items-center justify-center gap-1 border-b-2 text-[10px] font-medium transition-colors ${activePanel === id ? "border-brand text-brand-light" : "border-transparent text-muted hover:text-foreground"}`}><Icon className="h-4 w-4" aria-hidden="true" /><span>{label}</span></button>)}</div>
+          <div className="grid grid-cols-5 border-b border-ui" aria-label="Resume tool panels">{INSPECTOR_PANELS.map(({ id, label, icon: Icon }) => <button type="button" key={id} onClick={() => setActivePanel(id)} aria-label={label} aria-pressed={activePanel === id} className={`flex h-12 min-w-0 flex-col items-center justify-center gap-1 border-b-2 text-[10px] font-medium transition-colors ${activePanel === id ? "border-brand text-brand-light" : "border-transparent text-muted hover:text-foreground"}`}><Icon className="h-4 w-4" aria-hidden="true" /><span>{label}</span></button>)}</div>
+          {activePanel === "review" && <BuilderReviewPanel analysis={markdown.trim().length >= 50 ? analysis : null} state={markdown.trim().length >= 50 ? analysisState : "waiting"} error={analysisError} onLocate={locateRecommendation} onReview={reviewRecommendation} />}
           {activePanel === "design" && <DesignPanel settings={settings} setSettings={setSettings} onTemplate={applyTemplate} />}
           {activePanel === "ai" && <div className="py-4"><h2 className="text-sm font-semibold">AI actions</h2><div className="mt-3 grid gap-2">{AI_PRESETS.map((preset) => <button type="button" key={preset.label} onClick={() => setAiPreset(preset)} aria-pressed={aiPreset.label === preset.label} className={`rounded-md border px-3 py-2 text-left text-xs ${aiPreset.label === preset.label ? "border-brand bg-brand/10 text-brand-light" : "border-white/10 text-foreground/55"}`}>{preset.label}</button>)}</div>{!canAi && <Link href="/dashboard/billing" className="mt-4 block text-xs text-brand-light">Enable AI optimization</Link>}<div className="mt-5 border-t border-white/10 pt-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-medium">Profile sync suggestions</h3><Link href="/dashboard/career" className="text-[10px] text-brand-light">Review</Link></div><div className="mt-2 divide-y divide-white/10">{initialState.profileSuggestions.slice(0, 6).map((suggestion) => <div key={suggestion.id} className="py-3"><div className="flex items-center gap-2"><span className={`h-1.5 w-1.5 rounded-full ${suggestion.status === "approved" ? "bg-emerald-400" : "bg-amber-300"}`} /><p className="text-xs font-medium">{suggestion.whatChanged}</p></div><p className="mt-1 text-[10px] leading-4 text-foreground/45">{suggestion.why}</p><p className="mt-1 text-[10px] text-foreground/35">{Math.round(suggestion.confidence * 100)}% confidence | {suggestion.status}</p></div>)}{!initialState.profileSuggestions.length && <p className="py-3 text-[10px] text-foreground/35">No current Resume merge suggestions.</p>}</div></div></div>}
           {activePanel === "variants" && <div className="py-4"><h2 className="text-sm font-semibold">Resume variants</h2><input value={variantName} onChange={(event) => setVariantName(event.target.value)} maxLength={100} className="mt-3 h-9 w-full rounded-md border border-white/10 bg-background px-3 text-xs" /><select value={variantType} onChange={(event) => setVariantType(event.target.value)} className="mt-2 h-9 w-full rounded-md border border-white/10 bg-background px-3 text-xs">{["master", "frontend", "backend", "ai", "internship", "research", "custom"].map((type) => <option key={type}>{type}</option>)}</select><button type="button" onClick={createVariant} disabled={busy} className="mt-2 inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-brand text-xs font-medium text-white"><FilePlus2 className="h-4 w-4" />Create variant</button><div className="mt-4 space-y-2">{variants.map((variant) => <div key={variant.id} className="rounded-md border border-white/10 p-3"><p className="truncate text-xs font-medium">{variant.name}</p><p className="mt-1 text-[10px] text-foreground/35">{variant.type} | {new Date(variant.updatedAt).toLocaleDateString()}</p><div className="mt-2 flex gap-1"><button type="button" onClick={() => inspectVariant(variant.id)} className="rounded border border-white/10 px-2 py-1 text-[10px]">Compare</button><button type="button" onClick={() => restoreVariant(variant.id)} className="rounded border border-white/10 px-2 py-1 text-[10px]">Merge</button><button type="button" onClick={() => archiveVariant(variant.id)} className="icon-command h-7 w-7" aria-label={`Archive ${variant.name}`}><Archive className="h-3.5 w-3.5" /></button></div></div>)}{!variants.length && <p className="text-xs text-foreground/35">No variants yet.</p>}</div>{variantDetail && <VariantComparison detail={variantDetail} onClose={() => setVariantDetail(null)} />}</div>}
@@ -406,7 +481,78 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
         </aside>
       </div>
 
+      {selectedRecommendation && analysis && (
+        <div className="mt-6 scroll-mt-24">
+          <ResumeImprovementStudio
+            key={selectedRecommendation.recommendationId}
+            recommendations={analysis.recommendations}
+            selectedRecommendation={selectedRecommendation}
+            markdown={markdown}
+            targetRole={targetRole}
+            jobDescription=""
+            saving={saveState === "saving"}
+            versioning={busy}
+            hasDraftChanges={hasDraftChanges}
+            onSelectRecommendation={(recommendation) => { setSelectedRecommendation(recommendation); locateRecommendation(recommendation); }}
+            onAccept={acceptImprovement}
+            onSaveDraft={() => { void saveNow(); }}
+            onCreateVersion={() => { void publishVersion(); }}
+            onDiscard={() => { void discardDraft(); }}
+          />
+        </div>
+      )}
+
       <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-white/10 pt-4"><span className="mr-2 text-xs text-foreground/40">Export</span>{(["pdf", "docx", "md", "json", "txt"] as const).map((format) => <button type="button" key={format} onClick={() => exportResume(format)} disabled={busy || !canExport} className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 px-3 text-xs uppercase"><Download className="h-3.5 w-3.5" />{format}</button>)}{!canExport && <Link href="/dashboard/billing" className="ml-auto text-xs text-brand-light">Unlock downloads</Link>}</div>
+    </div>
+  );
+}
+
+function BuilderReviewPanel({ analysis, state, error, onLocate, onReview }: {
+  analysis: BuilderAnalysis | null;
+  state: "waiting" | "analyzing" | "ready" | "error";
+  error: string;
+  onLocate: (recommendation: IntelligenceRecommendation) => void;
+  onReview: (recommendation: IntelligenceRecommendation) => void;
+}) {
+  if (!analysis && state !== "error") {
+    return <div className="py-5" aria-live="polite"><div className="flex items-center gap-2 text-sm font-medium"><LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" />Analyzing the current draft</div><div className="mt-4 space-y-2" aria-hidden="true"><span className="block h-2 w-full animate-pulse rounded bg-white/8" /><span className="block h-2 w-4/5 animate-pulse rounded bg-white/8" /><span className="block h-16 w-full animate-pulse rounded-md bg-white/[0.04]" /></div></div>;
+  }
+  if (!analysis) return <div className="py-5"><p className="text-sm font-medium text-danger-light">Analysis unavailable</p><p className="mt-2 text-xs leading-5 text-muted">{error || "Keep editing and Talent Launch will retry after the next change."}</p></div>;
+
+  const score = analysis.overallScore.value;
+  return (
+    <div className="py-4" data-testid="builder-live-review" aria-busy={state === "analyzing"}>
+      <div className="flex items-start justify-between gap-4 border-b border-ui pb-4">
+        <div><p className="text-xs font-medium text-muted">Resume quality</p><p className="mt-1 text-3xl font-semibold tabular-nums">{score == null ? "--" : Math.round(score)}<span className="ml-1 text-sm font-normal text-subtle">/100</span></p></div>
+        <div className="text-right"><p className="text-xs font-medium capitalize">{analysis.overallScore.status}</p><p className="mt-1 text-[10px] text-muted">{Math.round(analysis.confidence * 100)}% confidence</p>{state === "analyzing" && <p className="mt-1 flex items-center justify-end gap-1 text-[10px] text-brand-light"><LoaderCircle className="h-3 w-3 animate-spin motion-reduce:animate-none" />Updating</p>}</div>
+      </div>
+      <p className="mt-3 text-[10px] leading-4 text-subtle">This score is optimization guidance, not a score employers receive. Improve the evidence behind it instead of chasing the number.</p>
+
+      <div className="mt-4 space-y-3" aria-label="Resume quality categories">
+        {analysis.categoryScores.map((category) => (
+          <div key={category.categoryId}>
+            <div className="flex items-center justify-between gap-3 text-[11px]"><span className="truncate text-muted">{category.name}</span><span className="shrink-0 tabular-nums">{category.score == null ? "N/A" : Math.round(category.score)}</span></div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded bg-white/8"><span className="block h-full rounded bg-brand transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${Math.max(0, Math.min(100, category.score ?? 0))}%` }} /></div>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-5 border-t border-ui pt-4">
+        <div className="flex items-center justify-between gap-3"><h2 className="text-sm font-semibold">Priority improvements</h2><span className="text-[10px] text-muted">{analysis.recommendations.length} open</span></div>
+        <div className="mt-2 divide-y divide-ui">
+          {analysis.recommendations.slice(0, 6).map((recommendation) => (
+            <article key={recommendation.recommendationId} className="py-3" data-testid="builder-recommendation">
+              <div className="flex items-start justify-between gap-3"><h3 className="text-xs font-medium leading-5">{recommendation.title}</h3><span className="shrink-0 text-[10px] font-medium text-brand-light">+{recommendation.expectedMechanicalDelta.min}-{recommendation.expectedMechanicalDelta.max}</span></div>
+              <p className="mt-1 text-[10px] leading-4 text-muted">{recommendation.action}</p>
+              {recommendation.evidenceTarget?.quote && <p className="mt-2 line-clamp-2 border-l border-ui pl-2 text-[10px] leading-4 text-subtle">{recommendation.evidenceTarget.quote}</p>}
+              <details className="mt-2 text-[10px] text-muted"><summary className="cursor-pointer font-medium text-foreground/60">Why and expected improvement</summary><p className="mt-1 leading-4">{recommendation.expectedUserValue}</p><p className="mt-1 leading-4">Evidence confidence: {Math.round(recommendation.confidence * 100)}%. Re-run analysis after applying the fix to verify the impact.</p></details>
+              <div className="mt-2 flex justify-end gap-2">{recommendation.evidenceTarget?.quote && <button type="button" onClick={() => onLocate(recommendation)} className="h-7 rounded-md border border-ui px-2 text-[10px] hover:bg-surface-hover">Locate</button>}<button type="button" onClick={() => onReview(recommendation)} className="h-7 rounded-md bg-brand px-2.5 text-[10px] font-medium text-white hover:bg-brand-strong">Review fix</button></div>
+            </article>
+          ))}
+          {!analysis.recommendations.length && <p className="py-5 text-xs leading-5 text-success-light">No priority issues remain under the current methodology.</p>}
+        </div>
+      </div>
+      {state === "error" && <p role="status" className="mt-3 text-[10px] leading-4 text-warning-light">The last update failed. Showing the most recent successful analysis.</p>}
     </div>
   );
 }
@@ -422,11 +568,22 @@ function SaveStatus({ state }: { state: "saved" | "saving" | "unsaved" | "error"
   );
 }
 
+function PageFitStatus({ metrics }: { metrics: DocumentPageMetrics | null }) {
+  if (!metrics) return <span className="text-muted">Measuring page</span>;
+  const label = `${metrics.pages} ${metrics.pages === 1 ? "page" : "pages"} | ${metrics.utilization}% of final page`;
+  return <span title={label} className={metrics.pages > 2 ? "font-medium text-danger-light" : "text-success-light"}>{metrics.pages} {metrics.pages === 1 ? "page" : "pages"} | {metrics.utilization}% filled</span>;
+}
+
+const ACCENT_SWATCHES = ["#1f5fa8", "#0f766e", "#334155", "#7c3aed", "#be185d", "#b45309"];
+
 function DesignPanel({ settings, setSettings, onTemplate }: { settings: ResumeBuilderSettings; setSettings: (settings: ResumeBuilderSettings) => void; onTemplate: (id: ResumeBuilderSettings["templateId"]) => void }) {
   const update = <K extends keyof ResumeBuilderSettings>(key: K, value: ResumeBuilderSettings[K]) => setSettings({ ...settings, [key]: value });
+  const selectedTemplate = getResumeTemplate(settings.templateId);
+  const resetTemplate = () => setSettings(normalizeBuilderSettings({ ...selectedTemplate, accentColor: selectedTemplate.accent }));
+  const swatches = [...new Set([selectedTemplate.accent, ...ACCENT_SWATCHES])];
   return (
     <div className="py-4">
-      <h2 className="text-sm font-semibold">Templates</h2>
+      <div className="flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Templates</h2><p className="mt-1 text-xs text-muted">{selectedTemplate.label} | {selectedTemplate.group}</p></div><button type="button" onClick={resetTemplate} className="icon-command h-8 w-8" title="Reset style changes" aria-label="Reset style changes"><RotateCcw className="h-3.5 w-3.5" /></button></div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         {RESUME_TEMPLATES.map((template) => (
           <button type="button" key={template.templateId} onClick={() => onTemplate(template.templateId)} aria-pressed={settings.templateId === template.templateId} title={template.description} className={`min-w-0 rounded-lg border p-2 text-left transition-colors ${settings.templateId === template.templateId ? "border-brand bg-brand/10" : "border-ui bg-control hover:border-ui-strong"}`}>
@@ -440,30 +597,36 @@ function DesignPanel({ settings, setSettings, onTemplate }: { settings: ResumeBu
                 <span className="mt-1 h-px w-3/4 bg-slate-200" />
               </span>
               <span className="min-w-0">
-                <span className="block truncate text-xs font-medium">{template.label}</span>
+                <span className="flex items-center gap-1 truncate text-xs font-medium">{template.label}{settings.templateId === template.templateId && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-brand-light" aria-hidden="true" />}</span>
                 <span className="mt-1 block truncate text-[11px] text-muted">{template.group}</span>
               </span>
             </span>
           </button>
         ))}
       </div>
-      <h3 className="mt-5 text-xs font-medium text-foreground/55">Style</h3>
+      <h3 className="mt-5 text-xs font-medium text-foreground">Layout</h3>
       <div className="mt-3 grid gap-3">
+        <ChoiceGroup label="Text size" value={settings.fontSize} options={[{ value: "small", label: "S" }, { value: "normal", label: "M" }, { value: "large", label: "L" }]} onChange={(value) => update("fontSize", value as ResumeBuilderSettings["fontSize"])} />
+        <ChoiceGroup label="Density" value={settings.density} options={[{ value: "compact", label: "Compact" }, { value: "comfortable", label: "Balanced" }, { value: "spacious", label: "Open" }]} onChange={(value) => update("density", value as ResumeBuilderSettings["density"])} />
+        <ChoiceGroup label="Header" value={settings.contactAlignment} options={[{ value: "left", label: "Left", icon: <AlignLeft className="h-3.5 w-3.5" /> }, { value: "center", label: "Center", icon: <AlignCenter className="h-3.5 w-3.5" /> }, { value: "right", label: "Right", icon: <AlignRight className="h-3.5 w-3.5" /> }]} onChange={(value) => update("contactAlignment", value as ResumeBuilderSettings["contactAlignment"])} />
         <Field label="Font"><select value={settings.font} onChange={(event) => update("font", event.target.value as ResumeBuilderSettings["font"])} className="property-input"><option value="droid">Droid Sans</option><option value="roboto">Roboto</option><option value="verdanaSans">Verdana</option><option value="verdanaSerif">Serif</option></select></Field>
-        <Field label="Density"><select value={settings.density} onChange={(event) => update("density", event.target.value as ResumeBuilderSettings["density"])} className="property-input"><option value="compact">Compact</option><option value="comfortable">Balanced</option><option value="spacious">Spacious</option></select></Field>
         <Field label="Margins"><select value={settings.margin} onChange={(event) => update("margin", event.target.value as ResumeBuilderSettings["margin"])} className="property-input"><option value="narrow">Narrow</option><option value="normal">Normal</option><option value="wide">Wide</option></select></Field>
         <Field label="Spacing"><select value={settings.lineHeight} onChange={(event) => update("lineHeight", event.target.value as ResumeBuilderSettings["lineHeight"])} className="property-input"><option value="tight">Tight</option><option value="normal">Normal</option><option value="relaxed">Relaxed</option></select></Field>
         <Field label="Bullets"><select value={settings.bulletStyle} onChange={(event) => update("bulletStyle", event.target.value as ResumeBuilderSettings["bulletStyle"])} className="property-input"><option value="dot">Dot</option><option value="dash">Dash</option><option value="square">Square</option><option value="circle">Circle</option><option value="decimal">Decimal</option></select></Field>
         <Field label="Sections"><select value={settings.headingStyle} onChange={(event) => update("headingStyle", event.target.value as ResumeBuilderSettings["headingStyle"])} className="property-input"><option value="ruled">Ruled</option><option value="shaded">Shaded</option></select></Field>
         <Field label="Heading"><select value={settings.headingCase} onChange={(event) => update("headingCase", event.target.value as ResumeBuilderSettings["headingCase"])} className="property-input"><option value="normal">Title case</option><option value="uppercase">Uppercase</option></select></Field>
         <Field label="Divider"><select value={settings.rulePosition} onChange={(event) => update("rulePosition", event.target.value as ResumeBuilderSettings["rulePosition"])} className="property-input"><option value="below">Below</option><option value="above">Above</option></select></Field>
-        <Field label="Accent"><input type="color" value={settings.accentColor ?? "#1a5aa8"} onChange={(event) => update("accentColor", event.target.value)} className="h-8 w-12 cursor-pointer border-0 bg-transparent" /></Field>
+        <Field label="Accent"><div className="flex flex-wrap items-center gap-1.5">{swatches.map((color) => <button key={color} type="button" onClick={() => update("accentColor", color)} aria-label={`Use accent ${color}`} aria-pressed={(settings.accentColor ?? selectedTemplate.accent).toLowerCase() === color.toLowerCase()} className={`h-6 w-6 rounded border-2 transition-transform hover:scale-105 ${(settings.accentColor ?? selectedTemplate.accent).toLowerCase() === color.toLowerCase() ? "border-white" : "border-transparent"}`} style={{ backgroundColor: color }} />)}<label className="relative grid h-6 w-6 cursor-pointer place-items-center rounded border border-ui bg-control" title="Custom accent"><span className="text-xs" aria-hidden="true">+</span><input aria-label="Custom accent color" type="color" value={settings.accentColor ?? selectedTemplate.accent} onChange={(event) => update("accentColor", event.target.value)} className="absolute inset-0 cursor-pointer opacity-0" /></label></div></Field>
       </div>
     </div>
   );
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="grid grid-cols-[75px_1fr] items-center gap-2 text-xs text-muted"><span>{label}</span>{children}</label>; }
+
+function ChoiceGroup({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string; icon?: React.ReactNode }[]; onChange: (value: string) => void }) {
+  return <div className="grid grid-cols-[75px_1fr] items-center gap-2 text-xs text-muted"><span>{label}</span><div role="group" aria-label={label} className="grid auto-cols-fr grid-flow-col rounded-md border border-ui bg-control p-0.5">{options.map((option) => <button key={option.value} type="button" onClick={() => onChange(option.value)} aria-pressed={value === option.value} title={option.label} className={`flex h-7 min-w-0 items-center justify-center gap-1 rounded px-1.5 text-[11px] font-medium transition-colors ${value === option.value ? "bg-surface-raised text-foreground shadow-sm" : "text-muted hover:text-foreground"}`}>{option.icon}{option.icon ? <span className="sr-only">{option.label}</span> : option.label}</button>)}</div></div>;
+}
 
 function VariantComparison({ detail, onClose }: { detail: Record<string, unknown>; onClose: () => void }) {
   const comparison = detail.comparison && typeof detail.comparison === "object" ? detail.comparison as Record<string, unknown> : {};

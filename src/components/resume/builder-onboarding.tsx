@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, Contact, FileUp, GitBranch, LoaderCircle, MessageSquareText, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeft, ArrowRight, BriefcaseBusiness, Check, CheckCircle2, CircleDashed, Contact, Database, FileUp, GitBranch, LoaderCircle, MessageSquareText, RefreshCw, Sparkles } from "lucide-react";
 import { Alert, Progress } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -9,10 +10,14 @@ import { Input, Label, Textarea } from "@/components/ui/form";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import {
   buildOnboardingResumeMarkdown,
+  detectedResumeFieldCount,
   EMPTY_RESUME_ONBOARDING,
+  mergeDetectedResumeAnswers,
   missingOnboardingSections,
   onboardingAnswerIsValid,
   type ResumeOnboardingAnswers,
+  type ResumeBuilderSourceContext,
+  type ResumeBuilderSourceId,
 } from "@/lib/resume-builder-onboarding";
 
 type Question = {
@@ -44,7 +49,7 @@ const BUILD_STAGES = ["Reading your profile", "Checking public GitHub evidence",
 
 type Screen = "welcome" | "upload" | "questions" | "review" | "submitting";
 
-export function BuilderOnboarding({ defaultName = "", defaultEmail = "" }: { defaultName?: string; defaultEmail?: string }) {
+export function BuilderOnboarding({ defaultName = "", defaultEmail = "", initialSourceContext = null }: { defaultName?: string; defaultEmail?: string; initialSourceContext?: ResumeBuilderSourceContext | null }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [screen, setScreen] = useState<Screen>("welcome");
   const [flow, setFlow] = useState<Array<keyof ResumeOnboardingAnswers>>(QUESTIONS.map((item) => item.key));
@@ -55,6 +60,8 @@ export function BuilderOnboarding({ defaultName = "", defaultEmail = "" }: { def
   const [uploadRole, setUploadRole] = useState("");
   const [error, setError] = useState("");
   const [buildStage, setBuildStage] = useState(0);
+  const [sourceContext, setSourceContext] = useState(initialSourceContext);
+  const [refreshingSources, setRefreshingSources] = useState(false);
   const question = QUESTIONS.find((item) => item.key === flow[step]) ?? QUESTIONS[0];
   const markdown = useMemo(() => buildOnboardingResumeMarkdown(answers), [answers]);
   const missing = useMemo(() => missingOnboardingSections(answers), [answers]);
@@ -67,13 +74,35 @@ export function BuilderOnboarding({ defaultName = "", defaultEmail = "" }: { def
     return () => window.clearInterval(timer);
   }, [screen]);
 
-  function begin(first?: keyof ResumeOnboardingAnswers) {
+  function begin(first?: keyof ResumeOnboardingAnswers, sourceAnswers = answers) {
     const keys = QUESTIONS.map((item) => item.key);
     setFlow(first ? [first, ...keys.filter((key) => key !== first)] : keys);
     setStep(0);
-    setDraftAnswer(first ? answers[first] : answers[keys[0]]);
+    setDraftAnswer(first ? sourceAnswers[first] : sourceAnswers[keys[0]]);
     setError("");
     setScreen("questions");
+  }
+
+  function applyDetectedDetails(first?: keyof ResumeOnboardingAnswers) {
+    if (!sourceContext) return;
+    const merged = mergeDetectedResumeAnswers(answers, sourceContext.detectedAnswers);
+    setAnswers(merged);
+    if (first) begin(first, merged);
+    else setScreen("review");
+  }
+
+  async function refreshSources() {
+    setRefreshingSources(true); setError("");
+    try {
+      const response = await authenticatedFetch("/api/v1/resume-builder/sources", { method: "POST" });
+      const payload = await response.json().catch(() => ({})) as { data?: ResumeBuilderSourceContext; detail?: string; error?: string };
+      if (!response.ok || !payload.data) throw new Error(payload.detail ?? payload.error ?? "Profile evidence could not be refreshed.");
+      setSourceContext(payload.data);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Profile evidence could not be refreshed.");
+    } finally {
+      setRefreshingSources(false);
+    }
   }
 
   function answerQuestion(skip = false) {
@@ -127,11 +156,106 @@ export function BuilderOnboarding({ defaultName = "", defaultEmail = "" }: { def
   if (screen === "review") return (
     <Review answers={answers} markdown={markdown} missing={missing} ready={requiredReady && hasEvidence && markdown.length >= 50} error={error} onBack={() => { const last = flow.length - 1; setStep(last); setDraftAnswer(answers[flow[last]]); setScreen("questions"); }} onEdit={(key) => { const index = flow.indexOf(key); if (index >= 0) { setStep(index); setDraftAnswer(answers[key]); setScreen("questions"); } }} onBuild={() => createBaseResume(null, markdown, answers.targetRole)} />
   );
-  return <Welcome onStart={() => begin()} onUpload={() => { setError(""); setScreen("upload"); }} onLinkedIn={() => begin("linkedin")} onGithub={() => begin("github")} />;
+  return (
+    <Welcome
+      sourceContext={sourceContext}
+      error={error}
+      refreshing={refreshingSources}
+      onUseDetected={() => applyDetectedDetails()}
+      onRefresh={refreshSources}
+      onStart={() => begin()}
+      onUpload={() => { setError(""); setScreen("upload"); }}
+      onLinkedIn={() => applyDetectedDetails("linkedin")}
+      onGithub={() => applyDetectedDetails("github")}
+    />
+  );
 }
 
-function Welcome({ onStart, onUpload, onLinkedIn, onGithub }: { onStart: () => void; onUpload: () => void; onLinkedIn: () => void; onGithub: () => void }) {
-  return <div className="mx-auto max-w-4xl py-8"><div className="flex items-center gap-2 text-sm font-medium text-brand-light"><Sparkles className="h-4 w-4" />Talent Launch Resume Assistant</div><h1 className="mt-4 max-w-2xl text-3xl font-semibold">Build the first draft through a conversation.</h1><p className="mt-3 max-w-2xl text-sm leading-6 text-muted">Start from your existing resume or answer one focused question at a time. Talent Launch will create the Base Resume, run its intelligence checks, and open the full editor.</p><div className="mt-8 grid gap-3 sm:grid-cols-2"><Action icon={<MessageSquareText />} title="Start building" detail="Create a resume from guided answers." primary onClick={onStart} /><Action icon={<FileUp />} title="Import existing resume" detail="Securely parse a PDF or DOCX." onClick={onUpload} /><Action icon={<Contact />} title="Add LinkedIn" detail="Store your profile URL, then complete the missing evidence." onClick={onLinkedIn} /><Action icon={<GitBranch />} title="Add GitHub" detail="Check public repositories and technical evidence." onClick={onGithub} /></div><p className="mt-6 text-xs text-subtle">Every generated field remains editable. LinkedIn profiles are never scraped.</p></div>;
+type WelcomeProps = {
+  sourceContext: ResumeBuilderSourceContext | null;
+  error: string;
+  refreshing: boolean;
+  onUseDetected: () => void;
+  onRefresh: () => void;
+  onStart: () => void;
+  onUpload: () => void;
+  onLinkedIn: () => void;
+  onGithub: () => void;
+};
+
+function Welcome({ sourceContext, error, refreshing, onUseDetected, onRefresh, onStart, onUpload, onLinkedIn, onGithub }: WelcomeProps) {
+  const detected = sourceContext ? detectedResumeFieldCount(sourceContext.detectedAnswers) : 0;
+  const github = sourceContext?.sources.find((source) => source.id === "github");
+  return (
+    <div className="mx-auto max-w-5xl py-8">
+      <div className="flex items-center gap-2 text-sm font-medium text-brand-light"><Sparkles className="h-4 w-4" />Talent Launch Resume Assistant</div>
+      <div className="mt-4 flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
+        <div>
+          <h1 className="max-w-2xl text-3xl font-semibold">Build from evidence you already have.</h1>
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-muted">Talent Launch organizes your saved profile, user-provided LinkedIn data, public GitHub evidence, projects, and applications. You review every field before the Base Resume is created.</p>
+        </div>
+        {sourceContext && <Coverage value={sourceContext.coverage} />}
+      </div>
+
+      {sourceContext && (
+        <SourceInventory
+          context={sourceContext}
+          detected={detected}
+          canRefreshGithub={github?.status !== "missing"}
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          onUseDetected={onUseDetected}
+        />
+      )}
+      {error && <Alert tone="danger" className="mt-4">{error}</Alert>}
+
+      <div className="mt-7 grid gap-3 sm:grid-cols-2">
+        <Action icon={<MessageSquareText />} title="Start guided builder" detail="Answer one focused question at a time." primary={!detected} onClick={onStart} />
+        <Action icon={<FileUp />} title="Import existing resume" detail="Securely parse a PDF or DOCX." onClick={onUpload} />
+        <Action icon={<Contact />} title="Add LinkedIn evidence" detail="Use your profile PDF, data export, or manual text." onClick={onLinkedIn} />
+        <Action icon={<GitBranch />} title="Add GitHub" detail="Connect public repositories and technical evidence." onClick={onGithub} />
+      </div>
+
+      {sourceContext?.recommendations.length ? <RecommendationList context={sourceContext} /> : null}
+      <p className="mt-6 text-xs text-subtle">Public GitHub data is read-only. LinkedIn profiles are never scraped. AI suggestions cannot overwrite source data.</p>
+    </div>
+  );
+}
+
+function Coverage({ value }: { value: number }) {
+  return <div className="w-full max-w-64"><div className="flex items-center justify-between text-xs"><span className="font-medium">Profile coverage</span><span className="tabular-nums text-muted">{value}%</span></div><Progress value={value} className="mt-2" /></div>;
+}
+
+function SourceInventory({ context, detected, canRefreshGithub, refreshing, onRefresh, onUseDetected }: { context: ResumeBuilderSourceContext; detected: number; canRefreshGithub: boolean; refreshing: boolean; onRefresh: () => void; onUseDetected: () => void }) {
+  return (
+    <section className="mt-8 border-y border-ui" aria-labelledby="builder-sources-title">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ui py-4">
+        <div><h2 id="builder-sources-title" className="font-semibold">Available sources</h2><p className="mt-1 text-xs text-muted">{detected} resume fields detected. Nothing is applied until you approve it.</p></div>
+        <div className="flex gap-2">
+          {canRefreshGithub && <Button variant="secondary" size="sm" disabled={refreshing} onClick={onRefresh}>{refreshing ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}Refresh GitHub</Button>}
+          <Button variant="primary" size="sm" disabled={detected < 2} onClick={onUseDetected}>Review detected details<ArrowRight className="h-4 w-4" /></Button>
+        </div>
+      </div>
+      <div className="grid lg:grid-cols-5">{context.sources.map((source) => <SourceSignal key={source.id} source={source} />)}</div>
+    </section>
+  );
+}
+
+function RecommendationList({ context }: { context: ResumeBuilderSourceContext }) {
+  return <section className="mt-8" aria-labelledby="builder-plan-title"><div className="flex items-center gap-2"><BriefcaseBusiness className="h-4 w-4 text-brand-light" /><h2 id="builder-plan-title" className="font-semibold">Before the first application</h2></div><div className="mt-3 divide-y divide-ui border-y border-ui">{context.recommendations.slice(0, 5).map((item) => <div key={item.id} className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><div><h3 className="text-sm font-medium">{item.title}</h3><p className="mt-1 text-xs leading-5 text-muted">{item.detail}</p></div>{item.href && <Link href={item.href} className="shrink-0 text-xs font-medium text-brand-light">Review source<ArrowRight className="ml-1 inline h-3.5 w-3.5" /></Link>}</div>)}</div></section>;
+}
+
+const SOURCE_ICONS: Record<ResumeBuilderSourceId, React.ComponentType<{ className?: string }>> = { profile: Database, linkedin: Contact, github: GitBranch, projects: Sparkles, applications: BriefcaseBusiness };
+
+function SourceSignal({ source }: { source: ResumeBuilderSourceContext["sources"][number] }) {
+  const Icon = SOURCE_ICONS[source.id];
+  const Status = source.status === "ready" ? CheckCircle2 : CircleDashed;
+  return (
+    <Link href={source.href} className="min-w-0 border-b border-ui py-4 transition-colors hover:bg-surface-hover lg:border-b-0 lg:border-r lg:px-4 lg:first:pl-0 lg:last:border-r-0 lg:last:pr-0">
+      <div className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-sm font-medium"><Icon className="h-4 w-4 text-brand-light" />{source.label}</span><Status className={`h-4 w-4 ${source.status === "ready" ? "text-success" : "text-muted"}`} /></div>
+      <p className="mt-2 text-xs leading-5 text-muted">{source.detail}</p>
+    </Link>
+  );
 }
 
 function Action({ icon, title, detail, primary, onClick }: { icon: React.ReactNode; title: string; detail: string; primary?: boolean; onClick: () => void }) {

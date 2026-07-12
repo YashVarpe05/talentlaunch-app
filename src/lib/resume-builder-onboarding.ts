@@ -14,6 +14,30 @@ export type ResumeOnboardingAnswers = {
   education: string;
 };
 
+export type ResumeBuilderSourceId = "profile" | "linkedin" | "github" | "projects" | "applications";
+export type ResumeBuilderSourceSignal = {
+  id: ResumeBuilderSourceId;
+  label: string;
+  status: "ready" | "connected" | "missing";
+  detail: string;
+  evidenceCount: number;
+  updatedAt: string | null;
+  href: string;
+};
+export type ResumeBuilderSourceRecommendation = {
+  id: string;
+  title: string;
+  detail: string;
+  href: string | null;
+};
+export type ResumeBuilderSourceContext = {
+  generatedAt: string;
+  detectedAnswers: ResumeOnboardingAnswers;
+  sources: ResumeBuilderSourceSignal[];
+  recommendations: ResumeBuilderSourceRecommendation[];
+  coverage: number;
+};
+
 export const EMPTY_RESUME_ONBOARDING: ResumeOnboardingAnswers = {
   fullName: "",
   email: "",
@@ -52,6 +76,22 @@ export function missingOnboardingSections(input: ResumeOnboardingAnswers): strin
   if (!clean(input.projects)) missing.push("Projects");
   if (!clean(input.education)) missing.push("Education");
   return missing;
+}
+
+export function mergeDetectedResumeAnswers(
+  current: ResumeOnboardingAnswers,
+  detected: ResumeOnboardingAnswers,
+): ResumeOnboardingAnswers {
+  return Object.fromEntries(
+    Object.keys(EMPTY_RESUME_ONBOARDING).map((key) => {
+      const field = key as keyof ResumeOnboardingAnswers;
+      return [field, current[field].trim() || detected[field].trim()];
+    }),
+  ) as ResumeOnboardingAnswers;
+}
+
+export function detectedResumeFieldCount(input: ResumeOnboardingAnswers): number {
+  return Object.values(input).filter((value) => value.trim().length > 0).length;
 }
 
 export function onboardingAnswerIsValid(key: keyof ResumeOnboardingAnswers, value: string): boolean {

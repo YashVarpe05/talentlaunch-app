@@ -88,7 +88,22 @@ introducing another embedded resume schema.
 - `resume-checker.ts`: compatibility report checks consumed by the current workbench.
 - `resume-intelligence-legacy.ts`: adapter from the fixed methodology to the existing report shape.
 - `resume-builder-repository.ts`: drafts and variants tied to a Base Resume version.
+- `resume-builder-sources.ts`: a bounded, read-only source inventory used before Base Resume
+  creation. It maps existing profile fields, user-provided LinkedIn imports, public GitHub scans,
+  generated projects, and application roles into onboarding suggestions without creating another
+  profile schema.
 - `resume-variants.ts`: deterministic section and presentation patching.
+
+The Builder follows a collector -> planner -> review -> publish flow. Source collection and missing
+field recommendations are deterministic. A user must explicitly review detected values before the
+existing Resume parser/checker publishes Base Resume version 1. GitHub refreshes are user-triggered
+and read-only. LinkedIn content comes only from the member's PDF, data export, manual input, or an
+approved official API; the Builder never scrapes profile pages. AI can improve approved lines after
+the canonical Resume exists, but it cannot overwrite source records or bypass version publication.
+The active Builder re-runs the same deterministic parser and Resume Intelligence methodology after
+a bounded debounce. It returns only score, section, and recommendation projections; no analysis row
+or Resume version is written until the user publishes. Recommendation fixes reuse the shared Resume
+Improvement contract and require an explicit before/after approval.
 
 The compatibility adapter is active code. Its name describes the report surface, not a second
 intelligence methodology.

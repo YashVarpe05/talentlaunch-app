@@ -27,8 +27,10 @@ import {
 } from "@/lib/resume-editor-doc";
 import type {
   EditorBulletStyle,
+  EditorContactAlignment,
   EditorDensity,
   EditorFont,
+  EditorFontSize,
   EditorHeadingCase,
   EditorHeadingStyle,
   EditorLineHeight,
@@ -39,11 +41,15 @@ import type { ResumeImprovementKind, ResumeImprovementTechnique } from "@/lib/re
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 export type EditorAiPreset = { label: string; kind: ResumeImprovementKind; technique: ResumeImprovementTechnique };
+export type DocumentPageMetrics = { pages: number; utilization: number };
+export type DocumentFocusRequest = { id: number; text: string };
 
 export type {
   EditorBulletStyle,
+  EditorContactAlignment,
   EditorDensity,
   EditorFont,
+  EditorFontSize,
   EditorHeadingCase,
   EditorHeadingStyle,
   EditorLineHeight,
@@ -55,6 +61,7 @@ export function DocumentEditor({
   markdown,
   onChange,
   jdText,
+  targetRole = "",
   canAi,
   onError,
   revision = 0,
@@ -70,11 +77,16 @@ export function DocumentEditor({
   centerBlock = "2",
   canvasZoom = "fit",
   accentColor = "#1a5aa8",
+  fontSize = "normal",
+  contactAlignment = "center",
   aiPreset = { label: "Improve line", kind: "bullet", technique: "direct" },
+  onPageMetrics,
+  focusRequest,
 }: {
   markdown: string;
   onChange: (md: string) => void;
   jdText: string;
+  targetRole?: string;
   canAi: boolean;
   onError: (msg: string) => void;
   revision?: number;
@@ -90,10 +102,17 @@ export function DocumentEditor({
   centerBlock?: string;
   canvasZoom?: "fit" | "100";
   accentColor?: string;
+  fontSize?: EditorFontSize;
+  contactAlignment?: EditorContactAlignment;
   aiPreset?: EditorAiPreset;
+  onPageMetrics?: (metrics: DocumentPageMetrics) => void;
+  focusRequest?: DocumentFocusRequest | null;
 }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const lastRevision = useRef(revision);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const [canvasLayout, setCanvasLayout] = useState({ scale: 1, height: 1123, offset: 0 });
   const [busy, setBusy] = useState(false);
   const [pendingLine, setPendingLine] = useState<{
     from: number;
@@ -144,6 +163,8 @@ export function DocumentEditor({
             `resume-rule-${rulePosition}`,
             `resume-contact-lines-${contactLines}`,
             `resume-center-block-${centerBlock}`,
+            `resume-size-${fontSize}`,
+            `resume-contact-${contactAlignment}`,
           ].join(" "),
         },
       },
@@ -158,6 +179,21 @@ export function DocumentEditor({
     lastRevision.current = revision;
     editor.commands.setContent(markdownToTiptapDoc(markdown), { emitUpdate: false });
   }, [editor, markdown, revision]);
+
+  useEffect(() => {
+    if (!editor || !focusRequest?.text.trim()) return;
+    const needle = focusRequest.text.trim().toLowerCase();
+    let match: { from: number; to: number } | null = null;
+    editor.state.doc.descendants((node, position) => {
+      if (match || !node.isTextblock) return !match;
+      const haystack = node.textContent.toLowerCase();
+      const index = haystack.indexOf(needle);
+      if (index < 0) return true;
+      match = { from: position + 1 + index, to: position + 1 + index + needle.length };
+      return false;
+    });
+    if (match) editor.chain().focus().setTextSelection(match).scrollIntoView().run();
+  }, [editor, focusRequest]);
 
   useEffect(() => {
     if (!editor) return;
@@ -175,11 +211,53 @@ export function DocumentEditor({
             `resume-rule-${rulePosition}`,
             `resume-contact-lines-${contactLines}`,
             `resume-center-block-${centerBlock}`,
+            `resume-size-${fontSize}`,
+            `resume-contact-${contactAlignment}`,
           ].join(" "),
         },
       },
     });
-  }, [bulletStyle, centerBlock, contactLines, density, editor, font, headingCase, headingStyle, lineHeight, rulePosition]);
+  }, [bulletStyle, centerBlock, contactAlignment, contactLines, density, editor, font, fontSize, headingCase, headingStyle, lineHeight, rulePosition]);
+
+  useEffect(() => {
+    const page = pageRef.current;
+    const viewport = viewportRef.current;
+    const content = page?.querySelector<HTMLElement>(".resume-tiptap");
+    if (!page || !viewport || !content || typeof ResizeObserver === "undefined") return;
+
+    let frame = 0;
+    const measure = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const pageWidth = 794;
+        const pageHeight = pageWidth * (297 / 210);
+        const style = window.getComputedStyle(page);
+        const contentHeight = content.scrollHeight + Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
+        const pages = Math.max(1, Math.ceil(contentHeight / pageHeight - 0.01));
+        const finalPageHeight = contentHeight - (pages - 1) * pageHeight;
+        const utilization = Math.max(1, Math.min(100, Math.round((finalPageHeight / pageHeight) * 100)));
+        onPageMetrics?.({ pages, utilization });
+
+        const availableWidth = viewport.clientWidth;
+        const scale = canvasZoom === "fit" ? Math.min(1, availableWidth / pageWidth) : 1;
+        const renderedHeight = Math.max(page.scrollHeight, pageHeight) * scale;
+        const offset = canvasZoom === "fit" ? Math.max(0, (availableWidth - pageWidth * scale) / 2) : 0;
+        setCanvasLayout((current) => current.scale === scale && current.height === renderedHeight && current.offset === offset
+          ? current
+          : { scale, height: renderedHeight, offset });
+      });
+    };
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(page);
+    observer.observe(viewport);
+    observer.observe(content);
+    measure();
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [canvasZoom, editor, onPageMetrics]);
 
   async function improveCurrentLine() {
     if (!editor || busy) return;
@@ -187,7 +265,10 @@ export function DocumentEditor({
     const $from = selection.$from;
     const parent = $from.parent;
     const text = parent.textContent.trim();
-    if (!text) return;
+    if (!text) {
+      onError("Place the cursor in a resume line before using AI improvement.");
+      return;
+    }
 
     const depth = $from.depth;
     const from = $from.before(depth);
@@ -208,7 +289,7 @@ export function DocumentEditor({
           target: { operation: "replace", section: parent.type.name === "heading" ? "Heading" : "Selected content", currentContent: text, evidence: text },
           recommendation: { id: `builder-${aiPreset.kind}`, title: aiPreset.label, problem: `Improve the selected ${kind}.`, whyItMatters: "Clear, evidence-grounded writing improves recruiter comprehension.", action: aiPreset.label, categoryId: "content_writing", confidence: 0.7, expectedScoreIncrease: { min: 1, max: 4 } },
           resumeContext: markdown,
-          targetRole: null,
+          targetRole: targetRole || null,
           jobDescription: jdText || null,
           missingDetails: null,
         }),
@@ -259,8 +340,9 @@ export function DocumentEditor({
 
   return (
     <div
-      className="w-full max-w-full overflow-hidden rounded-lg border border-white/10 bg-[#f4f7fb] p-3 shadow-[0_16px_48px_rgba(0,0,0,0.24)]"
+      className="w-full max-w-full overflow-hidden rounded-lg border border-white/10 bg-[#f4f7fb] p-3"
       data-testid="resume-document-editor"
+      aria-busy={busy}
     >
       <EditorToolbar editor={editor} busy={busy} canAi={canAi} aiLabel={aiPreset.label} onImprove={improveCurrentLine} onError={onError} />
       {pendingLine && (
@@ -273,16 +355,18 @@ export function DocumentEditor({
           </div>
         </div>
       )}
-      <div className={canvasZoom === "100" ? "overflow-x-auto pb-2" : "overflow-hidden"}>
+      <div ref={viewportRef} className={canvasZoom === "100" ? "overflow-x-auto pb-2" : "overflow-hidden"} style={canvasZoom === "fit" ? { height: canvasLayout.height } : undefined}>
         <div
-          className={`resume-doc mx-auto min-h-[760px] max-w-[820px] overflow-hidden bg-[#fdfdfc] text-[#1a1a1a] shadow-[0_12px_38px_rgba(15,23,42,0.18)] ${
-            canvasZoom === "100" ? "w-[794px]" : "w-full"
-          }`}
+          ref={pageRef}
+          className="resume-doc min-h-[1123px] w-[794px] overflow-hidden bg-[#fdfdfc] text-[#1a1a1a] shadow-[0_12px_38px_rgba(15,23,42,0.18)]"
           data-testid="resume-document-page"
           data-zoom={canvasZoom}
           style={{
             fontFamily: fontFamilyFor(font),
             padding: paddingFor(margin, density),
+            marginLeft: canvasZoom === "fit" ? canvasLayout.offset : "auto",
+            transform: canvasZoom === "fit" ? `scale(${canvasLayout.scale})` : undefined,
+            transformOrigin: "top left",
             "--resume-accent": /^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor : "#1a5aa8",
           } as CSSProperties}
         >
@@ -310,7 +394,7 @@ function EditorToolbar({
 }) {
   const disabled = !editor;
   return (
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-slate-700">
+    <div role="toolbar" aria-label="Resume formatting" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-slate-700">
       <div className="flex flex-wrap items-center gap-1">
         <ToolbarButton
           label="Name heading"
@@ -404,6 +488,7 @@ function EditorToolbar({
         type="button"
         onClick={onImprove}
         disabled={disabled || busy || !canAi}
+        title={!canAi ? "AI improvement is not available on the current plan" : "Improve the line containing the cursor"}
         className="inline-flex items-center gap-2 rounded-md border border-blue-500/20 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-45"
       >
         <Sparkles className="h-3.5 w-3.5" />
@@ -434,7 +519,7 @@ function ToolbarButton({
       aria-pressed={active}
       disabled={disabled}
       onClick={onClick}
-      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border text-slate-600 transition-colors ${
+      className={`inline-flex h-8 w-8 items-center justify-center rounded-md border text-slate-600 transition-colors ${
         active
           ? "border-blue-300 bg-blue-50 text-blue-700"
           : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"

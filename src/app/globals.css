@@ -189,6 +189,7 @@ textarea,
 }
 .resume-doc {
   font-family: Georgia, "Times New Roman", serif;
+  contain: style;
 }
 
 .resume-tiptap {
@@ -252,6 +253,21 @@ textarea,
   text-align: right;
 }
 
+.resume-contact-left h1,
+.resume-contact-left h1 + p {
+  text-align: left;
+}
+
+.resume-contact-center h1,
+.resume-contact-center h1 + p {
+  text-align: center;
+}
+
+.resume-contact-right h1,
+.resume-contact-right h1 + p {
+  text-align: right;
+}
+
 .resume-tiptap h2 {
   margin: 16px 0 7px;
   font-size: 11px;
@@ -290,15 +306,29 @@ textarea,
   overflow-wrap: anywhere;
 }
 
-.resume-density-compact p,
-.resume-density-compact li {
+.resume-size-small p,
+.resume-size-small li {
   font-size: 12px;
 }
 
-.resume-density-spacious p,
-.resume-density-spacious li {
+.resume-size-small h1 { font-size: 23px; }
+.resume-size-small h2 { font-size: 10px; }
+
+.resume-size-large p,
+.resume-size-large li {
   font-size: 14px;
 }
+
+.resume-size-large h1 { font-size: 27px; }
+.resume-size-large h2 { font-size: 12px; }
+
+.resume-density-compact h2 { margin: 12px 0 5px; }
+.resume-density-compact p { margin-bottom: 4px; }
+.resume-density-compact li { margin-bottom: 2px; }
+
+.resume-density-spacious h2 { margin: 20px 0 9px; }
+.resume-density-spacious p { margin-bottom: 8px; }
+.resume-density-spacious li { margin-bottom: 6px; }
 
 .resume-line-tight p,
 .resume-line-tight li {

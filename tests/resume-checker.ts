@@ -162,11 +162,13 @@ React, Next.js`);
     headingCase: "normal",
     headingStyle: "shaded",
     rulePosition: "above",
+    fontSize: "large",
+    contactAlignment: "right",
   });
   check("builder settings preserves valid template", templateSettings.templateId === "tech-modern" && templateSettings.pdfTemplate === "modern", templateSettings);
-  check("builder settings preserves valid overrides", templateSettings.density === "spacious" && templateSettings.headingStyle === "shaded", templateSettings);
+  check("builder settings preserves valid overrides", templateSettings.density === "spacious" && templateSettings.headingStyle === "shaded" && templateSettings.fontSize === "large" && templateSettings.contactAlignment === "right", templateSettings);
   const fallbackSettings = normalizeBuilderSettings({ templateId: "unknown", density: "huge" });
-  check("builder settings safely fall back", fallbackSettings.templateId === "ats-clean" && fallbackSettings.density === "comfortable", fallbackSettings);
+  check("builder settings safely fall back", fallbackSettings.templateId === "ats-clean" && fallbackSettings.density === "comfortable" && fallbackSettings.fontSize === "normal" && fallbackSettings.contactAlignment === "center", fallbackSettings);
 
   const links = extractResumeProfileLinks("Yash Varpe\nlinkedin.com/in/yashvarpe | https://github.com/YashVarpe05\nSkills\nTypeScript, Python");
   check("profile links extract LinkedIn and GitHub", links.linkedin?.url === "linkedin.com/in/yashvarpe" && links.github?.username === "YashVarpe05", links);

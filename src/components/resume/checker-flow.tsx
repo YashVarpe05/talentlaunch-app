@@ -922,6 +922,8 @@ function Report({
     headingCase,
     headingStyle,
     rulePosition,
+    fontSize: RESUME_TEMPLATES.find((preset) => preset.templateId === selectedPreset)?.fontSize ?? initialSettings.fontSize,
+    contactAlignment: RESUME_TEMPLATES.find((preset) => preset.templateId === selectedPreset)?.contactAlignment ?? initialSettings.contactAlignment,
   };
   const builderSettingsKey = JSON.stringify(builderSettings);
 
@@ -975,7 +977,7 @@ function Report({
   const openImprovementStudio = useCallback((recommendation: IntelligenceRecommendation) => {
     setSelectedRecommendation(recommendation);
     window.requestAnimationFrame(() => document.getElementById("resume-improvement-studio")?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  }, []);
+  }, [setSelectedRecommendation]);
 
   function acceptImprovement(suggestion: ResumeImprovementSuggestion) {
     const result = applyResumeImprovementSuggestion(builderMarkdown, suggestion);

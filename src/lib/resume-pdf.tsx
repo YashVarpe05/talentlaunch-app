@@ -8,7 +8,9 @@ import {
   normalizeBuilderSettings,
   type EditorBulletStyle,
   type EditorDensity,
+  type EditorContactAlignment,
   type EditorFont,
+  type EditorFontSize,
   type EditorHeadingCase,
   type EditorHeadingStyle,
   type EditorLineHeight,
@@ -35,6 +37,8 @@ export type ResumePdfOptions = {
   headingCase?: EditorHeadingCase;
   headingStyle?: EditorHeadingStyle;
   rulePosition?: EditorRulePosition;
+  fontSize?: EditorFontSize;
+  contactAlignment?: EditorContactAlignment;
   accentColor?: string;
 };
 
@@ -58,6 +62,8 @@ export function parseResumePdfOptions(raw: unknown): Partial<ResumePdfOptions> {
   const headingCase = oneOf(input.headingCase, ["normal", "uppercase"]);
   const headingStyle = oneOf(input.headingStyle, ["ruled", "shaded"]);
   const rulePosition = oneOf(input.rulePosition, ["above", "below"]);
+  const fontSize = oneOf(input.fontSize, ["small", "normal", "large"]);
+  const contactAlignment = oneOf(input.contactAlignment, ["left", "center", "right"]);
 
   if (templateId) parsed.templateId = templateId;
   if (template) parsed.template = template;
@@ -69,6 +75,8 @@ export function parseResumePdfOptions(raw: unknown): Partial<ResumePdfOptions> {
   if (headingCase) parsed.headingCase = headingCase;
   if (headingStyle) parsed.headingStyle = headingStyle;
   if (rulePosition) parsed.rulePosition = rulePosition;
+  if (fontSize) parsed.fontSize = fontSize;
+  if (contactAlignment) parsed.contactAlignment = contactAlignment;
   if (typeof input.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(input.accentColor)) parsed.accentColor = input.accentColor;
   return parsed;
 }
@@ -168,7 +176,8 @@ function fontFamilyFor(font: ResolvedPdfOptions["font"]) {
 }
 
 function pagePaddingFor(options: ResolvedPdfOptions) {
-  const vertical = options.margin === "narrow" ? 34 : options.margin === "wide" ? 50 : 42;
+  const densityOffset = options.density === "compact" ? -6 : options.density === "spacious" ? 6 : 0;
+  const vertical = (options.margin === "narrow" ? 34 : options.margin === "wide" ? 50 : 42) + densityOffset;
   const horizontal = options.margin === "narrow" ? 36 : options.margin === "wide" ? 60 : 48;
   return { vertical, horizontal };
 }
@@ -194,7 +203,9 @@ function makeStyles(options: ResolvedPdfOptions) {
   const font = fontFamilyFor(options.font);
   const padding = pagePaddingFor(options);
   const lineHeight = lineHeightFor(options.lineHeight);
-  const baseSize = options.density === "compact" ? 9.5 : options.density === "spacious" ? 10.5 : 10;
+  const baseSize = options.fontSize === "small" ? 9.5 : options.fontSize === "large" ? 10.75 : 10;
+  const sectionSpacing = options.density === "compact" ? 9 : options.density === "spacious" ? 15 : 12;
+  const rowSpacing = options.density === "compact" ? 1.5 : options.density === "spacious" ? 3.5 : 2.5;
   const headingRule =
     options.headingStyle === "shaded"
       ? {
@@ -223,7 +234,7 @@ function makeStyles(options: ResolvedPdfOptions) {
       fontFamily: font.bold,
       fontSize: modern ? baseSize + 11 : baseSize + 8,
       lineHeight: 1.15,
-      textAlign: modern ? "left" : "center",
+      textAlign: options.contactAlignment,
       color: modern ? accent : "#141414",
       marginBottom: 3,
     },
@@ -237,7 +248,7 @@ function makeStyles(options: ResolvedPdfOptions) {
       fontSize: 9,
       lineHeight: 1.4,
       color: "#444444",
-      textAlign: modern ? "left" : "center",
+      textAlign: options.contactAlignment,
       marginBottom: 1,
     },
     heading: {
@@ -250,11 +261,11 @@ function makeStyles(options: ResolvedPdfOptions) {
       borderTopColor: modern ? accent : "#3a3a3a",
       borderBottomColor: modern ? accent : "#3a3a3a",
       ...headingRule,
-      marginTop: 12,
+      marginTop: sectionSpacing,
       marginBottom: 5,
     },
-    para: { lineHeight, marginBottom: 3 },
-    bulletRow: { flexDirection: "row" as const, marginBottom: 2.5, paddingRight: 6 },
+    para: { lineHeight, marginBottom: rowSpacing + 0.5 },
+    bulletRow: { flexDirection: "row" as const, marginBottom: rowSpacing, paddingRight: 6 },
     bulletGlyph: { width: 16, lineHeight, color: modern ? accent : "#141414" },
     bulletText: { flex: 1, lineHeight },
     bold: { fontFamily: font.bold },
