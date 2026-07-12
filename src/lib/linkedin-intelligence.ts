@@ -1,5 +1,5 @@
 import type { GithubPublicScan } from "./github-public-scan";
-import { auditLinkedIn, parseLinkedIn } from "./linkedin-parse";
+import { auditLinkedIn, parseLinkedIn, type LinkedInBreakdownRow, type LinkedInCheck } from "./linkedin-parse";
 import type { CheckResult } from "./resume-checker";
 import type { CanonicalResumeDocument } from "./resume-foundation";
 import { findKnownResumeSkills } from "./resume-skill-taxonomy";
@@ -80,6 +80,33 @@ export type LinkedInRecommendation = {
   requiresClarification: boolean;
 };
 
+export type LinkedInReportSummary = {
+  tier: "foundation" | "developing" | "strong" | "standout";
+  label: string;
+  explanation: string;
+  projectedScore: number;
+  projectedGain: number;
+  passedSignals: number;
+  totalSignals: number;
+  strengths: string[];
+  priorities: string[];
+  targetScore: number;
+  pointsNeeded: number;
+  targetReached: boolean;
+  targetPlan: Array<{
+    checkId: string;
+    section: LinkedInCheck["section"];
+    title: string;
+    action: string;
+    evidence: string;
+    points: number;
+    projectedScore: number;
+    verification: string;
+  }>;
+  methodology: string;
+  disclaimer: string;
+};
+
 export type LinkedInIntelligence = {
   schemaVersion: typeof LINKEDIN_INTELLIGENCE_SCHEMA_VERSION;
   generatedAt: string;
@@ -87,6 +114,8 @@ export type LinkedInIntelligence = {
   overallScore: number;
   confidence: number;
   scores: LinkedInScore[];
+  sectionScores?: LinkedInBreakdownRow[];
+  reportSummary?: LinkedInReportSummary;
   comparison: LinkedInComparisonIssue[];
   skills: {
     verified: string[];
@@ -103,7 +132,7 @@ export type LinkedInIntelligence = {
 
 export type LinkedInIntelligenceProjection = Pick<
   LinkedInIntelligence,
-  "schemaVersion" | "generatedAt" | "overallScore" | "confidence" | "scores" | "skills" | "missingSections" | "targetKeywords"
+  "schemaVersion" | "generatedAt" | "overallScore" | "confidence" | "scores" | "sectionScores" | "reportSummary" | "skills" | "missingSections" | "targetKeywords"
 > & {
   source: LinkedInImportSource;
   profileUrl: string | null;
@@ -147,7 +176,8 @@ export function buildLinkedInIntelligence(input: IntelligenceInput): LinkedInInt
   const resumeSkills = unique((input.resumeDocument?.skills ?? []).map((skill) => skill.displayName));
   const githubSkills = unique((input.githubScan?.topLanguages ?? []).flatMap((language) => [language.name, language.lang]));
   const linkedinSkills = profile.skills;
-  const targetKeywords = unique([...resumeSkills, ...githubSkills, ...linkedinSkills]).slice(0, 30);
+  const independentlySupportedKeywords = unique([...resumeSkills, ...githubSkills]);
+  const targetKeywords = (independentlySupportedKeywords.length ? independentlySupportedKeywords : linkedinSkills).slice(0, 30);
   const comparisons = compareWithResume(profile, input.profileText, input.resumeDocument ?? null);
   const skills = verifySkills(resumeSkills, linkedinSkills, githubSkills);
   const missingSections = (Object.entries(profile.sections) as [LinkedInSectionId, LinkedInProfileSection][])
@@ -155,6 +185,7 @@ export function buildLinkedInIntelligence(input: IntelligenceInput): LinkedInInt
     .map(([id]) => id);
   const presentKeywords = targetKeywords.filter((keyword) => includesLoose(input.profileText, keyword));
   const missingKeywords = targetKeywords.filter((keyword) => !presentKeywords.includes(keyword));
+  const audit = auditLinkedIn(input.profileText, targetKeywords);
   const scores = buildScores({
     profile,
     profileText: input.profileText,
@@ -163,8 +194,9 @@ export function buildLinkedInIntelligence(input: IntelligenceInput): LinkedInInt
     comparisons,
     targetKeywords,
     presentKeywords,
+    audit,
   });
-  const overallScore = clamp(Math.round(scores.reduce((sum, score) => sum + score.score * SCORE_WEIGHTS[score.id], 0)));
+  const overallScore = audit.score;
   const confidence = clamp(
     45 +
     (input.source === "data_export" ? 25 : input.source === "pdf" ? 15 : 10) +
@@ -172,6 +204,7 @@ export function buildLinkedInIntelligence(input: IntelligenceInput): LinkedInInt
     (input.githubScan ? 10 : 0),
   ) / 100;
 
+  const recommendations = buildRecommendations(profile, comparisons, skills.resumeOnly, missingKeywords, audit);
   return {
     schemaVersion: LINKEDIN_INTELLIGENCE_SCHEMA_VERSION,
     generatedAt: now.toISOString(),
@@ -179,13 +212,37 @@ export function buildLinkedInIntelligence(input: IntelligenceInput): LinkedInInt
     overallScore,
     confidence,
     scores,
+    sectionScores: audit.breakdown,
+    reportSummary: buildReportSummary(audit, recommendations),
     comparison: comparisons,
     skills,
     missingSections,
     targetKeywords: { present: presentKeywords, missing: missingKeywords },
-    recommendations: buildRecommendations(profile, comparisons, skills.resumeOnly, missingKeywords),
+    recommendations,
     syncPolicy: "review_required",
   };
+}
+
+export function buildLinkedInScoreBreakdown(intelligence: LinkedInIntelligence) {
+  if (intelligence.sectionScores?.length) return intelligence.sectionScores;
+  const rows = intelligence.scores.map((item) => {
+    const weighted = item.score * SCORE_WEIGHTS[item.id];
+    return {
+      section: item.label,
+      score: Math.floor(weighted),
+      max: Math.round(SCORE_WEIGHTS[item.id] * 100),
+      fraction: weighted % 1,
+    };
+  });
+  let remaining = intelligence.overallScore - rows.reduce((sum, row) => sum + row.score, 0);
+  for (const row of [...rows].sort((left, right) => right.fraction - left.fraction)) {
+    if (remaining <= 0) break;
+    if (row.score < row.max) {
+      row.score += 1;
+      remaining -= 1;
+    }
+  }
+  return rows.map(({ section, score, max }) => ({ section, score, max }));
 }
 
 export function toLinkedInIntelligenceProjection(intelligence: LinkedInIntelligence): LinkedInIntelligenceProjection {
@@ -195,6 +252,8 @@ export function toLinkedInIntelligenceProjection(intelligence: LinkedInIntellige
     overallScore: intelligence.overallScore,
     confidence: intelligence.confidence,
     scores: intelligence.scores,
+    sectionScores: intelligence.sectionScores,
+    reportSummary: intelligence.reportSummary,
     skills: intelligence.skills,
     missingSections: intelligence.missingSections,
     targetKeywords: intelligence.targetKeywords,
@@ -220,7 +279,8 @@ export function normalizeLinkedInIntelligenceProjection(value: unknown): LinkedI
     !Array.isArray(skills.resumeOnly) || !Array.isArray(skills.linkedinOnly) || !Array.isArray(skills.githubSupported) ||
     !Array.isArray(candidate.missingSections) || !targetKeywords ||
     !Array.isArray(targetKeywords.present) || !Array.isArray(targetKeywords.missing) ||
-    candidate.scores.some((score) => !score || typeof score !== "object" || !Number.isFinite(Number(score.score)) || Number(score.score) < 0 || Number(score.score) > 100)
+    candidate.scores.some((score) => !score || typeof score !== "object" || !Number.isFinite(Number(score.score)) || Number(score.score) < 0 || Number(score.score) > 100) ||
+    (candidate.sectionScores != null && (!Array.isArray(candidate.sectionScores) || candidate.sectionScores.some((score) => !score || !Number.isFinite(Number(score.score)) || !Number.isFinite(Number(score.max)))))
   ) return null;
   return candidate as LinkedInIntelligenceProjection;
 }
@@ -420,6 +480,81 @@ function verifySkills(resume: string[], linkedin: string[], github: string[]): L
   };
 }
 
+function buildReportSummary(
+  audit: { score: number; breakdown: LinkedInBreakdownRow[]; checks: LinkedInCheck[] },
+  recommendations: LinkedInRecommendation[],
+): LinkedInReportSummary {
+  const tier = audit.score >= 85 ? "standout" : audit.score >= 70 ? "strong" : audit.score >= 55 ? "developing" : "foundation";
+  const labels: Record<LinkedInReportSummary["tier"], string> = {
+    foundation: "Profile foundation needs work",
+    developing: "Developing recruiter readiness",
+    strong: "Strong recruiter-ready profile",
+    standout: "Standout professional profile",
+  };
+  const explanations: Record<LinkedInReportSummary["tier"], string> = {
+    foundation: "Several core sections are missing, generic, or too thin to communicate credible professional value.",
+    developing: "The main profile structure is present, but important sections still need clearer evidence and positioning.",
+    strong: "The profile is clear and searchable, with a short list of evidence or completeness gaps remaining.",
+    standout: "The profile is complete, specific, and supported by strong professional evidence.",
+  };
+  const gaps = audit.checks
+    .map((check) => ({ ...check, gap: check.max - check.earned }))
+    .filter((check) => check.gap > 0)
+    .sort((left, right) => right.gap - left.gap);
+  const projectedGain = Math.min(100 - audit.score, gaps.slice(0, 3).reduce((sum, check) => sum + check.gap, 0));
+  const targetScore = 90;
+  const pointsNeeded = Math.max(0, targetScore - audit.score);
+  let runningScore = audit.score;
+  const targetPlan: LinkedInReportSummary["targetPlan"] = [];
+  for (const check of gaps) {
+    if (runningScore >= targetScore) break;
+    runningScore = Math.min(100, runningScore + check.gap);
+    targetPlan.push({
+      checkId: check.id,
+      section: check.section,
+      title: check.label,
+      action: check.detail ?? `Improve the ${check.section} evidence described in this check.`,
+      evidence: check.evidence,
+      points: check.gap,
+      projectedScore: runningScore,
+      verification: targetVerification(check.id),
+    });
+  }
+  const strengths = audit.breakdown
+    .filter((section) => section.max > 0 && section.score / section.max >= 0.8)
+    .sort((left, right) => right.score / right.max - left.score / left.max)
+    .map((section) => section.section)
+    .slice(0, 3);
+
+  return {
+    tier,
+    label: labels[tier],
+    explanation: explanations[tier],
+    projectedScore: audit.score + projectedGain,
+    projectedGain,
+    passedSignals: audit.checks.filter((check) => check.passed).length,
+    totalSignals: audit.checks.length,
+    strengths,
+    priorities: recommendations.slice(0, 3).map((item) => item.title),
+    targetScore,
+    pointsNeeded,
+    targetReached: audit.score >= targetScore,
+    targetPlan,
+    methodology: "100 points across Headline, About, Experience, Skills, Credentials, and Completeness. Cross-platform evidence is reported separately.",
+    disclaimer: "This is a TalentLaunch diagnostic, not an official LinkedIn score or a guarantee of search position.",
+  };
+}
+
+function targetVerification(checkId: string): string {
+  if (checkId === "skills-depth" || checkId === "skills-match" || checkId === "skills") {
+    return "Upload a fresh LinkedIn data-export ZIP so the complete Skills section can be verified.";
+  }
+  if (checkId === "visible-proof") {
+    return "Add the project or work sample to Projects or Featured, then upload a fresh PDF or data-export ZIP.";
+  }
+  return "Update LinkedIn, export a fresh PDF or data ZIP, and run the analysis again.";
+}
+
 function buildScores(input: {
   profile: LinkedInProfileSnapshot;
   profileText: string;
@@ -428,8 +563,8 @@ function buildScores(input: {
   comparisons: LinkedInComparisonIssue[];
   targetKeywords: string[];
   presentKeywords: string[];
+  audit: ReturnType<typeof auditLinkedIn>;
 }): LinkedInScore[] {
-  const audit = auditLinkedIn(input.profileText, input.targetKeywords);
   const headline = input.profile.headline ?? "";
   const about = input.profile.about ?? "";
   const branding = clamp(
@@ -448,13 +583,13 @@ function buildScores(input: {
     Boolean(headline),
     Boolean(about),
     input.profile.sections.experience.present,
+    input.profile.sections.education.present,
+    input.profile.sections.skills.count >= 5,
     input.profile.sections.projects.present,
-    input.profile.sections.skills.present,
     input.profile.sections.featured.present,
+    input.profile.sections.certifications.present,
     input.profile.sections.recommendations.present,
     input.profile.customUrl,
-    input.githubPresent,
-    input.resumePresent,
   ].filter(Boolean).length * 10;
   const visibility = clamp(
     (headline ? 25 : 0) +
@@ -464,11 +599,11 @@ function buildScores(input: {
     (input.githubPresent ? 20 : 0),
   );
   return [
-    score("strength", "LinkedIn strength", audit.score, "Structural and keyword health of the imported profile.", "A complete profile gives recruiters enough evidence to evaluate you.", `${audit.checks.filter((check) => check.passed).length}/${audit.checks.length} structural checks passed.`, "Resolve failed structural checks first."),
+    score("strength", "Profile readiness", input.audit.score, "Section quality and completeness of the imported profile.", "A complete, specific profile gives recruiters enough context to evaluate you.", `${input.audit.checks.filter((check) => check.passed).length}/${input.audit.checks.length} scoring signals fully passed.`, "Resolve the highest-point failed signals first."),
     score("branding", "Professional branding", branding, "Clarity, specificity, evidence, and technical positioning.", "Headline and About shape the recruiter's first interpretation.", headline || "No headline detected.", "A specific headline and evidence-led About can add up to 30 points."),
     score("seo", "Recruiter search visibility", seo, "Coverage of skills supported by LinkedIn, Resume, and GitHub evidence.", "Recruiter searches rely on clear titles, skills, and consistent professional vocabulary.", input.targetKeywords.length ? `${input.presentKeywords.length}/${input.targetKeywords.length} evidence-backed skills present.` : `${input.profile.skills.length} known skills detected.`, "Place supported missing terms in Headline, About, Skills, and Experience."),
     score("consistency", "Resume consistency", consistency, "Agreement between imported LinkedIn evidence and the Base Resume.", "Contradicting titles, companies, and dates reduce trust.", input.resumePresent ? `${input.comparisons.length} difference(s) require review.` : "No Base Resume was available for comparison.", "Review high-severity differences; never sync automatically."),
-    score("completeness", "Professional completeness", complete, "Coverage across profile, proof, Resume, and GitHub.", "Complete profiles support both search discovery and recruiter conversion.", `${complete / 10}/10 profile signals present.`, "Add only relevant missing sections with real evidence."),
+    score("completeness", "Professional completeness", complete, "Coverage of the profile sections and trust signals recruiters expect.", "Complete profiles support both search discovery and recruiter conversion.", `${complete / 10}/10 profile signals present.`, "Add only relevant missing sections with real evidence."),
     score("visibility", "Recruiter visibility", visibility, "How easy the profile is to find, scan, and validate.", "Strong keywords need visible proof and clean public links.", `${input.profile.sections.skills.count} skills and ${input.profile.sections.projects.count} project lines detected.`, "Feature one strong project and keep the public profile URL clean."),
   ];
 }
@@ -478,16 +613,37 @@ function buildRecommendations(
   comparisons: LinkedInComparisonIssue[],
   resumeOnlySkills: string[],
   missingKeywords: string[],
+  audit: ReturnType<typeof auditLinkedIn>,
 ): LinkedInRecommendation[] {
   const result: LinkedInRecommendation[] = [];
-  if (!profile.headline || profile.headline.length < 20) result.push(recommendation("headline", "high", "Strengthen the headline", "State your current professional direction and strongest supported skills.", "The headline drives first impressions and recruiter search.", "Use: professional identity | 2-3 proven skills | credible specialization.", profile.headline ?? "No headline detected.", 10));
-  if (!profile.about || profile.about.length < 150) result.push(recommendation("about", "high", "Build an evidence-led About section", "Summarize your role direction, proof, and current focus in 3-5 sentences.", "A thin About section leaves keywords and professional context unused.", "Use only Resume, project, and GitHub evidence; ask for missing metrics instead of inventing them.", profile.about ?? "No About section detected.", 10, true));
+  const headlineGap = scoringGap(audit, "Headline");
+  const aboutGap = scoringGap(audit, "About");
+  const experienceGap = scoringGap(audit, "Experience");
+  const credentialsGap = scoringGap(audit, "Credentials");
+  if (headlineGap > 0) result.push(recommendation("headline", "high", "Strengthen the headline", "State your current professional identity and strongest supported skills.", "The headline appears throughout LinkedIn and helps recruiters interpret your profile quickly.", "Use: professional identity | 2-3 proven skills | credible specialization. Remove repeated keywords and generic availability wording.", profile.headline ?? "No headline detected.", headlineGap));
+  if (aboutGap > 0) result.push(recommendation("about", "high", "Build an evidence-led About section", "Summarize your value, proof, and current focus in 3-5 sentences.", "A thin About section leaves professional context and supported vocabulary unused.", "Use only Resume, project, and GitHub evidence; ask for missing metrics instead of inventing them.", profile.about ?? "No About section detected.", aboutGap, true));
+  if (!profile.sections.experience.present) {
+    result.push(recommendation("experience", "high", "Add credible experience evidence", "Document internships, employment, freelance work, leadership, or substantial project responsibility.", "Recruiters need dated evidence of where your skills were applied.", "Use the same verified role, organization, dates, and outcomes as the Base Resume.", "No dated LinkedIn experience was detected.", experienceGap, true));
+  } else if (experienceGap > 0) {
+    const missingSignals = audit.checks.filter((check) => check.section === "Experience" && !check.passed).map((check) => check.label);
+    result.push(recommendation("experience-quality", "high", "Turn experience duties into evidence", "Improve the most recent role descriptions with ownership, context, and truthful outcomes.", "Clear evidence helps a recruiter understand contribution rather than seeing only job titles or responsibilities.", "For each role, state the action, the work or scope, and the supported result. Keep official titles and dates unchanged.", missingSignals.join("; ") || "Experience quality signals need work.", experienceGap, true));
+  }
   if (missingKeywords.length) result.push(recommendation("seo", "medium", "Close supported keyword gaps", `Review these missing evidence-backed skills: ${missingKeywords.slice(0, 8).join(", ")}.`, "Consistent professional vocabulary improves search visibility.", "Add each term only where the existing work proves it.", `${missingKeywords.length} supported keyword(s) missing.`, Math.min(10, missingKeywords.length * 2), true));
   if (resumeOnlySkills.length) result.push(recommendation("skills", "medium", "Align proven skills", `Review Resume-only skills: ${resumeOnlySkills.slice(0, 8).join(", ")}.`, "Skills repeated across Resume, LinkedIn, and GitHub are easier to trust.", "Add only skills supported by an experience, project, certification, or repository.", `${resumeOnlySkills.length} Resume-only skill(s).`, Math.min(8, resumeOnlySkills.length)));
+  if (profile.sections.skills.count < 5) result.push(recommendation("skills-depth", "medium", "Build a focused skills list", "Add the strongest verified skills that describe your actual work.", "A focused skills section improves search coverage without becoming keyword stuffing.", "Prioritize skills repeated in experience, projects, the Base Resume, or public GitHub evidence.", `${profile.sections.skills.count} LinkedIn skill(s) detected.`, 6));
   const highDifferences = comparisons.filter((item) => item.severity === "high");
   if (highDifferences.length) result.push(recommendation("consistency", "high", "Resolve profile inconsistencies", "Review high-risk differences before changing either source.", "Recruiters notice conflicting experience, dates, and profile links.", "Confirm the correct value, then manually update the non-authoritative source.", `${highDifferences.length} high-severity difference(s).`, Math.min(15, highDifferences.length * 5), true));
   if (!profile.sections.featured.present && !profile.sections.projects.present) result.push(recommendation("featured", "medium", "Feature verifiable work", "Add one or two role-relevant projects, publications, or portfolio links.", "Visible work turns technical claims into recruiter-checkable proof.", "Choose existing work with a clear outcome and public artifact.", "No Projects or Featured evidence detected.", 8));
+  if (!profile.sections.education.present && credentialsGap > 0) result.push(recommendation("credentials", "medium", "Complete education and credentials", "Add verified education details and relevant current certifications.", "Recruiter filters and profile review rely on accurate education and credential context.", "Include degree, field, institution, dates, and only credentials you can verify.", "Education details were not detected.", credentialsGap, true));
+  if (!profile.sections.recommendations.present) result.push(recommendation("recommendations", "low", "Add relevant social proof", "Request one recommendation from someone who directly observed your work.", "Specific third-party evidence can strengthen trust after the profile earns attention.", "Ask for concrete context about the work, collaboration, and outcome rather than generic praise.", "No received recommendations were detected.", 4));
+  if (!profile.customUrl) result.push(recommendation("custom-url", "low", "Claim a clean profile URL", "Replace an auto-generated profile slug with a recognizable public URL.", "A clean URL is easier to share and reduces link inconsistency.", "Use LinkedIn public profile settings and then update the Base Resume link after verification.", profile.profileUrl ?? "No LinkedIn profile URL detected.", 3));
   return result.sort((left, right) => priorityRank(left.priority) - priorityRank(right.priority) || right.scoreImpact - left.scoreImpact).slice(0, 10);
+}
+
+function scoringGap(audit: ReturnType<typeof auditLinkedIn>, section: LinkedInCheck["section"]): number {
+  return audit.checks
+    .filter((check) => check.section === section)
+    .reduce((sum, check) => sum + check.max - check.earned, 0);
 }
 
 function score(id: LinkedInScore["id"], label: string, value: number, what: string, why: string, evidence: string, expectedImprovement: string): LinkedInScore {

@@ -25,6 +25,8 @@ export type ParsedLinkedIn = {
   experienceCount: number; // company/role blocks detected
   hasEducation: boolean;
   certificationsCount: number;
+  hasProjects: boolean;
+  hasFeatured: boolean;
 };
 
 // Section headers as they appear in LinkedIn's PDF export (standalone lines).
@@ -73,7 +75,7 @@ export function parseLinkedIn(text: string): ParsedLinkedIn {
   let name: string | undefined;
   let headline: string | undefined;
   const nonEmpty = lines.filter(Boolean);
-  const anchor = nonEmpty.findIndex((l) => /^(Summary|Experience)$/i.test(l));
+  const anchor = nonEmpty.findIndex((l) => /^(Summary|Experience|Education)$/i.test(l));
   if (anchor > 0) {
     const block = nonEmpty.slice(Math.max(0, anchor - 5), anchor).filter((l) => !SECTION_RE.test(l));
     // Names are 2–5 words, title-case, no punctuation — this also rejects
@@ -116,6 +118,8 @@ export function parseLinkedIn(text: string): ParsedLinkedIn {
     experienceCount,
     hasEducation: (sections.get("education") ?? []).length > 0,
     certificationsCount: (sections.get("certifications") ?? []).length,
+    hasProjects: (sections.get("projects") ?? []).length > 0,
+    hasFeatured: (sections.get("featured") ?? []).length > 0 || (sections.get("rich media") ?? []).length > 0,
   };
 }
 
@@ -123,9 +127,13 @@ export function parseLinkedIn(text: string): ParsedLinkedIn {
 
 export type LinkedInCheck = {
   id: string;
+  section: "Headline" | "About" | "Experience" | "Skills" | "Credentials" | "Completeness";
   label: string;
   passed: boolean;
   detail?: string;
+  earned: number;
+  max: number;
+  evidence: string;
 };
 
 export type LinkedInBreakdownRow = { section: string; score: number; max: number };
@@ -145,89 +153,126 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
   const professionalSkills = [...new Set([...evidenceSkills, ...p.skills].map((skill) => skill.trim()).filter(Boolean))];
 
   const checks: LinkedInCheck[] = [];
-  const add = (id: string, label: string, passed: boolean, detail?: string) =>
-    checks.push({ id, label, passed, detail: passed ? undefined : detail });
+  const add = (
+    section: LinkedInCheck["section"],
+    id: string,
+    label: string,
+    earned: number,
+    max: number,
+    evidence: string,
+    detail: string,
+    passed = earned === max,
+  ) => checks.push({ section, id, label, passed, earned, max, evidence, detail: passed ? undefined : detail });
 
-  // Headline — 20. Recruiters search & filter by it (weighs heaviest).
+  // Headline — 20 points: role clarity, supported terms, specificity, readability.
   const headline = p.headline ?? "";
   const headlineKeyworded = professionalSkills.some((skill) => contains(headline, skill));
-  const headlineGeneric = /^(student|fresher|graduate)\b/i.test(headline) || headline.length < 12;
-  const headlineScore = (headline ? 8 : 0) + (headlineKeyworded ? 8 : 0) + (!headlineGeneric && headline ? 4 : 0);
-  add("headline", "Headline present", !!headline, "No headline detected — it's the first thing recruiters see and search.");
+  const headlineGeneric = /^(student|fresher|graduate|open to work|looking for opportunities|seeking opportunities)\b/i.test(headline) || headline.length < 12;
+  const headlineHasRole = /\b(engineer|developer|designer|analyst|manager|specialist|consultant|researcher|recruiter|marketer|founder|product|sales|software|data|frontend|backend|full[ -]?stack|machine learning|artificial intelligence)\b/i.test(headline);
+  const headlineReadable = headline.length >= 12 && headline.length <= 220 && !hasKeywordRepetition(headline);
+  add("Headline", "headline", "Headline present", headline ? 5 : 0, 5, headline || "Not detected", "Add a clear professional headline.");
+  add("Headline", "headline-role", "Headline states a recognizable professional identity", headlineHasRole ? 5 : 0, 5, headline || "Not detected", "Use a standard professional identity recruiters can recognize and filter for.");
   add(
+    "Headline",
     "headline-keywords",
     "Headline carries supported skills",
-    headlineKeyworded,
+    headlineKeyworded ? 5 : 0,
+    5,
+    headline || "Not detected",
     "Your headline does not surface any skills supported by your profile evidence.",
   );
   add(
+    "Headline",
     "headline-specific",
-    "Headline is specific (not just “Student at…”)",
-    !!headline && !headlineGeneric,
-    'Generic headlines ("Student at X University") are invisible. Format: Role | key skills | hook.',
+    "Headline is specific rather than availability-focused",
+    headline && !headlineGeneric ? 3 : 0,
+    3,
+    headline || "Not detected",
+    'Replace generic wording such as "Student" or "Open to work" with role, supported skills, and specialization.',
   );
+  add("Headline", "headline-readable", "Headline is concise and readable", headlineReadable ? 2 : 0, 2, headline ? `${headline.length} characters` : "Not detected", "Keep the headline under 220 characters and remove repeated keywords.");
 
-  // About/Summary — 20. Prime keyword real estate, read in the first seconds.
+  // About — 20 points: presence, depth, supported vocabulary, proof, readability.
   const aboutKeyworded = professionalSkills.some((skill) => contains(p.summary, skill));
-  const aboutScore = (p.summary ? 10 : 0) + (p.summary.length >= 150 ? 5 : 0) + (aboutKeyworded ? 5 : 0);
-  add("about", "About section present", !!p.summary, "No About/Summary section — add 3–5 keyword-rich sentences in first person.");
+  const aboutHasEvidence = /\b(built|created|designed|developed|implemented|improved|launched|delivered|shipped|reduced|increased|automated|optimized)\b/i.test(p.summary);
+  const aboutSentences = p.summary.split(/[.!?]+/).filter((sentence) => sentence.trim().length >= 20).length;
+  add("About", "about", "About section present", p.summary ? 5 : 0, 5, p.summary ? `${p.summary.length} characters` : "Not detected", "Add a concise first-person About section.");
   add(
+    "About",
     "about-depth",
-    "About is substantial (150+ chars)",
-    p.summary.length >= 150,
-    "Your About is thin — recruiters read it right after the headline; use 3–5 sentences.",
+    "About has enough depth",
+    p.summary.length >= 150 ? 4 : p.summary.length >= 80 ? 2 : 0,
+    4,
+    `${p.summary.length} characters`,
+    "Use 3–5 short sentences covering value, evidence, and current focus.",
   );
+  add("About", "about-keywords", "About uses supported professional terms", aboutKeyworded ? 4 : 0, 4, aboutKeyworded ? "Supported skill found" : "No supported skill found", "Add only skills supported by your Resume, projects, or GitHub evidence.");
+  add("About", "about-evidence", "About includes evidence of work", aboutHasEvidence ? 4 : 0, 4, aboutHasEvidence ? "Action or outcome language found" : "No work evidence found", "Include one concrete example of what you built, improved, or delivered without inventing metrics.");
+  add("About", "about-readable", "About is easy to scan", aboutSentences >= 2 ? 3 : p.summary ? 1 : 0, 3, `${aboutSentences} substantive sentence(s)`, "Break the About section into 3–5 focused sentences.");
 
-  // Skills — 20. LinkedIn's recruiter search leans on the Skills section.
-  const skillOverlap = professionalSkills.filter((skill) => p.skills.some((listed) => contains(listed, skill) || contains(skill, listed)));
-  const skillsScore =
-    (p.topSkills.length >= 3 ? 8 : p.topSkills.length > 0 ? 4 : 0) +
-    Math.round((professionalSkills.length ? skillOverlap.length / professionalSkills.length : 0) * 12);
-  add("skills", "Top Skills listed", p.topSkills.length >= 3, "Fewer than 3 Top Skills — pin your strongest evidence-backed skills (LinkedIn allows 50, top 3 show).");
+  // Experience — 25 points: entries, context, ownership, outcomes, supported terms.
+  const hasExperienceDepth = p.experienceText.length >= 160;
+  const hasActionEvidence = /\b(built|created|designed|developed|implemented|improved|increased|reduced|launched|led|owned|automated|optimized|delivered|shipped)\b/i.test(p.experienceText);
+  const hasOutcomeEvidence = /(?:\b\d{1,3}%\b|\b\d+(?:,\d{3})+\+?\b|\$[\d,.]+|\b\d+\+?\s+(?:[a-z-]+\s+){0,2}(?:users|customers|clients|requests|hours|days|weeks|projects|features|teams|candidates|students|participants|attendees|members|contributors|repositories|systems)\b|\b\d+\s*[-\u2013\u2014]\s*(?:hour|day|week|month)s?\b)/i.test(p.experienceText);
+  const experienceKeyworded = professionalSkills.some((skill) => contains(p.experienceText, skill));
+  add("Experience", "experience", "Dated experience is listed", p.experienceCount >= 1 ? 8 : 0, 8, `${p.experienceCount} dated role(s) detected`, "Add accurate dates to employment, internships, freelance work, or substantial leadership roles.");
   add(
-    "skills-match",
-    "Top Skills match professional evidence",
-    skillOverlap.length > 0,
-    "None of your pinned Top Skills align with skills detected in your LinkedIn, Resume, or GitHub evidence.",
-  );
-
-  // Experience — 20. Entries with real descriptions, not bare titles.
-  const expScore = (p.experienceCount >= 1 ? 10 : 0) + (p.experienceText.length >= 200 ? 10 : p.experienceText.length > 0 ? 5 : 0);
-  add("experience", "Experience/internships listed", p.experienceCount >= 1, "No dated experience entries found — add internships, freelance work or college roles.");
-  add(
+    "Experience",
     "experience-depth",
     "Experience entries have descriptions",
-    p.experienceText.length >= 200,
+    hasExperienceDepth ? 5 : p.experienceText.length > 0 ? 3 : 0,
+    5,
+    `${p.experienceText.length} characters of experience detail`,
     "Your roles read as bare titles — add 2–3 achievement bullets under each (recruiters read these before interviews).",
   );
+  add("Experience", "experience-action", "Experience shows ownership", hasActionEvidence ? 4 : 0, 4, hasActionEvidence ? "Action language found" : "No action language found", "Use direct action language to show what you built, improved, led, or delivered.");
+  add("Experience", "experience-outcomes", "Experience includes concrete outcomes", hasOutcomeEvidence ? 4 : 0, 4, hasOutcomeEvidence ? "Measurable outcome found" : "No measurable outcome found", "Add truthful scale, speed, quality, adoption, or delivery evidence where it already exists.");
+  add("Experience", "experience-keywords", "Experience uses supported skills in context", experienceKeyworded ? 4 : 0, 4, experienceKeyworded ? "Supported skill found in experience" : "No supported skill found in experience", "Connect relevant skills to the role where you actually used them.");
 
-  // Education — 5.
-  const eduScore = p.hasEducation ? 5 : 0;
-  add("education", "Education listed", p.hasEducation, "Add your degree, college and graduation year.");
+  // Skills — 15 points: depth, top-skill focus, evidence alignment, specificity.
+  const skillOverlap = professionalSkills.filter((skill) => p.skills.some((listed) => contains(listed, skill) || contains(skill, listed)));
+  const coverage = professionalSkills.length ? skillOverlap.length / professionalSkills.length : 0;
+  const knownSkillCount = p.skills.filter((skill) => skill.length >= 2 && skill.length <= 60).length;
+  add("Skills", "skills-depth", "Skills section has useful depth", p.skills.length >= 5 ? 5 : p.skills.length >= 3 ? 3 : p.skills.length ? 1 : 0, 5, `${p.skills.length} skill(s) detected`, "Add the strongest supported skills first; avoid filling the section with unrelated terms.");
+  add("Skills", "skills", "Top skills are clearly prioritized", p.topSkills.length >= 3 ? 3 : p.topSkills.length, 3, `${p.topSkills.length} top skill(s) detected`, "Prioritize three skills that best represent your verified work.");
+  add("Skills", "skills-match", "Skills match independent professional evidence", professionalSkills.length ? Math.round(coverage * 5) : 3, 5, professionalSkills.length ? `${skillOverlap.length}/${professionalSkills.length} supported skills present` : "No independent Resume or GitHub evidence available", "Align LinkedIn skills with skills demonstrated in your Resume, projects, or GitHub.", professionalSkills.length ? skillOverlap.length > 0 : true);
+  add("Skills", "skills-specific", "Skills are specific enough to search", knownSkillCount >= 3 ? 2 : knownSkillCount ? 1 : 0, 2, `${knownSkillCount} specific skill(s) detected`, "Prefer recognizable tools, methods, and domain skills over vague labels.");
 
-  // Evidence-backed keyword coverage across the whole profile — 10.
-  const covered = professionalSkills.filter((skill) => contains(full, skill));
-  const coverageScore = Math.round((professionalSkills.length ? covered.length / professionalSkills.length : 0) * 10);
+  // Credentials — 10 points. Visual and social signals are never inferred from PDF text.
+  const hasCredentialDetail = p.hasEducation && /\b(bachelor|master|b\.?tech|m\.?tech|degree|university|college|institute|school)\b/i.test(full);
+  add("Credentials", "education", "Education is listed", p.hasEducation ? 6 : 0, 6, p.hasEducation ? "Education section detected" : "Not detected", "Add your verified degree, institution, and dates.");
+  add("Credentials", "education-detail", "Education includes recognizable detail", hasCredentialDetail ? 2 : 0, 2, hasCredentialDetail ? "Degree or institution language found" : "Education detail not detected", "Include degree, field of study, institution, and completion year where applicable.");
+  add("Credentials", "certifications", "Relevant credentials are included", p.certificationsCount > 0 ? 2 : 0, 2, `${p.certificationsCount} certification(s) detected`, "Add only current, verifiable certifications that strengthen your professional story.");
 
-  // Custom URL — 5. Small but visible credibility/searchability win.
-  const urlScore = p.hasCustomUrl ? 5 : 0;
+  // Completeness — 10 points across profile-native signals available in the import.
+  const majorSections = [headline, p.summary, p.experienceText, p.skills.length ? "skills" : "", p.hasEducation ? "education" : ""];
+  const majorSectionScore = Math.round(majorSections.filter(Boolean).length / majorSections.length * 6);
+  add("Completeness", "major-sections", "Core profile sections are complete", majorSectionScore, 6, `${majorSections.filter(Boolean).length}/${majorSections.length} core sections detected`, "Complete the headline, About, Experience, Skills, and Education sections.");
   add(
+    "Completeness",
     "custom-url",
     "Custom profile URL",
-    p.hasCustomUrl,
+    p.hasCustomUrl ? 2 : 0,
+    2,
+    p.profileSlug ? `linkedin.com/in/${p.profileSlug}` : "Not detected",
     "Claim a vanity URL (linkedin.com/in/yourname) — Settings → Public profile → Edit URL.",
   );
+  const hasVisibleProof = p.hasProjects || p.hasFeatured;
+  add("Completeness", "visible-proof", "Projects or Featured proof is present", hasVisibleProof ? 2 : 0, 2, hasVisibleProof ? "Projects or Featured section detected" : "Not detected", "Feature one or two verifiable projects, publications, or portfolio artifacts.");
 
-  const breakdown: LinkedInBreakdownRow[] = [
-    { section: "Headline", score: headlineScore, max: 20 },
-    { section: "About", score: aboutScore, max: 20 },
-    { section: "Skills", score: skillsScore, max: 20 },
-    { section: "Experience", score: expScore, max: 20 },
-    { section: "Education", score: eduScore, max: 5 },
-    { section: "Evidence keyword coverage", score: coverageScore, max: 10 },
-    { section: "Custom URL", score: urlScore, max: 5 },
-  ];
+  const breakdown = (["Headline", "About", "Experience", "Skills", "Credentials", "Completeness"] as const).map((section) => ({
+    section,
+    score: checks.filter((check) => check.section === section).reduce((sum, check) => sum + check.earned, 0),
+    max: checks.filter((check) => check.section === section).reduce((sum, check) => sum + check.max, 0),
+  }));
   const score = Math.min(100, breakdown.reduce((sum, b) => sum + b.score, 0));
 
   return { score, breakdown, checks };
+}
+
+function hasKeywordRepetition(value: string): boolean {
+  const words = value.toLowerCase().match(/[a-z0-9+#.]{3,}/g) ?? [];
+  const counts = new Map<string, number>();
+  for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1);
+  return [...counts.values()].some((count) => count >= 3);
 }

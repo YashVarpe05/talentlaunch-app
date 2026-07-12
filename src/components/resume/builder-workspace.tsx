@@ -4,15 +4,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Archive,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  CircleAlert,
   Copy,
   Download,
   EyeOff,
   FileClock,
+  FileText,
   FilePlus2,
   GripVertical,
   History,
+  LoaderCircle,
   MoveDown,
   MoveUp,
   Plus,
@@ -68,6 +72,19 @@ const AI_PRESETS: EditorAiPreset[] = [
   { label: "Improve readability", kind: "tone", technique: "tone" },
 ];
 
+const INSPECTOR_PANELS = [
+  { id: "design", label: "Design", icon: Settings2 },
+  { id: "ai", label: "AI", icon: Sparkles },
+  { id: "variants", label: "Variants", icon: FilePlus2 },
+  { id: "history", label: "History", icon: History },
+] as const;
+
+const MOBILE_SURFACES = [
+  { id: "outline", label: "Outline", icon: GripVertical },
+  { id: "document", label: "Resume", icon: FileText },
+  { id: "tools", label: "Tools", icon: Settings2 },
+] as const;
+
 export function BuilderWorkspace({ initialState, canAi, canExport }: { initialState: BuilderState; canAi: boolean; canExport: boolean }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [baseVersionId, setBaseVersionId] = useState(initialState.baseVersionId);
@@ -81,7 +98,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
   const [versions, setVersions] = useState(initialState.versions);
   const [activePanel, setActivePanel] = useState<"design" | "ai" | "variants" | "history">("design");
   const [revision, setRevision] = useState(0);
-  const [saveState, setSaveState] = useState<"saved" | "saving" | "unsaved" | "error">(initialState.draft ? "saved" : "unsaved");
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "unsaved" | "error">("saved");
   const [message, setMessage] = useState(initialState.staleDraft ? "A draft from an older Base Resume was not reopened." : "");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [addSection, setAddSection] = useState("Summary");
@@ -92,9 +109,26 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
   const [variantType, setVariantType] = useState("custom");
   const [variantDetail, setVariantDetail] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mobileSurface, setMobileSurface] = useState<"outline" | "document" | "tools">("document");
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const latestSave = useRef(draftFingerprint({ baseVersionId, markdown, settings, hiddenSections, title }));
+  const saveStateRef = useRef(saveState);
   const sections = useMemo(() => splitResumeMarkdown(markdown).sections, [markdown]);
+  const wordCount = useMemo(() => markdown.replace(/[#*_`>|-]/g, " ").trim().split(/\s+/).filter(Boolean).length, [markdown]);
+
+  useEffect(() => {
+    saveStateRef.current = saveState;
+  }, [saveState]);
+
+  useEffect(() => {
+    function warnBeforeUnsavedExit(event: BeforeUnloadEvent) {
+      if (saveStateRef.current === "saved") return;
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", warnBeforeUnsavedExit);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnsavedExit);
+  }, []);
 
   const persistDraft = useCallback(async () => {
     const response = await authenticatedFetch("/api/v1/resume-builder", {
@@ -221,7 +255,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
       if (!response.ok) throw new Error(payload.detail ?? payload.error ?? "Draft could not be discarded.");
       setMarkdown(baseMarkdown); setSettings(DEFAULT_BUILDER_SETTINGS); setHiddenSections({}); setRevision((value) => value + 1);
       latestSave.current = draftFingerprint({ baseVersionId, markdown: baseMarkdown, settings: DEFAULT_BUILDER_SETTINGS, hiddenSections: {}, title });
-      setSaveState("unsaved"); setMessage("Draft discarded.");
+      setSaveState("saved"); setMessage("Draft discarded. You are back on the current Base Resume.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Draft could not be discarded.");
     } finally {
@@ -324,19 +358,32 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
 
   return (
     <div className="min-w-0">
-      <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center justify-between gap-3 border-y border-white/10 bg-background/95 px-4 py-3 backdrop-blur sm:mx-0 sm:px-0">
-        <div className="flex min-w-0 items-center gap-3"><input aria-label="Draft title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={100} className="h-9 min-w-0 max-w-64 border-b border-white/10 bg-transparent px-1 text-sm font-medium outline-none focus:border-brand" /><span className="shrink-0 text-xs text-foreground/40">Base v{baseVersionNumber}</span><span className={`shrink-0 text-xs ${saveState === "error" ? "text-rose-300" : saveState === "saved" ? "text-emerald-300" : "text-foreground/40"}`}>{saveState}</span></div>
+      <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center justify-between gap-3 border-y border-ui bg-background/95 px-4 py-3 backdrop-blur sm:mx-0 sm:px-0" aria-label="Resume builder actions">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <input aria-label="Draft title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={100} className="h-9 min-w-36 max-w-64 flex-1 border-b border-ui bg-transparent px-1 text-sm font-medium outline-none focus:border-brand" />
+          <span className="hidden shrink-0 text-xs text-muted sm:inline">Base v{baseVersionNumber}</span>
+          <SaveStatus state={saveState} />
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => canExport && window.print()} disabled={!canExport} className="icon-command" title={canExport ? "Print preview" : "Upgrade to enable printing"} aria-label="Print preview"><Printer className="h-4 w-4" /></button>
           <button type="button" onClick={discardDraft} className="icon-command" title="Discard draft" aria-label="Discard draft"><Undo2 className="h-4 w-4" /></button>
-          <button type="button" onClick={saveNow} disabled={busy} className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 px-3 text-xs"><Save className="h-4 w-4" />Save draft</button>
-          <button type="button" onClick={publishVersion} disabled={busy} className="inline-flex h-9 items-center gap-2 rounded-md bg-brand px-3 text-xs font-medium text-white"><FileClock className="h-4 w-4" />Create version</button>
+          <button type="button" onClick={() => exportResume("pdf")} disabled={busy || !canExport} className="inline-flex h-9 items-center gap-2 rounded-lg border border-ui px-3 text-xs font-medium transition-colors hover:bg-surface-hover" title={canExport ? "Download PDF" : "Upgrade to enable downloads"}><Download className="h-4 w-4" /><span className="hidden sm:inline">PDF</span></button>
+          <button type="button" onClick={saveNow} disabled={busy} className="inline-flex h-9 items-center gap-2 rounded-lg border border-ui px-3 text-xs font-medium transition-colors hover:bg-surface-hover"><Save className="h-4 w-4" /><span className="hidden sm:inline">Save</span></button>
+          <button type="button" onClick={publishVersion} disabled={busy} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-xs font-medium text-white transition-colors hover:bg-brand-strong"><FileClock className="h-4 w-4" /><span className="hidden sm:inline">Create version</span><span className="sm:hidden">Version</span></button>
         </div>
       </div>
-      {message && <p role="status" className="mt-3 rounded-md border border-white/10 bg-white/[0.02] px-3 py-2 text-xs text-foreground/60">{message}</p>}
+      {message && <p role={saveState === "error" ? "alert" : "status"} className={`mt-3 rounded-lg border px-3 py-2 text-xs ${saveState === "error" ? "border-danger/30 bg-danger/10 text-danger-light" : "border-ui bg-surface text-muted"}`}>{message}</p>}
+
+      <nav className="mt-4 grid grid-cols-3 border-y border-ui xl:hidden" aria-label="Builder workspace views">
+        {MOBILE_SURFACES.map(({ id, label, icon: Icon }) => (
+          <button key={id} type="button" onClick={() => setMobileSurface(id)} aria-pressed={mobileSurface === id} className={`flex h-11 items-center justify-center gap-2 border-b-2 text-xs font-medium transition-colors ${mobileSurface === id ? "border-brand text-brand-light" : "border-transparent text-muted hover:text-foreground"}`}>
+            <Icon className="h-4 w-4" aria-hidden="true" />{label}
+          </button>
+        ))}
+      </nav>
 
       <div className="mt-4 grid min-w-0 gap-4 xl:grid-cols-[250px_minmax(520px,1fr)_310px]">
-        <aside className="min-w-0 border-r border-white/10 pr-4 xl:max-h-[calc(100vh-150px)] xl:overflow-y-auto">
+        <aside className={`${mobileSurface === "outline" ? "block" : "hidden"} min-w-0 xl:block xl:max-h-[calc(100vh-150px)] xl:overflow-y-auto xl:border-r xl:border-ui xl:pr-4`} aria-label="Resume outline">
           <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Outline</h2><span className="text-[10px] text-foreground/35">{sections.length} sections</span></div>
           <div className="mt-3 space-y-1">
             {sections.map((section, index) => <div key={section.key} draggable onDragStart={() => setDraggedSection(section.key)} onDragOver={(event) => event.preventDefault()} onDrop={() => { if (!draggedSection || draggedSection === section.key) return; const source = sections.findIndex((item) => item.key === draggedSection); const target = sections.findIndex((item) => item.key === section.key); const next = [...sections]; const [moved] = next.splice(source, 1); next.splice(target, 0, moved); updateSections(next, "Section order updated."); setDraggedSection(null); }} className="rounded-md border border-white/10 bg-white/[0.02] p-2">
@@ -348,10 +395,10 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
           {Object.keys(hiddenSections).length > 0 && <div className="mt-5 border-t border-white/10 pt-4"><h3 className="text-xs font-medium text-foreground/50">Hidden</h3>{Object.entries(hiddenSections).map(([key, content]) => <button type="button" key={key} onClick={() => showSection(key)} className="mt-2 flex w-full items-center justify-between rounded-md border border-white/10 px-2 py-2 text-left text-xs"><span className="truncate">{content.match(/^##\s+(.+)$/m)?.[1] ?? key}</span><Plus className="h-3.5 w-3.5" /></button>)}</div>}
         </aside>
 
-        <main className="min-w-0"><div className="mb-3 flex items-center justify-between gap-3"><div className="flex items-center gap-2"><button type="button" onClick={() => setZoom("fit")} aria-pressed={zoom === "fit"} className={`rounded-md px-3 py-1.5 text-xs ${zoom === "fit" ? "bg-white/10" : "text-foreground/45"}`}>Fit</button><button type="button" onClick={() => setZoom("100")} aria-pressed={zoom === "100"} className={`rounded-md px-3 py-1.5 text-xs ${zoom === "100" ? "bg-white/10" : "text-foreground/45"}`}>100%</button></div><span className="text-xs text-foreground/35">{canExport ? "Live canvas" : "Preview mode"}</span></div><div className="relative" onCopy={(event) => { if (!canExport) event.preventDefault(); }}><DocumentEditor markdown={markdown} onChange={setMarkdown} jdText="" canAi={canAi} onError={setMessage} revision={revision} density={settings.density} font={settings.font} bulletStyle={settings.bulletStyle} margin={settings.margin} lineHeight={settings.lineHeight} headingCase={settings.headingCase} headingStyle={settings.headingStyle} rulePosition={settings.rulePosition} canvasZoom={zoom} accentColor={settings.accentColor} aiPreset={aiPreset} />{!canExport && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"><span className="rotate-[-24deg] select-none whitespace-nowrap text-4xl font-semibold text-black/10 sm:text-6xl">TALENT LAUNCH PREVIEW</span></div>}</div></main>
+        <main className={`${mobileSurface === "document" ? "block" : "hidden"} min-w-0 xl:block`} aria-label="Resume canvas"><div className="mb-3 flex items-center justify-between gap-3"><div className="flex items-center gap-1 rounded-lg border border-ui bg-control p-1"><button type="button" onClick={() => setZoom("fit")} aria-pressed={zoom === "fit"} className={`rounded-md px-3 py-1.5 text-xs ${zoom === "fit" ? "bg-surface-raised text-foreground" : "text-muted"}`}>Fit</button><button type="button" onClick={() => setZoom("100")} aria-pressed={zoom === "100"} className={`rounded-md px-3 py-1.5 text-xs ${zoom === "100" ? "bg-surface-raised text-foreground" : "text-muted"}`}>100%</button></div><span className="text-xs text-muted">{wordCount.toLocaleString()} words | {sections.length} sections | {canExport ? "Editable" : "Preview"}</span></div><div className="relative" onCopy={(event) => { if (!canExport) event.preventDefault(); }}><DocumentEditor markdown={markdown} onChange={setMarkdown} jdText="" canAi={canAi} onError={setMessage} revision={revision} density={settings.density} font={settings.font} bulletStyle={settings.bulletStyle} margin={settings.margin} lineHeight={settings.lineHeight} headingCase={settings.headingCase} headingStyle={settings.headingStyle} rulePosition={settings.rulePosition} canvasZoom={zoom} accentColor={settings.accentColor} aiPreset={aiPreset} />{!canExport && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"><span className="rotate-[-24deg] select-none whitespace-nowrap text-4xl font-semibold text-black/10 sm:text-6xl">TALENT LAUNCH PREVIEW</span></div>}</div></main>
 
-        <aside className="min-w-0 border-l border-white/10 pl-4 xl:max-h-[calc(100vh-150px)] xl:overflow-y-auto">
-          <div className="grid grid-cols-4 border-b border-white/10">{([['design', Settings2], ['ai', Sparkles], ['variants', FilePlus2], ['history', History]] as const).map(([panel, Icon]) => <button type="button" key={panel} onClick={() => setActivePanel(panel)} aria-label={panel} aria-pressed={activePanel === panel} className={`grid h-10 place-items-center border-b-2 ${activePanel === panel ? "border-brand text-brand-light" : "border-transparent text-foreground/40"}`}><Icon className="h-4 w-4" /></button>)}</div>
+        <aside className={`${mobileSurface === "tools" ? "block" : "hidden"} min-w-0 xl:block xl:max-h-[calc(100vh-150px)] xl:overflow-y-auto xl:border-l xl:border-ui xl:pl-4`} aria-label="Resume tools">
+          <div className="grid grid-cols-4 border-b border-ui" aria-label="Resume tool panels">{INSPECTOR_PANELS.map(({ id, label, icon: Icon }) => <button type="button" key={id} onClick={() => setActivePanel(id)} aria-label={label} aria-pressed={activePanel === id} className={`flex h-12 min-w-0 flex-col items-center justify-center gap-1 border-b-2 text-[10px] font-medium transition-colors ${activePanel === id ? "border-brand text-brand-light" : "border-transparent text-muted hover:text-foreground"}`}><Icon className="h-4 w-4" aria-hidden="true" /><span>{label}</span></button>)}</div>
           {activePanel === "design" && <DesignPanel settings={settings} setSettings={setSettings} onTemplate={applyTemplate} />}
           {activePanel === "ai" && <div className="py-4"><h2 className="text-sm font-semibold">AI actions</h2><div className="mt-3 grid gap-2">{AI_PRESETS.map((preset) => <button type="button" key={preset.label} onClick={() => setAiPreset(preset)} aria-pressed={aiPreset.label === preset.label} className={`rounded-md border px-3 py-2 text-left text-xs ${aiPreset.label === preset.label ? "border-brand bg-brand/10 text-brand-light" : "border-white/10 text-foreground/55"}`}>{preset.label}</button>)}</div>{!canAi && <Link href="/dashboard/billing" className="mt-4 block text-xs text-brand-light">Enable AI optimization</Link>}<div className="mt-5 border-t border-white/10 pt-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-medium">Profile sync suggestions</h3><Link href="/dashboard/career" className="text-[10px] text-brand-light">Review</Link></div><div className="mt-2 divide-y divide-white/10">{initialState.profileSuggestions.slice(0, 6).map((suggestion) => <div key={suggestion.id} className="py-3"><div className="flex items-center gap-2"><span className={`h-1.5 w-1.5 rounded-full ${suggestion.status === "approved" ? "bg-emerald-400" : "bg-amber-300"}`} /><p className="text-xs font-medium">{suggestion.whatChanged}</p></div><p className="mt-1 text-[10px] leading-4 text-foreground/45">{suggestion.why}</p><p className="mt-1 text-[10px] text-foreground/35">{Math.round(suggestion.confidence * 100)}% confidence | {suggestion.status}</p></div>)}{!initialState.profileSuggestions.length && <p className="py-3 text-[10px] text-foreground/35">No current Resume merge suggestions.</p>}</div></div></div>}
           {activePanel === "variants" && <div className="py-4"><h2 className="text-sm font-semibold">Resume variants</h2><input value={variantName} onChange={(event) => setVariantName(event.target.value)} maxLength={100} className="mt-3 h-9 w-full rounded-md border border-white/10 bg-background px-3 text-xs" /><select value={variantType} onChange={(event) => setVariantType(event.target.value)} className="mt-2 h-9 w-full rounded-md border border-white/10 bg-background px-3 text-xs">{["master", "frontend", "backend", "ai", "internship", "research", "custom"].map((type) => <option key={type}>{type}</option>)}</select><button type="button" onClick={createVariant} disabled={busy} className="mt-2 inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-brand text-xs font-medium text-white"><FilePlus2 className="h-4 w-4" />Create variant</button><div className="mt-4 space-y-2">{variants.map((variant) => <div key={variant.id} className="rounded-md border border-white/10 p-3"><p className="truncate text-xs font-medium">{variant.name}</p><p className="mt-1 text-[10px] text-foreground/35">{variant.type} | {new Date(variant.updatedAt).toLocaleDateString()}</p><div className="mt-2 flex gap-1"><button type="button" onClick={() => inspectVariant(variant.id)} className="rounded border border-white/10 px-2 py-1 text-[10px]">Compare</button><button type="button" onClick={() => restoreVariant(variant.id)} className="rounded border border-white/10 px-2 py-1 text-[10px]">Merge</button><button type="button" onClick={() => archiveVariant(variant.id)} className="icon-command h-7 w-7" aria-label={`Archive ${variant.name}`}><Archive className="h-3.5 w-3.5" /></button></div></div>)}{!variants.length && <p className="text-xs text-foreground/35">No variants yet.</p>}</div>{variantDetail && <VariantComparison detail={variantDetail} onClose={() => setVariantDetail(null)} />}</div>}
@@ -364,6 +411,17 @@ export function BuilderWorkspace({ initialState, canAi, canExport }: { initialSt
   );
 }
 
+function SaveStatus({ state }: { state: "saved" | "saving" | "unsaved" | "error" }) {
+  const label = state === "saved" ? "Saved" : state === "saving" ? "Saving" : state === "unsaved" ? "Unsaved changes" : "Save failed";
+  const Icon = state === "saved" ? CheckCircle2 : state === "saving" ? LoaderCircle : state === "error" ? CircleAlert : Save;
+  return (
+    <span role="status" aria-live="polite" aria-label={label} title={label} data-save-state={state} className={`flex shrink-0 items-center gap-1.5 text-xs ${state === "saved" ? "text-success-light" : state === "error" ? "text-danger-light" : "text-muted"}`}>
+      <Icon className={`h-3.5 w-3.5 ${state === "saving" ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden="true" />
+      <span className="hidden md:inline" aria-hidden="true">{label}</span>
+    </span>
+  );
+}
+
 function DesignPanel({ settings, setSettings, onTemplate }: { settings: ResumeBuilderSettings; setSettings: (settings: ResumeBuilderSettings) => void; onTemplate: (id: ResumeBuilderSettings["templateId"]) => void }) {
   const update = <K extends keyof ResumeBuilderSettings>(key: K, value: ResumeBuilderSettings[K]) => setSettings({ ...settings, [key]: value });
   return (
@@ -371,10 +429,21 @@ function DesignPanel({ settings, setSettings, onTemplate }: { settings: ResumeBu
       <h2 className="text-sm font-semibold">Templates</h2>
       <div className="mt-3 grid grid-cols-2 gap-2">
         {RESUME_TEMPLATES.map((template) => (
-          <button type="button" key={template.templateId} onClick={() => onTemplate(template.templateId)} aria-pressed={settings.templateId === template.templateId} className={`min-w-0 rounded-md border p-2 text-left ${settings.templateId === template.templateId ? "border-brand bg-brand/10" : "border-white/10"}`}>
-            <span className="block h-1.5 w-10" style={{ backgroundColor: template.accent }} />
-            <span className="mt-2 block truncate text-[11px] font-medium">{template.label}</span>
-            <span className="mt-1 block truncate text-[9px] text-foreground/35">{template.group}</span>
+          <button type="button" key={template.templateId} onClick={() => onTemplate(template.templateId)} aria-pressed={settings.templateId === template.templateId} title={template.description} className={`min-w-0 rounded-lg border p-2 text-left transition-colors ${settings.templateId === template.templateId ? "border-brand bg-brand/10" : "border-ui bg-control hover:border-ui-strong"}`}>
+            <span className="flex items-center gap-2">
+              <span aria-hidden="true" className="flex aspect-[0.77] w-10 shrink-0 flex-col bg-white p-1 shadow-sm">
+                <span className="mx-auto h-0.5 w-4" style={{ backgroundColor: template.accent }} />
+                <span className="mt-1 h-px w-full bg-slate-300" />
+                <span className="mt-1 h-px w-4/5 bg-slate-200" />
+                <span className="mt-1.5 h-0.5 w-full" style={{ backgroundColor: template.accent }} />
+                <span className="mt-1 h-px w-full bg-slate-200" />
+                <span className="mt-1 h-px w-3/4 bg-slate-200" />
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-medium">{template.label}</span>
+                <span className="mt-1 block truncate text-[11px] text-muted">{template.group}</span>
+              </span>
+            </span>
           </button>
         ))}
       </div>
@@ -394,7 +463,7 @@ function DesignPanel({ settings, setSettings, onTemplate }: { settings: ResumeBu
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="grid grid-cols-[75px_1fr] items-center gap-2 text-[11px] text-foreground/45"><span>{label}</span>{children}</label>; }
+function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="grid grid-cols-[75px_1fr] items-center gap-2 text-xs text-muted"><span>{label}</span>{children}</label>; }
 
 function VariantComparison({ detail, onClose }: { detail: Record<string, unknown>; onClose: () => void }) {
   const comparison = detail.comparison && typeof detail.comparison === "object" ? detail.comparison as Record<string, unknown> : {};

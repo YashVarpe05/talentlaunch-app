@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
 import { recordAdminAudit } from "./admin-config";
-import { AI_PROMPTS, clearAiPromptRegistryCache, promptContentHash, syncAiPromptRegistry, type AiPromptId } from "./ai-prompt-registry";
+import { AI_PROMPTS, clearAiPromptRegistryCache, promptContentHash, resolveRegisteredPrompt, syncAiPromptRegistry, type AiPromptId } from "./ai-prompt-registry";
 import { encryptConfigSecret } from "./config-crypto";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { isMissingSchemaError } from "./supabase-errors";
@@ -201,6 +201,11 @@ export async function recordAiFeedback(input: { userId: string; feature: unknown
     promptVersion = linked.data.prompt_version == null ? null : Number(linked.data.prompt_version);
     experimentId = linked.data.prompt_experiment_id ? String(linked.data.prompt_experiment_id) : null;
     promptVariant = linked.data.prompt_variant ? String(linked.data.prompt_variant) : null;
+  } else if (promptId) {
+    const selection = await resolveRegisteredPrompt(promptId as AiPromptId, input.userId);
+    promptVersion = selection.version;
+    experimentId = selection.experimentId;
+    promptVariant = selection.variant;
   }
   if (promptId && !(promptId in AI_PROMPTS)) throw new Error("AI request prompt is not registered.");
   const corrected = clean(input.correctedValue, 8_000);
@@ -276,7 +281,7 @@ export async function activatePromptVersion(adminUserId: string, input: { prompt
   if (!(promptId in AI_PROMPTS) || !Number.isInteger(version) || version < 1) return { ok: false, error: "Prompt version is invalid." };
   const supabase = getSupabaseAdmin();
   if (!supabase) return { ok: false, error: "AI prompt storage is unavailable." };
-  await syncAiPromptRegistry();
+  if (!(await syncAiPromptRegistry())) return { ok: false, error: "AI prompt registry could not be synchronized." };
   const [current, target] = await Promise.all([
     supabase.from("ai_prompts").select("active_version").eq("prompt_id", promptId).maybeSingle(),
     supabase.from("ai_prompt_versions").select("version").eq("prompt_id", promptId).eq("version", version).maybeSingle(),

@@ -259,12 +259,12 @@ export function DocumentEditor({
 
   return (
     <div
-      className="w-full max-w-full overflow-hidden rounded-[18px] border border-white/10 bg-[#f4f7fb] p-3 shadow-[0_24px_70px_rgba(0,0,0,0.28)]"
+      className="w-full max-w-full overflow-hidden rounded-lg border border-white/10 bg-[#f4f7fb] p-3 shadow-[0_16px_48px_rgba(0,0,0,0.24)]"
       data-testid="resume-document-editor"
     >
       <EditorToolbar editor={editor} busy={busy} canAi={canAi} aiLabel={aiPreset.label} onImprove={improveCurrentLine} onError={onError} />
       {pendingLine && (
-        <div className="mb-3 grid gap-2 rounded-xl border border-blue-200 bg-white p-3 text-slate-700 sm:grid-cols-2" data-testid="editor-line-suggestion">
+        <div className="mb-3 grid gap-2 rounded-md border border-blue-200 bg-white p-3 text-slate-700 sm:grid-cols-2" data-testid="editor-line-suggestion">
           <div><p className="text-[10px] font-semibold uppercase tracking-wider text-rose-600">Current</p><p className="mt-1 text-xs leading-relaxed">{pendingLine.before}</p></div>
           <div><p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">Suggested</p><p className="mt-1 text-xs leading-relaxed">{pendingLine.after}</p></div>
           <div className="flex justify-end gap-2 sm:col-span-2">
@@ -310,7 +310,7 @@ function EditorToolbar({
 }) {
   const disabled = !editor;
   return (
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-slate-700">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-slate-700">
       <div className="flex flex-wrap items-center gap-1">
         <ToolbarButton
           label="Name heading"
@@ -404,7 +404,7 @@ function EditorToolbar({
         type="button"
         onClick={onImprove}
         disabled={disabled || busy || !canAi}
-        className="inline-flex items-center gap-2 rounded-full border border-blue-500/20 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-45"
+        className="inline-flex items-center gap-2 rounded-md border border-blue-500/20 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-45"
       >
         <Sparkles className="h-3.5 w-3.5" />
         {busy ? "Improving..." : aiLabel}
@@ -447,9 +447,9 @@ function ToolbarButton({
 
 function fontFamilyFor(font: EditorFont): string {
   if (font === "verdanaSans") return "Verdana, Arial, sans-serif";
-  if (font === "verdanaSerif") return "Verdana, Georgia, serif";
+  if (font === "verdanaSerif") return "Georgia, 'Times New Roman', serif";
   if (font === "roboto") return "Roboto, Arial, Helvetica, sans-serif";
-  return "Georgia, 'Times New Roman', serif";
+  return "'Droid Sans', Arial, Helvetica, sans-serif";
 }
 
 function paddingFor(margin: EditorMargin, density: EditorDensity): string {

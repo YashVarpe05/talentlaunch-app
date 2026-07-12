@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 
 import { readApiJson, withApiContract } from "@/lib/api-contract";
 import { updateLinkedInContentPost } from "@/lib/linkedin-publishing";
-import { getAuthUserId } from "@/lib/server-auth";
+import { requireFeature } from "@/lib/users";
 
 async function PATCHHandler(req: Request, context: { params: Promise<{ id: string }> }) {
-  const userId = await getAuthUserId();
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const gate = await requireFeature("linkedin", req);
+  if (gate.response) return gate.response;
+  const userId = gate.user.id;
   const { id } = await context.params;
   const body = await readApiJson(req, 8_192);
   const action = body.action === "publish" ? "publish" : body.action === "cancel" ? "cancel" : "update";

@@ -13,10 +13,11 @@ test("Billing checkout flow and feature gating validation", async ({ page, conte
   // Ensure user is on free plan: visit LinkedIn page which should be locked
   await gotoWithDevRetry(page, "/dashboard/linkedin");
   await page.waitForLoadState("networkidle");
-  await expect(page.locator("text=Unlock LinkedIn →")).toBeVisible();
+  const unlockLink = page.getByRole("link", { name: "Unlock LinkedIn", exact: true });
+  await expect(unlockLink).toBeVisible();
 
   // Click on Unlock which should redirect to Billing page
-  await page.click("text=Unlock LinkedIn →");
+  await unlockLink.click();
   await page.waitForURL("**/dashboard/billing");
   await page.waitForLoadState("networkidle");
   await expect(page.locator("h1")).toContainText("Billing");
@@ -36,8 +37,8 @@ test("Billing checkout flow and feature gating validation", async ({ page, conte
 
   // Now that the plan is upgraded, visit LinkedIn page again. It should be unlocked!
   await gotoWithDevRetry(page, "/dashboard/linkedin");
-  await expect(page.locator("text=LinkedIn optimization")).toBeVisible();
-  await expect(page.locator("text=Unlock LinkedIn →")).not.toBeVisible();
+  await expect(page.getByRole("heading", { name: "LinkedIn optimization" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Unlock LinkedIn", exact: true })).not.toBeVisible();
   await expect(page.getByRole("textbox", { name: "LinkedIn profile URL (optional)" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Analyze my profile" })).toBeDisabled();
 });

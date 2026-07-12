@@ -3,7 +3,7 @@ import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
 import { isUsingMockAi } from "@/lib/ai";
 import { LinkedInFlow } from "@/components/linkedin/linkedin-flow";
 import { getCurrentBaseResumeLinkedInUrl } from "@/lib/base-resume";
-import { getLatestLinkedInAnalysis } from "@/lib/linkedin-repository";
+import { listLinkedInAnalysisHistory } from "@/lib/linkedin-repository";
 
 export const metadata = {
   title: "LinkedIn Optimization",
@@ -14,15 +14,16 @@ export default async function LinkedInPage() {
   const user = await ensureAppUser();
   const canUse = await appUserAllowsConfiguredFeature(user, "linkedin");
   const usingMockAi = await isUsingMockAi();
-  const [initialProfileUrl, initialResult] = user
+  const [initialProfileUrl, initialHistory] = user
     ? await Promise.all([
         getCurrentBaseResumeLinkedInUrl(user.id),
-        canUse ? getLatestLinkedInAnalysis(user.id) : Promise.resolve(null),
+        canUse ? listLinkedInAnalysisHistory(user.id, 6) : Promise.resolve([]),
       ])
-    : [null, null];
+    : [null, []];
+  const initialResult = initialHistory[0] ?? null;
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto max-w-5xl">
       <div className="flex items-center gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">LinkedIn optimization</h1>
         <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-foreground/40">
@@ -42,18 +43,18 @@ export default async function LinkedInPage() {
             href="/dashboard/billing"
             className="mt-4 inline-block rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
           >
-            Unlock LinkedIn →
+            Unlock LinkedIn
           </Link>
         </div>
       ) : (
         <>
           {usingMockAi && (
             <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
-              Dev mode — analysis uses the built-in mock engine. Configure an enabled provider and model in Admin → AI for generated analysis.
+              Dev mode - analysis uses the built-in deterministic engine. Configure an enabled provider and model in Admin &gt; AI for generated rewrites.
             </p>
           )}
           <div className="mt-8">
-            <LinkedInFlow initialProfileUrl={initialProfileUrl ?? ""} initialResult={initialResult} />
+            <LinkedInFlow initialProfileUrl={initialProfileUrl ?? ""} initialResult={initialResult} initialHistory={initialHistory} />
           </div>
         </>
       )}

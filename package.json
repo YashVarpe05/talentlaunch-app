@@ -27,6 +27,7 @@
     "test:db-readiness": "tsx tests/checker-db-readiness.ts",
     "test:security": "tsx --require ./tests/_stub-server-only.cjs tests/production-readiness.ts && tsx --require ./tests/_stub-server-only.cjs tests/telemetry-privacy.ts",
     "qa:checker-db": "tsx scripts/check-resume-checker-db-readiness.ts",
+    "qa:linkedin-calibration": "tsx --require ./tests/_stub-server-only.cjs scripts/calibrate-linkedin.ts",
     "qa:providers": "tsx scripts/check-provider-readiness.ts",
     "qa:db": "tsx --require ./tests/_stub-server-only.cjs tests/_integration.ts",
     "qa:loop": "tsx --require ./tests/_stub-server-only.cjs tests/_loop-quality.ts",

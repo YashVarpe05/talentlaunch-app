@@ -161,7 +161,7 @@ function inline(text: string, boldFamily: string): React.ReactNode[] {
 }
 
 function fontFamilyFor(font: ResolvedPdfOptions["font"]) {
-  if (font === "droid" || font === "verdanaSerif") {
+  if (font === "verdanaSerif") {
     return { regular: "Times-Roman", bold: "Times-Bold" };
   }
   return { regular: "Helvetica", bold: "Helvetica-Bold" };

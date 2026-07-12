@@ -136,7 +136,10 @@ export async function createLinkedInContentPost(input: {
   if (scheduledAt && (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() < Date.now() + 5 * 60_000 || scheduledAt.getTime() > Date.now() + 90 * 86400_000)) {
     return { ok: false, error: "Scheduled time must be between 5 minutes and 90 days from now." };
   }
-  const evidence = [...new Set((input.evidence ?? []).map((item) => item.replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 12);
+  const evidence = [...new Set((input.evidence ?? [])
+    .map((item) => item.replace(/\s+/g, " ").trim().slice(0, 500))
+    .filter(Boolean))]
+    .slice(0, 12);
   const supabase = getSupabaseAdmin();
   if (!supabase) return { ok: false, error: "LinkedIn content storage is unavailable." };
   const { data, error } = await supabase.from("linkedin_content_posts").insert({

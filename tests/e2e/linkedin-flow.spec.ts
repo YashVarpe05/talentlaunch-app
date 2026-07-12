@@ -22,10 +22,14 @@ test("LinkedIn data export produces an optimization report", async ({ page, cont
 
   await expect(page.getByText("LinkedIn data export", { exact: true })).toBeVisible({ timeout: 45_000 });
   await expect(page.getByText(/1 positions · 5 skills · 1 projects/)).toBeVisible();
-  await expect(page.getByText("Suggested headline", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Paste-ready profile improvements", exact: true })).toBeVisible();
   await expect(page.getByText("Optimization checklist", { exact: true })).toBeVisible();
-  await expect(page.getByText("Professional branding", { exact: true })).toBeVisible();
+  await expect(page.getByText(/not an official LinkedIn score/i)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Professional branding", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Path to 90+", exact: true })).toBeVisible();
   await expect(page.getByText("Skill verification", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Analysis history", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Mark Headline rewrite helpful")).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   const hasHorizontalOverflow = await page.evaluate(
@@ -61,8 +65,8 @@ Resume Workbench
 Built an ATS checker and editor.`);
   await page.getByRole("button", { name: "Analyze my profile" }).click();
 
-  await expect(page.getByText("Manual profile", { exact: true })).toBeVisible({ timeout: 45_000 });
-  await expect(page.getByText("Recruiter search visibility", { exact: true })).toBeVisible();
-  await expect(page.getByText("Professional branding roadmap", { exact: true })).toBeVisible();
+  await expect(page.getByText("Manual profile", { exact: true }).first()).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByRole("heading", { name: "Recruiter search visibility", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Priority improvement roadmap", exact: true })).toBeVisible();
   await expect(page.getByText(/never overwrites your Base Resume/i)).toBeVisible();
 });

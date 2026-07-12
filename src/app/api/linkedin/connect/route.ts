@@ -2,14 +2,15 @@ import { NextResponse } from "next/server";
 
 import { withApiContract } from "@/lib/api-contract";
 import { linkedinAuthorizationUrl, linkedinCallbackUrl, makeLinkedInOAuthState } from "@/lib/linkedin-publishing";
-import { getAuthUserId } from "@/lib/server-auth";
 import { enforceFixedWindowLimit } from "@/lib/usage";
+import { requireFeature } from "@/lib/users";
 
 export const runtime = "nodejs";
 
 async function GETHandler(req: Request) {
-  const userId = await getAuthUserId();
-  if (!userId) return NextResponse.redirect(new URL("/sign-in", req.url));
+  const gate = await requireFeature("linkedin", req);
+  if (gate.response) return gate.response;
+  const userId = gate.user.id;
   const limited = await enforceFixedWindowLimit(userId, "linkedin_connect", 10, 60 * 60);
   if (limited) return limited;
   try {

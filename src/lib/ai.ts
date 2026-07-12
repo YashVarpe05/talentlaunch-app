@@ -79,7 +79,7 @@ import {
   type ResumeImprovementSuggestion,
 } from "./resume-improvement";
 import { parseStructuredAiResponse } from "./ai-json";
-import { promptBlock } from "./ai-prompt";
+import { compactAiContext, promptBlock } from "./ai-prompt";
 import { registeredPrompt } from "./ai-prompt-registry";
 import { isLocalPlaywrightRuntime } from "./runtime-mode";
 
@@ -149,28 +149,43 @@ const OPTIMIZE_RESULT_SCHEMA = {
 const LINKEDIN_RESULT_SCHEMA = {
   type: "object",
   properties: {
-    score: { type: "number" },
-    verdict: { type: "string", description: "Short label, max 5 words." },
+    score: { type: "number", minimum: 0, maximum: 100, description: "Return the supplied deterministic score unchanged." },
+    verdict: { type: "string", maxLength: 60, description: "Short label of 2-5 words consistent with the fixed score." },
     checklist: {
       type: "array",
+      maxItems: 6,
       items: {
         type: "object",
         properties: {
           section: { type: "string", enum: ["Headline", "About", "Skills", "Keywords", "Experience"] },
           priority: { type: "string", enum: ["high", "medium", "low"] },
-          issue: { type: "string" },
-          suggestion: { type: "string" },
+          issue: { type: "string", maxLength: 300 },
+          suggestion: { type: "string", maxLength: 1_200 },
         },
         required: ["section", "priority", "issue", "suggestion"],
         additionalProperties: false,
       },
     },
-    suggested_headline: { type: "string" },
-    suggested_about: { type: "string" },
-    missing_keywords: { type: "array", items: { type: "string" } },
-    post_ideas: { type: "array", items: { type: "string" } },
+    suggested_headline: { type: "string", maxLength: 220 },
+    suggested_about: { type: "string", maxLength: 1_500 },
+    missing_keywords: { type: "array", maxItems: 12, items: { type: "string", maxLength: 80 } },
+    post_ideas: { type: "array", maxItems: 3, items: { type: "string", maxLength: 320 } },
+    experience_rewrites: {
+      type: "array",
+      maxItems: 3,
+      items: {
+        type: "object",
+        properties: {
+          source: { type: "string", maxLength: 600 },
+          rewrite: { type: "string", maxLength: 800 },
+          reason: { type: "string", maxLength: 240 },
+        },
+        required: ["source", "rewrite", "reason"],
+        additionalProperties: false,
+      },
+    },
   },
-  required: ["score", "verdict", "checklist", "suggested_headline", "suggested_about", "missing_keywords", "post_ideas"],
+  required: ["score", "verdict", "checklist", "suggested_headline", "suggested_about", "missing_keywords", "post_ideas", "experience_rewrites"],
   additionalProperties: false,
 } as const;
 
@@ -639,6 +654,9 @@ export type LinkedInInput = {
   profileText: string;
   resumeText?: string;
   githubEvidence?: string;
+  deterministicScore?: number;
+  deterministicBreakdown?: LinkedInBreakdownRow[];
+  deterministicContext?: string;
 };
 
 export type LinkedInChecklistItem = {
@@ -660,30 +678,45 @@ export type LinkedInResult = {
   checks?: LinkedInCheck[];
   // Taplio-style content strategy: post ideas grounded in real projects.
   post_ideas?: string[];
+  experience_rewrites?: Array<{
+    source: string;
+    rewrite: string;
+    reason: string;
+  }>;
+  generation?: {
+    mode: "ai" | "deterministic";
+    warning?: string;
+  };
 };
 
 export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInResult> {
-  const evidenceSkills = unique(findSkills(`${input.profileText}\n${input.resumeText ?? ""}\n${input.githubEvidence ?? ""}`));
+  const evidenceSkills = unique(findSkills(`${input.resumeText ?? ""}\n${input.githubEvidence ?? ""}`));
 
   // Structural scoring is deterministic in every mode. AI only enriches the
   // wording, so provider changes cannot alter the audit itself.
   const audit = auditLinkedIn(input.profileText, evidenceSkills);
   if (isLocalPlaywrightRuntime()) {
-    return { ...buildDevelopmentLinkedInResult(input), score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
+    return finalizeLinkedInResult(buildDevelopmentLinkedInResult(input), input, audit, "deterministic");
   }
-  const serviceResult = await requestAiService<LinkedInResult>(
-    "/linkedin/analyze",
-    {
-      profile_text: input.profileText,
-      resume_text: input.resumeText ?? "",
-      github_evidence: input.githubEvidence ?? "",
-      analysis_mode: "evidence_based",
-    },
-    "/linkedin/analyze",
-    LINKEDIN_RESULT_SCHEMA,
-  );
-  if (serviceResult) {
-    return { ...serviceResult, score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
+  let generationWarning: string | undefined;
+  try {
+    const serviceResult = await requestAiService<LinkedInResult>(
+      "/linkedin/analyze",
+      {
+        profile_text: compactAiContext(sanitizeLinkedInPromptEvidence(input.profileText), 30_000),
+        resume_text: compactAiContext(sanitizeLinkedInPromptEvidence(input.resumeText ?? ""), 12_000),
+        github_evidence: compactAiContext(sanitizeLinkedInPromptEvidence(input.githubEvidence ?? ""), 4_000),
+        deterministic_context: input.deterministicContext ? compactAiContext(sanitizeLinkedInPromptEvidence(input.deterministicContext), 16_000) : undefined,
+        deterministic_score: input.deterministicScore ?? audit.score,
+        analysis_mode: "evidence_based",
+      },
+      "/linkedin/analyze",
+      LINKEDIN_RESULT_SCHEMA,
+    );
+    if (serviceResult) return finalizeLinkedInResult(serviceResult, input, audit, "ai");
+  } catch (error) {
+    console.error("[ai] LinkedIn AI service failed; returning deterministic analysis", error);
+    generationWarning = "AI rewriting is temporarily unavailable; deterministic analysis is complete.";
   }
   // Deterministic audit runs first in every mode: the score, breakdown and
   // structural checks never depend on the LLM (consistent, instant, free) —
@@ -691,15 +724,19 @@ export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInRes
   if (await isLlmConfigured()) {
     try {
       const llm = await llmAnalyzeLinkedIn(input, audit);
-      return { ...llm, score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
-    } catch (e) {
-      console.error("[ai] LLM LinkedIn analysis failed:", e);
-      throw new AiBusyError(); // paid feature: retry beats placeholder output
+      return finalizeLinkedInResult(llm, input, audit, "ai");
+    } catch (error) {
+      console.error("[ai] LLM LinkedIn analysis failed; returning deterministic analysis", error);
+      generationWarning = "AI rewriting is temporarily unavailable; deterministic analysis is complete.";
     }
   }
-  if (!developmentFallbackAllowed()) throw new AiBusyError();
-  const fallback = buildDevelopmentLinkedInResult(input);
-  return { ...fallback, score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
+  return finalizeLinkedInResult(
+    buildDevelopmentLinkedInResult(input),
+    input,
+    audit,
+    "deterministic",
+    generationWarning,
+  );
 }
 
 function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
@@ -721,8 +758,11 @@ function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
   const missingKw = missing.slice(0, 8);
   const topSkills = unique([...profileSkills, ...externalEvidenceSkills]).slice(0, 5);
 
-  const suggested_headline = `${title} | ${topSkills.slice(0, 3).join(" · ")} | Open to opportunities`;
-  const suggested_about = `Aspiring ${title} with profile evidence in ${(profileSkills.length ? profileSkills : topSkills).slice(0, 4).join(", ")}. I focus on building clear, reliable software and documenting the work behind it. I am currently strengthening ${missing.slice(0, 3).join(", ") || "role-relevant technical skills"} and looking for opportunities to apply verified project and experience evidence.`;
+  const suggested_headline = [title, topSkills.slice(0, 3).join(" · ")].filter(Boolean).join(" | ");
+  const coreSkills = (profileSkills.length ? profileSkills : topSkills).slice(0, 4);
+  const suggested_about = parsed.summary.length >= 150
+    ? parsed.summary
+    : `I build reliable software using ${coreSkills.join(", ") || "the technical skills shown in my profile"}. ${parsed.experienceCount ? `My profile includes ${parsed.experienceCount} dated experience ${parsed.experienceCount === 1 ? "entry" : "entries"} with supporting detail.` : "I am documenting my work through clear project and experience evidence."} I am currently strengthening ${missing.slice(0, 3).join(", ") || "the depth and clarity of that evidence"}.`;
 
   const checklist: LinkedInChecklistItem[] = [];
   if (!headlineIsSpecific) {
@@ -760,7 +800,7 @@ function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
 
   return {
     score,
-    verdict: score >= 75 ? "Strong profile" : score >= 50 ? "Decent — close the gaps" : "Needs work",
+    verdict: score >= 75 ? "Strong profile" : score >= 50 ? "Solid foundation" : "Needs focused improvements",
     checklist,
     suggested_headline,
     suggested_about,
@@ -770,6 +810,7 @@ function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
       `A behind-the-scenes look at a project where I used ${topSkills.slice(0, 3).join(", ") || "my core technical skills"}, focusing on the problem, decisions, and evidence rather than hype.`,
       `What I am learning next to grow toward ${title}, based on the gaps between my current project evidence and the roles I want.`,
     ],
+    experience_rewrites: [],
   };
 }
 
@@ -778,6 +819,88 @@ function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
 // Phase 6: becomes an in-house LLM call (same signature); until then the
 // mock interpolates a professional README from the project metadata.
 // ─────────────────────────────────────────────────────────────────────
+
+export function finalizeLinkedInResult(
+  candidate: LinkedInResult,
+  input: LinkedInInput,
+  audit: ReturnType<typeof auditLinkedIn>,
+  mode: "ai" | "deterministic",
+  warning?: string,
+): LinkedInResult {
+  const fallback = buildDevelopmentLinkedInResult(input);
+  const evidenceText = [input.profileText, input.resumeText, input.githubEvidence, input.deterministicContext]
+    .filter(Boolean)
+    .join("\n");
+  const allowedSkills = unique(findSkills(evidenceText));
+  const independentlySupported = unique(findSkills(`${input.resumeText ?? ""}\n${input.githubEvidence ?? ""}`));
+  const supportedMissing = independentlySupported.filter((skill) => !textHasSkill(input.profileText, skill)).slice(0, 12);
+
+  const clean = (value: string, maxLength: number) => value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLength);
+  const grounded = (value: string) => {
+    const unsupportedSkill = findSkills(value).some((skill) => !allowedSkills.some((allowed) => textHasSkill(allowed, skill) || textHasSkill(skill, allowed)));
+    const unsupportedNumber = value.match(/\b\d+(?:[.,]\d+)?%?\b/g)?.some((number) => !evidenceText.includes(number)) ?? false;
+    const authorityClaims = value.match(/\b(?:founded|founder|led|leader|managed|manager|director|head|architect|expert|owned)\b/gi) ?? [];
+    const unsupportedAuthority = authorityClaims.some((claim) => !new RegExp(`\\b${claim}\\b`, "i").test(evidenceText));
+    return !unsupportedSkill && !unsupportedNumber && !unsupportedAuthority;
+  };
+
+  const candidateHeadline = clean(candidate.suggested_headline, 220)
+    .replace(/\s*[|·-]\s*(?:open to (?:work|opportunities)|seeking opportunities).*$/i, "")
+    .trim();
+  const candidateAbout = clean(candidate.suggested_about, 1_500);
+  const suggestedHeadline = candidateHeadline && grounded(candidateHeadline) ? candidateHeadline : fallback.suggested_headline;
+  const suggestedAbout = candidateAbout && grounded(candidateAbout) ? candidateAbout : fallback.suggested_about;
+
+  const seenChecklist = new Set<string>();
+  const checklist = candidate.checklist.flatMap((item) => {
+    const issue = clean(item.issue, 300);
+    const suggestion = clean(item.suggestion, 1_200);
+    const key = `${item.section}:${issue.toLowerCase()}`;
+    if (!issue || !suggestion || !grounded(suggestion) || seenChecklist.has(key)) return [];
+    seenChecklist.add(key);
+    return [{ ...item, issue, suggestion }];
+  }).slice(0, 6);
+
+  const postIdeas = unique([...(candidate.post_ideas ?? []), ...(fallback.post_ideas ?? [])]
+    .map((idea) => clean(idea, 320))
+    .filter((idea) => idea && grounded(idea)))
+    .slice(0, 3);
+  const experienceRewrites = (candidate.experience_rewrites ?? []).flatMap((item) => {
+    const source = clean(item.source, 600);
+    const rewrite = clean(item.rewrite, 800);
+    const reason = clean(item.reason, 240);
+    if (!source || !rewrite || !reason || !evidenceText.includes(source) || !grounded(rewrite)) return [];
+    return [{ source, rewrite, reason }];
+  }).slice(0, 3);
+  const deterministicScore = Math.max(0, Math.min(100, Math.round(input.deterministicScore ?? audit.score)));
+  const verdict = deterministicScore >= 80
+    ? "Strong professional profile"
+    : deterministicScore >= 60
+      ? "Solid profile foundation"
+      : "Needs focused improvements";
+
+  return {
+    score: deterministicScore,
+    verdict,
+    checklist: checklist.length ? checklist : fallback.checklist.slice(0, 6),
+    suggested_headline: suggestedHeadline,
+    suggested_about: suggestedAbout,
+    missing_keywords: supportedMissing,
+    breakdown: input.deterministicBreakdown ?? audit.breakdown,
+    checks: audit.checks,
+    post_ideas: postIdeas.length === 3 ? postIdeas : fallback.post_ideas,
+    experience_rewrites: experienceRewrites,
+    generation: { mode, ...(warning ? { warning } : {}) },
+  };
+}
+
+function sanitizeLinkedInPromptEvidence(value: string): string {
+  return value.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
 
 export type ReadmeInput = {
   name: string;
@@ -909,26 +1032,23 @@ async function llmAnalyzeLinkedIn(
     agent: "linkedin",
     ...registeredPrompt("linkedin.analyze"),
     prompt: [
-      promptBlock("linkedin_profile", input.profileText, 20_000),
-      input.resumeText ? promptBlock("authoritative_base_resume", input.resumeText, 14_000) : "",
-      input.githubEvidence ? promptBlock("github_public_evidence", input.githubEvidence, 4_000) : "",
-      promptBlock("deterministic_audit", failedChecks.length ? failedChecks.join("\n") : "All structural checks passed.", 5_000),
-      "Infer professional positioning from the supplied evidence. Do not optimize for an unstated role. Return a 0-100 score; a verdict of at most 5 words; a prioritized checklist; a headline under 220 characters; a 3-5 sentence About; evidence-backed missing keywords; and exactly 3 grounded post ideas.",
+      promptBlock("linkedin_profile_draft", sanitizeLinkedInPromptEvidence(input.profileText), 12_000),
+      input.deterministicContext
+        ? promptBlock("verified_analysis_context", sanitizeLinkedInPromptEvidence(input.deterministicContext), 16_000)
+        : input.resumeText
+          ? promptBlock("authoritative_base_resume", sanitizeLinkedInPromptEvidence(input.resumeText), 8_000)
+          : "",
+      !input.deterministicContext && input.githubEvidence ? promptBlock("github_public_evidence", sanitizeLinkedInPromptEvidence(input.githubEvidence), 3_000) : "",
+      promptBlock(
+        "deterministic_audit",
+        `Fixed score: ${input.deterministicScore ?? audit.score}/100\n${failedChecks.length ? failedChecks.join("\n") : "All structural checks passed."}`,
+        3_500,
+      ),
+      "Improve only the supplied LinkedIn draft. Follow the source authority and output rules from the system instruction. Return the fixed score unchanged.",
     ].filter(Boolean).join("\n\n"),
     schema: LINKEDIN_RESULT_SCHEMA,
     maxTokens: 2_200,
   });
-  // JSON schema can't express min/max — clamp so a model returning 0.82 or
-  // 9.2/10 can't render as "1 / 100" in the gauge.
-  const raw = result.score;
-  const normalized = raw > 0 && raw <= 1 ? raw * 100 : raw;
-  result.score = Math.max(0, Math.min(100, Math.round(normalized)));
-  // The verdict renders as an <h2> page title — if the model ignores the
-  // 5-word instruction and writes a paragraph, keep only the first clause.
-  if (result.verdict.length > 60) {
-    const clause = result.verdict.split(/[.;—–]/)[0]?.trim() ?? result.verdict;
-    result.verdict = clause.length > 60 ? `${clause.slice(0, 57).trimEnd()}…` : clause;
-  }
   return result;
 }
 

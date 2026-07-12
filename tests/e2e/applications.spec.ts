@@ -22,18 +22,16 @@ test("application CRUD hands the selected JD to Resume Checker", async ({ page, 
   await expect(page.getByRole("heading", { name: `${COMPANY} — ${ROLE}` })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("link", { name: "Use in Resume Checker" }).click();
   await expect(page).toHaveURL(/\/dashboard\/checker\?applicationId=/, { timeout: 30_000 });
-  await expect(page.getByTestId("checker-application-jd-card")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("checker-application-jd-card")).toContainText(COMPANY);
-  await expect(page.getByTestId("checker-application-jd-card")).toContainText(ROLE);
+  const applicationJdCard = page.getByTestId("checker-application-jd-card");
+  await expect(applicationJdCard).toBeVisible({ timeout: 30_000 });
+  await expect(applicationJdCard).toContainText(COMPANY);
+  await expect(applicationJdCard).toContainText(ROLE);
 
   await page.getByRole("button", { name: "Use This JD" }).click();
-  await expect(
-    page.getByText("Currently using this JD for ATS analysis, keyword matching, scoring, and suggestions.", {
-      exact: true,
-    }),
-  ).toBeVisible();
+  await expect(applicationJdCard).toContainText("Currently selected");
+  await expect(page.getByRole("button", { name: "JD selected" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Upload Different JD" }).click();
+  await page.getByRole("button", { name: "Use a different JD" }).click();
   await expect(page.getByTestId("checker-target-role")).toBeVisible();
   await expect(page.getByTestId("checker-job-description")).toBeVisible();
   await page.getByTestId("checker-target-role").fill("Platform Engineer");

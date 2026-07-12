@@ -40,5 +40,18 @@ const workspace = fs.readFileSync(path.join(process.cwd(), "src/components/resum
 assert.match(workspace, /TALENT LAUNCH PREVIEW/);
 assert.match(workspace, /if \(!canExport\) event\.preventDefault\(\)/);
 assert.match(workspace, /disabled=\{busy \|\| !canExport\}/);
+assert.match(workspace, /Builder workspace views/);
+assert.match(workspace, /Unsaved changes/);
+assert.match(workspace, /warnBeforeUnsavedExit/);
+assert.match(workspace, /aspect-\[0\.77\]/);
+assert.match(workspace, /data-save-state=\{state\}/);
+
+const editor = fs.readFileSync(path.join(process.cwd(), "src/components/resume/document-editor.tsx"), "utf8");
+assert.match(editor, /font === "verdanaSerif"\) return "Georgia/);
+assert.match(editor, /return "'Droid Sans', Arial, Helvetica, sans-serif"/);
+
+const pdf = fs.readFileSync(path.join(process.cwd(), "src/lib/resume-pdf.tsx"), "utf8");
+assert.match(pdf, /if \(font === "verdanaSerif"\)/);
+assert.doesNotMatch(pdf, /font === "droid" \|\| font === "verdanaSerif"/);
 
 console.log("resume builder onboarding tests passed");

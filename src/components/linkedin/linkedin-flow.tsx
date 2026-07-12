@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Archive, ClipboardPaste, FileText } from "lucide-react";
+import { Archive, ArrowRight, Check, CircleHelp, ClipboardPaste, FileText, History, ShieldCheck, ThumbsDown, ThumbsUp, TrendingUp, X } from "lucide-react";
 import type { LinkedInResult, LinkedInChecklistItem } from "@/lib/ai";
 import type { LinkedInIntelligence, LinkedInImportSource } from "@/lib/linkedin-intelligence";
 import { ScoreGauge } from "@/components/score-gauge";
@@ -14,6 +14,9 @@ import { LinkedInContentStudio } from "./linkedin-content-studio";
 type Status = "idle" | "loading" | "done" | "error";
 
 type LinkedInAnalysisResult = LinkedInResult & {
+  analysisId?: string;
+  analyzedAt?: string;
+  recommendationProgress?: Record<string, { status: RecommendationStatus; updatedAt: string }>;
   source: LinkedInImportSource;
   intelligence: LinkedInIntelligence;
   sourceDetails?: {
@@ -25,12 +28,16 @@ type LinkedInAnalysisResult = LinkedInResult & {
   } | null;
 };
 
+type RecommendationStatus = "pending" | "applied" | "needs_clarification" | "dismissed";
+
 export function LinkedInFlow({
   initialProfileUrl = "",
   initialResult = null,
+  initialHistory = [],
 }: {
   initialProfileUrl?: string;
   initialResult?: LinkedInAnalysisResult | null;
+  initialHistory?: LinkedInAnalysisResult[];
 }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [file, setFile] = useState<File | null>(null);
@@ -40,6 +47,7 @@ export function LinkedInFlow({
   const [status, setStatus] = useState<Status>(initialResult ? "done" : "idle");
   const [error, setError] = useState("");
   const [result, setResult] = useState<LinkedInAnalysisResult | null>(initialResult);
+  const [history, setHistory] = useState<LinkedInAnalysisResult[]>(initialHistory);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -63,6 +71,7 @@ export function LinkedInFlow({
         return;
       }
       setResult(data);
+      setHistory((current) => [data, ...current.filter((item) => item.analysisId !== data.analysisId)].slice(0, 6));
       setStatus("done");
     } catch {
       setError("Network error — please try again.");
@@ -81,11 +90,37 @@ export function LinkedInFlow({
   async function clearSavedAnalysis() {
     const response = await authenticatedFetch("/api/linkedin/analyze", { method: "DELETE" });
     if (!response.ok) throw new Error("Could not clear the saved LinkedIn analysis.");
+    setHistory([]);
     reset();
   }
 
+  async function updateRecommendation(recommendationId: string, recommendationStatus: RecommendationStatus) {
+    if (!result?.analysisId) throw new Error("Save this analysis before updating recommendation progress.");
+    const response = await authenticatedFetch("/api/linkedin/analyze", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ analysisId: result.analysisId, recommendationId, status: recommendationStatus }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error ?? "Could not update recommendation progress.");
+    const applyProgress = (item: LinkedInAnalysisResult) => item.analysisId === result.analysisId
+      ? { ...item, recommendationProgress: data.progress }
+      : item;
+    setResult((current) => current ? applyProgress(current) : current);
+    setHistory((current) => current.map(applyProgress));
+  }
+
   if (status === "done" && result) {
-    return <Results result={result} onReset={reset} onClear={clearSavedAnalysis} />;
+    return (
+      <Results
+        result={result}
+        history={history}
+        onSelectHistory={(analysis) => setResult(analysis)}
+        onUpdateRecommendation={updateRecommendation}
+        onReset={reset}
+        onClear={clearSavedAnalysis}
+      />
+    );
   }
 
   return (
@@ -225,19 +260,35 @@ export function LinkedInFlow({
   );
 }
 
-function Results({ result, onReset, onClear }: { result: LinkedInAnalysisResult; onReset: () => void; onClear: () => Promise<void> }) {
+function Results({
+  result,
+  history,
+  onSelectHistory,
+  onUpdateRecommendation,
+  onReset,
+  onClear,
+}: {
+  result: LinkedInAnalysisResult;
+  history: LinkedInAnalysisResult[];
+  onSelectHistory: (analysis: LinkedInAnalysisResult) => void;
+  onUpdateRecommendation: (recommendationId: string, status: RecommendationStatus) => Promise<void>;
+  onReset: () => void;
+  onClear: () => Promise<void>;
+}) {
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearError, setClearError] = useState("");
+  const summary = result.intelligence.reportSummary;
   return (
     <div className="space-y-6">
       <div className="flex flex-col items-center gap-6 rounded-2xl border border-white/10 bg-white/[0.02] p-6 sm:flex-row">
         <ScoreGauge value={result.score} />
         <div className="flex-1 text-center sm:text-left">
           <p className="text-xs uppercase tracking-wider text-foreground/40">LinkedIn profile score</p>
-          <h2 className="mt-1 text-2xl font-semibold">{result.verdict}</h2>
+          <h2 className="mt-1 text-2xl font-semibold">{summary?.label ?? result.verdict}</h2>
+          {summary && <p className="mt-1 max-w-xl text-sm text-foreground/55">{summary.explanation}</p>}
           <div className="mt-2 flex flex-wrap justify-center gap-2 text-xs sm:justify-start">
             <span className="rounded-full border border-brand/20 bg-brand/10 px-2.5 py-1 text-brand-light">
-              {result.source === "data_export" ? "LinkedIn data export" : result.source === "pdf" ? "Profile PDF" : result.source === "manual" ? "Manual profile" : "Official API"}
+              {result.source === "data_export" ? "LinkedIn data export" : sourceLabel(result.source)}
             </span>
             <span className="rounded-full border border-white/10 px-2.5 py-1 text-foreground/55">
               {Math.round(result.intelligence.confidence * 100)}% confidence
@@ -275,6 +326,30 @@ function Results({ result, onReset, onClear }: { result: LinkedInAnalysisResult;
         </div>
       </div>
 
+      {result.generation?.warning && <Alert tone="warning">{result.generation.warning}</Alert>}
+
+      {summary && <ReportSummary summary={summary} confidence={result.intelligence.confidence} />}
+      {summary && <PathToTarget summary={summary} currentScore={result.score} />}
+
+      <Recommendations
+        recommendations={result.intelligence.recommendations}
+        progress={result.recommendationProgress ?? {}}
+        canUpdate={Boolean(result.analysisId)}
+        onUpdate={onUpdateRecommendation}
+      />
+
+      <div className="space-y-3">
+        <div>
+          <h3 className="text-sm font-semibold">Paste-ready profile improvements</h3>
+          <p className="mt-1 text-xs text-foreground/45">Compare the imported wording with grounded copy that preserves your verified career facts.</p>
+        </div>
+        <RewriteComparison label="Headline" before={result.intelligence.profile.headline ?? "No headline detected"} after={result.suggested_headline} limit={220} analysisId={result.analysisId} suggestionId={result.analysisId ? `${result.analysisId}:headline` : undefined} />
+        <RewriteComparison label="About" before={result.intelligence.profile.about ?? "No About section detected"} after={result.suggested_about} analysisId={result.analysisId} suggestionId={result.analysisId ? `${result.analysisId}:about` : undefined} multiline />
+        {result.experience_rewrites?.map((item, index) => (
+          <RewriteComparison key={`${item.source}-${index}`} label={`Experience rewrite ${index + 1}`} before={item.source} after={item.rewrite} note={item.reason} analysisId={result.analysisId} suggestionId={result.analysisId ? `${result.analysisId}:experience:${index}` : undefined} multiline />
+        ))}
+      </div>
+
       <IntelligenceScores intelligence={result.intelligence} />
       <ProfileSignals intelligence={result.intelligence} />
 
@@ -305,31 +380,6 @@ function Results({ result, onReset, onClear }: { result: LinkedInAnalysisResult;
 
       <SkillVerification intelligence={result.intelligence} />
 
-      {result.intelligence.recommendations.length > 0 && (
-        <div className="space-y-3">
-          <div>
-            <h3 className="text-sm font-semibold">Professional branding roadmap</h3>
-            <p className="mt-1 text-xs text-foreground/45">Evidence-backed changes, ordered by expected impact.</p>
-          </div>
-          {result.intelligence.recommendations.map((item) => (
-            <div key={item.id} className="rounded-2xl border border-white/10 bg-white/[0.02] p-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium">{item.title}</span>
-                <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase ${priorityStyle[item.priority]}`}>{item.priority}</span>
-                <span className="ml-auto text-xs text-emerald-200/70">Up to +{item.scoreImpact} pts</span>
-              </div>
-              <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
-                <div><dt className="text-foreground/35">What</dt><dd className="mt-1 text-foreground/70">{item.what}</dd></div>
-                <div><dt className="text-foreground/35">Why</dt><dd className="mt-1 text-foreground/70">{item.why}</dd></div>
-                <div><dt className="text-foreground/35">How</dt><dd className="mt-1 text-foreground/70">{item.how}</dd></div>
-                <div><dt className="text-foreground/35">Evidence</dt><dd className="mt-1 text-foreground/70">{item.evidence}</dd></div>
-              </dl>
-              {item.requiresClarification && <p className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-2 text-xs text-amber-200">Confirm the missing fact before applying this suggestion.</p>}
-            </div>
-          ))}
-        </div>
-      )}
-
       {result.checks && result.checks.length > 0 && (
         <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
           <h3 className="text-sm font-semibold">Profile structure</h3>
@@ -346,6 +396,10 @@ function Results({ result, onReset, onClear }: { result: LinkedInAnalysisResult;
                     <span className="mt-0.5">⚠</span>
                     <span>
                       {c.label}
+                      {typeof c.earned === "number" && typeof c.max === "number" && (
+                        <span className="ml-1 text-[11px] text-foreground/35">{c.earned}/{c.max} pts</span>
+                      )}
+                      {c.evidence && <span className="block text-xs text-foreground/40">Evidence: {c.evidence}</span>}
                       {c.detail && <span className="block text-xs text-foreground/50">{c.detail}</span>}
                     </span>
                   </span>
@@ -355,9 +409,6 @@ function Results({ result, onReset, onClear }: { result: LinkedInAnalysisResult;
           </ul>
         </div>
       )}
-
-      <CopyCard label="Suggested headline" value={result.suggested_headline} />
-      <CopyCard label="Suggested About" value={result.suggested_about} multiline />
 
       <div className="space-y-3">
         <h3 className="text-sm font-semibold">Optimization checklist</h3>
@@ -374,6 +425,8 @@ function Results({ result, onReset, onClear }: { result: LinkedInAnalysisResult;
           ...result.intelligence.profile.sections.projects.evidence.slice(0, 3),
         ]}
       />
+
+      <AnalysisHistory history={history} current={result} onSelect={onSelectHistory} />
 
       <button
         onClick={onReset}
@@ -400,9 +453,165 @@ function Results({ result, onReset, onClear }: { result: LinkedInAnalysisResult;
       </button>
       {clearError && <Alert tone="danger">{clearError}</Alert>}
       <p className="text-xs text-foreground/40">
-        Sync policy: review required. Talent Launch never overwrites your Base Resume or LinkedIn profile automatically.
+        Sync policy: review required. Talent Launch never overwrites your Base Resume or LinkedIn profile automatically. This analysis does not predict or guarantee LinkedIn search placement.
       </p>
     </div>
+  );
+}
+
+function ReportSummary({ summary, confidence }: { summary: NonNullable<LinkedInIntelligence["reportSummary"]>; confidence: number }) {
+  return (
+    <section aria-label="LinkedIn score summary" className="border-y border-white/10 py-4">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div>
+          <div className="flex items-center gap-2 text-xs text-foreground/45"><TrendingUp className="h-4 w-4 text-emerald-300" />Attainable after top fixes</div>
+          <p className="mt-1 text-xl font-semibold tabular-nums">{summary.projectedScore}<span className="text-sm font-normal text-foreground/35">/100</span></p>
+          <p className="text-xs text-emerald-200/70">Up to +{summary.projectedGain} available points</p>
+        </div>
+        <div>
+          <div className="flex items-center gap-2 text-xs text-foreground/45"><ShieldCheck className="h-4 w-4 text-brand-light" />Scoring signals passed</div>
+          <p className="mt-1 text-xl font-semibold tabular-nums">{summary.passedSignals}<span className="text-sm font-normal text-foreground/35">/{summary.totalSignals}</span></p>
+          <p className="text-xs text-foreground/45">Quality checks passed</p>
+        </div>
+        <div>
+          <p className="text-xs text-foreground/45">Evidence confidence</p>
+          <p className="mt-1 text-xl font-semibold tabular-nums">{Math.round(confidence * 100)}%</p>
+          <p className="text-xs text-foreground/45">Import and cross-platform coverage</p>
+        </div>
+      </div>
+      {summary.strengths.length > 0 && <p className="mt-4 text-xs text-foreground/55">Strongest sections: <span className="text-foreground/80">{summary.strengths.join(", ")}</span></p>}
+      <p className="mt-2 text-xs text-foreground/40">{summary.methodology} {summary.disclaimer}</p>
+    </section>
+  );
+}
+
+function PathToTarget({ summary, currentScore }: { summary: NonNullable<LinkedInIntelligence["reportSummary"]>; currentScore: number }) {
+  const targetScore = summary.targetScore ?? 90;
+  const pointsNeeded = summary.pointsNeeded ?? Math.max(0, targetScore - currentScore);
+  const targetReached = summary.targetReached ?? currentScore >= targetScore;
+  const targetPlan = summary.targetPlan ?? [];
+  const progress = Math.min(100, Math.round(currentScore / targetScore * 100));
+
+  return (
+    <section aria-labelledby="linkedin-target-heading" className="border-b border-white/10 pb-6">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div>
+          <h3 id="linkedin-target-heading" className="flex items-center gap-2 text-sm font-semibold">
+            <TrendingUp className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+            Path to 90+
+          </h3>
+          <p className="mt-1 max-w-2xl text-xs text-foreground/50">
+            The verified score changes only after a fresh LinkedIn PDF or data-export ZIP proves the improvement.
+          </p>
+        </div>
+        <p className="text-sm tabular-nums text-foreground/70">
+          <span className="font-semibold text-foreground">{currentScore}</span> / {targetScore}
+          <span className="ml-2 text-xs text-foreground/45">{targetReached ? "Target verified" : `${pointsNeeded} points remaining`}</span>
+        </p>
+      </div>
+      <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/8" role="progressbar" aria-label="Progress toward a 90 point LinkedIn score" aria-valuemin={0} aria-valuemax={targetScore} aria-valuenow={Math.min(currentScore, targetScore)}>
+        <div className="report-progress h-full rounded-full bg-emerald-400" style={{ width: `${progress}%` }} />
+      </div>
+
+      {targetReached ? (
+        <div className="mt-4 flex items-start gap-2 text-sm text-emerald-200">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <p>90+ is verified. Keep the profile current and reanalyze after meaningful career changes.</p>
+        </div>
+      ) : targetPlan.length ? (
+        <ol className="mt-4 divide-y divide-white/8 border-y border-white/8">
+          {targetPlan.map((step, index) => (
+            <li key={step.checkId} className="grid gap-3 py-4 sm:grid-cols-[2rem_minmax(0,1fr)_auto]">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/8 text-xs tabular-nums text-foreground/65">{index + 1}</span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{step.title}</p>
+                <p className="mt-1 text-xs text-foreground/60">{step.action}</p>
+                <p className="mt-2 text-[11px] text-foreground/40">Evidence: {step.evidence}</p>
+                <p className="mt-1 text-[11px] text-brand-light">Verify: {step.verification}</p>
+              </div>
+              <div className="text-left sm:text-right">
+                <p className="text-xs font-medium tabular-nums text-emerald-200">Up to +{step.points}</p>
+                <p className="mt-1 text-[11px] tabular-nums text-foreground/40">Projects to {step.projectedScore}/100</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="mt-4 text-sm text-foreground/55">Run a fresh analysis to generate the shortest verified path to 90+.</p>
+      )}
+    </section>
+  );
+}
+
+function Recommendations({
+  recommendations,
+  progress,
+  canUpdate,
+  onUpdate,
+}: {
+  recommendations: LinkedInIntelligence["recommendations"];
+  progress: NonNullable<LinkedInAnalysisResult["recommendationProgress"]>;
+  canUpdate: boolean;
+  onUpdate: (recommendationId: string, status: RecommendationStatus) => Promise<void>;
+}) {
+  const [updating, setUpdating] = useState<string | null>(null);
+  const [progressError, setProgressError] = useState("");
+  if (!recommendations.length) return null;
+  return (
+    <section className="space-y-3">
+      <div>
+        <h3 className="text-sm font-semibold">Priority improvement roadmap</h3>
+        <p className="mt-1 text-xs text-foreground/45">Start at the top. Estimated impact reflects related scoring gaps and updates when you run the analysis again.</p>
+      </div>
+      {recommendations.map((item, index) => {
+        const status = progress[item.id]?.status ?? "pending";
+        return <article key={item.id} className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/8 text-xs tabular-nums text-foreground/70">{index + 1}</span>
+            <span className="text-sm font-medium">{item.title}</span>
+            <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase ${priorityStyle[item.priority]}`}>{item.priority}</span>
+            {status !== "pending" && <span className="rounded-full border border-brand/20 bg-brand/10 px-2 py-0.5 text-[10px] uppercase text-brand-light">{status.replaceAll("_", " ")}</span>}
+            <span className="ml-auto text-xs text-emerald-200/70">Up to +{item.scoreImpact} pts</span>
+          </div>
+          <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
+            <div><dt className="text-foreground/35">What</dt><dd className="mt-1 text-foreground/70">{item.what}</dd></div>
+            <div><dt className="text-foreground/35">Why</dt><dd className="mt-1 text-foreground/70">{item.why}</dd></div>
+            <div><dt className="text-foreground/35">How</dt><dd className="mt-1 text-foreground/70">{item.how}</dd></div>
+            <div><dt className="text-foreground/35">Evidence</dt><dd className="mt-1 text-foreground/70">{item.evidence}</dd></div>
+          </dl>
+          {item.requiresClarification && <p className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-2 text-xs text-amber-200">Confirm the missing fact before applying this suggestion.</p>}
+          {canUpdate && <div className="mt-3 flex flex-wrap gap-2 border-t border-white/8 pt-3">
+            {([
+              ["applied", Check, "Mark applied"],
+              ["needs_clarification", CircleHelp, "Needs clarification"],
+              ["dismissed", X, "Dismiss"],
+            ] as const).map(([nextStatus, Icon, label]) => (
+              <button
+                key={nextStatus}
+                type="button"
+                disabled={updating === item.id}
+                aria-pressed={status === nextStatus}
+                onClick={async () => {
+                  setUpdating(item.id);
+                  setProgressError("");
+                  try {
+                    await onUpdate(item.id, status === nextStatus ? "pending" : nextStatus);
+                  } catch (error) {
+                    setProgressError(error instanceof Error ? error.message : "Could not update progress.");
+                  } finally {
+                    setUpdating(null);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50 ${status === nextStatus ? "border-brand/40 bg-brand/15 text-white" : "border-white/10 text-foreground/55 hover:bg-white/5 hover:text-foreground"}`}
+              >
+                <Icon className="h-3.5 w-3.5" />{label}
+              </button>
+            ))}
+          </div>}
+        </article>
+      })}
+      {progressError && <Alert tone="danger">{progressError}</Alert>}
+    </section>
   );
 }
 
@@ -456,18 +665,25 @@ function ProfileSignals({ intelligence }: { intelligence: LinkedInIntelligence }
   const values = [
     ["Profile picture", profile.signals.profilePicture],
     ["Banner", profile.signals.banner],
-    ["Open to Work", profile.signals.openToWork == null ? "unknown" : profile.signals.openToWork ? "yes" : "no"],
-    ["Creator mode", profile.signals.creatorMode == null ? "unknown" : profile.signals.creatorMode ? "yes" : "no"],
   ];
+  const relevantMissing = intelligence.missingSections.filter((section) =>
+    ["experience", "education", "skills", "projects", "featured", "certifications", "recommendations"].includes(section),
+  );
+  const coreGapCount = [
+    !profile.sections.experience.present,
+    !profile.sections.education.present,
+    profile.sections.skills.count < 3,
+    !profile.sections.projects.present && !profile.sections.featured.present,
+  ].filter(Boolean).length;
   return (
     <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h3 className="text-sm font-semibold">Profile completeness signals</h3><p className="mt-1 text-xs text-foreground/40">Visual settings are reported as unknown when the user-provided export does not include them.</p></div>
-        <span className="text-xs text-foreground/45">{intelligence.missingSections.length} missing section(s)</span>
+        <div><h3 className="text-sm font-semibold">Profile completeness signals</h3><p className="mt-1 text-xs text-foreground/40">Visual settings are reported as unknown and are not scored when the user-provided export cannot verify them.</p></div>
+        <span className="text-xs text-foreground/45">{coreGapCount} core gap(s)</span>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         {values.map(([label, value]) => <span key={label} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-foreground/60">{label}: <span className="text-foreground/85">{value}</span></span>)}
-        {intelligence.missingSections.slice(0, 8).map((section) => <span key={section} className="rounded-lg border border-amber-400/20 px-2.5 py-1.5 text-xs text-amber-200/80">Missing {section.replaceAll("_", " ")}</span>)}
+        {relevantMissing.map((section) => <span key={section} className="rounded-lg border border-amber-400/20 px-2.5 py-1.5 text-xs text-amber-200/80">Not detected: {section.replaceAll("_", " ")}</span>)}
       </div>
       {(intelligence.targetKeywords.present.length > 0 || intelligence.targetKeywords.missing.length > 0) && (
         <div className="mt-4 border-t border-white/8 pt-3">
@@ -480,6 +696,77 @@ function ProfileSignals({ intelligence }: { intelligence: LinkedInIntelligence }
       )}
     </div>
   );
+}
+
+function AnalysisHistory({
+  history,
+  current,
+  onSelect,
+}: {
+  history: LinkedInAnalysisResult[];
+  current: LinkedInAnalysisResult;
+  onSelect: (analysis: LinkedInAnalysisResult) => void;
+}) {
+  if (!history.length) return null;
+  const currentIndex = Math.max(0, history.findIndex((item) => item.analysisId === current.analysisId));
+  const previous = history[currentIndex + 1] ?? null;
+  const previousSections = new Map((previous?.intelligence.sectionScores ?? []).map((section) => [section.section, section.score]));
+
+  return (
+    <section className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-brand-light" />Analysis history</h3>
+          <p className="mt-1 text-xs text-foreground/40">Re-analyze after editing LinkedIn to verify which section scores changed.</p>
+        </div>
+        {previous && <span className={`text-sm font-medium tabular-nums ${current.score >= previous.score ? "text-emerald-300" : "text-rose-300"}`}>{formatDelta(current.score - previous.score)} points since previous</span>}
+      </div>
+
+      {previous && current.intelligence.sectionScores?.length ? (
+        <div className="mt-4 grid gap-x-5 gap-y-2 border-y border-white/8 py-3 sm:grid-cols-2 lg:grid-cols-3">
+          {current.intelligence.sectionScores.map((section) => {
+            const oldScore = previousSections.get(section.section);
+            const delta = oldScore == null ? null : section.score - oldScore;
+            return <div key={section.section} className="flex items-center justify-between gap-3 text-xs">
+              <span className="text-foreground/55">{section.section}</span>
+              <span className="tabular-nums text-foreground/80">{section.score}/{section.max}{delta != null && delta !== 0 ? <span className={delta > 0 ? "ml-1 text-emerald-300" : "ml-1 text-rose-300"}>{formatDelta(delta)}</span> : null}</span>
+            </div>;
+          })}
+        </div>
+      ) : null}
+
+      <div className="mt-3 divide-y divide-white/8">
+        {history.map((analysis, index) => {
+          const older = history[index + 1];
+          const delta = older ? analysis.score - older.score : null;
+          const applied = Object.values(analysis.recommendationProgress ?? {}).filter((entry) => entry.status === "applied").length;
+          const selected = analysis.analysisId === current.analysisId;
+          return <div key={analysis.analysisId ?? `${analysis.intelligence.generatedAt}-${index}`} className="flex flex-wrap items-center gap-3 py-3 text-xs">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium text-foreground/80">{formatAnalysisDate(analysis.analyzedAt ?? analysis.intelligence.generatedAt)}</p>
+              <p className="mt-0.5 text-foreground/40">{sourceLabel(analysis.source)}{applied ? ` · ${applied} applied` : ""}</p>
+            </div>
+            <span className="text-base font-semibold tabular-nums">{analysis.score}</span>
+            {delta != null && delta !== 0 && <span className={`min-w-10 tabular-nums ${delta > 0 ? "text-emerald-300" : "text-rose-300"}`}>{formatDelta(delta)}</span>}
+            <button type="button" disabled={selected} onClick={() => onSelect(analysis)} className="rounded-md border border-white/10 px-2.5 py-1.5 text-foreground/60 hover:bg-white/5 disabled:cursor-default disabled:border-brand/20 disabled:bg-brand/10 disabled:text-brand-light">{selected ? "Viewing" : "Open"}</button>
+          </div>;
+        })}
+      </div>
+    </section>
+  );
+}
+
+function formatAnalysisDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Saved analysis" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
+function formatDelta(value: number): string {
+  return value > 0 ? `+${value}` : String(value);
+}
+
+function sourceLabel(source: LinkedInImportSource): string {
+  return source === "data_export" ? "Data export" : source === "pdf" ? "Profile PDF" : source === "manual" ? "Manual profile" : "Official API";
 }
 
 function comparisonLabel(kind: LinkedInIntelligence["comparison"][number]["kind"]): string {
@@ -512,14 +799,78 @@ function ChecklistRow({ item }: { item: LinkedInChecklistItem }) {
   );
 }
 
-function CopyCard({ label, value, multiline }: { label: string; value: string; multiline?: boolean }) {
+function RewriteComparison({
+  label,
+  before,
+  after,
+  note,
+  limit,
+  analysisId,
+  suggestionId,
+  multiline,
+}: {
+  label: string;
+  before: string;
+  after: string;
+  note?: string;
+  limit?: number;
+  analysisId?: string;
+  suggestionId?: string;
+  multiline?: boolean;
+}) {
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-      <div className="flex items-center justify-between">
+    <article className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
+      <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-semibold">{label}</h3>
-        <CopyButton value={value} />
+        <div className="flex items-center gap-3">
+          {limit && <span className={`text-xs tabular-nums ${after.length > limit ? "text-rose-200" : "text-foreground/40"}`}>{after.length}/{limit}</span>}
+          <CopyButton value={after} />
+        </div>
       </div>
-      <p className={`mt-2 text-sm text-foreground/80 ${multiline ? "leading-relaxed" : ""}`}>{value}</p>
+      <div className="mt-3 grid items-stretch gap-2 sm:grid-cols-[1fr_auto_1fr]">
+        <div className="rounded-lg border border-white/8 bg-black/10 p-3">
+          <p className="text-[10px] uppercase text-foreground/35">Current</p>
+          <p className={`mt-1 text-sm text-foreground/55 ${multiline ? "leading-relaxed" : ""}`}>{before}</p>
+        </div>
+        <ArrowRight className="mx-auto h-4 w-4 self-center rotate-90 text-foreground/30 sm:rotate-0" aria-hidden="true" />
+        <div className="rounded-lg border border-brand/20 bg-brand/[0.05] p-3">
+          <p className="text-[10px] uppercase text-brand-light">Suggested</p>
+          <p className={`mt-1 text-sm text-foreground/85 ${multiline ? "leading-relaxed" : ""}`}>{after}</p>
+        </div>
+      </div>
+      {note && <p className="mt-2 text-xs text-foreground/45">Why this is stronger: {note}</p>}
+      {analysisId && suggestionId && <RewriteFeedback analysisId={analysisId} suggestionId={suggestionId} label={label} />}
+    </article>
+  );
+}
+
+function RewriteFeedback({ analysisId, suggestionId, label }: { analysisId: string; suggestionId: string; label: string }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
+  const [outcome, setOutcome] = useState<"accepted" | "rejected" | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function submit(next: "accepted" | "rejected") {
+    setSaving(true);
+    const response = await authenticatedFetch("/api/v1/ai/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        feature: "linkedin_analyze",
+        promptId: "linkedin.analyze",
+        suggestionId,
+        outcome: next,
+        metadata: { analysisId, suggestionType: label.toLowerCase().replaceAll(" ", "_") },
+      }),
+    }).catch(() => null);
+    if (response?.ok) setOutcome(next);
+    setSaving(false);
+  }
+
+  return (
+    <div className="mt-3 flex items-center gap-2 text-xs text-foreground/40">
+      <span>{outcome ? "Feedback saved" : "Was this rewrite useful?"}</span>
+      <button type="button" aria-label={`Mark ${label} rewrite helpful`} aria-pressed={outcome === "accepted"} disabled={saving} onClick={() => submit("accepted")} className={`rounded-md p-1.5 hover:bg-white/5 ${outcome === "accepted" ? "text-emerald-300" : "text-foreground/45"}`}><ThumbsUp className="h-3.5 w-3.5" /></button>
+      <button type="button" aria-label={`Mark ${label} rewrite not useful`} aria-pressed={outcome === "rejected"} disabled={saving} onClick={() => submit("rejected")} className={`rounded-md p-1.5 hover:bg-white/5 ${outcome === "rejected" ? "text-rose-300" : "text-foreground/45"}`}><ThumbsDown className="h-3.5 w-3.5" /></button>
     </div>
   );
 }

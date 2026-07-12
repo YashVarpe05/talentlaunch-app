@@ -72,6 +72,13 @@ assert.match(promptBlock("resume", "Evidence", 100), /^<resume>[\s\S]*<\/resume>
 assert.match(talentLaunchSystem("Do the task."), /^You are TalentLaunch AI\./);
 
 assert.ok(Object.keys(AI_PROMPTS).length >= 17, "all production prompt families are registered");
+assert.equal(AI_PROMPTS["linkedin.analyze"].version, 3, "LinkedIn prompt changes are published as a new immutable version");
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /deterministic audit and score are fixed facts/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /exactly three specific post ideas/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /experience rewrites only when an exact source line is supplied/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /do not promise a LinkedIn search rank/i);
+const aiIntelligenceSource = fs.readFileSync(path.join(process.cwd(), "src/lib/ai-intelligence.ts"), "utf8");
+assert.match(aiIntelligenceSource, /resolveRegisteredPrompt\(promptId as AiPromptId, input\.userId\)/, "feedback without a request id must resolve the active prompt version");
 assert.equal(promptExperimentBucket("resume.improvement", "user_1"), promptExperimentBucket("resume.improvement", "user_1"), "experiment assignment is stable");
 assert.ok(promptExperimentBucket("resume.improvement", "user_1") >= 0 && promptExperimentBucket("resume.improvement", "user_1") < 10_000);
 for (const [promptId, definition] of Object.entries(AI_PROMPTS)) {

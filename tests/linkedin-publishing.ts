@@ -20,4 +20,12 @@ assert.match(oauth, /openid profile w_member_social/);
 assert.match(oauth, /encryptToken\(integration\.token\)/);
 assert.doesNotMatch(oauth, /linkedin\.com\/login.*password/i);
 
+for (const route of [
+  "src/app/api/linkedin/connect/route.ts",
+  "src/app/api/linkedin/posts/route.ts",
+  "src/app/api/linkedin/posts/[id]/route.ts",
+]) {
+  assert.match(readFileSync(route, "utf8"), /requireFeature\("linkedin", req\)/, `${route} must enforce the paid LinkedIn feature server-side`);
+}
+
 console.log("LinkedIn publishing tests passed");
