@@ -14,7 +14,9 @@ import {
   validateAiModelInput,
   validateAiProviderInput,
 } from "../src/lib/admin-ai";
-import { orchestrateText } from "../src/lib/ai-orchestrator";
+import { evaluateRuntimeOutput, orchestrateText } from "../src/lib/ai-orchestrator";
+import { aggregateAiIntelligence, deriveAiOperations } from "../src/lib/ai-intelligence";
+import { AI_PROMPTS, promptContentHash, promptExperimentBucket, registeredPrompt } from "../src/lib/ai-prompt-registry";
 import { generateJSON } from "../src/lib/llm";
 import { isStrictJsonSchema, parseStructuredAiResponse } from "../src/lib/ai-json";
 import { compactAiContext, promptBlock, talentLaunchSystem } from "../src/lib/ai-prompt";
@@ -68,6 +70,42 @@ assert.ok(compacted.startsWith("START") && compacted.endsWith("END"), "context c
 assert.match(compacted, /context truncated/);
 assert.match(promptBlock("resume", "Evidence", 100), /^<resume>[\s\S]*<\/resume>$/);
 assert.match(talentLaunchSystem("Do the task."), /^You are TalentLaunch AI\./);
+
+assert.ok(Object.keys(AI_PROMPTS).length >= 17, "all production prompt families are registered");
+assert.equal(promptExperimentBucket("resume.improvement", "user_1"), promptExperimentBucket("resume.improvement", "user_1"), "experiment assignment is stable");
+assert.ok(promptExperimentBucket("resume.improvement", "user_1") >= 0 && promptExperimentBucket("resume.improvement", "user_1") < 10_000);
+for (const [promptId, definition] of Object.entries(AI_PROMPTS)) {
+  assert.equal(definition.id, promptId);
+  assert.ok(definition.owner && definition.module && definition.purpose && definition.task);
+  assert.ok(definition.expectedOutputSchema && definition.supportedModels.length);
+  assert.ok(definition.safetyConstraints.length && definition.evaluationMetrics.length);
+  assert.match(promptContentHash(definition.task), /^[0-9a-f]{64}$/);
+  assert.match(registeredPrompt(promptId as keyof typeof AI_PROMPTS).system, /^You are TalentLaunch AI\./);
+}
+
+assert.deepEqual(
+  evaluateRuntimeOutput("Improved revenue by 25% in 2025.", "Improved revenue by 25% in 2025.", true),
+  { groundingScore: 100, hallucinationRisk: 0, qualityScore: 100 },
+);
+assert.deepEqual(
+  evaluateRuntimeOutput("Improved revenue in 2025.", "Improved revenue by 80% in 2025.", true),
+  { groundingScore: 50, hallucinationRisk: 50, qualityScore: 75 },
+);
+
+const intelligence = aggregateAiIntelligence({
+  logs: Array.from({ length: 6 }, (_, index) => ({ prompt_id: "resume.improvement", prompt_version: 1, agent: "resume", provider_slug: "openai", model_name: "mini", status: index < 3 ? "success" : "failed", latency_ms: 25_000, tokens_in: 8_000, tokens_out: 2_000, estimated_cost: 0.15, retry_count: 1, fallback_from: index ? "gemini:flash" : null, error_code: index >= 3 ? "invalid_response" : null })),
+  quality: [{ prompt_id: "resume.improvement", prompt_version: 1, agent: "resume", provider_slug: "openai", model_name: "mini", schema_compliant: false, quality_score: 40 }],
+  feedback: [{ prompt_id: "resume.improvement", prompt_version: 1, outcome: "rejected" }],
+});
+assert.equal(intelligence.models[0]?.key, "openai:mini");
+assert.equal(intelligence.feedback.rejected, 1);
+const operations = deriveAiOperations({ prompts: intelligence.promptMetrics, models: intelligence.models, agents: intelligence.agents });
+assert.ok(operations.alerts.some((alert) => alert.alert_type === "failure_rate"));
+assert.ok(operations.alerts.some((alert) => alert.alert_type === "schema_failure"));
+assert.ok(operations.alerts.some((alert) => alert.alert_type === "prompt_error"));
+assert.ok(operations.alerts.some((alert) => alert.alert_type === "latency_spike"));
+assert.ok(operations.alerts.some((alert) => alert.alert_type === "provider_outage"));
+assert.ok(operations.recommendations.some((item) => item.category === "context_compression"));
 
 assert.equal(validateAiProviderInput({
   slug: "openai_compatible",
@@ -171,6 +209,17 @@ const generationCalls = aiSource.match(/generate(?:JSON<[^>]+>|Text)\(/g) ?? [];
 assert.equal((aiSource.match(/maxTokens:/g) ?? []).length, generationCalls.length, "every feature prompt has an explicit output budget");
 assert.equal((aiSource.match(/system:\s*`/g) ?? []).length, 0, "feature prompts reuse the shared TalentLaunch system policy");
 assert.ok(!aiSource.includes("HONESTY_RULES"), "duplicate honesty prompts were removed");
+for (const promptId of Object.keys(AI_PROMPTS)) {
+  const promptSources = [
+    aiSource,
+    fs.readFileSync(path.join(process.cwd(), "src/lib/interview-intelligence-ai.ts"), "utf8"),
+    fs.readFileSync(path.join(process.cwd(), "src/lib/portfolio-intelligence-ai.ts"), "utf8"),
+    fs.readFileSync(path.join(process.cwd(), "src/lib/profile-sync-ai.ts"), "utf8"),
+    fs.readFileSync(path.join(process.cwd(), "src/lib/recruiter-intelligence-ai.ts"), "utf8"),
+    fs.readFileSync(path.join(process.cwd(), "src/lib/ai-orchestrator.ts"), "utf8"),
+  ].join("\n");
+  assert.ok(promptSources.includes(`registeredPrompt(\"${promptId}\")`), `${promptId} is consumed through the registry`);
+}
 
 const migration = fs.readFileSync(
   path.join(process.cwd(), "supabase/migrations/20260709204154_ai_orchestration.sql"),
@@ -195,6 +244,24 @@ assert.ok(usageMigration.includes("security invoker"), "usage analytics does not
 assert.ok(usageMigration.includes("from public, anon, authenticated"), "usage analytics is unavailable to browser roles");
 assert.ok(usageMigration.includes("to service_role"), "usage analytics is server-only");
 assert.ok(!/\b(prompt|response_text|system_prompt)\b/i.test(usageMigration), "usage analytics never stores or returns AI content");
+
+const intelligenceMigration = fs.readFileSync(
+  path.join(process.cwd(), "supabase/migrations/20260712030000_ai_intelligence_platform.sql"),
+  "utf8",
+);
+for (const table of ["ai_prompts", "ai_prompt_versions", "ai_prompt_experiments", "ai_feedback_events", "ai_quality_evaluations", "ai_observability_alerts", "ai_optimization_recommendations", "ai_prompt_audit_log"]) {
+  assert.ok(intelligenceMigration.includes(`create table if not exists public.${table}`), `${table} migration exists`);
+  assert.ok(intelligenceMigration.includes(`alter table public.${table} enable row level security`), `${table} enables RLS`);
+}
+assert.match(intelligenceMigration, /revoke all on table[\s\S]+from public, anon, authenticated/);
+assert.match(intelligenceMigration, /grant select, insert on table public\.ai_prompt_versions, public\.ai_feedback_events, public\.ai_quality_evaluations, public\.ai_prompt_audit_log to service_role/);
+assert.ok(!/ai_(?:request_logs|feedback_events|quality_evaluations)[\s\S]{0,500}\b(?:system_task|response_text|prompt_text)\b/i.test(intelligenceMigration), "telemetry tables omit prompt and response bodies");
+assert.match(intelligenceMigration, /add column if not exists prompt_variant/);
+assert.match(intelligenceMigration, /if not exists \(select 1 from pg_catalog\.pg_constraint/);
+const intelligenceSource = fs.readFileSync(path.join(process.cwd(), "src/lib/ai-intelligence.ts"), "utf8");
+assert.match(intelligenceSource, /\.eq\("user_id", input\.userId\)/, "linked feedback enforces request ownership");
+assert.match(intelligenceSource, /corrected_value_encrypted: corrected \? encryptConfigSecret/, "manual corrections are encrypted");
+assert.match(intelligenceSource, /sanitizeTelemetry\(input\.metadata\)/, "feedback metadata is privacy filtered");
 
 async function checkFailover() {
   const savedEnv = { ...process.env };

@@ -22,6 +22,8 @@ import {
   type AiProviderAdminView,
   type AiUsageWindow,
 } from "@/lib/admin-ai";
+import { getAiIntelligenceDashboard } from "@/lib/ai-intelligence";
+import { AiIntelligencePanel } from "./intelligence-panel";
 import {
   addProviderKeyAction,
   deleteModelAction,
@@ -62,14 +64,17 @@ export default async function AdminAiPage({
   const admin = await getCurrentAdmin();
   if (!admin) return null;
   const params = await searchParams;
-  const dashboard = await getAiAdminDashboard({
-    window: params.window,
-    userId: params.user,
-    feature: params.feature,
-    provider: params.provider,
-    status: params.status,
-    page: Number(params.page) || 1,
-  });
+  const [dashboard, intelligence] = await Promise.all([
+    getAiAdminDashboard({
+      window: params.window,
+      userId: params.user,
+      feature: params.feature,
+      provider: params.provider,
+      status: params.status,
+      page: Number(params.page) || 1,
+    }),
+    getAiIntelligenceDashboard(params.window),
+  ]);
   const successRate = dashboard.metrics.attempts
     ? Math.round((dashboard.metrics.successes / dashboard.metrics.attempts) * 100)
     : 0;
@@ -143,6 +148,8 @@ export default async function AdminAiPage({
         productFeatures={dashboard.productFeatures}
         models={dashboard.models}
       />
+
+      <AiIntelligencePanel dashboard={intelligence} />
 
       <section id="providers">
         <div className="flex items-end justify-between gap-4">

@@ -9,6 +9,7 @@ import { saveResumeFoundation } from "./resume-service";
 import { buildCanonicalResumeDocument, normalizeCanonicalResumeDocument, type CanonicalResumeDocument } from "./resume-foundation";
 import type { ExtractedResumeDocument, ResumeParseEnvelope } from "./resume-parser-types";
 import { getSupabaseAdmin } from "./supabase/admin";
+import { normalizeLinkedInIntelligenceProjection, type LinkedInIntelligenceProjection } from "./linkedin-intelligence";
 
 export type BaseResumeSummary = {
   id: string;
@@ -21,7 +22,7 @@ export type BaseResumeSummary = {
   contentHash: string | null;
   links: ResumeProfileLinks;
   githubScan: GithubPublicScan | null;
-  linkedinScan: LinkedinUrlScan | null;
+  linkedinScan: LinkedinEnrichmentScan | null;
   filePath: string | null;
   parserResult?: ResumeParseEnvelope<CanonicalResumeDocument>;
 };
@@ -32,6 +33,8 @@ export type LinkedinUrlScan = {
   status: "reachable" | "unreachable" | "unknown";
   lastCheckedAt: string;
 };
+
+export type LinkedinEnrichmentScan = LinkedinUrlScan | LinkedInIntelligenceProjection;
 
 export type SaveBaseResumeInput = {
   userId: string;
@@ -49,13 +52,14 @@ export type SaveBaseResumeInput = {
 
 type BaseResumeRow = {
   id: string;
+  resume_version_id: string | null;
   version: number;
   uploaded_at: string;
   file_path: string | null;
   resume_text: string | null;
   links: ResumeProfileLinks | null;
   github_scan: GithubPublicScan | null;
-  linkedin_scan: LinkedinUrlScan | null;
+  linkedin_scan: LinkedinEnrichmentScan | null;
   parsed_data: unknown;
 };
 
@@ -113,7 +117,7 @@ async function saveBaseResumeCompat(
   input: SaveBaseResumeInput,
   filePath: string | null,
   links: ResumeProfileLinks,
-  linkedinScan: LinkedinUrlScan | null,
+  linkedinScan: LinkedinEnrichmentScan | null,
   document: CanonicalResumeDocument,
 ): Promise<BaseResumeSummary | null> {
   const [latestResult, currentResult] = await Promise.all([
@@ -202,7 +206,14 @@ export async function saveBaseResume(input: SaveBaseResumeInput): Promise<BaseRe
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
   const links = normalizeResumeProfileLinks(input.links);
-  const linkedinScan = links.linkedin ? await validateLinkedInUrl(links.linkedin.url) : null;
+  const current = links.linkedin ? await getCurrentBaseResume(input.userId) : null;
+  const currentProjection = normalizeLinkedInIntelligenceProjection(current?.linkedin_scan);
+  const currentLinkedInUrl = normalizeResumeProfileLinks(current?.links).linkedin?.url ?? null;
+  const linkedinScan = links.linkedin
+    ? currentProjection && currentLinkedInUrl === links.linkedin.url
+      ? currentProjection
+      : await validateLinkedInUrl(links.linkedin.url)
+    : null;
 
   try {
     const saved = await saveResumeFoundation({
@@ -307,7 +318,7 @@ export async function getCurrentBaseResume(userId: string): Promise<BaseResumeRo
   if (!supabase) return null;
   const { data, error } = await supabase
     .from("base_resumes")
-    .select("id, version, uploaded_at, file_path, resume_text, parsed_data, links, github_scan, linkedin_scan")
+    .select("id, resume_version_id, version, uploaded_at, file_path, resume_text, parsed_data, links, github_scan, linkedin_scan")
     .eq("user_id", userId)
     .eq("is_current", true)
     .maybeSingle();

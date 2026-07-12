@@ -6,8 +6,8 @@
 // Top Skills, Languages, Certifications) followed by the main column
 // (Name, Headline, Location, Summary, Experience, Education).
 //
-// The audit scores structure + JD keyword coverage 0–100 the way the
-// resume matcher does: deterministic, instant, free to re-run. The LLM
+// The audit scores profile structure + evidence-backed keyword coverage
+// deterministically from 0–100. The LLM
 // layers rewrites and a checklist on top — it never decides the score.
 // ─────────────────────────────────────────────────────────────────────
 
@@ -29,7 +29,7 @@ export type ParsedLinkedIn = {
 
 // Section headers as they appear in LinkedIn's PDF export (standalone lines).
 const SECTION_RE =
-  /^(Contact|Top Skills|Languages|Certifications|Honors-Awards|Publications|Patents|Projects|Summary|Experience|Education)$/i;
+  /^(Contact|Top Skills|Skills|Languages|Certifications|Licenses(?: and Certifications)?|Honors-Awards|Publications|Patents|Projects|Featured|Rich Media|Volunteer(?:ing| Experience)?|Organizations|Recommendations(?: Received)?|Summary|About|Experience|Positions|Education)$/i;
 
 export function parseLinkedIn(text: string): ParsedLinkedIn {
   const lines = text.split(/\r?\n/).map((l) => l.trim());
@@ -40,7 +40,16 @@ export function parseLinkedIn(text: string): ParsedLinkedIn {
   for (const line of lines) {
     if (!line) continue;
     if (SECTION_RE.test(line)) {
-      current = line.toLowerCase();
+      const heading = line.toLowerCase();
+      current = heading === "about"
+        ? "summary"
+        : heading === "positions"
+          ? "experience"
+          : heading === "skills"
+            ? "top skills"
+            : heading.startsWith("licenses")
+              ? "certifications"
+              : heading;
       if (!sections.has(current)) sections.set(current, []);
       continue;
     }
@@ -130,9 +139,10 @@ export type LinkedInAudit = {
 /** Word-boundary skill matching — same matcher the resume scorer uses. */
 const contains = textHasSkill;
 
-export function auditLinkedIn(profileText: string, jdSkills: string[]): LinkedInAudit {
+export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []): LinkedInAudit {
   const p = parseLinkedIn(profileText);
   const full = profileText.toLowerCase();
+  const professionalSkills = [...new Set([...evidenceSkills, ...p.skills].map((skill) => skill.trim()).filter(Boolean))];
 
   const checks: LinkedInCheck[] = [];
   const add = (id: string, label: string, passed: boolean, detail?: string) =>
@@ -140,15 +150,15 @@ export function auditLinkedIn(profileText: string, jdSkills: string[]): LinkedIn
 
   // Headline — 20. Recruiters search & filter by it (weighs heaviest).
   const headline = p.headline ?? "";
-  const headlineKeyworded = jdSkills.some((s) => contains(headline, s));
+  const headlineKeyworded = professionalSkills.some((skill) => contains(headline, skill));
   const headlineGeneric = /^(student|fresher|graduate)\b/i.test(headline) || headline.length < 12;
   const headlineScore = (headline ? 8 : 0) + (headlineKeyworded ? 8 : 0) + (!headlineGeneric && headline ? 4 : 0);
   add("headline", "Headline present", !!headline, "No headline detected — it's the first thing recruiters see and search.");
   add(
     "headline-keywords",
-    "Headline carries target skills",
+    "Headline carries supported skills",
     headlineKeyworded,
-    "Your headline has none of this JD's skills — recruiters filter search results by headline keywords.",
+    "Your headline does not surface any skills supported by your profile evidence.",
   );
   add(
     "headline-specific",
@@ -158,7 +168,7 @@ export function auditLinkedIn(profileText: string, jdSkills: string[]): LinkedIn
   );
 
   // About/Summary — 20. Prime keyword real estate, read in the first seconds.
-  const aboutKeyworded = jdSkills.some((s) => contains(p.summary, s));
+  const aboutKeyworded = professionalSkills.some((skill) => contains(p.summary, skill));
   const aboutScore = (p.summary ? 10 : 0) + (p.summary.length >= 150 ? 5 : 0) + (aboutKeyworded ? 5 : 0);
   add("about", "About section present", !!p.summary, "No About/Summary section — add 3–5 keyword-rich sentences in first person.");
   add(
@@ -169,16 +179,16 @@ export function auditLinkedIn(profileText: string, jdSkills: string[]): LinkedIn
   );
 
   // Skills — 20. LinkedIn's recruiter search leans on the Skills section.
-  const skillOverlap = jdSkills.filter((s) => p.skills.some((t) => contains(t, s) || contains(s, t)));
+  const skillOverlap = professionalSkills.filter((skill) => p.skills.some((listed) => contains(listed, skill) || contains(skill, listed)));
   const skillsScore =
     (p.topSkills.length >= 3 ? 8 : p.topSkills.length > 0 ? 4 : 0) +
-    Math.round((jdSkills.length ? skillOverlap.length / jdSkills.length : 0) * 12);
-  add("skills", "Top Skills listed", p.topSkills.length >= 3, "Fewer than 3 Top Skills — pin the skills this JD asks for (LinkedIn allows 50, top 3 show).");
+    Math.round((professionalSkills.length ? skillOverlap.length / professionalSkills.length : 0) * 12);
+  add("skills", "Top Skills listed", p.topSkills.length >= 3, "Fewer than 3 Top Skills — pin your strongest evidence-backed skills (LinkedIn allows 50, top 3 show).");
   add(
     "skills-match",
-    "Top Skills match this JD",
+    "Top Skills match professional evidence",
     skillOverlap.length > 0,
-    `None of your pinned Top Skills appear in this JD — reorder so the JD's skills show first.`,
+    "None of your pinned Top Skills align with skills detected in your LinkedIn, Resume, or GitHub evidence.",
   );
 
   // Experience — 20. Entries with real descriptions, not bare titles.
@@ -195,9 +205,9 @@ export function auditLinkedIn(profileText: string, jdSkills: string[]): LinkedIn
   const eduScore = p.hasEducation ? 5 : 0;
   add("education", "Education listed", p.hasEducation, "Add your degree, college and graduation year.");
 
-  // Keyword coverage across the whole profile — 10.
-  const covered = jdSkills.filter((s) => contains(full, s));
-  const coverageScore = Math.round((jdSkills.length ? covered.length / jdSkills.length : 0.5) * 10);
+  // Evidence-backed keyword coverage across the whole profile — 10.
+  const covered = professionalSkills.filter((skill) => contains(full, skill));
+  const coverageScore = Math.round((professionalSkills.length ? covered.length / professionalSkills.length : 0) * 10);
 
   // Custom URL — 5. Small but visible credibility/searchability win.
   const urlScore = p.hasCustomUrl ? 5 : 0;
@@ -214,7 +224,7 @@ export function auditLinkedIn(profileText: string, jdSkills: string[]): LinkedIn
     { section: "Skills", score: skillsScore, max: 20 },
     { section: "Experience", score: expScore, max: 20 },
     { section: "Education", score: eduScore, max: 5 },
-    { section: "JD keyword coverage", score: coverageScore, max: 10 },
+    { section: "Evidence keyword coverage", score: coverageScore, max: 10 },
     { section: "Custom URL", score: urlScore, max: 5 },
   ];
   const score = Math.min(100, breakdown.reduce((sum, b) => sum + b.score, 0));

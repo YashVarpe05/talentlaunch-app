@@ -46,6 +46,20 @@ const checkerPersistence = source("src/lib/resume-checker-persistence.ts");
 const resumePdf = source("src/lib/resume-pdf.tsx");
 const resumeExportRoute = source("src/app/api/resume/export/route.ts");
 const razorpay = source("src/lib/razorpay.ts");
+const adminAuth = source("src/lib/admin.ts");
+const dashboardLayout = source("src/app/dashboard/layout.tsx");
+const interviewPage = source("src/app/dashboard/interviews/page.tsx");
+const sharingPage = source("src/app/dashboard/sharing/page.tsx");
+const interviewRoutes = [
+  source("src/app/api/v1/interviews/route.ts"),
+  source("src/app/api/v1/interviews/[sessionId]/route.ts"),
+  source("src/app/api/v1/interviews/[sessionId]/answer/route.ts"),
+  source("src/app/api/v1/interviews/[sessionId]/finish/route.ts"),
+  source("src/app/api/resume/interview/start/route.ts"),
+  source("src/app/api/resume/interview/answer/route.ts"),
+  source("src/app/api/resume/interview/finish/route.ts"),
+];
+const sharingRoute = source("src/app/api/v1/candidate-sharing/route.ts");
 
 for (const sql of [migration, schema]) {
   check("payments order constraint is idempotent", sql.includes("payments_order_id_unique"));
@@ -100,12 +114,19 @@ check("admin payments page exposes search filters", adminPaymentsPage.includes("
 check("integration clear mutation exists", adminConfig.includes("clearIntegrationConfigField"));
 check("integration clear is audited", adminConfig.includes("integration_config.cleared"));
 check("Razorpay client cache includes key secret", razorpay.includes("keySecret: string") && razorpay.includes("client.keySecret !== config.keySecret"));
+check("development never grants implicit admin access", !adminAuth.includes('process.env.NODE_ENV !== "production" ? user : null'));
+check("retired preview navigation is absent", !dashboardLayout.includes('href: "/dashboard/interviews"') && !dashboardLayout.includes('href: "/dashboard/sharing"') && !dashboardLayout.includes('href: "/dashboard/memory"') && !dashboardLayout.includes('href: "/dashboard/organization"'));
+check("retired interview page redirects", interviewPage.includes('redirect("/dashboard")'));
+check("retired recruiter sharing page redirects", sharingPage.includes('redirect("/dashboard")'));
+for (const route of interviewRoutes) check("every interview API requires admin", route.includes("requireAdminApi"));
+check("candidate sharing API requires admin", sharingRoute.includes("requireAdminApi"));
 check("server auth test bypass is localhost-only", serverAuth.includes("allowPlaywrightAuthBypass") && serverAuth.includes('headers()') && serverAuth.includes('"localhost"'));
 check("legacy account schema preserves Clerk authentication", serverAuth.includes("if (isMissingSchemaError(error)) return userId"));
 check("mock Clerk server test bypass is localhost-only", mockClerkServer.includes("allowMockAuth") && mockClerkServer.includes('headers()') && mockClerkServer.includes('"localhost"'));
 check("proxy Playwright shortcut is localhost-only", proxy.includes("isLocalPlaywrightRequest") && proxy.includes("req.nextUrl.hostname") && proxy.includes("mock_user"));
 check("admin health helper reports missing schema", adminHealth.includes("getAdminSchemaHealth"));
 check("admin health maps AI tables to their migration", adminHealth.includes('ai_providers: "20260709204154_ai_orchestration.sql"'));
+check("retired modules do not block admin readiness", !/career_memory_snapshots|interview_answer_attempts|recruiter_organizations|enterprise_branches/.test(adminHealth));
 check("admin health probes AI usage analytics", adminHealth.includes('get_ai_usage_analytics: "20260710165256_ai_usage_analytics.sql"'));
 check("admin schema banner renders exact pending migrations", adminLayout.includes("schemaHealth.pendingMigrations"));
 check("admin health uses runtime-like select probe", !adminHealth.includes("head: true"));

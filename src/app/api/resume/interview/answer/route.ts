@@ -1,14 +1,15 @@
 import { apiLogError, withApiContract } from "@/lib/api-contract";
+import { requireAdminApi } from "@/lib/admin";
 import { NextResponse } from "next/server";
 import { answerResumeInterviewQuestion, ResumeInterviewError } from "@/lib/resume-interview";
-import { getAuthUserId } from "@/lib/server-auth";
 import { handleResumeApiError, isResumeUuid, readResumeJson } from "@/lib/resume-api";
 
 export const runtime = "nodejs";
 
 async function POSTHandler(req: Request) {
-  const userId = await getAuthUserId();
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await requireAdminApi(req);
+  if (auth.response) return auth.response;
+  const userId = auth.admin.id;
 
   let body: Record<string, unknown>;
   try {

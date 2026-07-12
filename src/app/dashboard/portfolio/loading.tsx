@@ -1,0 +1,3 @@
+import { Skeleton } from "@/components/ui/feedback";
+
+export default function PortfolioLoading() { return <div className="mx-auto w-full max-w-[1600px] space-y-6"><div className="flex justify-between"><div><Skeleton className="h-8 w-64" /><Skeleton className="mt-2 h-4 w-80" /></div><Skeleton className="h-9 w-32" /></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">{Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-28" />)}</div><div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">{Array.from({ length: 10 }, (_, index) => <Skeleton key={index} className="h-72" />)}</div></div>; }

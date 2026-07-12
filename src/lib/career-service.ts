@@ -17,6 +17,7 @@ import { getBaseResumeResource, getResumeVersion, listResumeTimeline } from "./r
 import type { ResumeIntelligenceReport } from "./resume-intelligence-types";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
+import { getLatestPortfolioIntelligence } from "./portfolio-intelligence-service";
 
 export class CareerIntelligenceError extends Error {
   constructor(public readonly code: "CAREER_TARGET_ROLE_INVALID" | "BASE_RESUME_REQUIRED" | "DEPENDENCY_UNAVAILABLE", message: string, public readonly status: number) {
@@ -91,11 +92,12 @@ async function saveTargetRole(userId: string, targetRole: string): Promise<void>
 export async function getCareerIntelligence(userId: string, requestedRole?: string | null): Promise<CareerIntelligenceResult> {
   const lineage = await getBaseResumeResource(userId);
   if (!lineage?.currentVersionId) throw new CareerIntelligenceError("BASE_RESUME_REQUIRED", "Upload a Base Resume before generating Career Intelligence.", 404);
-  const [version, signals, latestSnapshot, report, applications, external, projectTemplates, platformTimeline, history] = await Promise.all([
+  const [version, signals, latestSnapshot, report, portfolio, applications, external, projectTemplates, platformTimeline, history] = await Promise.all([
     getResumeVersion(userId, lineage.currentVersionId),
     loadUserSignals(userId),
     getLatestCareerIntelligenceSnapshot(userId),
     loadResumeReport(userId, lineage.currentVersionId),
+    getLatestPortfolioIntelligence(userId),
     listApplications(userId),
     loadExternalEvidence(userId),
     listGithubProjectTemplates(userId),
@@ -121,7 +123,8 @@ export async function getCareerIntelligence(userId: string, requestedRole?: stri
     targetRole,
     githubScan: signals.githubScan && typeof signals.githubScan === "object" ? signals.githubScan : null,
     linkedinScan: signals.linkedinScan,
-    applications: applications.map((application) => ({ id: application.id, company: application.company, roleTitle: application.role_title, status: application.status, createdAt: application.created_at })),
+    portfolio,
+    applications: applications.map((application) => ({ id: application.id, company: application.company, roleTitle: application.role_title, status: application.stage_key || application.status, matchScore: application.match_score, createdAt: application.created_at })),
     interviews: external.interviews,
     generatedProjects: external.projects,
     projectCatalog,

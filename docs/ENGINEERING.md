@@ -99,6 +99,80 @@ Applications own company, role, job description, status, generated kit and inter
 The checker accepts an application ID only after an ownership-scoped lookup. Tailored drafts and
 variants retain their Base Resume version so comparisons are reproducible.
 
+## LinkedIn intelligence
+
+LinkedIn is an external branding and verification layer. It never replaces canonical Resume JSON.
+Users provide their own data-export ZIP, saved profile PDF, or manually pasted profile text. Talent
+Launch does not scrape profile pages. The deterministic engine compares that evidence with the Base
+Resume and stored public GitHub signals, then persists versioned audits and a compact Career Profile
+projection. All suggested changes require user review; no LinkedIn or Resume field is overwritten
+automatically. The `official_api` source is reserved for a future approved LinkedIn integration.
+
+## Unified career profile
+
+The AI Profile Sync Engine is a versioned derived read model over the Base Resume, public GitHub
+scan, user-provided LinkedIn intelligence, generated project records and applications. Source
+fingerprints make refreshes idempotent, and each source change creates one reproducible profile
+version. Deterministic checks own verification, conflicts, confidence and evidence; the shared AI
+orchestrator may refine suggestion wording once per fingerprint but cannot alter evidence or target
+sources. Approve and reject decisions are persisted separately with an audit trail. Approval never
+mutates source data: Resume edits still go through the Builder and produce a new Resume version.
+
+The Evidence Engine is embedded in that derived profile. It checks each Resume skill, experience
+and project claim against independent source records and records `found`, `not_found`,
+`not_connected`, or `unavailable` per source. A portfolio URL is only a connection signal until its
+content has been analyzed; it is never treated as proof by itself. Evidence status and confidence
+are deterministic and auditable. AI may explain the result but cannot promote a claim to verified.
+
+## Career Memory and knowledge graph
+
+Career Memory is an append-only projection over the Unified Career Profile and its source modules,
+not a competing profile schema. Each source fingerprint atomically stores one bounded snapshot,
+relational graph, and unified timeline. Graph edges reference retained nodes, carry source evidence,
+and remain user-scoped behind service-role access. Goals and learning records are versioned; source
+records are never changed by memory generation.
+
+The compact AI context excludes contact details and is encrypted with `CONFIG_ENCRYPTION_KEY`.
+Only career tasks that benefit from cross-module history receive it by default. Its fingerprint is
+part of the provider cache key, while duplicate post-response refreshes are coalesced per user.
+Users control memory and AI-context settings and can export or delete the derived projection.
+
+## Portfolio intelligence
+
+Portfolio Intelligence imports bounded public HTML into versioned Portfolio JSON. The crawler
+rejects local and private networks, validates every redirect, limits response bytes and page count,
+respects `robots.txt`, and never stores executable markup. Google PageSpeed Insights supplies
+hosted Lighthouse and Core Web Vitals data when configured; otherwise deterministic checks remain
+available and rendered-only measurements are marked unavailable. Scoring, cross-platform
+verification and recommendation priority are deterministic. AI may refine recommendation wording
+but cannot change evidence, score, priority, effort, or approval status. Recommendation decisions
+are atomic and audited, and no portfolio content is overwritten automatically.
+
+## Application intelligence
+
+Applications remain rooted in `public.applications`; Phase 14 extends that record rather than
+creating a second tracker. `src/lib/application-intelligence.ts` owns the deterministic report
+contract. The service resolves the linked Resume or variant and bounded GitHub, LinkedIn,
+Portfolio, and Unified Profile snapshots. Each unique source fingerprint is versioned in
+`application_intelligence_snapshots` and projected onto the application row for list performance.
+
+Pipeline changes, interviews, offers, rejections, notes, and documents append immutable
+`application_events`. Follow-up suggestions are idempotent and the existing reminder cron delivers
+due rows atomically. Private documents never receive public Storage URLs.
+
+## Interview intelligence
+
+Interview Intelligence extends `resume_interview_sessions`; it does not introduce a parallel session
+model. `src/lib/interview-intelligence.ts` builds the deterministic profile, readiness dimensions,
+practice plan, and evidence-grounded questions from the selected Resume lineage, Unified Profile,
+Career Memory, and optional Application/JD. AI can add grounded questions and refine coaching, but its
+score contributes only 35 percent of answer evaluation and cannot promote invented evidence.
+
+`interview_answer_attempts` is the append-only learning record. Ownership-checked database functions
+atomically append an attempt, update the session projection, and audit completion. The versioned
+`/api/v1/interviews` routes use the shared API contract, authentication, feature gate, rate limit, and
+request logging. Completed sessions refresh the existing Career Memory graph and timeline.
+
 ## GitHub and project library
 
 - Public profile enrichment is read-only and does not require OAuth.
@@ -161,3 +235,44 @@ npm run eval:ai
 
 Architecture tests enforce the API wrapper, authentication declarations, canonical Resume JSON,
 database hardening, shared authenticated client requests and critical production guards.
+
+## Recruiter workspace
+
+`/recruiter` is a separate authenticated product shell backed by app-managed organization,
+workspace, department, member, job, and candidate records. Clerk remains the identity provider;
+`recruiter_members` is the authoritative workspace RBAC mapping. Every server operation verifies an
+active membership and the required permission before reading or mutating workspace data.
+
+Candidate evidence is unavailable until the candidate approves named scopes in
+`/dashboard/sharing`. Recruiter projections and match snapshots contain only approved sources.
+Revocation atomically clears stored match results and withdraws active pipeline entries. Raw Resume
+downloads use five-minute private Storage URLs and create an access-audit record. Matching is
+deterministic first, optionally AI-refined, explainable, and cannot automatically reject or advance a
+candidate.
+
+## Enterprise workspaces
+
+Enterprise workspaces extend the recruiter organization, workspace, department, and membership
+tables; they do not create a second tenancy model. `recruiter_members` remains the authoritative role
+mapping. Every enterprise service call resolves an active membership, checks a shared granular
+permission, and scopes every query and mutation to the selected workspace. Composite foreign keys
+also prevent departments, branches, teams, students, and placement drives from crossing workspace
+boundaries.
+
+Universities model students as workspace members with the `student` role and optional department,
+branch, enrollment, graduation year, and cohort metadata. Dashboard analytics are deterministic,
+aggregate only authorized workspace records, and never make automatic placement or hiring decisions.
+Announcements create scoped notifications; invitation acceptance requires the signed-in user's
+verified email to match the invitation.
+
+Enterprise tables use RLS with no browser-role grants. The server uses the existing Supabase
+service-role client after application authorization. API keys are stored as SHA-256 hashes and shown
+only once. Workspace exports omit secrets and consent records. Backups intentionally cover workspace
+configuration only; candidate records and immutable audit history are not overwritten during restore.
+## AI Intelligence Platform
+
+AI generation routes through `src/lib/ai-orchestrator.ts`; production prompt identities and bundled baselines live in `src/lib/ai-prompt-registry.ts`. A prompt change creates an immutable `ai_prompt_versions` row. An admin must then explicitly activate it or start a deterministic traffic experiment from `/dashboard/admin/ai`. Experiments never promote a winner automatically.
+
+`src/lib/ai-intelligence.ts` aggregates request metadata, contract quality, model/agent performance, and review outcomes. Runtime grounding checks compare numeric, date, percentage, and URL evidence in memory only; prompt and response bodies are never written to telemetry. Manual corrections are encrypted with `CONFIG_ENCRYPTION_KEY`.
+
+The user feedback API is `POST /api/v1/ai/feedback`. It is authenticated, same-origin protected, rate-limited, idempotent, and ownership-checks linked request IDs. Existing profile-sync and portfolio recommendation decisions feed the same quality history.

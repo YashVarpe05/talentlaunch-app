@@ -3,17 +3,23 @@ import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
 import { isUsingMockAi } from "@/lib/ai";
 import { LinkedInFlow } from "@/components/linkedin/linkedin-flow";
 import { getCurrentBaseResumeLinkedInUrl } from "@/lib/base-resume";
+import { getLatestLinkedInAnalysis } from "@/lib/linkedin-repository";
 
 export const metadata = {
   title: "LinkedIn Optimization",
-  description: "Get a JD-matched score and prioritized checklist for your LinkedIn profile.",
+  description: "Get an evidence-based score and prioritized checklist for your LinkedIn profile.",
 };
 
 export default async function LinkedInPage() {
   const user = await ensureAppUser();
   const canUse = await appUserAllowsConfiguredFeature(user, "linkedin");
   const usingMockAi = await isUsingMockAi();
-  const initialProfileUrl = user ? await getCurrentBaseResumeLinkedInUrl(user.id) : null;
+  const [initialProfileUrl, initialResult] = user
+    ? await Promise.all([
+        getCurrentBaseResumeLinkedInUrl(user.id),
+        canUse ? getLatestLinkedInAnalysis(user.id) : Promise.resolve(null),
+      ])
+    : [null, null];
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -24,7 +30,7 @@ export default async function LinkedInPage() {
         </span>
       </div>
       <p className="mt-1 text-sm text-foreground/55">
-        Get a JD-matched score and a prioritized checklist to make recruiters find — and pick — you.
+        Automatically score your professional profile using LinkedIn structure, Base Resume consistency, and verified GitHub evidence.
       </p>
 
       {!canUse ? (
@@ -47,7 +53,7 @@ export default async function LinkedInPage() {
             </p>
           )}
           <div className="mt-8">
-            <LinkedInFlow initialProfileUrl={initialProfileUrl ?? ""} />
+            <LinkedInFlow initialProfileUrl={initialProfileUrl ?? ""} initialResult={initialResult} />
           </div>
         </>
       )}

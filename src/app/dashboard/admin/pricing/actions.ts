@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getCurrentAdmin } from "@/lib/admin";
-import { updateProjectUnlockPricing } from "@/lib/admin-config";
+import { updateCareerGuidancePricing, updateProjectUnlockPricing } from "@/lib/admin-config";
 import {
   PRICING_FEATURES,
   USAGE_LIMIT_FEATURES,
@@ -122,6 +122,16 @@ export async function updateProjectUnlockPricingAction(formData: FormData) {
     isActive: checked(formData, "isActive"),
   });
   finish(result.ok ? { ok: true, message: "Project unlock pricing updated." } : result);
+}
+
+export async function updateCareerGuidancePricingAction(formData: FormData) {
+  const admin = await requireAdmin();
+  const result = await updateCareerGuidancePricing(admin.id, {
+    amount: integer(formData, "amount"),
+    currency: text(formData, "currency", 3).toUpperCase(),
+    isActive: checked(formData, "isActive"),
+  });
+  finish(result.ok ? { ok: true, message: "Career guidance pricing updated." } : result);
 }
 
 async function requireAdmin() {

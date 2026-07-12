@@ -4,6 +4,8 @@ import type { ResumeIntelligenceReport } from "./resume-intelligence-types";
 import { RESUME_SKILL_NAMES, resumeSkillCategory } from "./resume-skill-taxonomy";
 import { textHasSkill } from "./skill-match";
 import { normalizeCareerTargetRole } from "./career-roles";
+import { normalizeLinkedInIntelligenceProjection } from "./linkedin-intelligence";
+import type { PortfolioIntelligence } from "./portfolio-intelligence";
 
 export { CAREER_TARGET_ROLES, normalizeCareerTargetRole } from "./career-roles";
 
@@ -42,7 +44,8 @@ export type CareerIntelligenceInput = {
   targetRole: string;
   githubScan?: GithubSignal | null;
   linkedinScan?: unknown;
-  applications?: Array<{ id: string; company: string; roleTitle: string; status: string; createdAt: string }>;
+  portfolio?: PortfolioIntelligence | null;
+  applications?: Array<{ id: string; company: string; roleTitle: string; status: string; matchScore?: number | null; createdAt: string }>;
   interviews?: Array<{ id: string; score: number | null; completedAt: string | null }>;
   generatedProjects?: Array<{ id: string; title: string; skills: string[]; url: string | null; createdAt: string }>;
   projectCatalog?: CareerProjectCandidate[];
@@ -60,6 +63,7 @@ export type CareerSkill = {
   resumeEvidence: boolean;
   githubEvidence: boolean;
   linkedinEvidence: boolean;
+  portfolioEvidence: boolean;
   projectCount: number;
   experienceCount: number;
   lastUsed: string | null;
@@ -92,7 +96,7 @@ export type CareerMetric = {
 
 export type CareerRecommendation = {
   id: string;
-  kind: "learning" | "project" | "certification" | "resume" | "github" | "linkedin" | "interview";
+  kind: "learning" | "project" | "certification" | "resume" | "github" | "linkedin" | "portfolio" | "interview";
   title: string;
   why: string;
   action: string;
@@ -137,7 +141,8 @@ export type CareerIntelligenceReport = {
   timeline: Array<{ id: string; type: string; title: string; subtitle: string | null; occurredAt: string | null; confidence: number }>;
   insights: Array<{ id: string; tone: "strength" | "opportunity" | "risk"; text: string; evidence: string[] }>;
   progress: { weeklyDelta: number | null; monthlyDelta: number | null; previousScore: number | null };
-  evidenceSummary: { resume: boolean; github: boolean; linkedin: boolean; applications: number; interviews: number; projects: number };
+  evidenceSummary: { resume: boolean; github: boolean; linkedin: boolean; portfolio: boolean; applications: number; interviews: number; projects: number };
+  portfolio: { url: string; overallScore: number; performance: number; accessibility: number; seo: number; projectQuality: number; verifiedProjects: number; priorityIssues: string[] } | null;
   limitations: string[];
 };
 
@@ -277,9 +282,10 @@ function skillGraph(input: CareerIntelligenceInput, profile: RoleProfile, now: D
     ...(github.topLanguages ?? []).flatMap((item) => [item.name ?? "", item.lang ?? ""]),
     ...(github.featuredRepos ?? []).flatMap((repo) => [repo.name ?? "", repo.description ?? "", repo.language ?? ""]),
   ].join(" ");
+  const portfolioText = input.portfolio ? `${input.portfolio.evidence.skills.join(" ")} ${input.portfolio.evidence.searchableText}` : "";
   const named = unique([
     ...(document.skills ?? []).map((skill) => skill.displayName),
-    ...ALL_SKILLS.filter((skill) => textHasSkill(resumeText, skill) || textHasSkill(githubText, skill) || textHasSkill(linkedInText, skill)),
+    ...ALL_SKILLS.filter((skill) => textHasSkill(resumeText, skill) || textHasSkill(githubText, skill) || textHasSkill(linkedInText, skill) || textHasSkill(portfolioText, skill)),
     ...profile.skills.map((skill) => skill.name),
   ]);
   const reportConfidence = input.resumeReport?.confidence.overall ?? 0.65;
@@ -290,10 +296,11 @@ function skillGraph(input: CareerIntelligenceInput, profile: RoleProfile, now: D
     const generated = (input.generatedProjects ?? []).filter((project) => project.skills.some((skill) => skill.toLowerCase() === name.toLowerCase()));
     const githubEvidence = textHasSkill(githubText, name);
     const linkedinEvidence = textHasSkill(linkedInText, name);
-    const sourceCount = [resumeEvidence, experience.length > 0, projects.length + generated.length > 0, githubEvidence, linkedinEvidence].filter(Boolean).length;
+    const portfolioEvidence = textHasSkill(portfolioText, name);
+    const sourceCount = [resumeEvidence, experience.length > 0, projects.length + generated.length > 0, githubEvidence, linkedinEvidence, portfolioEvidence].filter(Boolean).length;
     const evidenceScore = round(
       (resumeEvidence ? 18 : 0) + Math.min(32, experience.length * 18) + Math.min(26, (projects.length + generated.length) * 13) +
-      (githubEvidence ? 18 : 0) + (linkedinEvidence ? 6 : 0),
+      (githubEvidence ? 18 : 0) + (linkedinEvidence ? 6 : 0) + (portfolioEvidence ? 12 : 0),
     );
     const lastUsed = latest([
       ...experience.map((entry) => dateValue(entry.dateRange, now)),
@@ -311,6 +318,7 @@ function skillGraph(input: CareerIntelligenceInput, profile: RoleProfile, now: D
       projects.length + generated.length > 0 && `${projects.length + generated.length} project${projects.length + generated.length === 1 ? "" : "s"}`,
       githubEvidence && "Visible in public GitHub evidence",
       linkedinEvidence && "Visible in stored LinkedIn evidence",
+      portfolioEvidence && "Visible in analyzed Portfolio evidence",
     ].filter(Boolean) as string[];
     return {
       id: `skill-${hash(name.toLowerCase()).slice(0, 12)}`,
@@ -321,6 +329,7 @@ function skillGraph(input: CareerIntelligenceInput, profile: RoleProfile, now: D
       resumeEvidence,
       githubEvidence,
       linkedinEvidence,
+      portfolioEvidence,
       projectCount: projects.length + generated.length,
       experienceCount: experience.length,
       lastUsed,
@@ -379,17 +388,19 @@ function completeness(input: CareerIntelligenceInput): CareerIntelligenceReport[
   const document = input.document;
   const github = input.githubScan;
   const linkedIn = record(input.linkedinScan);
-  const portfolio = (document.basics.links ?? []).some((link) => link.type === "portfolio" || link.type === "website");
+  const linkedInIntelligence = normalizeLinkedInIntelligenceProjection(input.linkedinScan);
+  const portfolioLinked = (document.basics.links ?? []).some((link) => link.type === "portfolio" || link.type === "website");
+  const portfolioScore = input.portfolio?.overallScore ?? (portfolioLinked ? 30 : 0);
   const resumeFields = [document.basics.name, document.basics.email, document.summary?.text, document.skills?.length, (document.experience?.length ?? 0) + (document.projects?.length ?? 0)].filter(Boolean).length;
   const githubScore = github ? round(45 + Math.min(25, (github.repoCount ?? 0) * 4) + Math.min(30, (github.contributionStats?.activeMonths ?? 0) * 5)) : document.basics.github ? 25 : 0;
-  const linkedinScore = Object.keys(linkedIn).length > 1 ? 75 : document.basics.linkedin ? 35 : 0;
+  const linkedinScore = linkedInIntelligence?.overallScore ?? (Object.keys(linkedIn).length > 1 ? 75 : document.basics.linkedin ? 35 : 0);
   const rows = [
     { id: "resume", label: "Resume", score: resumeFields * 20, missing: resumeFields >= 5 ? null : "Complete identity, summary, skills, and evidence sections." },
     { id: "github", label: "GitHub", score: githubScore, missing: githubScore >= 70 ? null : "Add or refresh public project evidence." },
     { id: "linkedin", label: "LinkedIn", score: linkedinScore, missing: linkedinScore >= 70 ? null : "Confirm the LinkedIn URL and stored profile details." },
     { id: "projects", label: "Projects", score: round(Math.min(100, ((document.projects?.length ?? 0) + (input.generatedProjects?.length ?? 0)) * 34)), missing: (document.projects?.length ?? 0) ? null : "Add at least one evidence-backed project." },
     { id: "certifications", label: "Certifications", score: (document.certifications?.length ?? 0) ? 100 : 0, missing: (document.certifications?.length ?? 0) ? null : "Optional: add only relevant, completed certifications." },
-    { id: "portfolio", label: "Portfolio", score: portfolio ? 100 : 0, missing: portfolio ? null : "Add a portfolio or personal website when available." },
+    { id: "portfolio", label: "Portfolio", score: portfolioScore, missing: portfolioScore >= 70 ? null : input.portfolio ? "Resolve the highest-impact Portfolio Intelligence issues." : portfolioLinked ? "Analyze the linked portfolio to turn it into verified evidence." : "Add and analyze a portfolio or personal website." },
     { id: "applications", label: "Applications", score: round(Math.min(100, (input.applications?.length ?? 0) * 20)), missing: (input.applications?.length ?? 0) ? null : "Track a target application to connect career work to a real role." },
     { id: "interview", label: "Interview practice", score: round(Math.min(100, (input.interviews?.length ?? 0) * 34)), missing: (input.interviews?.length ?? 0) ? null : "Complete a resume-grounded interview simulation." },
   ];
@@ -435,6 +446,7 @@ function recommendations(input: CareerIntelligenceInput, profile: RoleProfile, g
   }
   if (!input.githubScan) items.push({ id: "connect-github", kind: "github", title: "Add GitHub evidence", why: "Public project activity is not available to verify technical claims.", action: "Add or refresh the GitHub URL found in your Base Resume.", skill: null, priority: 82, effort: "under 5 minutes", impact: 7, href: "/dashboard/github", source: "profile_evidence" });
   if (!input.document.basics.linkedin) items.push({ id: "add-linkedin", kind: "linkedin", title: "Add your LinkedIn URL", why: "Recruiter-facing profile evidence is missing.", action: "Add the profile URL to the Base Resume contact block; Talent Launch stores the URL without prohibited scraping.", skill: null, priority: 60, effort: "under 5 minutes", impact: 4, href: "/dashboard/linkedin", source: "profile_evidence" });
+  if (!input.portfolio) items.push({ id: "analyze-portfolio", kind: "portfolio", title: "Analyze your portfolio evidence", why: "A portfolio link cannot verify claims until its public content has been safely analyzed.", action: "Import the public portfolio and review its project, accessibility, SEO, and recruiter-experience findings.", skill: null, priority: 76, effort: "5-10 minutes", impact: 7, href: "/dashboard/portfolio", source: "profile_evidence" });
   if (!(input.interviews?.length ?? 0)) items.push({ id: "practice-interview", kind: "interview", title: "Practice the resume claims", why: "No completed interview evidence is available.", action: "Complete one resume-grounded interview simulation for the target role.", skill: null, priority: 70, effort: "20 minutes", impact: 6, href: "/dashboard/checker", source: "profile_evidence" });
   return items.sort((left, right) => right.priority - left.priority).slice(0, 12);
 }
@@ -447,7 +459,7 @@ function timeline(input: CareerIntelligenceInput): CareerIntelligenceReport["tim
   for (const entry of input.document.projects ?? []) addRange("project", entry.name || "Project", entry.dateRange, entry.id);
   for (const entry of input.document.certifications ?? []) rows.push({ id: entry.id, type: "certification", title: entry.name, subtitle: entry.issuer, occurredAt: entry.date?.value ?? null, confidence: entry.date ? 85 : 65 });
   for (const event of input.platformTimeline ?? []) rows.push({ id: event.id, type: event.type, title: event.title, subtitle: event.summary, occurredAt: event.occurredAt, confidence: 100 });
-  for (const app of input.applications ?? []) rows.push({ id: `application-${app.id}`, type: "application", title: `${app.roleTitle} at ${app.company}`, subtitle: app.status, occurredAt: app.createdAt, confidence: 100 });
+  for (const app of input.applications ?? []) rows.push({ id: `application-${app.id}`, type: "application", title: `${app.roleTitle} at ${app.company}`, subtitle: `${app.status}${app.matchScore != null ? ` - ${app.matchScore}% match` : ""}`, occurredAt: app.createdAt, confidence: app.matchScore ?? 100 });
   return rows.sort((left, right) => Date.parse(right.occurredAt ?? "0") - Date.parse(left.occurredAt ?? "0")).slice(0, 30);
 }
 
@@ -475,7 +487,9 @@ export function runCareerIntelligence(input: CareerIntelligenceInput): CareerInt
   const atsReadiness = categoryScore(input.resumeReport, "ats_interoperability", 45);
   const resumeCompleteness = categoryScore(input.resumeReport, "structure_completeness", completion[0]?.score ?? 40);
   const skillEvidence = categoryScore(input.resumeReport, "skill_evidence", mean(skills.slice(0, 8).map((skill) => skill.evidenceScore), 30));
-  const projectQuality = categoryScore(input.resumeReport, "project_quality", (input.document.projects?.length ?? 0) ? 55 : 20);
+  const resumeProjectQuality = categoryScore(input.resumeReport, "project_quality", (input.document.projects?.length ?? 0) ? 55 : 20);
+  const portfolioProjectQuality = input.portfolio?.scores.find((item) => item.id === "project_quality")?.score ?? null;
+  const projectQuality = portfolioProjectQuality == null ? resumeProjectQuality : round(resumeProjectQuality * 0.65 + portfolioProjectQuality * 0.35);
   const technicalDepth = round(skillEvidence * 0.55 + projectQuality * 0.25 + (input.githubScan ? Math.min(100, 35 + (input.githubScan.repoCount ?? 0) * 5) : 20) * 0.2);
   const roleCoverage = profile.skills.length ? 100 - gaps.filter((gap) => gap.kind !== "unsupported").reduce((sum, gap) => sum + gap.readinessImpact, 0) : 50;
   const interviewScore = mean((input.interviews ?? []).map((item) => item.score ?? 0).filter((score) => score > 0), 35);
@@ -490,15 +504,16 @@ export function runCareerIntelligence(input: CareerIntelligenceInput): CareerInt
     report: input.resumeReport?.analysisId ?? null,
     targetRole,
     github: input.githubScan?.lastScannedAt ?? null,
-    linkedin: record(input.linkedinScan).lastScannedAt ?? null,
+    linkedin: normalizeLinkedInIntelligenceProjection(input.linkedinScan)?.generatedAt ?? record(input.linkedinScan).lastScannedAt ?? null,
     applications: input.applications?.map((item) => [item.id, item.status]),
     interviews: input.interviews?.map((item) => [item.id, item.score, item.completedAt]),
     projects: input.generatedProjects?.map((item) => item.id),
+    portfolio: input.portfolio?.sourceFingerprint ?? null,
   });
   const metrics = [
     metric("career_health", "Career health", careerScore, careerConfidence / 100, "Weighted view of resume, evidence, role fit, recruiter readiness, and activity."),
     metric("resume_health", "Resume health", resumeHealth, input.resumeReport?.confidence.overall ?? 0.6, "Published Resume Intelligence score for the current Base Resume."),
-    metric("technical_depth", "Technical depth", technicalDepth, careerConfidence / 100, "Evidence from skills, experience, projects, and public GitHub activity."),
+    metric("technical_depth", "Technical depth", technicalDepth, careerConfidence / 100, "Evidence from skills, experience, projects, analyzed Portfolio content, and public GitHub activity."),
     metric("industry_readiness", "Industry readiness", industryReadiness, careerConfidence / 100, `Readiness against the ${targetRole} baseline and interview evidence.`),
     metric("recruiter_readiness", "Recruiter readiness", recruiterReadiness, careerConfidence / 100, "Clarity, professional basics, ATS interoperability, and recruiter-facing links."),
     metric("ats_readiness", "ATS readiness", atsReadiness, input.resumeReport?.confidence.overall ?? 0.6, "ATS interoperability from the current Resume Intelligence analysis."),
@@ -514,11 +529,15 @@ export function runCareerIntelligence(input: CareerIntelligenceInput): CareerInt
   if (githubOnly) insights.push({ id: "github-resume-gap", tone: "opportunity", text: `GitHub shows ${githubOnly.name}, but the Base Resume does not make that evidence visible.`, evidence: githubOnly.evidence });
   const unsupported = gaps.find((gap) => gap.kind === "unsupported");
   if (unsupported) insights.push({ id: "unsupported-claim", tone: "risk", text: `${unsupported.skill} is listed without project, experience, GitHub, or stored LinkedIn proof.`, evidence: unsupported.evidence });
+  const linkedInIntelligence = normalizeLinkedInIntelligenceProjection(input.linkedinScan);
+  const linkedinSeo = linkedInIntelligence?.scores.find((score) => score.id === "seo")?.score ?? null;
+  if (linkedinSeo != null && linkedinSeo < 60) insights.push({ id: "linkedin-seo-gap", tone: "opportunity", text: `LinkedIn recruiter-search visibility is ${linkedinSeo}/100. Refresh role keywords using only supported Resume and project evidence.`, evidence: linkedInIntelligence?.targetKeywords.missing.slice(0, 5) ?? [] });
+  if (input.portfolio && input.portfolio.overallScore < 70) insights.push({ id: "portfolio-health-gap", tone: "opportunity", text: `Portfolio health is ${input.portfolio.overallScore}/100. Resolve the highest-impact public evidence issue first.`, evidence: input.portfolio.recommendations.filter((item) => item.status === "pending").slice(0, 3).map((item) => item.title) });
   const roadmap: CareerIntelligenceReport["roadmap"] = [
     { id: "current", label: stage.currentPosition, status: "complete", action: `Current stage: ${stage.stage.replaceAll("_", " ")}`, href: null },
     { id: "gaps", label: "Close priority skill gaps", status: gaps.length ? "current" : "complete", action: gaps[0] ? `Start with ${gaps[0].skill}.` : "Core role evidence is covered.", href: null },
     { id: "learning", label: "Complete focused learning", status: gaps.length ? "next" : "complete", action: recs.find((item) => item.kind === "learning")?.action ?? "Maintain current skills.", href: recs.find((item) => item.kind === "learning")?.href ?? null },
-    { id: "project", label: "Ship portfolio evidence", status: projectQuality >= 70 ? "complete" : "later", action: recs.find((item) => item.kind === "project")?.title ?? "Build one role-relevant project with visible quality evidence.", href: recs.find((item) => item.kind === "project")?.href ?? "/dashboard/github" },
+    { id: "project", label: "Ship portfolio evidence", status: projectQuality >= 70 ? "complete" : "later", action: recs.find((item) => item.kind === "project")?.title ?? "Build one role-relevant project with visible quality evidence.", href: input.portfolio ? "/dashboard/portfolio" : recs.find((item) => item.kind === "project")?.href ?? "/dashboard/github" },
     { id: "resume", label: "Align resume evidence", status: resumeHealth >= 75 ? "complete" : "later", action: "Apply the current Resume Intelligence priority fixes.", href: "/dashboard/checker" },
     { id: "platforms", label: "Strengthen public proof", status: input.githubScan && input.document.basics.linkedin ? "complete" : "later", action: "Keep GitHub evidence current and LinkedIn details consistent.", href: "/dashboard/github" },
     { id: "interview", label: "Validate interview readiness", status: interviewScore >= 65 ? "complete" : "later", action: "Practice explaining the strongest and weakest resume claims.", href: "/dashboard/checker" },
@@ -561,10 +580,21 @@ export function runCareerIntelligence(input: CareerIntelligenceInput): CareerInt
       resume: true,
       github: Boolean(input.githubScan),
       linkedin: Boolean(input.document.basics.linkedin || Object.keys(record(input.linkedinScan)).length),
+      portfolio: Boolean(input.portfolio),
       applications: input.applications?.length ?? 0,
       interviews: input.interviews?.length ?? 0,
       projects: (input.document.projects?.length ?? 0) + (input.generatedProjects?.length ?? 0),
     },
+    portfolio: input.portfolio ? {
+      url: input.portfolio.url,
+      overallScore: input.portfolio.overallScore,
+      performance: input.portfolio.scores.find((item) => item.id === "performance")?.score ?? 0,
+      accessibility: input.portfolio.scores.find((item) => item.id === "accessibility")?.score ?? 0,
+      seo: input.portfolio.scores.find((item) => item.id === "seo")?.score ?? 0,
+      projectQuality: input.portfolio.scores.find((item) => item.id === "project_quality")?.score ?? 0,
+      verifiedProjects: input.portfolio.verification.verifiedProjects.filter((item) => item.sources.length > 1).length,
+      priorityIssues: input.portfolio.recommendations.filter((item) => item.status === "pending").slice(0, 5).map((item) => item.title),
+    } : null,
     limitations: [
       "Scores describe visible profile evidence, not candidate ability, employability, or hiring probability.",
       "Role requirements use a versioned Talent Launch baseline, not live labor-market demand.",

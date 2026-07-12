@@ -1,0 +1,2 @@
+import { Skeleton } from "@/components/ui/feedback";
+export default function RecruiterLoading() { return <div className="mx-auto max-w-[1600px] space-y-6" aria-label="Loading Recruiter Workspace"><Skeleton className="h-9 w-64" /><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">{Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-28" />)}</div><div className="grid gap-6 xl:grid-cols-[300px_minmax(0,1fr)]"><Skeleton className="h-96" /><Skeleton className="h-96" /></div></div>; }

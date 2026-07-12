@@ -120,11 +120,13 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
           <option value="all">All plans/items</option>
           {configuredPlans.filter((plan) => plan.id !== "free").map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
           <option value="project_unlock">Project unlock</option>
+          <option value="career_call">Career guidance</option>
         </Select>
         <Select name="itemType" defaultValue={params.itemType ?? "all"}>
           <option value="all">All item types</option>
           <option value="plan">Plan purchases</option>
           <option value="project_unlock">Project unlocks</option>
+          <option value="career_call">Career guidance</option>
         </Select>
         <Select name="sort" defaultValue={params.sort ?? "created_desc"}>
           <option value="created_desc">Newest first</option>

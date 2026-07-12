@@ -24,10 +24,45 @@ test("LinkedIn data export produces an optimization report", async ({ page, cont
   await expect(page.getByText(/1 positions · 5 skills · 1 projects/)).toBeVisible();
   await expect(page.getByText("Suggested headline", { exact: true })).toBeVisible();
   await expect(page.getByText("Optimization checklist", { exact: true })).toBeVisible();
+  await expect(page.getByText("Professional branding", { exact: true })).toBeVisible();
+  await expect(page.getByText("Skill verification", { exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   const hasHorizontalOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth + 2,
   );
   expect(hasHorizontalOverflow).toBe(false);
+});
+
+test("manual LinkedIn profile import produces grounded intelligence", async ({ page, context }) => {
+  seedMockPlans({ [MOCK_USER_ID]: "resume_linkedin" });
+  await signInAsMockUser(context);
+  await page.goto("/dashboard/linkedin");
+  await page.getByRole("button", { name: "Manual paste" }).click();
+  await page.getByLabel("Your LinkedIn profile details").fill(`Yash Varpe
+Full Stack Developer | React | TypeScript
+
+Summary
+I build web applications with React, TypeScript, Node.js, and PostgreSQL using evidence from real projects.
+
+Experience
+Software Engineer Intern at Talent Launch
+January 2025 - June 2025
+Built React and TypeScript workflows.
+
+Skills
+React
+TypeScript
+Node.js
+PostgreSQL
+
+Projects
+Resume Workbench
+Built an ATS checker and editor.`);
+  await page.getByRole("button", { name: "Analyze my profile" }).click();
+
+  await expect(page.getByText("Manual profile", { exact: true })).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByText("Recruiter search visibility", { exact: true })).toBeVisible();
+  await expect(page.getByText("Professional branding roadmap", { exact: true })).toBeVisible();
+  await expect(page.getByText(/never overwrites your Base Resume/i)).toBeVisible();
 });

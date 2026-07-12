@@ -151,6 +151,7 @@ function verifyRouteArchitecture(): void {
 
   const authExceptions = new Map([
     [path.join("payments", "webhook", "route.ts"), "verifyWebhookSignature"],
+    [path.join("career-guidance", "calcom-webhook", "route.ts"), "x-cal-signature-256"],
     [path.join("admin", "reminders", "run", "route.ts"), "safeEqual"],
     [path.join("internal", "jobs", "domain-events", "route.ts"), "safeEqual"],
     [path.join("test-auth", "sign-in", "route.ts"), "isLocalPlaywrightRuntime"],
@@ -168,7 +169,7 @@ function verifyRouteArchitecture(): void {
     if (exceptionSignal) {
       assert.ok(source.includes(exceptionSignal), `${relative} verifies its non-user credential`);
     } else {
-      assert.match(source, /getAuthUserId|requiredFeature|requireFeature|requireAdminApi/, `${relative} declares authentication or authorization`);
+      assert.match(source, /getAuthUserId|requiredFeature|requireFeature|requireAdminApi|recruiterApiUser|enterpriseApiUser/, `${relative} declares authentication or authorization`);
     }
   }
 }

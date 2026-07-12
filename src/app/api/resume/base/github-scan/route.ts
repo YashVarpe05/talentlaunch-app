@@ -5,6 +5,8 @@ import { buildGithubEnrichmentChecks } from "@/lib/github-public-scan";
 import { getAuthUserId } from "@/lib/server-auth";
 import { buildCanonicalResumeDocument, normalizeCanonicalResumeDocument } from "@/lib/resume-foundation";
 import { enforceFixedWindowLimit } from "@/lib/usage";
+import { refreshCareerMemoryInBackground } from "@/lib/career-memory-service";
+import { after } from "next/server";
 
 export const runtime = "nodejs";
 
@@ -33,6 +35,7 @@ async function POSTHandler(req: Request) {
     } catch {
       document = buildCanonicalResumeDocument(current.resume_text, { source: "migration" }).document;
     }
+    after(() => refreshCareerMemoryInBackground(userId));
     return NextResponse.json({
       baseResume: refreshed.baseResume,
       githubScan: refreshed.githubScan,

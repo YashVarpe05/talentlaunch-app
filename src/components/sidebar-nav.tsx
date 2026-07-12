@@ -4,10 +4,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   AppWindow, BriefcaseBusiness, Contact, Code2, CreditCard, FileCheck2, FilePenLine,
-  LayoutDashboard, Settings, ShieldCheck, Sparkles, UserRoundSearch,
+  Globe2, LayoutDashboard, Settings, ShieldCheck, Sparkles, UserRoundSearch,
 } from "lucide-react";
 
-export type NavIcon = "overview" | "career" | "resume" | "builder" | "checker" | "linkedin" | "github" | "applications" | "billing" | "settings" | "admin";
+export type NavIcon = "overview" | "career" | "resume" | "builder" | "checker" | "linkedin" | "github" | "portfolio" | "applications" | "billing" | "settings" | "admin";
 export type NavItem = { href: string; label: string; icon: NavIcon };
 
 const icons = {
@@ -18,6 +18,7 @@ const icons = {
   checker: Sparkles,
   linkedin: Contact,
   github: Code2,
+  portfolio: Globe2,
   applications: BriefcaseBusiness,
   billing: CreditCard,
   settings: Settings,
@@ -41,7 +42,7 @@ export function SidebarNav({ items }: { items: NavItem[] }) {
             key={item.href}
             href={item.href}
             aria-current={isActive ? "page" : undefined}
-            className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
+            className={`flex min-h-11 items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
               isActive
                 ? "bg-white/10 font-medium text-foreground"
                 : "text-foreground/60 hover:bg-white/5 hover:text-foreground"

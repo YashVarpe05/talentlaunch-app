@@ -2,6 +2,8 @@ import { withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { runDueReminders } from "@/lib/admin-payment-operations";
 import { safeEqual } from "@/lib/signatures";
+import { deliverApplicationFollowUpNotifications } from "@/lib/applications";
+import { publishDueLinkedInPosts } from "@/lib/linkedin-publishing";
 
 export const runtime = "nodejs";
 
@@ -12,7 +14,8 @@ async function POSTHandler(request: Request) {
   if (!safeEqual(authorization, `Bearer ${secret}`)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  return NextResponse.json(await runDueReminders("scheduled_job"));
+  const [subscriptions, applicationNotifications, linkedinPosts] = await Promise.all([runDueReminders("scheduled_job"), deliverApplicationFollowUpNotifications(), publishDueLinkedInPosts()]);
+  return NextResponse.json({ ...subscriptions, applicationNotifications, linkedinPosts });
 }
 
 export const POST = withApiContract(POSTHandler, { csrfProtection: false });

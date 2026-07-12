@@ -2,14 +2,19 @@ import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { after } from "next/server";
 import { extractResumeText } from "@/lib/extract";
-import { AiBusyError, analyzeLinkedIn, parseCategory } from "@/lib/ai";
+import { AiBusyError, analyzeLinkedIn } from "@/lib/ai";
 import { requireFeature } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
-import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
 import { withAiRequestContext } from "@/lib/llm";
 import { linkedInArchiveToProfileText } from "@/lib/linkedin-export";
 import { normalizeLinkedInUrl } from "@/lib/resume-links";
+import { getCurrentBaseResume } from "@/lib/base-resume";
+import { buildCanonicalResumeDocument, normalizeCanonicalResumeDocument } from "@/lib/resume-foundation";
+import { buildLinkedInIntelligence, toLinkedInIntelligenceProjection, type LinkedInImportSource } from "@/lib/linkedin-intelligence";
+import { clearLinkedInAnalysis, persistLinkedInAnalysis, type StoredLinkedInAnalysis } from "@/lib/linkedin-repository";
+import { getAuthUserId } from "@/lib/server-auth";
+import { refreshCareerMemoryInBackground } from "@/lib/career-memory-service";
 
 export const runtime = "nodejs";
 
@@ -26,26 +31,19 @@ async function POSTHandler(req: Request) {
   const form = await req.formData().catch(() => null);
   if (!form) return NextResponse.json({ error: "Expected a multipart LinkedIn analysis request." }, { status: 400 });
   const file = form.get("profile");
-  const jdText = String(form.get("jd") ?? "").trim();
+  const manualProfileText = String(form.get("manualProfileText") ?? "").trim();
   const profileUrlRaw = String(form.get("profileUrl") ?? "").trim();
-  const targetCount = Math.max(1, Math.min(3, Number(form.get("targetCount")) || 1));
-  const category = parseCategory(form.get("category"));
 
-  if (!(file instanceof File)) {
-    return NextResponse.json({ error: "Upload your LinkedIn data export or profile PDF." }, { status: 400 });
+  const hasFile = file instanceof File && file.size > 0;
+  const archiveUpload = hasFile && (file.name.toLowerCase().endsWith(".zip") || file.type === "application/zip");
+  const pdfUpload = hasFile && (file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf");
+  if (!hasFile && !manualProfileText) return NextResponse.json({ error: "Upload your LinkedIn data export/profile PDF or paste your own profile details." }, { status: 400 });
+  if (hasFile && !archiveUpload && !pdfUpload) return NextResponse.json({ error: "Upload a LinkedIn data-export ZIP or profile PDF." }, { status: 400 });
+  if (hasFile) {
+    const maxBytes = archiveUpload ? MAX_LINKEDIN_ARCHIVE_BYTES : MAX_UPLOAD_BYTES;
+    if (file.size > maxBytes) return NextResponse.json({ error: `File too large (max ${archiveUpload ? 20 : 5} MB).` }, { status: 413 });
   }
-  const archiveUpload = file.name.toLowerCase().endsWith(".zip") || file.type === "application/zip";
-  const pdfUpload = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf";
-  if (!archiveUpload && !pdfUpload) {
-    return NextResponse.json({ error: "Upload a LinkedIn data-export ZIP or profile PDF." }, { status: 400 });
-  }
-  const maxBytes = archiveUpload ? MAX_LINKEDIN_ARCHIVE_BYTES : MAX_UPLOAD_BYTES;
-  if (file.size > maxBytes) {
-    return NextResponse.json({ error: `File too large (max ${archiveUpload ? 20 : 5} MB).` }, { status: 413 });
-  }
-  if (jdText.length > MAX_TEXT_CHARS) {
-    return NextResponse.json({ error: "Target job description too large." }, { status: 413 });
-  }
+  if (manualProfileText.length > MAX_TEXT_CHARS) return NextResponse.json({ error: "Manual LinkedIn profile text is too large." }, { status: 413 });
 
   const profileUrl = profileUrlRaw ? normalizeLinkedInUrl(profileUrlRaw) : null;
   if (profileUrlRaw && !profileUrl) {
@@ -53,10 +51,13 @@ async function POSTHandler(req: Request) {
   }
 
   let profileText: string;
-  let source: "data_export" | "pdf";
+  let source: LinkedInImportSource;
   let sourceDetails: Awaited<ReturnType<typeof linkedInArchiveToProfileText>>["counts"] | null = null;
   try {
-    if (archiveUpload) {
+    if (!hasFile) {
+      profileText = manualProfileText;
+      source = "manual";
+    } else if (archiveUpload) {
       const archive = await linkedInArchiveToProfileText(new Uint8Array(await file.arrayBuffer()));
       profileText = archive.profileText;
       sourceDetails = archive.counts;
@@ -67,7 +68,7 @@ async function POSTHandler(req: Request) {
     }
   } catch {
     return NextResponse.json(
-      { error: archiveUpload ? "Couldn't read that LinkedIn data export." : "Couldn't read that PDF." },
+      { error: archiveUpload ? "Couldn't read that LinkedIn data export." : pdfUpload ? "Couldn't read that PDF." : "Couldn't read those profile details." },
       { status: 400 },
     );
   }
@@ -77,9 +78,11 @@ async function POSTHandler(req: Request) {
   if (profileText.replace(/\s/g, "").length < 50) {
     return NextResponse.json(
       {
-        error: archiveUpload
-          ? "That data export does not contain enough profile information."
-          : "That PDF looks empty or image-based - export your profile with LinkedIn's Save to PDF action.",
+        error: source === "manual"
+          ? "Paste enough profile detail to analyze your headline, About, experience, and skills."
+          : archiveUpload
+            ? "That data export does not contain enough profile information."
+            : "That PDF looks empty or image-based - export your profile with LinkedIn's Save to PDF action.",
       },
       { status: 400 },
     );
@@ -89,21 +92,53 @@ async function POSTHandler(req: Request) {
   if (limited) return limited;
 
   try {
-    const result = await withAiRequestContext(gate.user.id, () =>
-      analyzeLinkedIn({ profileText, jdText, category }),
-    );
-    const persistedResult = { ...result, source, sourceDetails, targetCount };
+    const baseResume = await getCurrentBaseResume(gate.user.id);
+    const githubEvidence = baseResume?.github_scan
+      ? JSON.stringify({
+          topLanguages: baseResume.github_scan.topLanguages,
+          featuredRepos: baseResume.github_scan.featuredRepos?.map((repo) => ({ name: repo.name, description: repo.description, language: repo.language })),
+        })
+      : "";
+    const result = await withAiRequestContext(gate.user.id, () => analyzeLinkedIn({
+      profileText,
+      resumeText: baseResume?.resume_text ?? "",
+      githubEvidence,
+    }));
+    let resumeDocument = null;
+    if (baseResume?.parsed_data) {
+      try {
+        resumeDocument = normalizeCanonicalResumeDocument(baseResume.parsed_data);
+      } catch {
+        try {
+          if (baseResume.resume_text) resumeDocument = buildCanonicalResumeDocument(baseResume.resume_text, { source: "migration" }).document;
+        } catch {
+          resumeDocument = null;
+        }
+      }
+    }
+    const intelligence = buildLinkedInIntelligence({
+      profileText,
+      profileUrl,
+      source,
+      resumeDocument,
+      githubScan: baseResume?.github_scan ?? null,
+    });
+    const persistedResult: StoredLinkedInAnalysis = { ...result, source, sourceDetails, intelligence };
     // History persist after the response is sent — never delays the result.
     const userId = gate.user.id;
     after(async () => {
-      const supabase = getSupabaseAdmin();
-      if (!supabase) return;
-      const { error } = await supabase.from("linkedin_audits").insert({
-        user_id: userId,
-        score: result.score,
-        checklist: persistedResult, // full report plus source and target metadata
-      });
-      if (error) apiLogError(req, "linkedin.history_persist_failed", error);
+      try {
+        await persistLinkedInAnalysis({
+          userId,
+          baseResumeVersionId: baseResume?.resume_version_id ?? null,
+          profileUrl: intelligence.profile.profileUrl,
+          result: persistedResult,
+          projection: toLinkedInIntelligenceProjection(intelligence),
+        });
+        await refreshCareerMemoryInBackground(userId);
+      } catch (error) {
+        apiLogError(req, "linkedin.history_persist_failed", error);
+      }
     });
     return NextResponse.json(persistedResult);
   } catch (e) {
@@ -116,3 +151,12 @@ async function POSTHandler(req: Request) {
 }
 
 export const POST = withApiContract(POSTHandler);
+
+async function DELETEHandler() {
+  const userId = await getAuthUserId();
+  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  await clearLinkedInAnalysis(userId);
+  return NextResponse.json({ cleared: true });
+}
+
+export const DELETE = withApiContract(DELETEHandler);

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { FileEdit } from "lucide-react";
 import { BuilderWorkspace } from "@/components/resume/builder-workspace";
+import { BuilderOnboarding } from "@/components/resume/builder-onboarding";
 import { getResumeBuilderState, ResumeBuilderError } from "@/lib/resume-builder-repository";
 import { getAuthUserId } from "@/lib/server-auth";
 import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
@@ -16,7 +17,8 @@ export default async function BuilderPage() {
   try { state = await getResumeBuilderState(userId); } catch (error) { loadError = error; }
   if (!state) {
     const needsResume = loadError instanceof ResumeBuilderError && loadError.code === "BASE_RESUME_REQUIRED";
-    return <div className="mx-auto max-w-2xl py-16 text-center"><FileEdit className="mx-auto h-9 w-9 text-brand-light" /><h1 className="mt-4 text-2xl font-semibold">{needsResume ? "Create your Base Resume first" : "Resume Builder is unavailable"}</h1><p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-foreground/55">{needsResume ? "Upload and analyze a resume so the Builder has a versioned source of truth." : "Apply the Resume Builder migration, then reload this page."}</p><Link href={needsResume ? "/dashboard/checker" : "/dashboard"} className="mt-6 inline-flex h-10 items-center rounded-md bg-brand px-4 text-sm font-medium text-white">{needsResume ? "Open Resume Checker" : "Back to dashboard"}</Link></div>;
+    if (needsResume) return <BuilderOnboarding defaultName={user?.name ?? ""} defaultEmail={user?.email ?? ""} />;
+    return <div className="mx-auto max-w-2xl py-16 text-center"><FileEdit className="mx-auto h-9 w-9 text-brand-light" /><h1 className="mt-4 text-2xl font-semibold">Resume Builder is unavailable</h1><p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-foreground/55">Apply the Resume Builder migration, then reload this page.</p><Link href="/dashboard" className="mt-6 inline-flex h-10 items-center rounded-md bg-brand px-4 text-sm font-medium text-white">Back to dashboard</Link></div>;
   }
   return <div className="mx-auto w-full max-w-[1800px]"><div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-semibold tracking-tight">Resume Builder</h1><p className="mt-1 text-sm text-foreground/55">Visual editing, AI suggestions, variants, and exports layered over your Base Resume.</p></div><span className="rounded border border-white/10 px-2.5 py-1 text-xs text-foreground/45">Base Resume source</span></div><div className="mt-6"><BuilderWorkspace initialState={state} canAi={canAi} canExport={canExport} /></div></div>;
 }

@@ -16,6 +16,8 @@ import {
 } from "@/lib/pricing";
 import { enforceFixedWindowLimit } from "@/lib/usage";
 import { isLocalPlaywrightRuntime } from "@/lib/runtime-mode";
+import { activateCareerGuidanceBooking, createCareerGuidanceBooking, parseCareerGuidanceIntake } from "@/lib/career-guidance";
+import { getCareerGuidancePricing } from "@/lib/admin-config";
 
 export const runtime = "nodejs";
 
@@ -32,6 +34,7 @@ async function POSTHandler(req: Request) {
     }
     return createProjectUnlockOrder(userId, body.templateId);
   }
+  if (body.itemType === "career_call") return createCareerGuidanceOrder(req, userId, body.intake);
 
   const planId = String(body.planId ?? "");
   const plan = await getPurchasablePlan(planId);
@@ -232,6 +235,72 @@ async function createProjectUnlockOrder(userId: string, templateId: string) {
     keyId: config.keyId,
     itemType: "project_unlock",
     itemLabel: template.title,
+  });
+}
+
+async function createCareerGuidanceOrder(req: Request, userId: string, rawIntake: unknown) {
+  const parsed = parseCareerGuidanceIntake(rawIntake);
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  const pricing = await getCareerGuidancePricing();
+  if (!pricing.isActive) return NextResponse.json({ error: "Career guidance bookings are currently paused." }, { status: 409 });
+
+  const bookingResult = await createCareerGuidanceBooking({ userId, intake: parsed.value });
+  if (!bookingResult.ok) return NextResponse.json({ error: bookingResult.error }, { status: 503 });
+  const booking = bookingResult.booking;
+  const metadata = { title: pricing.label, bookingId: booking.id, targetRole: parsed.value.targetRole };
+  const paymentsConfigured = await isPaymentsConfigured();
+  const mockCheckoutAllowed = process.env.NODE_ENV !== "production" || isLocalPlaywrightRuntime();
+  if (pricing.amount > 0 && !paymentsConfigured && !mockCheckoutAllowed) {
+    return NextResponse.json({ error: "Payments are temporarily unavailable. Please try again later." }, { status: 503 });
+  }
+
+  if (pricing.amount === 0 || !paymentsConfigured) {
+    const orderId = `mock_call_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    await recordPayment({
+      userId,
+      itemType: "career_call",
+      itemId: booking.id,
+      orderId,
+      amount: pricing.amount,
+      currency: pricing.currency,
+      provider: pricing.amount === 0 ? "free" : "mock",
+      status: "paid",
+      metadata,
+    });
+    const payment = await getPaymentByOrderId(orderId);
+    if (!payment) return NextResponse.json({ error: "Could not activate the guidance booking." }, { status: 503 });
+    const activated = await activateCareerGuidanceBooking({ userId, bookingId: booking.id, paymentId: payment.id });
+    if (!activated) return NextResponse.json({ error: "Could not activate the guidance booking." }, { status: 503 });
+    return NextResponse.json({ mock: true, itemType: "career_call", bookingId: booking.id, activated: true });
+  }
+
+  const client = await razorpay();
+  const config = await getRazorpayRuntimeConfig();
+  const order = await client.orders.create({
+    amount: pricing.amount,
+    currency: pricing.currency,
+    receipt: `tl_call_${Date.now()}`,
+    notes: { itemType: "career_call", userId, bookingId: booking.id },
+  });
+  const recorded = await recordPayment({
+    userId,
+    itemType: "career_call",
+    itemId: booking.id,
+    orderId: order.id,
+    amount: pricing.amount,
+    currency: pricing.currency,
+    status: "created",
+    metadata,
+  });
+  if (!recorded) apiLogError(req, "payment.career_call_persist_failed", new Error("Career call payment order was not persisted."));
+  return NextResponse.json({
+    orderId: order.id,
+    amount: order.amount,
+    currency: order.currency,
+    keyId: config.keyId,
+    itemType: "career_call",
+    bookingId: booking.id,
+    itemLabel: pricing.label,
   });
 }
 

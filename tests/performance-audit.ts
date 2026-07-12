@@ -14,7 +14,7 @@ assert.doesNotMatch(projectUpload, /^import JSZip from "jszip"/m);
 assert.match(projectUpload, /await import\("jszip"\)/);
 
 const resumeCheck = read("src/app/api/resume/check/route.ts");
-assert.match(resumeCheck, /Promise\.all\(\[githubScanPromise, aiChecksPromise\]\)/);
+assert.match(resumeCheck, /Promise\.all\(\[githubScanPromise, aiChecksPromise, linkedinProjectionPromise\]\)/);
 
 const github = read("src/lib/github-public-scan.ts");
 assert.match(github, /\[userResult, repoResult, eventsResult\] = await Promise\.all/);

@@ -79,6 +79,17 @@ async function testIntegration(service: IntegrationService): Promise<{ status: "
       ? { status: config.webhook_secret ? "ok" : "warning", message: config.webhook_secret ? "Razorpay keys and webhook secret are set." : "Razorpay keys are set; webhook secret is missing." }
       : { status: "error", message: "Razorpay key id/key secret are missing." };
   }
+  if (service === "calcom") {
+    if (!config.booking_url) return { status: "warning", message: "Booking URL is missing; paid users cannot select a time yet." };
+    return config.webhook_secret
+      ? { status: "ok", message: "Booking URL and signed webhook secret are configured." }
+      : { status: "warning", message: "Booking URL is set, but webhook status synchronization is not secured yet." };
+  }
+  if (service === "linkedin") {
+    return config.client_id && config.client_secret && process.env.TOKEN_ENCRYPTION_KEY
+      ? { status: "ok", message: "LinkedIn OAuth publishing and token encryption are configured." }
+      : { status: "error", message: "LinkedIn client id/secret or TOKEN_ENCRYPTION_KEY is missing." };
+  }
   if (service === "github") {
     return config.client_id && config.client_secret && process.env.TOKEN_ENCRYPTION_KEY
       ? { status: "ok", message: "GitHub OAuth config and token encryption key are set." }
@@ -107,6 +118,38 @@ async function testIntegration(service: IntegrationService): Promise<{ status: "
         : { status: "error", message: `AI service health check returned ${res.status}.` };
     } catch {
       return { status: "error", message: "AI service health check failed." };
+    }
+  }
+  if (service === "browserless") {
+    if (!config.url || !config.token) return { status: "warning", message: "Browser rendering URL or token is missing; JavaScript-heavy portfolios will use static HTML only." };
+    try {
+      const origin = await assertSafeOutboundUrl(config.url);
+      const url = new URL("/content", origin);
+      url.searchParams.set("token", config.token);
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "https://example.com" }),
+        redirect: "error",
+        signal: AbortSignal.timeout(20_000),
+      });
+      return res.ok ? { status: "ok", message: "Browser rendering request succeeded." } : { status: "error", message: `Browser rendering returned ${res.status}.` };
+    } catch {
+      return { status: "error", message: "Browser rendering test request failed." };
+    }
+  }
+  if (service === "pagespeed") {
+    if (!config.api_key) return { status: "warning", message: "PageSpeed API key is missing; portfolio analysis will use deterministic fallback checks." };
+    try {
+      const url = new URL("https://www.googleapis.com/pagespeedonline/v5/runPagespeed");
+      url.searchParams.set("url", "https://example.com");
+      url.searchParams.set("strategy", "MOBILE");
+      url.searchParams.set("category", "PERFORMANCE");
+      url.searchParams.set("key", config.api_key);
+      const res = await fetch(url, { signal: AbortSignal.timeout(20_000), cache: "no-store" });
+      return res.ok ? { status: "ok", message: "PageSpeed Insights API request succeeded." } : { status: "error", message: `PageSpeed Insights returned ${res.status}.` };
+    } catch {
+      return { status: "error", message: "PageSpeed Insights test request failed." };
     }
   }
   return config.api_key || config.provider

@@ -30,6 +30,8 @@ for (const file of [
   "src/components/billing/plans.tsx",
   "src/components/career/career-dashboard.tsx",
   "src/components/linkedin/linkedin-flow.tsx",
+  "src/components/portfolio/portfolio-workspace.tsx",
+  "src/components/applications/application-board.tsx",
 ]) {
   assert.match(read(file), /@\/components\/ui\//, `${file} does not consume the design system`);
 }

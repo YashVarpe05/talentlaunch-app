@@ -1,0 +1,64 @@
+- generic [active] [ref=f3e1]:
+  - link "Skip to content" [ref=f3e2] [cursor=pointer]:
+    - /url: "#main-content"
+  - generic [ref=f3e3]:
+    - complementary [ref=f3e4]:
+      - link "TL Talent Launch" [ref=f3e6] [cursor=pointer]:
+        - /url: /dashboard
+        - generic [ref=f3e7]: TL
+        - generic [ref=f3e8]: Talent Launch
+      - navigation "Sidebar" [ref=f3e9]:
+        - link "Overview" [ref=f3e10] [cursor=pointer]:
+          - /url: /dashboard
+        - link "Career" [ref=f3e16] [cursor=pointer]:
+          - /url: /dashboard/career
+        - link "Resume" [ref=f3e22] [cursor=pointer]:
+          - /url: /dashboard/resume
+        - link "Builder" [ref=f3e27] [cursor=pointer]:
+          - /url: /dashboard/builder
+        - link "Resume Checker" [ref=f3e32] [cursor=pointer]:
+          - /url: /dashboard/checker
+        - link "LinkedIn" [ref=f3e36] [cursor=pointer]:
+          - /url: /dashboard/linkedin
+        - link "GitHub" [ref=f3e41] [cursor=pointer]:
+          - /url: /dashboard/github
+        - link "Portfolio" [ref=f3e46] [cursor=pointer]:
+          - /url: /dashboard/portfolio
+        - link "Applications" [ref=f3e52] [cursor=pointer]:
+          - /url: /dashboard/applications
+        - link "Billing" [ref=f3e57] [cursor=pointer]:
+          - /url: /dashboard/billing
+        - link "Settings" [ref=f3e60] [cursor=pointer]:
+          - /url: /dashboard/settings
+        - link "Admin" [ref=f3e64] [cursor=pointer]:
+          - /url: /dashboard/admin
+      - generic [ref=f3e69]:
+        - generic [ref=f3e70]: Powered by
+        - img "DorkLab" [ref=f3e72]
+    - generic [ref=f3e73]:
+      - banner [ref=f3e74]:
+        - generic [ref=f3e75]: Workspace
+        - generic [ref=f3e76]:
+          - generic [ref=f3e77]: Playwright Tester
+          - button "Sign out" [ref=f3e78]
+      - main [ref=f3e79]:
+        - generic [ref=f3e80]:
+          - generic [ref=f3e81]:
+            - heading "Resume Checker" [level=1] [ref=f3e82]
+            - generic [ref=f3e83]: Free
+          - paragraph [ref=f3e84]: A full intelligence report on your resume — 20+ checks across content, sections, ATS readiness, HR red flags, bias signals and seniority, with the exact fix for every issue.
+          - generic [ref=f3e86]:
+            - generic [ref=f3e87]:
+              - generic [ref=f3e88]:
+                - generic [ref=f3e89]: Resume evaluation
+                - button "How it works" [ref=f3e93]
+              - heading "Upload once. Build your Base Resume." [level=2] [ref=f3e97]
+              - paragraph [ref=f3e98]: Talent Launch will parse your resume, build its structured profile, run the complete intelligence report, and save the first version automatically.
+              - generic [ref=f3e99]:
+                - generic [ref=f3e100]: Your resume
+                - generic [ref=f3e101] [cursor=pointer]:
+                  - paragraph [ref=f3e102]: Drop your resume here, or click to upload
+                  - paragraph [ref=f3e103]: PDF or DOCX · max 5 MB
+              - button "Build my Base Resume" [disabled] [ref=f3e104]
+              - text: Upload a PDF or DOCX to begin.
+            - heading "Recent checker reports" [level=2] [ref=f3e106]

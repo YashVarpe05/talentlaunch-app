@@ -27,7 +27,7 @@ export function MobileNav({ items }: { items: NavItem[] }) {
       {/* Hamburger button */}
       <button
         onClick={() => setOpen(true)}
-        className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground md:hidden"
+        className="flex h-11 w-11 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground md:hidden"
         aria-label="Open navigation menu"
         aria-expanded={open}
       >
@@ -56,14 +56,14 @@ export function MobileNav({ items }: { items: NavItem[] }) {
           </span>
           <button
             onClick={close}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground"
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground"
             aria-label="Close navigation menu"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <nav className="mt-4 flex flex-col gap-1" aria-label="Mobile sidebar">
+        <nav className="mt-4 min-h-0 flex-1 overflow-y-auto flex flex-col gap-1" aria-label="Mobile sidebar">
           {items.map((item) => {
             const isActive =
               item.href === "/dashboard"
@@ -76,7 +76,7 @@ export function MobileNav({ items }: { items: NavItem[] }) {
                 href={item.href}
                 onClick={close}
                 aria-current={isActive ? "page" : undefined}
-                className={`rounded-lg px-3 py-2.5 text-sm transition-colors ${
+                className={`flex min-h-11 items-center rounded-lg px-3 py-2.5 text-sm transition-colors ${
                   isActive
                     ? "bg-white/10 font-medium text-foreground"
                     : "text-foreground/60 hover:bg-white/5 hover:text-foreground"

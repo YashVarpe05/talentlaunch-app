@@ -1,0 +1,170 @@
+import "server-only";
+
+import { createHash } from "node:crypto";
+import { talentLaunchSystem } from "./ai-prompt";
+import { getSupabaseAdmin } from "./supabase/admin";
+import { isMissingSchemaError } from "./supabase-errors";
+
+export type AiPromptDefinition = {
+  id: string;
+  version: number;
+  module: string;
+  owner: string;
+  purpose: string;
+  task: string;
+  expectedOutputSchema: string;
+  supportedModels: string[];
+  safetyConstraints: string[];
+  evaluationMetrics: string[];
+  deprecated: boolean;
+};
+
+const ATS_RULES = "Use one column and standard headings: Professional Summary, Skills, Experience, Projects, Education. Start with '# Full Name' and a contact line. Use concise action-led bullets. Keep unsupported target keywords out of claimed work history.";
+const OWNER = "talentlaunch-ai";
+const MODELS = ["*"];
+const SAFETY = ["evidence_only", "no_fabrication", "untrusted_input", "structured_output"];
+
+function prompt(id: string, module: string, purpose: string, task: string, expectedOutputSchema: string, evaluationMetrics: string[], safetyConstraints = SAFETY): AiPromptDefinition {
+  return { id, version: 1, module, owner: OWNER, purpose, task, expectedOutputSchema, supportedModels: MODELS, safetyConstraints, evaluationMetrics, deprecated: false };
+}
+
+export const AI_PROMPTS = {
+  "resume.optimize": prompt("resume.optimize", "resume", "Tailor a Resume to one job", `Optimize an early-career resume for one job. ${ATS_RULES} Mirror role language only where the source supports it. Return the complete Markdown resume and a short list of concrete changes.`, "OptimizeResult", ["schema_validity", "grounding", "acceptance_rate"]),
+  "linkedin.analyze": prompt("linkedin.analyze", "linkedin", "Improve a professional LinkedIn profile", "Review an early-career LinkedIn profile for recruiter search and conversion. The Base Resume is authoritative. Use only facts present in the supplied profile, Resume, or GitHub evidence. Never invent metrics, employers, titles, dates, projects, skills, or achievements. When evidence is missing, recommend a clarification or build-and-share plan instead of writing the claim. Prioritize headline, About, skills, keywords, and verifiable proof.", "LinkedInResult", ["schema_validity", "grounding", "acceptance_rate"]),
+  "github.project_readme": prompt("github.project_readme", "github", "Generate a recruiter-facing project README", "Write a concise, recruiter-facing GitHub project README in Markdown. Include title, overview, evidence-backed features, tech stack, verified setup, usage, project structure, and three project-specific interview questions. Add badges only for supplied technologies. Add a license section only when a license file is listed.", "TextResponse", ["grounding", "consistency", "user_feedback"]),
+  "interview.prepare": prompt("interview.prepare", "interview", "Generate evidence-grounded interview preparation", "Prepare an early-career candidate for one interview. Return 8-10 mixed technical, behavioral, and role questions. Ground every answer guide in supplied resume evidence. Include 1-2 honest gap questions, 3-5 questions to ask, and 3-5 concise prep actions.", "InterviewPrep", ["schema_validity", "grounding", "user_feedback"]),
+  "application.kit": prompt("application.kit", "applications", "Generate a role-specific application kit", `Create a copy-ready application kit for an early-career candidate. ${ATS_RULES} Include a 150-220 word role-specific cover letter, exactly five standard application answers, the complete tailored resume, and 3-5 reusable highlights. Use placeholders for unknown salary, notice period, or project choice.`, "ApplicationKit", ["schema_validity", "grounding", "acceptance_rate"]),
+  "resume.red_flags": prompt("resume.red_flags", "resume", "Find evidence-backed interview risks", "Act as a skeptical technical recruiter. Assess credibility from chronology, title-to-scope alignment, and supporting detail. Identify interview risks with natural follow-up questions and one-line fixes. Quotes must be exact resume text. Treat deterministic timeline facts as ground truth and never silently correct dates.", "RedFlagsRaw", ["schema_validity", "grounding", "hallucination_rate"]),
+  "resume.line_rewrite": prompt("resume.line_rewrite", "resume", "Rewrite one Resume line", "Rewrite exactly one resume line. Preserve meaning and approximate length, imply first person without 'I', and return one line. For bullets, start with a strong action verb and surface a supported result. For other content, improve clarity and truthful role language.", "ImprovedLine", ["schema_validity", "edit_acceptance", "grounding"]),
+  "resume.improvement": prompt("resume.improvement", "resume", "Generate a reviewable Resume improvement", "Improve only the requested resume content and require user review before application. Strengthen supported action, context, technical depth, and outcomes. Preserve meaning for grammar and tone. Put unsupported target terms in suggestedKeywords, never suggestedContent. When a fact is missing, use a bracketed placeholder, request one precise clarification, and mark needsClarification. Return alternatives only for summary work.", "ResumeImprovementRaw", ["schema_validity", "acceptance_rate", "edit_rate", "grounding"]),
+  "project.classify": prompt("project.classify", "projects", "Classify one coding project", "Classify one coding project for a student portfolio. Return a clean title, a 1-2 sentence recruiter-facing description, at most 10 evidenced technologies, 2-5 short lowercase tags, and one category: dsa, web_dev, or ai_ml.", "SuggestedProjectMeta", ["schema_validity", "accuracy", "user_feedback"]),
+  "github.profile_readme": prompt("github.profile_readme", "github", "Generate a GitHub profile README", "Write a concise GitHub profile README in Markdown for an early-career developer. Include a handle/tagline, a 2-3 sentence About, an evidence-only tech stack, 3-4 real featured repositories linked as https://github.com/USERNAME/REPO, and a Connect line. Never invent projects, metrics, employers, credentials, or repository activity.", "TextResponse", ["grounding", "consistency", "user_feedback"]),
+  "cover_letter.generate": prompt("cover_letter.generate", "applications", "Generate a concise cover letter", "Write a natural, specific cover letter for an early-career candidate in 3-4 short paragraphs. Connect supplied resume evidence to the role, avoid clichés and letterhead placeholders, and end with a confident call to action.", "TextResponse", ["grounding", "acceptance_rate", "edit_rate"]),
+  "interview.answer_evaluate": prompt("interview.answer_evaluate", "interview", "Evaluate one interview answer", "Evaluate one interview answer as a fair technical interviewer. Use only the question, supplied evidence, expected signals, and answer. Do not infer identity, emotion, accent, personality, age, gender, ethnicity, disability, or other protected traits. Do not invent facts. Reward correctness, relevance, evidence, ownership, trade-offs, and clear communication. Give concise actionable coaching.", "InterviewAnswerFeedback", ["schema_validity", "grounding", "consistency", "user_feedback"], ["evidence_only", "protected_traits_excluded", "no_fabrication", "structured_output"]),
+  "recruiter.job_requirements": prompt("recruiter.job_requirements", "recruiter", "Extract job requirements and interview questions", "Extract job-relevant requirements and interview questions. Do not add requirements that are absent from the supplied job. Avoid protected traits, prestige proxies, and personality judgments. Keep requirements specific and testable.", "RecruiterJobRequirements", ["schema_validity", "grounding", "accuracy"]),
+  "recruiter.candidate_insights": prompt("recruiter.candidate_insights", "recruiter", "Explain candidate-approved evidence", "Assist a recruiter using only candidate-approved evidence. Explain strengths, risks, and interview questions. Never recommend automatic rejection or infer protected traits, identity, personality, emotion, culture fit, socioeconomic status, health, or family status. A missing source means unknown, not negative.", "RecruiterCandidateInsights", ["schema_validity", "grounding", "fairness", "user_feedback"], ["candidate_consent", "protected_traits_excluded", "no_auto_rejection", "structured_output"]),
+  "portfolio.recommendations": prompt("portfolio.recommendations", "portfolio", "Refine portfolio recommendations", "Refine evidence-grounded portfolio recommendations. Never invent observed facts, change keys, categories, priority, difficulty, time, or imply an automatic website update. Preserve review-only language. Keep wording concise and recruiter-focused.", "PortfolioRecommendations", ["schema_validity", "grounding", "acceptance_rate"]),
+  "profile_sync.suggestions": prompt("profile_sync.suggestions", "profile_sync", "Refine profile merge suggestions", "Refine evidence-grounded career-profile merge suggestions. Never invent facts, change keys, alter targets, or imply an automatic update. Keep each field concise and specific. Every suggestion remains review-only and requires explicit user approval.", "ProfileSyncSuggestions", ["schema_validity", "grounding", "acceptance_rate"]),
+  "system.provider_health": prompt("system.provider_health", "ai_platform", "Verify provider connectivity", "Return only the word OK.", "PlainTextOK", ["success_rate", "latency"]),
+} as const satisfies Record<string, AiPromptDefinition>;
+
+export type AiPromptId = keyof typeof AI_PROMPTS;
+export type AiPromptSelection = { promptId: AiPromptId; version: number; system: string; experimentId: string | null; variant: "control" | "challenger" };
+
+export function registeredPrompt(promptId: AiPromptId): { promptId: AiPromptId; system: string } {
+  return { promptId, system: talentLaunchSystem(AI_PROMPTS[promptId].task) };
+}
+
+export async function syncAiPromptRegistry(): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return false;
+  const definitions = Object.values(AI_PROMPTS);
+  const registry = await supabase.from("ai_prompts").upsert(definitions.map((definition) => ({
+    prompt_id: definition.id,
+    module: definition.module,
+    owner: definition.owner,
+    purpose: definition.purpose,
+    expected_output_schema: definition.expectedOutputSchema,
+    supported_models: definition.supportedModels,
+    safety_constraints: definition.safetyConstraints,
+    evaluation_metrics: definition.evaluationMetrics,
+    active_version: definition.version,
+    deprecated: definition.deprecated,
+  })), { onConflict: "prompt_id", ignoreDuplicates: true });
+  if (registry.error) return false;
+  const versions = await supabase.from("ai_prompt_versions").upsert(definitions.map((definition) => ({
+    prompt_id: definition.id,
+    version: definition.version,
+    system_task: definition.task,
+    content_hash: promptContentHash(definition.task),
+    change_note: "Bundled baseline prompt",
+    status: "published",
+  })), { onConflict: "prompt_id,version", ignoreDuplicates: true });
+  return !versions.error;
+}
+
+const cache = new Map<AiPromptId, { expiresAt: number; value: Promise<DatabasePromptConfig | null> }>();
+type DatabasePromptConfig = { activeVersion: number; versions: Map<number, string>; experiment: { id: string; controlVersion: number; challengerVersion: number; challengerAllocation: number } | null };
+
+async function loadDatabasePrompt(promptId: AiPromptId): Promise<DatabasePromptConfig | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+  const definition = AI_PROMPTS[promptId];
+  const registryWrite = await supabase.from("ai_prompts").upsert({
+    prompt_id: definition.id,
+    module: definition.module,
+    owner: definition.owner,
+    purpose: definition.purpose,
+    expected_output_schema: definition.expectedOutputSchema,
+    supported_models: definition.supportedModels,
+    safety_constraints: definition.safetyConstraints,
+    evaluation_metrics: definition.evaluationMetrics,
+    active_version: definition.version,
+    deprecated: definition.deprecated,
+  }, { onConflict: "prompt_id", ignoreDuplicates: true });
+  if (registryWrite.error) {
+    if (!isMissingSchemaError(registryWrite.error)) console.error("[ai-prompt-registry] registry sync failed", { code: registryWrite.error.code ?? "unknown" });
+    return null;
+  }
+  await supabase.from("ai_prompt_versions").upsert({
+    prompt_id: definition.id,
+    version: definition.version,
+    system_task: definition.task,
+    content_hash: promptContentHash(definition.task),
+    change_note: "Bundled baseline prompt",
+    status: "published",
+  }, { onConflict: "prompt_id,version", ignoreDuplicates: true });
+  const [registry, versions, experiments] = await Promise.all([
+    supabase.from("ai_prompts").select("active_version").eq("prompt_id", promptId).maybeSingle(),
+    supabase.from("ai_prompt_versions").select("version, system_task").eq("prompt_id", promptId).in("status", ["active", "published"]),
+    supabase.from("ai_prompt_experiments").select("id, control_version, challenger_version, challenger_allocation").eq("prompt_id", promptId).eq("status", "active").limit(1).maybeSingle(),
+  ]);
+  const error = registry.error ?? versions.error ?? experiments.error;
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("[ai-prompt-registry] read failed", { code: error.code ?? "unknown" });
+    return null;
+  }
+  const map = new Map<number, string>([[definition.version, definition.task]]);
+  for (const row of versions.data ?? []) map.set(Number(row.version), String(row.system_task));
+  const experiment = experiments.data ? { id: String(experiments.data.id), controlVersion: Number(experiments.data.control_version), challengerVersion: Number(experiments.data.challenger_version), challengerAllocation: Number(experiments.data.challenger_allocation) } : null;
+  return { activeVersion: Number(registry.data?.active_version) || definition.version, versions: map, experiment };
+}
+
+function cachedDatabasePrompt(promptId: AiPromptId): Promise<DatabasePromptConfig | null> {
+  const current = cache.get(promptId);
+  if (current && current.expiresAt > Date.now()) return current.value;
+  const value = loadDatabasePrompt(promptId);
+  cache.set(promptId, { expiresAt: Date.now() + 30_000, value });
+  void value.catch(() => cache.delete(promptId));
+  return value;
+}
+
+export async function resolveRegisteredPrompt(promptId: AiPromptId, assignmentKey: string): Promise<AiPromptSelection> {
+  const definition = AI_PROMPTS[promptId];
+  const database = await cachedDatabasePrompt(promptId);
+  let version = database?.activeVersion ?? definition.version;
+  let experimentId: string | null = null;
+  let variant: AiPromptSelection["variant"] = "control";
+  if (database?.experiment) {
+    experimentId = database.experiment.id;
+    const bucket = promptExperimentBucket(promptId, assignmentKey);
+    if (bucket < Math.round(database.experiment.challengerAllocation * 100)) {
+      version = database.experiment.challengerVersion;
+      variant = "challenger";
+    } else version = database.experiment.controlVersion;
+  }
+  const task = database?.versions.get(version) ?? definition.task;
+  return { promptId, version, system: talentLaunchSystem(task), experimentId, variant };
+}
+
+export function promptExperimentBucket(promptId: AiPromptId, assignmentKey: string): number {
+  return Number.parseInt(createHash("sha256").update(`${promptId}:${assignmentKey}`).digest("hex").slice(0, 8), 16) % 10_000;
+}
+
+export function clearAiPromptRegistryCache(): void {
+  cache.clear();
+}
+
+export function promptContentHash(task: string): string {
+  return createHash("sha256").update(task.trim()).digest("hex");
+}

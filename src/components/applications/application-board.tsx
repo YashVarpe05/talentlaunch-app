@@ -1,20 +1,24 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ApplicationKit, InterviewPrep, InterviewQuestion } from "@/lib/ai";
-import type { Application, ApplicationStatus } from "@/lib/applications";
+import type { Application, ApplicationAttachment, ApplicationCompany, ApplicationEvent, ApplicationFollowUp } from "@/lib/applications";
+import type { ApplicationAnalytics, ApplicationStage } from "@/lib/application-intelligence";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
+import { Activity, BellRing, Building2, CalendarClock, ChartNoAxesCombined, CircleCheck, Gauge, Plus, RefreshCw, Search, Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input, Label, Select } from "@/components/ui/form";
+import { Progress } from "@/components/ui/feedback";
 
-const COLUMNS: { id: ApplicationStatus; label: string; hint: string }[] = [
+const COLUMNS: { id: Application["status"]; label: string; hint: string }[] = [
   { id: "saved", label: "Saved", hint: "JDs you're targeting" },
   { id: "applied", label: "Applied", hint: "Application sent" },
   { id: "interviewing", label: "Interviewing", hint: "In process" },
   { id: "offer", label: "Offer", hint: "🎉" },
   { id: "rejected", label: "Rejected", hint: "On to the next" },
 ];
-
-const STATUS_ORDER: ApplicationStatus[] = ["saved", "applied", "interviewing", "offer", "rejected"];
 
 const categories = [
   { id: "dsa", label: "DSA / Core" },
@@ -24,18 +28,37 @@ const categories = [
 
 export function ApplicationBoard({
   initialApplications,
+  initialStages,
+  initialFollowUps,
+  initialCompanies,
+  initialAnalytics,
   canKit,
 }: {
   initialApplications: Application[];
+  initialStages: ApplicationStage[];
+  initialFollowUps: ApplicationFollowUp[];
+  initialCompanies: ApplicationCompany[];
+  initialAnalytics: ApplicationAnalytics;
   canKit: boolean;
 }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [apps, setApps] = useState<Application[]>(initialApplications);
+  const [stages, setStages] = useState<ApplicationStage[]>(initialStages);
+  const [followUps, setFollowUps] = useState<ApplicationFollowUp[]>(initialFollowUps);
+  const [companies, setCompanies] = useState<ApplicationCompany[]>(initialCompanies);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [addingStage, setAddingStage] = useState(false);
+  const [query, setQuery] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState("all");
   const [error, setError] = useState("");
 
   const selected = apps.find((a) => a.id === selectedId) ?? null;
+  const filteredApps = useMemo(() => apps.filter((app) => {
+    const matchesQuery = !query.trim() || `${app.company} ${app.role_title} ${app.location ?? ""}`.toLowerCase().includes(query.trim().toLowerCase());
+    return matchesQuery && (priorityFilter === "all" || app.priority === priorityFilter);
+  }), [apps, priorityFilter, query]);
+  const pipelineStages: ApplicationStage[] = stages.length ? stages : COLUMNS.map((column, index) => ({ id: null, key: legacyStage(column.id), label: column.label, position: index * 10, category: column.id === "offer" ? "won" : column.id === "rejected" ? "lost" : "active", custom: false }));
 
   function upsert(app: Application) {
     setApps((prev) => {
@@ -47,12 +70,12 @@ export function ApplicationBoard({
     });
   }
 
-  async function moveTo(app: Application, status: ApplicationStatus) {
-    upsert({ ...app, status }); // optimistic
+  async function moveTo(app: Application, stage: ApplicationStage) {
+    upsert({ ...app, stage_key: stage.key });
     const res = await authenticatedFetch(`/api/applications/${app.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ stageKey: stage.key }),
     });
     if (res.ok) upsert((await res.json()).application);
     else upsert(app); // revert
@@ -73,12 +96,22 @@ export function ApplicationBoard({
         </p>
       )}
 
-      {/* Board */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        {COLUMNS.map((col) => {
-          const items = apps.filter((a) => a.status === col.id);
+      <ApplicationSummary analytics={deriveAnalytics(apps, followUps, initialAnalytics)} />
+
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row">
+          <div className="relative max-w-md flex-1"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-subtle" /><Input aria-label="Search applications" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search company, role, or location" className="pl-9" /></div>
+          <Select aria-label="Filter by priority" value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)} className="sm:w-40"><option value="all">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></Select>
+        </div>
+        <Button variant="secondary" size="sm" onClick={() => setAddingStage((value) => !value)}><Plus className="h-4 w-4" />Custom stage</Button>
+      </div>
+      {addingStage && <AddStageForm onCreated={(stage) => { setStages((current) => [...current, stage].sort((a, b) => a.position - b.position)); setAddingStage(false); }} onError={setError} />}
+
+      <div className="overflow-x-auto pb-2" aria-label="Application pipeline"><div className="grid min-w-max auto-cols-[260px] grid-flow-col gap-3">
+        {pipelineStages.map((col) => {
+          const items = filteredApps.filter((app) => (app.stage_key || legacyStage(app.status)) === col.key);
           return (
-            <div key={col.id} className="rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+            <div key={col.key} className="rounded-lg border border-ui bg-surface/40 p-3">
               <div className="flex items-baseline justify-between px-1">
                 <span className="text-xs font-semibold uppercase tracking-wider text-foreground/50">
                   {col.label}
@@ -90,23 +123,24 @@ export function ApplicationBoard({
                   <ApplicationCard
                     key={app.id}
                     app={app}
+                    stage={col}
                     selected={selectedId === app.id}
                     onSelect={() => setSelectedId(selectedId === app.id ? null : app.id)}
                     onMove={(dir) => {
-                      const i = STATUS_ORDER.indexOf(app.status);
-                      const next = STATUS_ORDER[i + dir];
+                      const i = pipelineStages.findIndex((stage) => stage.key === col.key);
+                      const next = pipelineStages[i + dir];
                       if (next) moveTo(app, next);
                     }}
                   />
                 ))}
                 {items.length === 0 && (
-                  <p className="px-1 py-3 text-center text-[11px] text-foreground/25">{col.hint}</p>
+                  <p className="px-1 py-3 text-center text-[11px] text-foreground/25">No applications</p>
                 )}
               </div>
             </div>
           );
         })}
-      </div>
+      </div></div>
 
       {/* Add */}
       {adding ? (
@@ -139,25 +173,118 @@ export function ApplicationBoard({
           canKit={canKit}
           onUpdated={upsert}
           onDelete={() => remove(selected)}
+          followUps={followUps.filter((item) => item.applicationId === selected.id)}
+          onFollowUp={(id) => setFollowUps((current) => current.filter((item) => item.id !== id))}
+          companyApplications={apps.filter((item) => item.company.trim().toLowerCase() === selected.company.trim().toLowerCase())}
+          companyProfile={companies.find((item) => item.name.trim().toLowerCase() === selected.company.trim().toLowerCase()) ?? null}
+          onCompanyUpdated={(company) => setCompanies((current) => current.map((item) => item.id === company.id ? company : item))}
         />
       )}
+
+      <FollowUpQueue followUps={followUps} applications={apps} onDone={(id) => setFollowUps((current) => current.filter((item) => item.id !== id))} />
     </div>
   );
 }
 
+function ApplicationSummary({ analytics }: { analytics: ApplicationAnalytics }) {
+  const values = [
+    ["Applications", analytics.total, "tracked", Building2], ["Active", analytics.active, "in progress", Activity],
+    ["Interview rate", `${analytics.interviewRate}%`, `${analytics.interviews} reached`, ChartNoAxesCombined], ["Offer rate", `${analytics.offerRate}%`, `${analytics.offers} offers`, CircleCheck],
+    ["Average match", `${analytics.averageMatchScore}%`, "application evidence", Gauge], ["Follow-ups", analytics.followUpsDue, "due now", BellRing],
+  ] as const;
+  return <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6" aria-label="Application analytics">{values.map(([label, value, detail, Icon]) => <Card key={label} className="p-4"><div className="flex items-center justify-between"><span className="text-xs text-muted">{label}</span><Icon className="h-4 w-4 text-brand-light" /></div><p className="mt-3 text-2xl font-semibold tabular-nums">{value}</p><p className="mt-1 text-[11px] text-subtle">{detail}</p></Card>)}</section>;
+}
+
+function AddStageForm({ onCreated, onError }: { onCreated: (stage: ApplicationStage) => void; onError: (message: string) => void }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
+  const [label, setLabel] = useState(""); const [category, setCategory] = useState("active"); const [busy, setBusy] = useState(false);
+  async function submit(event: React.FormEvent) { event.preventDefault(); setBusy(true); onError(""); try { const response = await authenticatedFetch("/api/applications/stages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label, category }) }); const payload = await response.json(); if (!response.ok) onError(payload.error ?? "Stage could not be created."); else onCreated(payload.stage); } catch { onError("Network error - try again."); } finally { setBusy(false); } }
+  return <form onSubmit={submit} className="flex flex-col gap-3 border-y border-ui py-4 sm:flex-row sm:items-end"><div className="flex-1"><Label htmlFor="stage-label">Stage name</Label><Input id="stage-label" value={label} onChange={(event) => setLabel(event.target.value)} maxLength={60} placeholder="On-site interview" /></div><div className="sm:w-40"><Label htmlFor="stage-category">Outcome</Label><Select id="stage-category" value={category} onChange={(event) => setCategory(event.target.value)}><option value="active">Active</option><option value="won">Won</option><option value="lost">Lost</option><option value="archived">Archived</option></Select></div><Button type="submit" variant="primary" disabled={busy || label.trim().length < 2}>{busy ? "Adding" : "Add stage"}</Button></form>;
+}
+
+function ApplicationIntelligencePanel({ intelligence, busy, error, onAnalyze }: { intelligence: Application["intelligence"]; busy: boolean; error: string; onAnalyze: () => void }) {
+  if (!intelligence) return <div className="flex flex-col gap-3 border-y border-ui py-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-sm font-medium">Application intelligence</p><p className="mt-1 text-xs text-subtle">Compare the selected Resume with this JD and connected career evidence.</p>{error && <p className="mt-2 text-xs text-danger-light">{error}</p>}</div><Button variant="primary" size="sm" onClick={onAnalyze} disabled={busy}>{busy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}{busy ? "Analyzing" : "Analyze application"}</Button></div>;
+  const visible = intelligence.scores.filter((score) => score.available).slice(0, 6);
+  return <section aria-labelledby="application-intelligence"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 id="application-intelligence" className="text-sm font-medium">Application intelligence</h3><p className="mt-1 text-xs text-subtle">Evidence readiness, not a hiring prediction. Confidence {intelligence.confidence}%.</p></div><Button variant="secondary" size="sm" onClick={onAnalyze} disabled={busy}><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />Refresh</Button></div>{error && <p className="mt-2 text-xs text-danger-light">{error}</p>}<div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{visible.map((item) => <div key={item.id} className="border-t border-ui pt-3"><div className="flex items-center justify-between gap-2"><span className="text-xs text-muted">{item.label}</span><span className="font-semibold tabular-nums">{item.score}</span></div><Progress value={item.score} className="mt-2" /><p className="mt-2 text-[11px] leading-4 text-subtle" title={item.how}>{item.evidence.slice(0, 2).join("; ")}</p></div>)}</div>{intelligence.risks.length > 0 && <div className="mt-5"><p className="text-xs font-medium text-warning-light">Priority risks</p><div className="mt-2 divide-y divide-ui border-y border-ui">{intelligence.risks.slice(0, 4).map((risk) => <div key={risk.key} className="py-3"><p className="text-xs font-medium">{risk.summary}</p><p className="mt-1 text-[11px] text-subtle">{risk.mitigation}</p></div>)}</div></div>}</section>;
+}
+
+function ApplicationMetadataEditor({ app, onUpdated }: { app: Application; onUpdated: (application: Application) => void }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
+  const [form, setForm] = useState({ department: app.department ?? "", location: app.location ?? "", employmentType: app.employment_type ?? "", applicationSource: app.application_source ?? "", priority: app.priority, deadline: app.deadline?.slice(0, 10) ?? "", recruiterName: app.recruiter_name ?? "", recruiterEmail: app.recruiter_email ?? "", salaryMin: app.salary_min?.toString() ?? "", salaryMax: app.salary_max?.toString() ?? "", salaryCurrency: app.salary_currency ?? "INR", salaryPeriod: app.salary_period ?? "year" });
+  const [busy, setBusy] = useState(false); const [message, setMessage] = useState("");
+  const set = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
+  async function save() { setBusy(true); setMessage(""); try { const response = await authenticatedFetch(`/api/applications/${app.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) }); const payload = await response.json(); if (!response.ok) setMessage(payload.error ?? "Details could not be saved."); else { onUpdated(payload.application); setMessage("Saved"); } } catch { setMessage("Network error - try again."); } finally { setBusy(false); } }
+  return <details className="mt-5 border-y border-ui py-3"><summary className="cursor-pointer text-xs font-medium">Application details</summary><div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Field label="Department"><Input value={form.department} onChange={(event) => set("department", event.target.value)} /></Field><Field label="Location"><Input value={form.location} onChange={(event) => set("location", event.target.value)} /></Field><Field label="Employment type"><Input value={form.employmentType} onChange={(event) => set("employmentType", event.target.value)} /></Field><Field label="Source"><Input value={form.applicationSource} onChange={(event) => set("applicationSource", event.target.value)} /></Field><Field label="Priority"><Select value={form.priority} onChange={(event) => set("priority", event.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></Select></Field><Field label="Deadline"><Input type="date" value={form.deadline} onChange={(event) => set("deadline", event.target.value)} /></Field><Field label="Recruiter"><Input value={form.recruiterName} onChange={(event) => set("recruiterName", event.target.value)} /></Field><Field label="Recruiter email"><Input type="email" value={form.recruiterEmail} onChange={(event) => set("recruiterEmail", event.target.value)} /></Field><Field label="Salary minimum"><Input type="number" min={0} value={form.salaryMin} onChange={(event) => set("salaryMin", event.target.value)} /></Field><Field label="Salary maximum"><Input type="number" min={0} value={form.salaryMax} onChange={(event) => set("salaryMax", event.target.value)} /></Field><Field label="Currency"><Input value={form.salaryCurrency} maxLength={3} onChange={(event) => set("salaryCurrency", event.target.value.toUpperCase())} /></Field><Field label="Period"><Select value={form.salaryPeriod} onChange={(event) => set("salaryPeriod", event.target.value)}><option value="hour">Hour</option><option value="month">Month</option><option value="year">Year</option></Select></Field></div><div className="mt-4 flex items-center gap-3"><Button variant="secondary" size="sm" onClick={save} disabled={busy}>{busy ? "Saving" : "Save details"}</Button>{message && <span className="text-xs text-subtle">{message}</span>}</div></details>;
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) { return <div><Label>{label}</Label>{children}</div>; }
+
+function CompanyIntelligence({ company, applications, profile, onUpdated }: { company: string; applications: Application[]; profile: ApplicationCompany | null; onUpdated: (company: ApplicationCompany) => void }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
+  const interviews = applications.filter((item) => /interview|assessment|recruiter_call/.test(item.stage_key)).length;
+  const offers = applications.filter((item) => ["offer", "accepted"].includes(item.stage_key)).length;
+  const scores = applications.map((item) => item.match_score).filter((value): value is number => value != null);
+  const [form, setForm] = useState({ industry: profile?.industry ?? "", size: profile?.size ?? "", websiteUrl: profile?.websiteUrl ?? "", recruiterNotes: profile?.recruiterNotes ?? "" }); const [busy, setBusy] = useState(false);
+  async function save() { if (!profile) return; setBusy(true); const response = await authenticatedFetch(`/api/applications/companies/${profile.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) }); const payload = await response.json(); if (response.ok) onUpdated(payload.company); setBusy(false); }
+  return <details className="border-b border-ui py-3"><summary className="cursor-pointer text-xs font-medium">Company intelligence</summary><div className="mt-3 grid gap-3 sm:grid-cols-4"><MiniMetric label="Applications" value={applications.length} /><MiniMetric label="Interview rate" value={`${Math.round(interviews / Math.max(applications.length, 1) * 100)}%`} /><MiniMetric label="Offer rate" value={`${Math.round(offers / Math.max(applications.length, 1) * 100)}%`} /><MiniMetric label="Average match" value={`${scores.length ? Math.round(scores.reduce((sum, value) => sum + value, 0) / scores.length) : 0}%`} /></div>{profile && <div className="mt-4 grid gap-3 sm:grid-cols-3"><Field label="Industry"><Input value={form.industry} onChange={(event) => setForm((current) => ({ ...current, industry: event.target.value }))} /></Field><Field label="Company size"><Input value={form.size} onChange={(event) => setForm((current) => ({ ...current, size: event.target.value }))} /></Field><Field label="Website"><Input type="url" value={form.websiteUrl} onChange={(event) => setForm((current) => ({ ...current, websiteUrl: event.target.value }))} /></Field><div className="sm:col-span-3"><Label>Recruiter notes</Label><textarea value={form.recruiterNotes} onChange={(event) => setForm((current) => ({ ...current, recruiterNotes: event.target.value }))} rows={3} className="w-full rounded-lg border border-ui bg-control px-3 py-2 text-sm outline-none focus:border-brand/70" /></div><Button variant="secondary" size="sm" onClick={save} disabled={busy}>{busy ? "Saving" : "Save company profile"}</Button></div>}<p className="mt-3 text-[11px] text-subtle">Based only on your saved history for {company}. Talent Launch does not infer market-wide hiring trends without a verified data source.</p></details>;
+}
+
+function MiniMetric({ label, value }: { label: string; value: string | number }) { return <div className="border-l border-ui pl-3"><p className="text-[10px] uppercase text-subtle">{label}</p><p className="mt-1 text-sm font-semibold tabular-nums">{value}</p></div>; }
+
+function AttachmentManager({ applicationId, attachments, onChange }: { applicationId: string; attachments: ApplicationAttachment[]; onChange: React.Dispatch<React.SetStateAction<ApplicationAttachment[]>> }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  async function upload(file: File | undefined) { if (!file) return; setBusy(true); setMessage(""); try { const form = new FormData(); form.set("file", file); const response = await authenticatedFetch(`/api/applications/${applicationId}/attachments`, { method: "POST", body: form }); const payload = await response.json(); if (!response.ok) setMessage(payload.error ?? "Upload failed."); else onChange((current) => [payload.attachment, ...current]); } catch { setMessage("Network error - try again."); } finally { setBusy(false); } }
+  async function download(item: ApplicationAttachment) { const response = await authenticatedFetch(`/api/applications/${applicationId}/attachments/${item.id}`, { method: "POST" }); const payload = await response.json(); if (response.ok) window.open(payload.signedUrl, "_blank", "noopener,noreferrer"); else setMessage(payload.error ?? "Download failed."); }
+  async function remove(item: ApplicationAttachment) { const response = await authenticatedFetch(`/api/applications/${applicationId}/attachments/${item.id}`, { method: "DELETE" }); if (response.ok) onChange((current) => current.filter((entry) => entry.id !== item.id)); else setMessage("Document could not be removed."); }
+  return <details className="border-b border-ui py-3"><summary className="cursor-pointer text-xs font-medium">Private documents ({attachments.length})</summary><div className="mt-3"><label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-ui px-3 py-2 text-xs hover:bg-surface-hover"><Plus className="h-4 w-4" />{busy ? "Uploading" : "Add PDF or DOCX"}<input type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="sr-only" disabled={busy} onChange={(event) => { void upload(event.target.files?.[0]); event.target.value = ""; }} /></label>{message && <p className="mt-2 text-xs text-danger-light">{message}</p>}<div className="mt-3 divide-y divide-ui">{attachments.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 py-2 text-xs"><div className="min-w-0"><p className="truncate">{item.originalName}</p><p className="text-[10px] text-subtle">{Math.ceil(item.byteSize / 1024)} KB - {new Date(item.createdAt).toLocaleDateString()}</p></div><div className="flex gap-1"><Button variant="ghost" size="sm" onClick={() => download(item)}>Open</Button><Button variant="ghost" size="sm" onClick={() => remove(item)}>Remove</Button></div></div>)}</div></div></details>;
+}
+
+function ApplicationEventForm({ applicationId, onCreated }: { applicationId: string; onCreated: (event: ApplicationEvent) => void }) {
+  const { authenticatedFetch } = useAuthenticatedFetch(); const [open, setOpen] = useState(false); const [type, setType] = useState("interview_scheduled"); const [summary, setSummary] = useState(""); const [occurredAt, setOccurredAt] = useState(""); const [busy, setBusy] = useState(false);
+  const labels: Record<string, string> = { application_viewed: "Application viewed", assessment: "Assessment", interview_scheduled: "Interview scheduled", interview_completed: "Interview completed", offer_received: "Offer received", accepted: "Offer accepted", rejected: "Application rejected", follow_up: "Follow-up sent", note: "Note", document_requested: "Document requested" };
+  async function save() { setBusy(true); const response = await authenticatedFetch(`/api/applications/${applicationId}/events`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type, title: labels[type], summary, occurredAt: occurredAt || undefined }) }); const payload = await response.json(); if (response.ok) { onCreated(payload.event); setOpen(false); setSummary(""); setOccurredAt(""); } setBusy(false); }
+  if (!open) return <Button variant="ghost" size="sm" onClick={() => setOpen(true)}><Plus className="h-4 w-4" />Record</Button>;
+  return <div className="flex flex-wrap items-center justify-end gap-2"><Select aria-label="Event type" value={type} onChange={(event) => setType(event.target.value)} className="w-40">{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select><Input aria-label="Event notes" value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="Optional notes" className="w-44" /><Input aria-label="Event date" type="datetime-local" value={occurredAt} onChange={(event) => setOccurredAt(event.target.value)} className="w-44" /><Button variant="primary" size="sm" onClick={save} disabled={busy}>{busy ? "Saving" : "Save"}</Button><Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Cancel</Button></div>;
+}
+
+function FollowUpRow({ item, onDone }: { item: ApplicationFollowUp; onDone: (id: string) => void }) {
+  const { authenticatedFetch } = useAuthenticatedFetch(); const [busy, setBusy] = useState(false);
+  async function complete() { setBusy(true); const response = await authenticatedFetch(`/api/applications/follow-ups/${item.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "completed" }) }); if (response.ok) onDone(item.id); else setBusy(false); }
+  return <div className="flex items-start justify-between gap-3 py-3"><div><p className="text-xs font-medium">{item.title}</p><p className="mt-1 text-[11px] text-subtle">{new Date(item.dueAt).toLocaleString()} - {item.reason}</p></div><Button variant="ghost" size="icon" title="Mark complete" aria-label={`Complete ${item.title}`} onClick={complete} disabled={busy}><CircleCheck className="h-4 w-4" /></Button></div>;
+}
+
+function FollowUpQueue({ followUps, applications, onDone }: { followUps: ApplicationFollowUp[]; applications: Application[]; onDone: (id: string) => void }) {
+  if (!followUps.length) return null;
+  return <section aria-labelledby="follow-up-queue"><div className="flex items-center gap-2"><CalendarClock className="h-4 w-4 text-brand-light" /><h2 id="follow-up-queue" className="text-sm font-medium">Follow-up queue</h2></div><div className="mt-3 divide-y divide-ui border-y border-ui">{followUps.slice(0, 12).map((item) => <div key={item.id}><p className="pt-3 text-[10px] uppercase text-subtle">{applications.find((app) => app.id === item.applicationId)?.company ?? "Application"}</p><FollowUpRow item={item} onDone={onDone} /></div>)}</div></section>;
+}
+
+function legacyStage(status: Application["status"]): string { return status === "saved" ? "wishlist" : status === "interviewing" ? "technical_interview" : status; }
+
+function deriveAnalytics(applications: Application[], followUps: ApplicationFollowUp[], initial: ApplicationAnalytics): ApplicationAnalytics {
+  const active = applications.filter((app) => !["accepted", "rejected", "archived"].includes(app.stage_key)).length;
+  const interviews = applications.filter((app) => /interview|assessment|recruiter_call/.test(app.stage_key)).length;
+  const offers = applications.filter((app) => ["offer", "accepted"].includes(app.stage_key)).length;
+  const match = applications.map((app) => app.match_score).filter((value): value is number => value != null);
+  return { ...initial, total: applications.length, active, interviews, offers, rejected: applications.filter((app) => app.stage_key === "rejected").length, followUpsDue: followUps.filter((item) => Date.parse(item.dueAt) <= Date.now()).length, interviewRate: Math.round(interviews / Math.max(applications.filter((app) => app.status !== "saved").length, 1) * 100), offerRate: Math.round(offers / Math.max(applications.filter((app) => app.status !== "saved").length, 1) * 100), averageMatchScore: match.length ? Math.round(match.reduce((sum, value) => sum + value, 0) / match.length) : 0 };
+}
+
 function ApplicationCard({
   app,
+  stage,
   selected,
   onSelect,
   onMove,
 }: {
   app: Application;
+  stage: ApplicationStage;
   selected: boolean;
   onSelect: () => void;
   onMove: (dir: 1 | -1) => void;
 }) {
-  const first = app.status === STATUS_ORDER[0];
-  const last = app.status === STATUS_ORDER[STATUS_ORDER.length - 1];
+  const first = stage.position === Math.min(stage.position, 10);
+  const last = stage.category === "archived" || stage.key === "rejected";
   return (
     <div
       className={`rounded-xl border p-3 transition-colors ${
@@ -167,6 +294,7 @@ function ApplicationCard({
       <button onClick={onSelect} className="block w-full text-left">
         <p className="truncate text-sm font-medium text-foreground/90">{app.company}</p>
         <p className="mt-0.5 truncate text-xs text-foreground/50">{app.role_title}</p>
+        <div className="mt-2 flex items-center justify-between gap-2"><span className={`text-[10px] uppercase ${app.priority === "urgent" ? "text-danger-light" : app.priority === "high" ? "text-warning-light" : "text-subtle"}`}>{app.priority}</span>{app.match_score != null && <span className="text-[10px] tabular-nums text-brand-light">{app.match_score}% match</span>}</div>
       </button>
       <div className="mt-2 flex items-center justify-between">
         <div className="flex gap-1">
@@ -296,13 +424,47 @@ function ApplicationDetail({
   canKit,
   onUpdated,
   onDelete,
+  followUps,
+  onFollowUp,
+  companyApplications,
+  companyProfile,
+  onCompanyUpdated,
 }: {
   app: Application;
   canKit: boolean;
   onUpdated: (app: Application) => void;
   onDelete: () => void;
+  followUps: ApplicationFollowUp[];
+  onFollowUp: (id: string) => void;
+  companyApplications: Application[];
+  companyProfile: ApplicationCompany | null;
+  onCompanyUpdated: (company: ApplicationCompany) => void;
 }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
   const [showJd, setShowJd] = useState(false);
+  const [analysisBusy, setAnalysisBusy] = useState(false);
+  const [analysisError, setAnalysisError] = useState("");
+  const [events, setEvents] = useState<ApplicationEvent[]>([]);
+  const [attachments, setAttachments] = useState<ApplicationAttachment[]>([]);
+
+  useEffect(() => {
+    authenticatedFetch(`/api/applications/${app.id}/events`).then(async (response) => {
+      if (response.ok) setEvents((await response.json()).events ?? []);
+    }).catch(() => undefined);
+    authenticatedFetch(`/api/applications/${app.id}/attachments`).then(async (response) => {
+      if (response.ok) setAttachments((await response.json()).attachments ?? []);
+    }).catch(() => undefined);
+  }, [app.id, authenticatedFetch]);
+
+  async function analyze() {
+    setAnalysisBusy(true); setAnalysisError("");
+    try {
+      const response = await authenticatedFetch(`/api/applications/${app.id}/analyze`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ force: true }) });
+      const payload = await response.json();
+      if (!response.ok) { setAnalysisError(payload.error ?? "Analysis is unavailable."); return; }
+      onUpdated({ ...app, intelligence: payload.intelligence, match_score: payload.intelligence.overallScore });
+    } catch { setAnalysisError("Network error - try again."); } finally { setAnalysisBusy(false); }
+  }
 
   return (
     <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-6">
@@ -337,11 +499,19 @@ function ApplicationDetail({
         </div>
       </div>
 
+      <div className="mt-5"><ApplicationIntelligencePanel intelligence={app.intelligence} busy={analysisBusy} error={analysisError} onAnalyze={analyze} /></div>
+
+      <ApplicationMetadataEditor app={app} onUpdated={onUpdated} />
+      <AttachmentManager applicationId={app.id} attachments={attachments} onChange={setAttachments} />
+      <CompanyIntelligence company={app.company} applications={companyApplications} profile={companyProfile} onUpdated={onCompanyUpdated} />
+
       {showJd && (
         <pre className="mt-4 max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border border-white/10 bg-black/20 p-4 text-xs leading-relaxed text-foreground/60">
           {app.jd_text}
         </pre>
       )}
+
+      <div className="mt-6 grid gap-6 border-t border-ui pt-6 lg:grid-cols-2"><div><h3 className="text-sm font-medium">Upcoming actions</h3><div className="mt-2 divide-y divide-ui">{followUps.map((item) => <FollowUpRow key={item.id} item={item} onDone={onFollowUp} />)}{!followUps.length && <p className="py-4 text-xs text-subtle">No pending follow-ups.</p>}</div></div><div><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">Application timeline</h3><ApplicationEventForm applicationId={app.id} onCreated={(event) => setEvents((current) => [event, ...current])} /></div><div className="mt-2 max-h-56 divide-y divide-ui overflow-auto">{events.map((event) => <div key={event.id} className="py-3"><p className="text-xs font-medium">{event.title}</p><p className="mt-1 text-[11px] text-subtle">{new Date(event.occurredAt).toLocaleString()}{event.summary ? ` - ${event.summary}` : ""}</p></div>)}{!events.length && <p className="py-4 text-xs text-subtle">No timeline events yet.</p>}</div></div></div>
 
       <div className="mt-6">
         {app.kit ? (

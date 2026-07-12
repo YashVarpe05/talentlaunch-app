@@ -17,9 +17,13 @@ import {
 
 export type IntegrationService =
   | "razorpay"
+  | "calcom"
+  | "linkedin"
   | "github"
   | "llm"
   | "ai_service"
+  | "browserless"
+  | "pagespeed"
   | "email"
   | "supabase";
 
@@ -83,6 +87,28 @@ export const INTEGRATION_DEFINITIONS: IntegrationDefinition[] = [
     ],
   },
   {
+    id: "calcom",
+    label: "Career Call Scheduling",
+    description: "Booking page and signed webhooks for paid Career Launch 1:1 sessions.",
+    editable: true,
+    fields: [
+      { name: "booking_url", label: "Booking URL", secret: false, env: "CALCOM_BOOKING_URL", placeholder: "https://cal.com/your-team/career-launch" },
+      { name: "webhook_secret", label: "Webhook Secret", secret: true, env: "CALCOM_WEBHOOK_SECRET" },
+    ],
+  },
+  {
+    id: "linkedin",
+    label: "LinkedIn Publishing",
+    description: "OAuth and member-authorized publishing for approved professional posts.",
+    editable: true,
+    fields: [
+      { name: "client_id", label: "Client ID", secret: false, env: "LINKEDIN_CLIENT_ID" },
+      { name: "client_secret", label: "Client Secret", secret: true, env: "LINKEDIN_CLIENT_SECRET" },
+      { name: "app_url", label: "App URL", secret: false, env: "APP_URL", placeholder: "https://dorklab.tech" },
+      { name: "api_version", label: "API Version", secret: false, env: "LINKEDIN_API_VERSION", placeholder: "202605" },
+    ],
+  },
+  {
     id: "github",
     label: "GitHub OAuth",
     description: "OAuth app settings used for GitHub connect and repo creation.",
@@ -112,6 +138,25 @@ export const INTEGRATION_DEFINITIONS: IntegrationDefinition[] = [
     fields: [
       { name: "url", label: "Service URL", secret: false, env: "AI_SERVICE_URL" },
       { name: "token", label: "Internal Token", secret: true, env: "AI_SERVICE_TOKEN" },
+    ],
+  },
+  {
+    id: "browserless",
+    label: "Browser Rendering",
+    description: "Optional rendered HTML fallback for JavaScript-heavy portfolio websites.",
+    editable: true,
+    fields: [
+      { name: "url", label: "API Origin", secret: false, env: "BROWSERLESS_URL", placeholder: "https://production-sfo.browserless.io" },
+      { name: "token", label: "API Token", secret: true, env: "BROWSERLESS_TOKEN" },
+    ],
+  },
+  {
+    id: "pagespeed",
+    label: "PageSpeed Insights",
+    description: "Google-hosted Lighthouse analysis for portfolio performance, accessibility, best practices, SEO, and Core Web Vitals.",
+    editable: true,
+    fields: [
+      { name: "api_key", label: "Google API Key", secret: true, env: "PAGESPEED_API_KEY" },
     ],
   },
   {
@@ -153,7 +198,7 @@ function validateIntegrationField(
   raw: string,
 ): string | null {
   if (raw.length > 5_000) return `${field.label} is too long.`;
-  if (field.name === "url" || field.name === "app_url") {
+  if (field.name === "url" || field.name === "app_url" || field.name === "booking_url") {
     try {
       if (service === "ai_service" && field.name === "url") {
         const allowPrivateNetwork = allowPrivateAiEndpoints();
@@ -181,6 +226,9 @@ function validateIntegrationField(
   }
   if (field.name === "model" && !/^[a-z0-9._:/-]{2,120}$/i.test(raw)) {
     return `${field.label} contains unsupported characters.`;
+  }
+  if (field.name === "api_version" && !/^\d{6}$/.test(raw)) {
+    return `${field.label} must use YYYYMM format.`;
   }
   if (service === "ai_service" && field.name === "token" && raw.length < 12) {
     return "AI service token must be at least 12 characters.";
@@ -428,7 +476,7 @@ export async function updateIntegrationTestResult(
 }
 
 export type PricingConfig = {
-  key: "project_unlock";
+  key: "project_unlock" | "career_launch_call";
   label: string;
   amount: number;
   currency: string;
@@ -438,7 +486,7 @@ export type PricingConfig = {
 };
 
 export async function getProjectUnlockPricing(): Promise<PricingConfig> {
-  const fallback: PricingConfig = {
+  return getPricingConfig({
     key: "project_unlock",
     label: "Project unlock",
     amount: 0,
@@ -446,20 +494,35 @@ export async function getProjectUnlockPricing(): Promise<PricingConfig> {
     isActive: true,
     updatedAt: null,
     updatedBy: null,
-  };
+  });
+}
+
+export async function getCareerGuidancePricing(): Promise<PricingConfig> {
+  return getPricingConfig({
+    key: "career_launch_call",
+    label: "Career Launch 1:1",
+    amount: 50_000,
+    currency: "INR",
+    isActive: true,
+    updatedAt: null,
+    updatedBy: null,
+  });
+}
+
+async function getPricingConfig(fallback: PricingConfig): Promise<PricingConfig> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return fallback;
   const { data, error } = await supabase
     .from("admin_pricing_configs")
     .select("key, label, amount, currency, is_active, updated_at, updated_by")
-    .eq("key", "project_unlock")
+    .eq("key", fallback.key)
     .maybeSingle();
   if (error || !data) {
     if (error && !isMissingSchemaError(error)) console.error("[admin-config] pricing read failed:", error.message);
     return fallback;
   }
   return {
-    key: "project_unlock",
+    key: fallback.key,
     label: String(data.label ?? fallback.label),
     amount: Number(data.amount ?? 0),
     currency: String(data.currency ?? "INR"),
@@ -501,6 +564,31 @@ export async function updateProjectUnlockPricing(
     currency,
     isActive: input.isActive,
   });
+  return { ok: true };
+}
+
+export async function updateCareerGuidancePricing(
+  adminUserId: string,
+  input: { amount: number; currency: string; isActive: boolean },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!Number.isInteger(input.amount) || input.amount < 0 || input.amount > 5_000_000) {
+    return { ok: false, error: "Amount must be a non-negative integer in paise." };
+  }
+  const currency = input.currency.trim().toUpperCase() || "INR";
+  if (!/^[A-Z]{3}$/.test(currency)) return { ok: false, error: "Currency must be a 3-letter code." };
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return { ok: false, error: "Supabase is not configured." };
+  const { error } = await supabase.from("admin_pricing_configs").upsert({
+    key: "career_launch_call",
+    label: "Career Launch 1:1",
+    amount: input.amount,
+    currency,
+    is_active: input.isActive,
+    updated_by: adminUserId,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: "key" });
+  if (error) return { ok: false, error: "Could not update guidance pricing. Run the latest Supabase migration first." };
+  await recordAdminAudit(adminUserId, "pricing.updated", "pricing", "career_launch_call", { ...input, currency });
   return { ok: true };
 }
 

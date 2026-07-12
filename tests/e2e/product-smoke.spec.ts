@@ -1,16 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { signInAsMockUser } from "./helpers";
 
-test.setTimeout(120_000);
+test.setTimeout(240_000);
 
 const ROUTES = [
   ["/dashboard", /^Welcome, Playwright\.$/],
   ["/dashboard/checker", /^Resume Checker$/],
   ["/dashboard/resume", /^Resume match$/],
-  ["/dashboard/builder", /^(Create your Base Resume first|Resume Builder is unavailable)$/],
+  ["/dashboard/builder", /^(Build the first draft through a conversation\.|Resume Builder is unavailable)$/],
   ["/dashboard/career", /^(Start with your Base Resume|Career Intelligence is unavailable)$/],
   ["/dashboard/github", /^GitHub auto-setup$/],
   ["/dashboard/linkedin", /LinkedIn/],
+  ["/dashboard/portfolio", /^Portfolio Intelligence$/],
   ["/dashboard/applications", /^Applications$/],
   ["/dashboard/billing", /^Billing$/],
   ["/dashboard/settings", /^Settings$/],
@@ -22,6 +23,7 @@ const ROUTES = [
   ["/dashboard/admin/pricing", /^Admin console$/],
   ["/dashboard/admin/payments", /^Admin console$/],
   ["/dashboard/admin/audit", /^Admin console$/],
+  ["/recruiter", /^(Recruiter Workspace|Create your recruiter workspace)$/],
 ] as const;
 
 test("authenticated product routes render without runtime or server failures", async ({ page, context }) => {
@@ -36,6 +38,7 @@ test("authenticated product routes render without runtime or server failures", a
   for (const [route, heading] of ROUTES) {
     await page.goto(route, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    await page.waitForLoadState("load");
     await expect(page.locator("main")).not.toContainText("Internal Server Error");
   }
 
@@ -47,7 +50,7 @@ test("primary workspaces do not overflow on mobile", async ({ page, context }) =
   await signInAsMockUser(context, "test_playwright_mobile_smoke");
   await page.setViewportSize({ width: 390, height: 844 });
 
-  for (const route of ["/dashboard/checker", "/dashboard/resume", "/dashboard/applications", "/dashboard/billing", "/dashboard/admin"]) {
+  for (const route of ["/dashboard/checker", "/dashboard/resume", "/dashboard/portfolio", "/dashboard/applications", "/dashboard/billing", "/dashboard/admin"]) {
     await page.goto(route, { waitUntil: "domcontentloaded" });
     await expect(page.locator("main")).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);

@@ -14,6 +14,7 @@ const adminNav = [
   { href: "/dashboard/admin/integrations", label: "Integrations" },
   { href: "/dashboard/admin/pricing", label: "Pricing" },
   { href: "/dashboard/admin/payments", label: "Payments" },
+  { href: "/dashboard/admin/guidance", label: "Guidance" },
   { href: "/dashboard/admin/audit", label: "Audit Logs" },
 ];
 

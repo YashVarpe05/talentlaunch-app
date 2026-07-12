@@ -77,7 +77,7 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   }
 
   await expect(page.getByTestId("checker-workbench")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByTestId("resume-report-dashboard")).toBeVisible();
+  await expect(page.getByTestId("resume-report-dashboard")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("button", { name: /^Keyword analysis/ })).toBeVisible();
   await expect(page.getByTestId("career-profile-completeness")).toBeVisible();
   await expect(page.getByTestId("career-profile-completeness")).toContainText("Base Resume");

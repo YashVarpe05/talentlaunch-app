@@ -9,6 +9,7 @@ import { recordAdminAudit } from "@/lib/admin-config";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { isMissingSchemaError } from "@/lib/supabase-errors";
 import { isLocalPlaywrightRuntime } from "@/lib/runtime-mode";
+import { activateCareerGuidanceBooking } from "@/lib/career-guidance";
 
 export const runtime = "nodejs";
 
@@ -159,7 +160,8 @@ async function POSTHandler(req: Request) {
     const order = event.payload?.order?.entity;
     const orderId = payment?.order_id ?? order?.id;
     const paymentId = payment?.id ?? "";
-    const notes = payment?.notes ?? order?.notes ?? {};
+    const paymentNotes = payment?.notes ?? {};
+    const notes = Object.keys(paymentNotes).length > 0 ? paymentNotes : order?.notes ?? {};
     processedOrderId = orderId ?? null;
     processedPaymentId = paymentId || null;
     affectedUserId = notes.userId ?? null;
@@ -196,6 +198,20 @@ async function POSTHandler(req: Request) {
         });
         rec = await markPaymentPaid(orderId, paymentId);
       }
+      if (!rec && notes.userId && notes.itemType === "career_call" && notes.bookingId) {
+        await recordPayment({
+          userId: notes.userId,
+          itemType: "career_call",
+          itemId: notes.bookingId,
+          orderId,
+          paymentId,
+          amount: money.amount,
+          currency: money.currency,
+          status: "paid",
+          metadata: { recoveredFrom: "webhook", title: "Career Launch 1:1" },
+        });
+        rec = await markPaymentPaid(orderId, paymentId);
+      }
       if (!rec && notes.userId && notes.plan) {
         await recordPayment({
           userId: notes.userId,
@@ -216,7 +232,7 @@ async function POSTHandler(req: Request) {
         });
         rec = await markPaymentPaid(orderId, paymentId);
       }
-      const itemType = rec?.itemType ?? (notes.itemType === "project_unlock" ? "project_unlock" : "plan");
+      const itemType = rec?.itemType ?? (notes.itemType === "project_unlock" || notes.itemType === "career_call" ? notes.itemType : "plan");
       const userId = rec?.userId ?? notes.userId;
       affectedUserId = userId ?? affectedUserId;
       if (itemType === "plan") {
@@ -240,6 +256,10 @@ async function POSTHandler(req: Request) {
             });
           }
         }
+      }
+      if (itemType === "career_call" && userId) {
+        const bookingId = rec?.itemId ?? notes.bookingId;
+        if (bookingId && rec) await activateCareerGuidanceBooking({ userId, bookingId, paymentId: rec.id });
       }
     }
   }

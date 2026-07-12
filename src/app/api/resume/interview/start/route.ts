@@ -1,12 +1,13 @@
 import { apiLogError, withApiContract } from "@/lib/api-contract";
+import { requireAdminApi } from "@/lib/admin";
 import { NextResponse } from "next/server";
 import type { ResumeReport } from "@/lib/resume-checker";
 import { normalizeTargetRole } from "@/lib/resume-checker";
 import { getCheckerReport } from "@/lib/resume-checker-history";
-import { createResumeInterviewSession, ResumeInterviewError } from "@/lib/resume-interview";
+import { ResumeInterviewError } from "@/lib/resume-interview";
+import { InterviewIntelligenceError, startInterviewIntelligenceSession } from "@/lib/interview-intelligence-service";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
-import { requireFeature } from "@/lib/users";
-import { enforceDailyLimit } from "@/lib/usage";
+import { enforceFixedWindowLimit } from "@/lib/usage";
 import { handleResumeApiError, isResumeUuid, readResumeJson } from "@/lib/resume-api";
 
 export const runtime = "nodejs";
@@ -30,9 +31,9 @@ function isResumeReport(value: unknown): value is ResumeReport {
 }
 
 async function POSTHandler(req: Request) {
-  const gate = await requireFeature("interview_prep", req);
-  if (gate.response) return gate.response;
-  const userId = gate.user.id;
+  const auth = await requireAdminApi(req);
+  if (auth.response) return auth.response;
+  const userId = auth.admin.id;
 
   let body: Record<string, unknown>;
   try {
@@ -69,22 +70,24 @@ async function POSTHandler(req: Request) {
     return NextResponse.json({ error: "Resume text too large." }, { status: 413 });
   }
 
-  const limited = await enforceDailyLimit(userId, gate.user.current_plan, "interview_prep");
+  const limited = await enforceFixedWindowLimit(userId, "interview_prep", 30, 86_400);
   if (limited) return limited;
 
   try {
-    const session = await createResumeInterviewSession({
+    const session = await startInterviewIntelligenceSession({
       userId,
-      checkerReportId: requestedReportId,
       targetRole,
-      resumeText,
-      report,
+      interviewType: "resume",
+      difficulty: "auto",
+      questionCount: 6,
+      checkerContext: requestedReportId ? { id: requestedReportId, report } : undefined,
     });
     return NextResponse.json({ session });
   } catch (error) {
     if (error instanceof ResumeInterviewError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    if (error instanceof InterviewIntelligenceError) return NextResponse.json({ error: error.message }, { status: error.status });
     apiLogError(req, "resume_interview.start_failed", error);
     return NextResponse.json({ error: "Interview simulation is unavailable." }, { status: 502 });
   }

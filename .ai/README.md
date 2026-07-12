@@ -1,0 +1,46 @@
+# TalentLaunch AI Engineering Index
+
+This directory is a navigation layer for coding assistants. It intentionally does not duplicate
+schemas, prompts, checklists, or architecture documents. Update the canonical file listed below.
+
+## Sources of truth
+
+| Concern | Canonical source |
+| --- | --- |
+| Runtime and module architecture | [`docs/ENGINEERING.md`](../docs/ENGINEERING.md) |
+| Deployment, migrations, and incidents | [`docs/OPERATIONS.md`](../docs/OPERATIONS.md) |
+| Production release checklist | [`PRODUCTION_READINESS_AUDIT.md`](../PRODUCTION_READINESS_AUDIT.md) |
+| Canonical Resume JSON | [`src/lib/resume-foundation.ts`](../src/lib/resume-foundation.ts) |
+| API response and error contract | [`src/lib/api-contract.ts`](../src/lib/api-contract.ts) |
+| AI routing and provider fallback | [`src/lib/ai-orchestrator.ts`](../src/lib/ai-orchestrator.ts) |
+| Production prompt identities | [`src/lib/ai-prompt-registry.ts`](../src/lib/ai-prompt-registry.ts) |
+| Database bootstrap and history | [`supabase/schema.sql`](../supabase/schema.sql), [`supabase/migrations`](../supabase/migrations) |
+| AI evaluations | [`evals/promptfooconfig.yaml`](../evals/promptfooconfig.yaml) |
+| Enforced architecture checks | [`tests/api-contract.ts`](../tests/api-contract.ts), [`tests/resume-json-contract.ts`](../tests/resume-json-contract.ts) |
+
+## Module boundaries
+
+- Resume: `src/components/resume`, `src/app/api/resume`, `src/app/api/v1/resume-*`, and
+  `src/lib/resume-*`.
+- Applications: `src/components/applications`, `src/app/api/applications`, and
+  `src/lib/application-*`.
+- Career intelligence: `src/components/career`, `src/app/api/v1/profile-sync`,
+  `src/app/api/v1/career-memory`, and `src/lib/career-*` / `src/lib/profile-sync-*`.
+- GitHub and projects: `src/app/api/github`, `src/components/github`, `src/lib/github-*`, and
+  `src/lib/admin-projects.ts`.
+- Recruiter and enterprise: `src/app/recruiter`, `src/app/dashboard/organization`,
+  `src/app/api/v1/recruiter`, `src/app/api/v1/enterprise`, and their matching `src/lib` services.
+- AI infrastructure: `src/lib/llm.ts`, `src/lib/ai.ts`, `src/lib/ai-orchestrator.ts`,
+  `src/lib/ai-prompt-registry.ts`, and `src/lib/ai-intelligence.ts`.
+
+## Change loop
+
+1. Scope one module and trace its dependencies.
+2. Identify existing contracts, services, repositories, components, and tests to reuse.
+3. Implement the smallest complete change at the shared root cause.
+4. Run the module test script from `package.json`, touched-file lint, and TypeScript.
+5. For cross-module changes, run `npm test` and `npm run build`.
+6. Review the diff for security, performance, dead code, and documentation drift.
+
+Use Ponytail after understanding the flow to remove unnecessary abstractions, dependencies, and
+duplication. Do not use it as a substitute for repository inspection or architecture validation.

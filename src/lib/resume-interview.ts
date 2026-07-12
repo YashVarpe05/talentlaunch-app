@@ -6,8 +6,11 @@ import { normalizeTargetRole } from "./resume-checker";
 import { buildCanonicalResumeDocument, type CanonicalResumeDocument } from "./resume-foundation";
 import { structureCanonicalResume, structureResume } from "./resume-structured";
 import { getSupabaseAdmin } from "./supabase/admin";
+import { isMissingSchemaError } from "./supabase-errors";
+import type { AdaptiveInterviewQuestion, InterviewDifficulty, InterviewPlan, InterviewProfile, InterviewQuestionKind, InterviewReadiness, InterviewType } from "./interview-intelligence";
+import { refineInterviewAnswerFeedback } from "./interview-intelligence-ai";
 
-export type ResumeInterviewQuestionKind = "intro" | "technical" | "behavioral" | "role_fit" | "risk";
+export type ResumeInterviewQuestionKind = InterviewQuestionKind;
 
 export type ResumeInterviewQuestion = {
   id: string;
@@ -16,7 +19,16 @@ export type ResumeInterviewQuestion = {
   whyAsked: string;
   answerGuide: string;
   evidence?: string;
+  topic?: string;
+  difficulty?: Exclude<InterviewDifficulty, "auto">;
+  evidenceRefs?: AdaptiveInterviewQuestion["evidenceRefs"];
+  competencies?: string[];
+  expectedSignals?: string[];
+  followUps?: string[];
+  source?: "deterministic" | "ai";
 };
+
+export type InterviewAnswerDimensions = { relevance: number; structure: number; evidence: number; ownership: number; outcome: number; technicalDepth: number; clarity: number };
 
 export type ResumeInterviewAnswer = {
   questionId: string;
@@ -25,6 +37,12 @@ export type ResumeInterviewAnswer = {
   feedback: string;
   strengths: string[];
   risks: string[];
+  dimensions?: InterviewAnswerDimensions;
+  missingKnowledge?: string[];
+  communicationFeedback?: string;
+  confidenceFeedback?: string;
+  recommendedLearning?: string[];
+  followUpQuestion?: string | null;
   answeredAt: string;
 };
 
@@ -36,6 +54,14 @@ export type ResumeInterviewFinalReport = {
   risks: string[];
   nextFixes: string[];
   transcriptSummary: string;
+  dimensionScores?: InterviewAnswerDimensions;
+  missingKnowledge?: string[];
+  communicationFeedback?: string[];
+  confidenceFeedback?: string[];
+  technicalGaps?: string[];
+  recommendedLearning?: Array<{ type: "documentation" | "course" | "book" | "coding" | "project" | "research" | "open_source" | "hackathon"; topic: string; why: string }>;
+  suggestedProjects?: string[];
+  resumeImprovements?: string[];
   completedAt: string;
 };
 
@@ -49,6 +75,13 @@ export type ResumeInterviewSession = {
   questions: ResumeInterviewQuestion[];
   answers: ResumeInterviewAnswer[];
   finalReport: ResumeInterviewFinalReport | null;
+  interviewType: InterviewType;
+  difficulty: Exclude<InterviewDifficulty, "auto">;
+  company: string | null;
+  applicationId: string | null;
+  profile: InterviewProfile | null;
+  readiness: InterviewReadiness | null;
+  plan: InterviewPlan | null;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
@@ -64,12 +97,26 @@ export class ResumeInterviewError extends Error {
   }
 }
 
-type CreateSessionInput = {
+export type CreateSessionInput = {
   userId: string;
   checkerReportId?: string | null;
   targetRole: string;
   resumeText: string;
   report: ResumeReport;
+  applicationId?: string | null;
+  company?: string | null;
+  interviewType?: InterviewType;
+  difficulty?: Exclude<InterviewDifficulty, "auto">;
+  profile?: InterviewProfile | null;
+  readiness?: InterviewReadiness | null;
+  plan?: InterviewPlan | null;
+  questions?: ResumeInterviewQuestion[];
+  resumeId?: string | null;
+  resumeVersionId?: string | null;
+  resumeVariantId?: string | null;
+  profileVersionId?: string | null;
+  memorySnapshotId?: string | null;
+  sourceFingerprint?: string | null;
 };
 
 type SessionRecord = {
@@ -86,7 +133,23 @@ type SessionRecord = {
   created_at: string;
   updated_at: string;
   completed_at: string | null;
+  application_id?: string | null;
+  resume_version_id?: string | null;
+  resume_variant_id?: string | null;
+  profile_version_id?: string | null;
+  memory_snapshot_id?: string | null;
+  interview_type?: InterviewType | null;
+  difficulty?: Exclude<InterviewDifficulty, "auto"> | null;
+  company?: string | null;
+  context_snapshot?: InterviewProfile | null;
+  plan?: InterviewPlan | null;
+  readiness?: InterviewReadiness | null;
+  source_fingerprint?: string | null;
+  metadata?: Record<string, unknown> | null;
 };
+
+const SESSION_SELECT = "id, user_id, checker_report_id, target_role, resume_snapshot, report_snapshot, questions, answers, final_report, status, application_id, resume_version_id, resume_variant_id, profile_version_id, memory_snapshot_id, interview_type, difficulty, company, context_snapshot, plan, readiness, source_fingerprint, metadata, created_at, updated_at, completed_at";
+const LEGACY_SESSION_SELECT = "id, user_id, checker_report_id, target_role, resume_snapshot, report_snapshot, questions, answers, final_report, status, metadata, created_at, updated_at, completed_at";
 
 const memorySessions = new Map<string, ResumeInterviewSession & { userId: string }>();
 
@@ -276,6 +339,8 @@ export function scoreInterviewAnswer(
   const hasOwnership = /\b(i|my|owned|built|implemented|designed|led|debugged|shipped|created|optimized|integrated)\b/i.test(answer);
   const hasOutcome = /\b(result|impact|improved|reduced|increased|saved|launched|delivered|resolved|learned)\b/i.test(answer);
   const evidenceHits = questionToScore.evidence ? keywordHits(answer, questionToScore.evidence.split(/[\s,./|()-]+/).filter((word) => word.length >= 5).slice(0, 8)) : 0;
+  const hasStructure = /\b(situation|task|action|result|first|then|finally|because|therefore)\b/i.test(answer);
+  const technicalTerms = (answer.match(/\b(api|database|cache|queue|test|deploy|security|latency|throughput|component|service|algorithm|complexity|trade-?off|monitor|failure)\b/gi) ?? []).length;
   const lengthScore = words >= 55 ? 25 : words >= 35 ? 18 : words >= 22 ? 12 : 6;
   const score = Math.min(
     100,
@@ -297,6 +362,15 @@ export function scoreInterviewAnswer(
     !hasOutcome && "Close with the impact or lesson learned.",
     words < 35 && "Answer may be too thin for a real interview.",
   ].filter(Boolean) as string[];
+  const dimensions: InterviewAnswerDimensions = {
+    relevance: clampScore(45 + evidenceHits * 8 + (words >= 22 ? 20 : 0)),
+    structure: clampScore(35 + (hasStructure ? 35 : 0) + (words >= 35 ? 20 : 0)),
+    evidence: clampScore(25 + evidenceHits * 14 + (hasMetric ? 25 : 0)),
+    ownership: hasOwnership ? 80 : 30,
+    outcome: hasOutcome ? 80 : 30,
+    technicalDepth: clampScore(30 + technicalTerms * 10 + (questionToScore.kind === "technical" || questionToScore.kind === "project" || questionToScore.kind === "system_design" || questionToScore.kind === "coding" ? evidenceHits * 6 : 10)),
+    clarity: clampScore(40 + (words >= 22 && words <= 180 ? 35 : 10) + (hasStructure ? 15 : 0)),
+  };
 
   return {
     questionId: questionToScore.id,
@@ -310,6 +384,12 @@ export function scoreInterviewAnswer(
           : "Needs practice. Build the answer around STAR and anchor it to exact resume evidence.",
     strengths,
     risks,
+    dimensions,
+    missingKnowledge: questionToScore.expectedSignals?.filter((signal) => !answer.toLowerCase().includes(signal.toLowerCase())).slice(0, 5) ?? [],
+    communicationFeedback: dimensions.clarity >= 70 ? "The answer is structured and easy to follow." : "Lead with a direct answer, then evidence, trade-offs, and outcome.",
+    confidenceFeedback: hasOwnership ? "Ownership language is credible and direct." : "Use precise first-person ownership without overstating team work.",
+    recommendedLearning: questionToScore.topic ? [questionToScore.topic] : [],
+    followUpQuestion: questionToScore.followUps?.[0] ?? null,
     answeredAt: new Date().toISOString(),
   };
 }
@@ -345,6 +425,10 @@ export function buildFinalInterviewReport(input: {
     4,
   );
   const role = normalizeTargetRole(input.targetRole) ?? "the target role";
+  const dimensionScores = averageDimensions(answered.map((answer) => answer.dimensions).filter((item): item is InterviewAnswerDimensions => Boolean(item)));
+  const missingKnowledge = uniqueStrings(answered.flatMap((answer) => answer.missingKnowledge ?? []), 8);
+  const technicalGaps = uniqueStrings(answered.filter((answer) => answer.dimensions && answer.dimensions.technicalDepth < 55).flatMap((answer) => answer.recommendedLearning ?? []), 8);
+  const recommendedTopics = uniqueStrings([...missingKnowledge, ...technicalGaps], 8);
 
   return {
     readinessScore,
@@ -363,11 +447,20 @@ export function buildFinalInterviewReport(input: {
     transcriptSummary: answered
       .map((answer, index) => `Q${index + 1}: ${answer.score}/100 - ${compactText(answer.feedback, 120)}`)
       .join("\n"),
+    dimensionScores,
+    missingKnowledge,
+    communicationFeedback: uniqueStrings(answered.map((answer) => answer.communicationFeedback ?? ""), 5),
+    confidenceFeedback: uniqueStrings(answered.map((answer) => answer.confidenceFeedback ?? ""), 5),
+    technicalGaps,
+    recommendedLearning: recommendedTopics.map((topic) => ({ type: "documentation" as const, topic, why: `This topic was missing or weak in an interview answer for ${role}.` })),
+    suggestedProjects: technicalGaps.slice(0, 3).map((topic) => `Build a small ${topic} project with tests, deployment notes, and measurable constraints.`),
+    resumeImprovements: risks.filter((risk) => /metric|ownership|result|evidence/i.test(risk)).slice(0, 4),
     completedAt: new Date().toISOString(),
   };
 }
 
 function toSession(row: SessionRecord): ResumeInterviewSession {
+  const metadata = row.metadata ?? {};
   return {
     id: row.id,
     checkerReportId: row.checker_report_id,
@@ -376,6 +469,13 @@ function toSession(row: SessionRecord): ResumeInterviewSession {
     questions: row.questions ?? [],
     answers: row.answers ?? [],
     finalReport: row.final_report ?? null,
+    interviewType: row.interview_type ?? readInterviewMetadata<InterviewType>(metadata, "interviewType") ?? "resume",
+    difficulty: row.difficulty ?? readInterviewMetadata<Exclude<InterviewDifficulty, "auto">>(metadata, "difficulty") ?? "intermediate",
+    company: row.company ?? readInterviewMetadata<string>(metadata, "company") ?? null,
+    applicationId: row.application_id ?? readInterviewMetadata<string>(metadata, "applicationId") ?? null,
+    profile: row.context_snapshot ?? readInterviewMetadata<InterviewProfile>(metadata, "profile") ?? null,
+    readiness: row.readiness ?? readInterviewMetadata<InterviewReadiness>(metadata, "readiness") ?? null,
+    plan: row.plan ?? readInterviewMetadata<InterviewPlan>(metadata, "plan") ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     completedAt: row.completed_at,
@@ -389,11 +489,23 @@ export async function createResumeInterviewSession(input: CreateSessionInput): P
 
   const now = new Date().toISOString();
   const document = buildCanonicalResumeDocument(input.resumeText, { source: "builder" }).document;
-  const questions = buildResumeInterviewQuestions({
+  const questions = input.questions ?? buildResumeInterviewQuestions({
     document,
     report: input.report,
     targetRole,
   });
+  const interviewType = input.interviewType ?? "resume";
+  const difficulty = input.difficulty ?? "intermediate";
+  const metadata = {
+    interviewType,
+    difficulty,
+    company: input.company ?? null,
+    applicationId: input.applicationId ?? null,
+    profile: input.profile ?? null,
+    readiness: input.readiness ?? null,
+    plan: input.plan ?? null,
+    sourceFingerprint: input.sourceFingerprint ?? null,
+  };
   const supabase = getSupabaseAdmin();
 
   if (!supabase) {
@@ -408,6 +520,13 @@ export async function createResumeInterviewSession(input: CreateSessionInput): P
       questions,
       answers: [],
       finalReport: null,
+      interviewType,
+      difficulty,
+      company: input.company ?? null,
+      applicationId: input.applicationId ?? null,
+      profile: input.profile ?? null,
+      readiness: input.readiness ?? null,
+      plan: input.plan ?? null,
       createdAt: now,
       updatedAt: now,
       completedAt: null,
@@ -416,7 +535,7 @@ export async function createResumeInterviewSession(input: CreateSessionInput): P
     return session;
   }
 
-  const { data, error } = await supabase
+  const expanded = await supabase
     .from("resume_interview_sessions")
     .insert({
       user_id: input.userId,
@@ -427,14 +546,29 @@ export async function createResumeInterviewSession(input: CreateSessionInput): P
       questions,
       answers: [],
       status: "in_progress",
+      application_id: input.applicationId ?? null,
+      resume_version_id: input.resumeVersionId ?? null,
+      resume_variant_id: input.resumeVariantId ?? null,
+      profile_version_id: input.profileVersionId ?? null,
+      memory_snapshot_id: input.memorySnapshotId ?? null,
+      interview_type: interviewType,
+      difficulty,
+      company: input.company ?? null,
+      context_snapshot: input.profile ?? {},
+      plan: input.plan ?? {},
+      readiness: input.readiness ?? {},
+      source_fingerprint: input.sourceFingerprint ?? null,
+      metadata,
     })
-    .select("id, user_id, checker_report_id, target_role, resume_snapshot, report_snapshot, questions, answers, final_report, status, created_at, updated_at, completed_at")
+    .select(SESSION_SELECT)
     .single();
-
-  if (error) {
+  if (!expanded.error && expanded.data) return toSession(expanded.data as SessionRecord);
+  if (!isMissingSchemaError(expanded.error)) {
     throw new ResumeInterviewError("Interview session storage is not ready. Apply the interview migration.", 503);
   }
-  return toSession(data as SessionRecord);
+  const legacy = await supabase.from("resume_interview_sessions").insert({ user_id: input.userId, checker_report_id: input.checkerReportId ?? null, target_role: targetRole, resume_snapshot: input.resumeText, report_snapshot: input.report, questions, answers: [], status: "in_progress", metadata }).select(LEGACY_SESSION_SELECT).single();
+  if (legacy.error || !legacy.data) throw new ResumeInterviewError("Interview session storage is not ready. Apply the interview migration.", 503);
+  return toSession(legacy.data as SessionRecord);
 }
 
 export async function getResumeInterviewSession(
@@ -447,12 +581,15 @@ export async function getResumeInterviewSession(
     const session = memorySessions.get(sessionId);
     return session?.userId === userId ? session : null;
   }
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("resume_interview_sessions")
-    .select("id, user_id, checker_report_id, target_role, resume_snapshot, report_snapshot, questions, answers, final_report, status, created_at, updated_at, completed_at")
+    .select(SESSION_SELECT)
     .eq("id", sessionId)
     .eq("user_id", userId)
     .maybeSingle();
+  if (error && isMissingSchemaError(error)) {
+    ({ data, error } = await supabase.from("resume_interview_sessions").select(LEGACY_SESSION_SELECT).eq("id", sessionId).eq("user_id", userId).maybeSingle());
+  }
   if (error) throw new ResumeInterviewError("Could not load interview session.", 503);
   return data ? toSession(data as SessionRecord) : null;
 }
@@ -470,7 +607,7 @@ export async function answerResumeInterviewQuestion(input: {
   if (!questionToAnswer) throw new ResumeInterviewError("Question not found in this session.", 400);
   if (input.answer.trim().length < 12) throw new ResumeInterviewError("Answer is too short.", 400);
 
-  const scored = scoreInterviewAnswer(questionToAnswer, input.answer);
+  const scored = await refineInterviewAnswerFeedback(input.userId, questionToAnswer, scoreInterviewAnswer(questionToAnswer, input.answer));
   const answers = [
     ...session.answers.filter((item) => item.questionId !== input.questionId),
     scored,
@@ -487,12 +624,29 @@ export async function answerResumeInterviewQuestion(input: {
     return updated;
   }
 
+  const attempt = await supabase.rpc("record_interview_answer_attempt", {
+    p_user_id: input.userId,
+    p_session_id: session.id,
+    p_question_id: input.questionId,
+    p_interview_type: session.interviewType,
+    p_topic: questionToAnswer.topic ?? questionToAnswer.kind,
+    p_answer_text: scored.answer,
+    p_evaluation_json: scored,
+    p_score: scored.score,
+    p_answers: answers,
+    p_updated_at: updatedAt,
+  });
+  if (!attempt.error) {
+    const updated = await getResumeInterviewSession(input.userId, session.id);
+    if (updated) return updated;
+  } else if (!isMissingSchemaError(attempt.error)) throw new ResumeInterviewError("Could not save interview answer.", 503);
+
   const { data, error } = await supabase
     .from("resume_interview_sessions")
     .update({ answers, updated_at: updatedAt })
     .eq("id", session.id)
     .eq("user_id", input.userId)
-    .select("id, user_id, checker_report_id, target_role, resume_snapshot, report_snapshot, questions, answers, final_report, status, created_at, updated_at, completed_at")
+    .select(LEGACY_SESSION_SELECT)
     .single();
   if (error) throw new ResumeInterviewError("Could not save interview answer.", 503);
   return toSession(data as SessionRecord);
@@ -525,6 +679,20 @@ export async function finishResumeInterviewSession(userId: string, sessionId: st
     return updated;
   }
 
+  const metrics = {
+    readinessScore: finalReport.readinessScore,
+    verdict: finalReport.verdict,
+    answered: session.answers.length,
+    total: session.questions.length,
+    interviewType: session.interviewType,
+    dimensionScores: finalReport.dimensionScores ?? null,
+  };
+  const completed = await supabase.rpc("complete_interview_session", { p_user_id: userId, p_session_id: session.id, p_final_report: finalReport, p_metrics: metrics, p_completed_at: finalReport.completedAt });
+  if (!completed.error) {
+    const updated = await getResumeInterviewSession(userId, session.id);
+    if (updated) return updated;
+  } else if (!isMissingSchemaError(completed.error)) throw new ResumeInterviewError("Could not finish interview session.", 503);
+
   const { data, error } = await supabase
     .from("resume_interview_sessions")
     .update({
@@ -535,8 +703,32 @@ export async function finishResumeInterviewSession(userId: string, sessionId: st
     })
     .eq("id", session.id)
     .eq("user_id", userId)
-    .select("id, user_id, checker_report_id, target_role, resume_snapshot, report_snapshot, questions, answers, final_report, status, created_at, updated_at, completed_at")
+    .select(LEGACY_SESSION_SELECT)
     .single();
   if (error) throw new ResumeInterviewError("Could not finish interview session.", 503);
   return toSession(data as SessionRecord);
 }
+
+export async function listResumeInterviewSessions(userId: string, limit = 30): Promise<ResumeInterviewSession[]> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return memoryStoreAllowed() ? [...memorySessions.values()].filter((item) => item.userId === userId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit) : [];
+  const expanded = await supabase.from("resume_interview_sessions").select(SESSION_SELECT).eq("user_id", userId).order("created_at", { ascending: false }).limit(Math.max(1, Math.min(limit, 100)));
+  let data: unknown[] | null = expanded.data; let error = expanded.error;
+  if (error && isMissingSchemaError(error)) { const legacy = await supabase.from("resume_interview_sessions").select(LEGACY_SESSION_SELECT).eq("user_id", userId).order("created_at", { ascending: false }).limit(Math.max(1, Math.min(limit, 100))); data = legacy.data; error = legacy.error; }
+  if (error) throw new ResumeInterviewError("Could not load interview history.", 503);
+  return (data ?? []).map((row) => toSession(row as SessionRecord));
+}
+
+export async function listInterviewAnswerAttempts(userId: string, sessionId?: string | null): Promise<Array<{ sessionId: string; questionId: string; topic: string; score: number; attempt: number; createdAt: string }>> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return [];
+  let query = supabase.from("interview_answer_attempts").select("session_id, question_id, topic, score, attempt_number, created_at").eq("user_id", userId);
+  if (sessionId) query = query.eq("session_id", sessionId);
+  const { data, error } = await query.order("created_at", { ascending: false }).limit(500);
+  if (error) return [];
+  return (data ?? []).map((row) => ({ sessionId: String(row.session_id), questionId: String(row.question_id), topic: String(row.topic), score: Number(row.score), attempt: Number(row.attempt_number), createdAt: String(row.created_at) }));
+}
+
+function readInterviewMetadata<T>(metadata: Record<string, unknown>, key: string): T | null { return metadata[key] == null ? null : metadata[key] as T; }
+function clampScore(value: number): number { return Math.max(0, Math.min(100, Math.round(Number.isFinite(value) ? value : 0))); }
+function averageDimensions(values: InterviewAnswerDimensions[]): InterviewAnswerDimensions { const keys = ["relevance", "structure", "evidence", "ownership", "outcome", "technicalDepth", "clarity"] as const; return Object.fromEntries(keys.map((key) => [key, values.length ? Math.round(values.reduce((sum, item) => sum + item[key], 0) / values.length) : 0])) as InterviewAnswerDimensions; }

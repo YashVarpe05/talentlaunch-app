@@ -220,8 +220,31 @@ create table if not exists public.linkedin_audits (
   storage_path text,
   score        numeric,
   checklist    jsonb,
+  profile_source text check (profile_source is null or profile_source in ('manual', 'data_export', 'pdf', 'official_api')),
+  profile_url text,
+  profile_snapshot jsonb,
+  intelligence jsonb,
+  base_resume_version_id uuid,
+  branding_score integer check (branding_score is null or branding_score between 0 and 100),
+  seo_score integer check (seo_score is null or seo_score between 0 and 100),
+  consistency_score integer check (consistency_score is null or consistency_score between 0 and 100),
+  completeness_score integer check (completeness_score is null or completeness_score between 0 and 100),
+  recruiter_visibility_score integer check (recruiter_visibility_score is null or recruiter_visibility_score between 0 and 100),
   created_at   timestamptz not null default now()
 );
+alter table public.linkedin_audits add column if not exists profile_source text;
+alter table public.linkedin_audits add column if not exists profile_url text;
+alter table public.linkedin_audits add column if not exists profile_snapshot jsonb;
+alter table public.linkedin_audits add column if not exists intelligence jsonb;
+alter table public.linkedin_audits add column if not exists base_resume_version_id uuid;
+alter table public.linkedin_audits add column if not exists branding_score integer;
+alter table public.linkedin_audits add column if not exists seo_score integer;
+alter table public.linkedin_audits add column if not exists consistency_score integer;
+alter table public.linkedin_audits add column if not exists completeness_score integer;
+alter table public.linkedin_audits add column if not exists recruiter_visibility_score integer;
+create index if not exists linkedin_audits_base_resume_version_idx
+  on public.linkedin_audits (base_resume_version_id, created_at desc)
+  where base_resume_version_id is not null;
 
 create table if not exists public.github_integrations (
   id                    uuid primary key default gen_random_uuid(),
@@ -707,6 +730,70 @@ grant execute on function public.replace_base_resume(
 ) to service_role;
 
 notify pgrst, 'reload schema';
+
+-- Career Launch 1:1 service delivery state. Purchases remain in payments.
+create table if not exists public.career_guidance_bookings (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references public.app_users(id) on delete cascade,
+  payment_id uuid references public.payments(id) on delete set null,
+  report_id uuid references public.resume_checker_reports(id) on delete set null,
+  mentor_user_id text references public.app_users(id) on delete set null,
+  status text not null default 'payment_pending' check (status in ('payment_pending', 'ready_to_schedule', 'scheduled', 'completed', 'cancelled', 'refunded')),
+  intake jsonb not null default '{}'::jsonb,
+  mentor_brief jsonb not null default '{}'::jsonb,
+  action_plan jsonb not null default '{}'::jsonb,
+  provider text not null default 'calcom',
+  provider_booking_id text,
+  provider_booking_url text,
+  scheduled_at timestamptz,
+  completed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists career_guidance_bookings_user_created_idx on public.career_guidance_bookings (user_id, created_at desc);
+create index if not exists career_guidance_bookings_status_scheduled_idx on public.career_guidance_bookings (status, scheduled_at) where status in ('ready_to_schedule', 'scheduled');
+create unique index if not exists career_guidance_bookings_payment_uidx on public.career_guidance_bookings (payment_id) where payment_id is not null;
+create unique index if not exists career_guidance_bookings_provider_uidx on public.career_guidance_bookings (provider, provider_booking_id) where provider_booking_id is not null;
+alter table public.career_guidance_bookings enable row level security;
+revoke all on table public.career_guidance_bookings from public, anon, authenticated;
+grant select, insert, update, delete on table public.career_guidance_bookings to service_role;
+insert into public.admin_pricing_configs (key, label, amount, currency, is_active)
+values ('career_launch_call', 'Career Launch 1:1', 50000, 'INR', true)
+on conflict (key) do nothing;
+
+create table if not exists public.linkedin_integrations (
+  user_id text primary key references public.app_users(id) on delete cascade,
+  member_id text not null,
+  access_token_encrypted text not null,
+  expires_at timestamptz,
+  connected_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.linkedin_content_posts (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references public.app_users(id) on delete cascade,
+  linkedin_audit_id uuid references public.linkedin_audits(id) on delete set null,
+  content text not null check (length(content) between 20 and 3000),
+  evidence jsonb not null default '[]'::jsonb,
+  status text not null default 'draft' check (status in ('draft', 'scheduled', 'publishing', 'published', 'failed', 'cancelled')),
+  scheduled_at timestamptz,
+  approved_at timestamptz,
+  published_at timestamptz,
+  provider_post_urn text,
+  error_message text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (status <> 'scheduled' or (scheduled_at is not null and approved_at is not null))
+);
+create index if not exists linkedin_content_posts_user_created_idx on public.linkedin_content_posts (user_id, created_at desc);
+create index if not exists linkedin_content_posts_due_idx on public.linkedin_content_posts (scheduled_at) where status = 'scheduled';
+create unique index if not exists linkedin_content_posts_provider_uidx on public.linkedin_content_posts (provider_post_urn) where provider_post_urn is not null;
+alter table public.linkedin_integrations enable row level security;
+alter table public.linkedin_content_posts enable row level security;
+revoke all on table public.linkedin_integrations from public, anon, authenticated;
+revoke all on table public.linkedin_content_posts from public, anon, authenticated;
+grant select, insert, update, delete on table public.linkedin_integrations to service_role;
+grant select, insert, update, delete on table public.linkedin_content_posts to service_role;
 grant select, insert, update, delete on table public.linkedin_audits to service_role;
 grant select, insert, update, delete on table public.github_integrations to service_role;
 grant select, insert, update, delete on table public.admin_project_templates to service_role;
@@ -1331,5 +1418,313 @@ as $function$
 $function$;
 revoke all on function public.resume_canonical_json_ready() from public, anon, authenticated;
 grant execute on function public.resume_canonical_json_ready() to service_role;
+
+-- AI Profile Sync Engine: versioned derived profiles and explicit decisions.
+create table if not exists public.unified_career_profile_versions (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references public.app_users(id) on delete cascade,
+  version_number integer not null check (version_number > 0),
+  resume_id uuid not null,
+  resume_version_id uuid not null,
+  schema_version text not null,
+  source_fingerprint text not null check (source_fingerprint ~ '^[0-9a-f]{64}$'),
+  profile_json jsonb not null check (jsonb_typeof(profile_json) = 'object'),
+  completeness_score integer not null check (completeness_score between 0 and 100),
+  conflict_count integer not null default 0 check (conflict_count >= 0),
+  suggestion_count integer not null default 0 check (suggestion_count >= 0),
+  generated_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  constraint unified_profile_resume_owner_fk foreign key (resume_id, user_id) references public.resumes(id, user_id) on delete cascade,
+  constraint unified_profile_version_owner_fk foreign key (resume_version_id, user_id) references public.resume_versions(id, user_id) on delete cascade,
+  constraint unified_profile_user_version_unique unique (user_id, version_number),
+  constraint unified_profile_user_source_unique unique (user_id, source_fingerprint)
+);
+create table if not exists public.profile_sync_suggestions (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references public.app_users(id) on delete cascade,
+  profile_version_id uuid not null references public.unified_career_profile_versions(id) on delete cascade,
+  suggestion_key text not null check (suggestion_key ~ '^sync_[0-9a-f]{8}$'),
+  target_source text not null check (target_source in ('resume', 'github', 'linkedin', 'project_library', 'applications', 'unified_profile')),
+  operation text not null check (operation in ('add', 'review', 'merge', 'verify')),
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  suggestion_json jsonb not null check (jsonb_typeof(suggestion_json) = 'object'),
+  decision_reason text check (decision_reason is null or char_length(decision_reason) <= 500),
+  decided_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint profile_sync_suggestion_unique unique (profile_version_id, suggestion_key),
+  constraint profile_sync_suggestion_decision_check check ((status = 'pending' and decided_at is null) or (status in ('approved', 'rejected') and decided_at is not null))
+);
+create table if not exists public.profile_sync_audit_log (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references public.app_users(id) on delete cascade,
+  profile_version_id uuid references public.unified_career_profile_versions(id) on delete set null,
+  suggestion_id uuid references public.profile_sync_suggestions(id) on delete set null,
+  action text not null check (action in ('profile.generated', 'suggestion.approved', 'suggestion.rejected')),
+  details jsonb not null default '{}'::jsonb check (jsonb_typeof(details) = 'object'),
+  created_at timestamptz not null default now()
+);
+create index if not exists unified_profile_user_created_idx on public.unified_career_profile_versions (user_id, created_at desc);
+create index if not exists unified_profile_resume_version_idx on public.unified_career_profile_versions (resume_version_id, user_id);
+create index if not exists profile_sync_suggestions_user_status_idx on public.profile_sync_suggestions (user_id, status, updated_at desc);
+create index if not exists profile_sync_suggestions_profile_idx on public.profile_sync_suggestions (profile_version_id, created_at);
+create index if not exists profile_sync_audit_user_created_idx on public.profile_sync_audit_log (user_id, created_at desc);
+create index if not exists profile_sync_audit_profile_idx on public.profile_sync_audit_log (profile_version_id, created_at desc) where profile_version_id is not null;
+alter table public.unified_career_profile_versions enable row level security;
+alter table public.profile_sync_suggestions enable row level security;
+alter table public.profile_sync_audit_log enable row level security;
+revoke all on table public.unified_career_profile_versions from public, anon, authenticated;
+revoke all on table public.profile_sync_suggestions from public, anon, authenticated;
+revoke all on table public.profile_sync_audit_log from public, anon, authenticated;
+grant select, insert, update, delete on table public.unified_career_profile_versions to service_role;
+grant select, insert, update, delete on table public.profile_sync_suggestions to service_role;
+grant select, insert on table public.profile_sync_audit_log to service_role;
+
+create or replace function public.save_unified_career_profile(
+  p_user_id text, p_resume_id uuid, p_resume_version_id uuid, p_schema_version text,
+  p_source_fingerprint text, p_profile_json jsonb, p_completeness_score integer,
+  p_conflict_count integer, p_suggestion_count integer, p_generated_at timestamptz
+)
+returns table (profile_version_id uuid, version_number integer, was_created boolean)
+language plpgsql security invoker set search_path = ''
+as $function$
+declare
+  existing_id uuid;
+  existing_version integer;
+  next_version integer;
+begin
+  if p_user_id is null or char_length(p_user_id) < 3 or p_source_fingerprint !~ '^[0-9a-f]{64}$'
+    or jsonb_typeof(p_profile_json) <> 'object' or p_completeness_score not between 0 and 100
+    or p_conflict_count < 0 or p_suggestion_count < 0 then
+    raise exception 'INVALID_UNIFIED_PROFILE_INPUT';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user_id || ':unified-profile', 0));
+  select profile.id, profile.version_number into existing_id, existing_version
+  from public.unified_career_profile_versions as profile
+  where profile.user_id = p_user_id and profile.source_fingerprint = p_source_fingerprint;
+  if existing_id is not null then
+    return query select existing_id, existing_version, false;
+    return;
+  end if;
+  select coalesce(max(profile.version_number), 0) + 1 into next_version
+  from public.unified_career_profile_versions as profile where profile.user_id = p_user_id;
+  insert into public.unified_career_profile_versions (
+    user_id, version_number, resume_id, resume_version_id, schema_version, source_fingerprint,
+    profile_json, completeness_score, conflict_count, suggestion_count, generated_at
+  ) values (
+    p_user_id, next_version, p_resume_id, p_resume_version_id, p_schema_version, p_source_fingerprint,
+    p_profile_json, p_completeness_score, p_conflict_count, p_suggestion_count, p_generated_at
+  ) returning id into existing_id;
+  return query select existing_id, next_version, true;
+end;
+$function$;
+revoke all on function public.save_unified_career_profile(text, uuid, uuid, text, text, jsonb, integer, integer, integer, timestamptz) from public, anon, authenticated;
+grant execute on function public.save_unified_career_profile(text, uuid, uuid, text, text, jsonb, integer, integer, integer, timestamptz) to service_role;
+
+create or replace function public.review_profile_sync_suggestion(p_user_id text, p_suggestion_id uuid, p_status text, p_reason text default null)
+returns text language plpgsql security invoker set search_path = ''
+as $function$
+declare
+  suggestion public.profile_sync_suggestions%rowtype;
+  decision_time timestamptz := pg_catalog.now();
+begin
+  if p_status not in ('approved', 'rejected') or (p_reason is not null and char_length(p_reason) > 500) then
+    raise exception 'INVALID_PROFILE_SYNC_DECISION';
+  end if;
+  select * into suggestion from public.profile_sync_suggestions
+  where id = p_suggestion_id and user_id = p_user_id for update;
+  if not found then return 'not_found'; end if;
+  if suggestion.status <> 'pending' then return 'already_decided'; end if;
+  update public.profile_sync_suggestions
+  set status = p_status, suggestion_json = pg_catalog.jsonb_set(suggestion_json, '{status}', pg_catalog.to_jsonb(p_status), true),
+      decision_reason = p_reason, decided_at = decision_time, updated_at = decision_time
+  where id = p_suggestion_id;
+  insert into public.profile_sync_audit_log (user_id, profile_version_id, suggestion_id, action, details, created_at)
+  values (p_user_id, suggestion.profile_version_id, p_suggestion_id,
+    case when p_status = 'approved' then 'suggestion.approved' else 'suggestion.rejected' end,
+    pg_catalog.jsonb_build_object('suggestionKey', suggestion.suggestion_key, 'reason', p_reason), decision_time);
+  return 'reviewed';
+end;
+$function$;
+revoke all on function public.review_profile_sync_suggestion(text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.review_profile_sync_suggestion(text, uuid, text, text) to service_role;
+
+notify pgrst, 'reload schema';
++
+
+-- Portfolio Intelligence Platform schema snapshot.
+-- Versioned Portfolio Intelligence analyses and explicit recommendation decisions.
+
+create table if not exists public.portfolio_analyses (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references public.app_users(id) on delete cascade,
+  version_number integer not null check (version_number > 0),
+  portfolio_url text not null check (char_length(portfolio_url) between 8 and 2048),
+  source_fingerprint text not null check (source_fingerprint ~ '^[0-9a-f]{64}$'),
+  schema_version text not null,
+  engine_version text not null,
+  analysis_json jsonb not null check (jsonb_typeof(analysis_json) = 'object'),
+  overall_score numeric(5,1) not null check (overall_score between 0 and 100),
+  performance_score numeric(5,1) not null check (performance_score between 0 and 100),
+  seo_score numeric(5,1) not null check (seo_score between 0 and 100),
+  accessibility_score numeric(5,1) not null check (accessibility_score between 0 and 100),
+  project_quality_score numeric(5,1) not null check (project_quality_score between 0 and 100),
+  lighthouse_status text not null check (lighthouse_status in ('available', 'unavailable', 'not_configured')),
+  generated_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  constraint portfolio_analysis_user_version_unique unique (user_id, version_number),
+  constraint portfolio_analysis_user_fingerprint_unique unique (user_id, source_fingerprint)
+);
+
+create table if not exists public.portfolio_recommendations (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references public.app_users(id) on delete cascade,
+  analysis_id uuid not null references public.portfolio_analyses(id) on delete cascade,
+  recommendation_key text not null check (recommendation_key ~ '^portfolio_[0-9a-f]{8}$'),
+  category text not null check (category in ('performance', 'seo', 'accessibility', 'project_quality', 'professional_branding', 'technical_quality', 'content_quality', 'recruiter_experience', 'portfolio_completeness', 'ui_ux')),
+  priority text not null check (priority in ('critical', 'high', 'medium', 'low')),
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  recommendation_json jsonb not null check (jsonb_typeof(recommendation_json) = 'object'),
+  decision_reason text check (decision_reason is null or char_length(decision_reason) <= 500),
+  decided_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint portfolio_recommendation_unique unique (analysis_id, recommendation_key),
+  constraint portfolio_recommendation_decision_check check (
+    (status = 'pending' and decided_at is null) or
+    (status in ('approved', 'rejected') and decided_at is not null)
+  )
+);
+
+create table if not exists public.portfolio_audit_log (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references public.app_users(id) on delete cascade,
+  analysis_id uuid references public.portfolio_analyses(id) on delete set null,
+  recommendation_id uuid references public.portfolio_recommendations(id) on delete set null,
+  action text not null check (action in ('analysis.generated', 'recommendation.approved', 'recommendation.rejected')),
+  details jsonb not null default '{}'::jsonb check (jsonb_typeof(details) = 'object'),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists portfolio_analyses_user_created_idx on public.portfolio_analyses (user_id, created_at desc);
+create index if not exists portfolio_analyses_url_created_idx on public.portfolio_analyses (user_id, portfolio_url, created_at desc);
+create index if not exists portfolio_recommendations_user_status_idx on public.portfolio_recommendations (user_id, status, updated_at desc);
+create index if not exists portfolio_recommendations_analysis_idx on public.portfolio_recommendations (analysis_id, created_at);
+create index if not exists portfolio_audit_user_created_idx on public.portfolio_audit_log (user_id, created_at desc);
+
+alter table public.portfolio_analyses enable row level security;
+alter table public.portfolio_recommendations enable row level security;
+alter table public.portfolio_audit_log enable row level security;
+revoke all on table public.portfolio_analyses from public, anon, authenticated;
+revoke all on table public.portfolio_recommendations from public, anon, authenticated;
+revoke all on table public.portfolio_audit_log from public, anon, authenticated;
+grant select, insert, update, delete on table public.portfolio_analyses to service_role;
+grant select, insert, update, delete on table public.portfolio_recommendations to service_role;
+grant select, insert on table public.portfolio_audit_log to service_role;
+
+create or replace function public.save_portfolio_analysis(
+  p_user_id text,
+  p_portfolio_url text,
+  p_source_fingerprint text,
+  p_schema_version text,
+  p_engine_version text,
+  p_analysis_json jsonb,
+  p_overall_score numeric,
+  p_performance_score numeric,
+  p_seo_score numeric,
+  p_accessibility_score numeric,
+  p_project_quality_score numeric,
+  p_lighthouse_status text,
+  p_generated_at timestamptz
+)
+returns table (analysis_id uuid, version_number integer, was_created boolean)
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  existing_id uuid;
+  existing_version integer;
+  next_version integer;
+begin
+  if p_user_id is null or char_length(p_user_id) < 3
+    or char_length(p_portfolio_url) not between 8 and 2048
+    or p_source_fingerprint !~ '^[0-9a-f]{64}$'
+    or jsonb_typeof(p_analysis_json) <> 'object'
+    or p_overall_score not between 0 and 100
+    or p_performance_score not between 0 and 100
+    or p_seo_score not between 0 and 100
+    or p_accessibility_score not between 0 and 100
+    or p_project_quality_score not between 0 and 100
+    or p_lighthouse_status not in ('available', 'unavailable', 'not_configured') then
+    raise exception 'INVALID_PORTFOLIO_ANALYSIS_INPUT';
+  end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user_id || ':portfolio-analysis', 0));
+  select analysis.id, analysis.version_number into existing_id, existing_version
+  from public.portfolio_analyses as analysis
+  where analysis.user_id = p_user_id and analysis.source_fingerprint = p_source_fingerprint;
+  if existing_id is not null then
+    return query select existing_id, existing_version, false;
+    return;
+  end if;
+
+  select coalesce(max(analysis.version_number), 0) + 1 into next_version
+  from public.portfolio_analyses as analysis where analysis.user_id = p_user_id;
+  insert into public.portfolio_analyses (
+    user_id, version_number, portfolio_url, source_fingerprint, schema_version,
+    engine_version, analysis_json, overall_score, performance_score, seo_score,
+    accessibility_score, project_quality_score, lighthouse_status, generated_at
+  ) values (
+    p_user_id, next_version, p_portfolio_url, p_source_fingerprint, p_schema_version,
+    p_engine_version, p_analysis_json, p_overall_score, p_performance_score, p_seo_score,
+    p_accessibility_score, p_project_quality_score, p_lighthouse_status, p_generated_at
+  ) returning id into existing_id;
+  return query select existing_id, next_version, true;
+end;
+$function$;
+
+revoke all on function public.save_portfolio_analysis(text, text, text, text, text, jsonb, numeric, numeric, numeric, numeric, numeric, text, timestamptz) from public, anon, authenticated;
+grant execute on function public.save_portfolio_analysis(text, text, text, text, text, jsonb, numeric, numeric, numeric, numeric, numeric, text, timestamptz) to service_role;
+
+create or replace function public.review_portfolio_recommendation(
+  p_user_id text,
+  p_recommendation_id uuid,
+  p_status text,
+  p_reason text default null
+)
+returns text
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  recommendation public.portfolio_recommendations%rowtype;
+  decision_time timestamptz := pg_catalog.now();
+begin
+  if p_status not in ('approved', 'rejected') or (p_reason is not null and char_length(p_reason) > 500) then
+    raise exception 'INVALID_PORTFOLIO_RECOMMENDATION_DECISION';
+  end if;
+  select * into recommendation from public.portfolio_recommendations
+  where id = p_recommendation_id and user_id = p_user_id for update;
+  if not found then return 'not_found'; end if;
+  if recommendation.status <> 'pending' then return 'already_decided'; end if;
+  update public.portfolio_recommendations
+  set status = p_status,
+      recommendation_json = pg_catalog.jsonb_set(recommendation_json, '{status}', pg_catalog.to_jsonb(p_status), true),
+      decision_reason = p_reason,
+      decided_at = decision_time,
+      updated_at = decision_time
+  where id = p_recommendation_id;
+  insert into public.portfolio_audit_log (user_id, analysis_id, recommendation_id, action, details, created_at)
+  values (p_user_id, recommendation.analysis_id, p_recommendation_id,
+    case when p_status = 'approved' then 'recommendation.approved' else 'recommendation.rejected' end,
+    pg_catalog.jsonb_build_object('recommendationKey', recommendation.recommendation_key, 'reason', p_reason), decision_time);
+  return 'reviewed';
+end;
+$function$;
+
+revoke all on function public.review_portfolio_recommendation(text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.review_portfolio_recommendation(text, uuid, text, text) to service_role;
 
 notify pgrst, 'reload schema';

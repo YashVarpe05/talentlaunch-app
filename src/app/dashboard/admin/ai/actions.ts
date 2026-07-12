@@ -16,6 +16,14 @@ import {
   updateAiProviderKey,
 } from "@/lib/admin-ai";
 import { clearAiRoutingCache } from "@/lib/ai-orchestrator";
+import { clearAiPromptRegistryCache } from "@/lib/ai-prompt-registry";
+import {
+  activatePromptVersion,
+  finishPromptExperiment,
+  savePromptExperiment,
+  savePromptVersion,
+  updateAiIntelligenceStatus,
+} from "@/lib/ai-intelligence";
 
 const AI_PATH = "/dashboard/admin/ai";
 
@@ -29,8 +37,60 @@ function required(formData: FormData, field: string): string {
 
 function finish(result: { ok: true } | { ok: false; error: string }, success: string): never {
   clearAiRoutingCache();
+  clearAiPromptRegistryCache();
   revalidatePath(AI_PATH);
   redirect(`${AI_PATH}?${result.ok ? `updated=${encodeURIComponent(success)}` : `error=${encodeURIComponent(result.error)}`}`);
+}
+
+export async function savePromptVersionAction(formData: FormData) {
+  const admin = await getCurrentAdmin();
+  if (!admin) redirect(`${AI_PATH}?error=Admin+access+required`);
+  finish(await savePromptVersion(admin.id, {
+    promptId: required(formData, "promptId"),
+    systemTask: required(formData, "systemTask"),
+    changeNote: required(formData, "changeNote"),
+  }), "Prompt version saved");
+}
+
+export async function activatePromptVersionAction(formData: FormData) {
+  const admin = await getCurrentAdmin();
+  if (!admin) redirect(`${AI_PATH}?error=Admin+access+required`);
+  finish(await activatePromptVersion(admin.id, {
+    promptId: required(formData, "promptId"),
+    version: required(formData, "version"),
+  }), "Prompt version activated");
+}
+
+export async function savePromptExperimentAction(formData: FormData) {
+  const admin = await getCurrentAdmin();
+  if (!admin) redirect(`${AI_PATH}?error=Admin+access+required`);
+  finish(await savePromptExperiment(admin.id, {
+    promptId: required(formData, "promptId"),
+    name: required(formData, "name"),
+    controlVersion: required(formData, "controlVersion"),
+    challengerVersion: required(formData, "challengerVersion"),
+    challengerAllocation: required(formData, "challengerAllocation"),
+  }), "Prompt experiment started");
+}
+
+export async function finishPromptExperimentAction(formData: FormData) {
+  const admin = await getCurrentAdmin();
+  if (!admin) redirect(`${AI_PATH}?error=Admin+access+required`);
+  finish(await finishPromptExperiment(admin.id, {
+    experimentId: required(formData, "experimentId"),
+    decision: required(formData, "decision"),
+  }), "Prompt experiment closed");
+}
+
+export async function updateIntelligenceStatusAction(formData: FormData) {
+  const admin = await getCurrentAdmin();
+  if (!admin) redirect(`${AI_PATH}?error=Admin+access+required`);
+  const kind = required(formData, "kind") === "alert" ? "alert" : "recommendation";
+  finish(await updateAiIntelligenceStatus(admin.id, {
+    kind,
+    id: required(formData, "id"),
+    status: required(formData, "status"),
+  }), `${kind === "alert" ? "Alert" : "Recommendation"} updated`);
 }
 
 export async function saveProviderAction(formData: FormData) {

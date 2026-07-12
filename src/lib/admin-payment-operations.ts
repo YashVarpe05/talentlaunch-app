@@ -10,6 +10,7 @@ import { getSupabaseAdmin } from "./supabase/admin";
 import { razorpay } from "./razorpay";
 import { getTemplateForUser } from "./admin-projects";
 import { grantProjectUnlock } from "./project-unlocks";
+import { activateCareerGuidanceBooking } from "./career-guidance";
 
 export type NotificationTemplate = {
   key: string;
@@ -252,6 +253,9 @@ export async function updatePaymentOperation(
         paymentId,
       });
     }
+  }
+  if (action === "verify" && payment.itemType === "career_call" && payment.itemId && !payment.successful) {
+    await activateCareerGuidanceBooking({ userId: payment.userId, bookingId: payment.itemId, paymentId });
   }
   await recordAdminAudit(admin.id, `payment.${action}`, "payment", paymentId, {
     affectedUserId: payment.userId,

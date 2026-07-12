@@ -4,7 +4,7 @@ import { isLocalPlaywrightRuntime } from "@/lib/runtime-mode";
 
 // Next 16 "proxy" file convention (renamed from the deprecated middleware.ts).
 // Routes that require a signed-in user.
-const isProtectedRoute = createRouteMatcher(["/dashboard(.*)"]);
+const isProtectedRoute = createRouteMatcher(["/dashboard(.*)", "/recruiter(.*)"]);
 
 function httpsOrigin(value: string | undefined): string | null {
   if (!value) return null;

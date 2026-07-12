@@ -5,8 +5,9 @@ import type { PaidPlanId, Plan } from "./plans";
 import { getSubscriptionPlan, recordCouponRedemption, recordSubscriptionEvent, type BillingPeriod } from "./pricing";
 import { isMissingSchemaError } from "./supabase-errors";
 import { isLocalPlaywrightRuntime } from "./runtime-mode";
+import { refundCareerGuidanceBooking } from "./career-guidance";
 
-export type PaymentItemType = "plan" | "project_unlock";
+export type PaymentItemType = "plan" | "project_unlock" | "career_call";
 export type PaymentStatus = "created" | "paid" | "failed" | "refunded";
 
 export type PaymentRecord = {
@@ -315,6 +316,14 @@ export async function markPaymentRefunded(input: {
       reason: input.reason ?? null,
     });
   }
+  if (payment.itemType === "career_call") {
+    await refundCareerGuidanceBooking(input.paymentRowId);
+    await recordAdminAudit(input.adminUserId, "career_guidance.refunded", "career_guidance_booking", payment.itemId, {
+      paymentId: input.paymentRowId,
+      affectedUserId: payment.userId,
+      reason: input.reason ?? null,
+    });
+  }
   await recordAdminAudit(input.adminUserId, "payment.refunded", "payment", input.paymentRowId, {
     refundId: input.refundId ?? null,
     itemType: payment.itemType,
@@ -345,7 +354,7 @@ function normalizePaymentRecord(row: {
     id: String(row.id),
     userId: String(row.user_id),
     planId: row.plan_id ? String(row.plan_id) : null,
-    itemType: row.item_type === "project_unlock" ? "project_unlock" : "plan",
+    itemType: row.item_type === "project_unlock" || row.item_type === "career_call" ? row.item_type : "plan",
     itemId: row.item_id ? String(row.item_id) : null,
     templateRef: row.template_ref ? String(row.template_ref) : null,
     adminTemplateId: row.admin_template_id ? String(row.admin_template_id) : null,

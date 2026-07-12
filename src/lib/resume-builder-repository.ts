@@ -6,6 +6,7 @@ import { getBaseResumeResource, getResumeVersion, listResumeVersions } from "./r
 import { buildCanonicalResumeDocument, resumeDocumentToMarkdown, type CanonicalResumeDocument } from "./resume-foundation";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
+import { listResumeProfileSuggestions } from "./profile-sync-repository";
 
 export type ResumeVariantType = "master" | "frontend" | "backend" | "ai" | "internship" | "research" | "company" | "role" | "custom";
 export type ResumeBuilderDraft = {
@@ -96,10 +97,11 @@ export async function listResumeVariants(userId: string, includeArchived = false
 export async function getResumeBuilderState(userId: string) {
   const base = await currentBase(userId);
   const supabase = client();
-  const [draftResult, variants, versions] = await Promise.all([
+  const [draftResult, variants, versions, profileSuggestions] = await Promise.all([
     supabase.from("resume_builder_drafts").select("id, base_resume_id, base_version_id, title, builder_markdown, builder_settings, hidden_sections, status, updated_at").eq("user_id", userId).eq("base_resume_id", base.lineage.id).maybeSingle(),
     listResumeVariants(userId),
     listResumeVersions(userId, base.lineage.id, { limit: 30 }),
+    listResumeProfileSuggestions(userId).catch(() => []),
   ]);
   if (draftResult.error && !isMissingSchemaError(draftResult.error)) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The Resume Builder draft could not be loaded.", 503);
   const row = draftResult.data;
@@ -119,6 +121,7 @@ export async function getResumeBuilderState(userId: string) {
     staleDraft: Boolean(row && !currentDraft),
     variants,
     versions: versions.items,
+    profileSuggestions,
   };
 }
 

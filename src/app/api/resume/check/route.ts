@@ -9,7 +9,7 @@ import { applyResumeIntelligence } from "@/lib/resume-intelligence-legacy";
 import { AiBusyError, generateResumeRedFlags, matchResumeDeterministic } from "@/lib/ai";
 import { saveBaseResume, updateBaseResumeAnalysisProjection } from "@/lib/base-resume";
 import { buildGithubEnrichmentChecks, computeGithubJdMatchScore, scanGithubPublicProfile } from "@/lib/github-public-scan";
-import { buildRuleReport, normalizeTargetRole, withExtraChecks, type CheckResult } from "@/lib/resume-checker";
+import { buildRuleReport, normalizeTargetRole, withExtraChecks, type CheckResult, type ResumeReport } from "@/lib/resume-checker";
 import { buildJobMatchChecks, buildJobMatchIntelligence } from "@/lib/resume-job-intelligence";
 import { saveCheckerReport, updateCheckerReportAnalysis } from "@/lib/resume-checker-history";
 import { unsavedCheckerHistoryWarning } from "@/lib/resume-checker-persistence";
@@ -24,6 +24,12 @@ import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
 import { withAiRequestContext } from "@/lib/llm";
 import { isResumeUuid } from "@/lib/resume-api";
 import { resumeDocumentToMarkdown } from "@/lib/resume-foundation";
+import { buildLinkedInReportChecks } from "@/lib/linkedin-intelligence";
+import { getLinkedInIntelligenceProjection } from "@/lib/linkedin-repository";
+import { getProfileSyncState } from "@/lib/profile-sync-service";
+import { buildProfileSyncReportChecks } from "@/lib/profile-sync-report";
+import { refreshCareerMemoryInBackground } from "@/lib/career-memory-service";
+import { after } from "next/server";
 
 export const runtime = "nodejs";
 
@@ -143,6 +149,7 @@ async function POSTHandler(req: Request) {
       return { checks: [], note: "AI red-flag analysis is temporarily unavailable." };
     }
   })();
+  const linkedinProjectionPromise = getLinkedInIntelligenceProjection(userId);
 
   let jobMatchNote = "";
   let jobMatch: ReturnType<typeof buildJobMatchIntelligence> | null = null;
@@ -157,20 +164,22 @@ async function POSTHandler(req: Request) {
     }
   }
 
-  const [{ scan: githubScan, note: githubNote }, aiResult] = await Promise.all([githubScanPromise, aiChecksPromise]);
-  extra.push(...buildGithubEnrichmentChecks(resumeDocument, githubScan, jobDescription), ...aiResult.checks);
+  const [{ scan: githubScan, note: githubNote }, aiResult, linkedinProjection] = await Promise.all([githubScanPromise, aiChecksPromise, linkedinProjectionPromise]);
+  extra.push(
+    ...buildGithubEnrichmentChecks(resumeDocument, githubScan, jobDescription),
+    ...buildLinkedInReportChecks(linkedinProjection, true),
+    ...aiResult.checks,
+  );
   const redFlagsNote = [githubNote, jobMatchNote, aiResult.note].filter(Boolean).join(" ") || undefined;
 
   const jdMatchScore = jobMatch?.score ?? computeGithubJdMatchScore(resumeDocument, githubScan, jobDescription);
-  const legacyReport = {
+  let legacyReport: ResumeReport = {
     ...withExtraChecks(ruleReport, extra),
     jdMatchScore,
     jobMatch,
   };
-  let report = applyResumeIntelligence(
-    legacyReport,
-    runResumeIntelligence({ parserResult, targetRole, jobDescription, file: fileMeta }),
-  );
+  const initialIntelligence = runResumeIntelligence({ parserResult, targetRole, jobDescription, file: fileMeta });
+  let report = applyResumeIntelligence(legacyReport, initialIntelligence);
   report = { ...report, resumeSnapshot: buildResumeReportSnapshot(parserResult) };
   const builderMarkdown = draftOnly ? resumeText : resumeDocumentToMarkdown(resumeDocument);
   let baseResume: Awaited<ReturnType<typeof saveBaseResume>> | null = null;
@@ -195,6 +204,15 @@ async function POSTHandler(req: Request) {
       githubScan,
       extractedDocument,
     });
+    if (baseResume) {
+      try {
+        const profileSync = await getProfileSyncState(userId);
+        legacyReport = withExtraChecks(legacyReport, buildProfileSyncReportChecks(profileSync.profile));
+        report = applyResumeIntelligence(legacyReport, initialIntelligence);
+      } catch (error) {
+        apiLogError(req, "resume_check.profile_sync_failed", error);
+      }
+    }
     if (baseResume?.parserResult) {
       const exactIntelligence = runResumeIntelligence({ parserResult: baseResume.parserResult, targetRole, jobDescription, file: fileMeta });
       report = {
@@ -233,6 +251,7 @@ async function POSTHandler(req: Request) {
       githubScan,
       baseResume,
     });
+    if (baseResume) after(() => refreshCareerMemoryInBackground(userId));
   }
 
   return NextResponse.json({

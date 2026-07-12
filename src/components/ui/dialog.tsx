@@ -38,6 +38,11 @@ export function Dialog({ open, onClose, title, description, children, footer }: 
       }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
+      if (focusable.length === 1) {
+        event.preventDefault();
+        first.focus();
+        return;
+      }
       if (event.shiftKey && (document.activeElement === first || !dialogRef.current.contains(document.activeElement))) {
         event.preventDefault();
         last.focus();
@@ -46,9 +51,9 @@ export function Dialog({ open, onClose, title, description, children, footer }: 
         first.focus();
       }
     };
-    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKeyDown, true);
     return () => {
-      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
       document.body.style.overflow = previousOverflow;
       previousFocus?.focus();
     };
@@ -60,7 +65,7 @@ export function Dialog({ open, onClose, title, description, children, footer }: 
       <section ref={dialogRef} tabIndex={-1} className="w-full max-w-lg rounded-lg border border-ui bg-surface-elevated shadow-dialog outline-none" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}>
         <header className="flex items-start justify-between gap-4 border-b border-ui px-5 py-4">
           <div><h2 id={titleId} className="text-base font-semibold">{title}</h2>{description && <p id={descriptionId} className="mt-1 text-sm text-muted">{description}</p>}</div>
-          <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close dialog"><X className="h-4 w-4" /></Button>
+          <Button autoFocus variant="ghost" size="icon" onClick={onClose} aria-label="Close dialog"><X className="h-4 w-4" /></Button>
         </header>
         <div className="p-5">{children}</div>
         {footer && <footer className="flex justify-end gap-2 border-t border-ui px-5 py-4">{footer}</footer>}

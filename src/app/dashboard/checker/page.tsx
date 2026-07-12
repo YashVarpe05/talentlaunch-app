@@ -3,6 +3,7 @@ import { isUsingMockAi } from "@/lib/ai";
 import { getApplication } from "@/lib/applications";
 import { getCheckerPersistenceStatus } from "@/lib/resume-checker-persistence";
 import { getAuthUserId } from "@/lib/server-auth";
+import { isCurrentUserAdmin } from "@/lib/admin";
 
 export const metadata = {
   title: "Resume Checker",
@@ -14,11 +15,12 @@ export default async function CheckerPage({
 }: {
   searchParams: Promise<{ applicationId?: string }>;
 }) {
-  const [usingMockAi, persistence, userId, params] = await Promise.all([
+  const [usingMockAi, persistence, userId, params, canUseInterview] = await Promise.all([
     isUsingMockAi(),
     getCheckerPersistenceStatus(),
     getAuthUserId(),
     searchParams,
+    isCurrentUserAdmin(),
   ]);
   const applicationId = params.applicationId?.trim();
   const application = userId && applicationId && applicationId.length <= 100
@@ -46,6 +48,7 @@ export default async function CheckerPage({
       <div className="mt-8 min-w-0">
         <CheckerFlow
           persistence={persistence}
+          canUseInterview={canUseInterview}
           applicationJobDescription={application ? {
             id: application.id,
             company: application.company,

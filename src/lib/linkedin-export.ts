@@ -15,6 +15,12 @@ export type LinkedInArchiveResult = {
     education: number;
     projects: number;
     certifications: number;
+    featured: number;
+    volunteer: number;
+    organizations: number;
+    recommendations: number;
+    publications: number;
+    languages: number;
   };
 };
 
@@ -78,13 +84,27 @@ export async function linkedInArchiveToProfileText(bytes: Uint8Array): Promise<L
     return parseLinkedInCsv(text);
   }
 
-  const [profiles, positions, skills, education, projects, certifications] = await Promise.all([
+  async function rowsForAny(...filenames: string[]): Promise<CsvRow[]> {
+    for (const filename of filenames) {
+      const rows = await rowsFor(filename);
+      if (rows.length) return rows;
+    }
+    return [];
+  }
+
+  const [profiles, positions, skills, education, projects, certifications, featured, volunteer, organizations, recommendations, publications, languages] = await Promise.all([
     rowsFor("Profile.csv"),
     rowsFor("Positions.csv"),
     rowsFor("Skills.csv"),
     rowsFor("Education.csv"),
     rowsFor("Projects.csv"),
     rowsFor("Certifications.csv"),
+    rowsForAny("Rich Media.csv", "RichMedia.csv"),
+    rowsForAny("Volunteering.csv", "Volunteer Experience.csv"),
+    rowsFor("Organizations.csv"),
+    rowsForAny("Recommendations Received.csv", "Recommendations_Received.csv"),
+    rowsFor("Publications.csv"),
+    rowsFor("Languages.csv"),
   ]);
 
   if (filesUsed.length === 0) {
@@ -108,6 +128,12 @@ export async function linkedInArchiveToProfileText(bytes: Uint8Array): Promise<L
   addSection(lines, "Top Skills", skills.map((row) => value(row, "Name", "Skill Name", "Skill")).filter(Boolean));
   addSection(lines, "Projects", projects.flatMap(projectLines));
   addSection(lines, "Certifications", certifications.flatMap(certificationLines));
+  addSection(lines, "Featured", featured.flatMap(genericRowLines));
+  addSection(lines, "Volunteer", volunteer.flatMap(genericRowLines));
+  addSection(lines, "Organizations", organizations.flatMap(genericRowLines));
+  addSection(lines, "Recommendations", recommendations.flatMap(genericRowLines));
+  addSection(lines, "Publications", publications.flatMap(genericRowLines));
+  addSection(lines, "Languages", languages.flatMap(genericRowLines));
 
   return {
     profileText: `${lines.join("\n").trim()}\n`,
@@ -118,6 +144,12 @@ export async function linkedInArchiveToProfileText(bytes: Uint8Array): Promise<L
       education: education.length,
       projects: projects.length,
       certifications: certifications.length,
+      featured: featured.length,
+      volunteer: volunteer.length,
+      organizations: organizations.length,
+      recommendations: recommendations.length,
+      publications: publications.length,
+      languages: languages.length,
     },
   };
 }
@@ -210,4 +242,9 @@ function certificationLines(row: CsvRow): string[] {
   const name = value(row, "Name", "Certification Name");
   const authority = value(row, "Authority", "Issuing Organization");
   return [clean([name, authority && `- ${authority}`].filter(Boolean).join(" "))].filter(Boolean);
+}
+
+function genericRowLines(row: CsvRow): string[] {
+  const line = clean(Object.values(row).filter(Boolean).join(" | "));
+  return line ? [line] : [];
 }

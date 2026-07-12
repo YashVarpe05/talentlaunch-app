@@ -181,6 +181,7 @@ export default async function AdminUserDetailPage({
         <p className="mt-4 text-xs text-foreground/40">
           Primary email and authentication phone remain verification-managed in Clerk. Admin edits do not silently mark identifiers verified.
         </p>
+        <div className="mt-4"><JsonBlock title="User preferences" value={profile.preferences} /></div>
       </Section>
 
       <Section id="professional" title="Professional profile" description="Career data used across resume, matching, and personalization flows.">
@@ -401,10 +402,24 @@ export default async function AdminUserDetailPage({
       <Section id="product-data" title="Talent Launch data" description="Linked records use the same user ID, so edits and diagnostics stay tied to one account.">
         <div className="grid gap-3 lg:grid-cols-2">
           <DataSection title="Applications" count={detail.totals.applications} items={detail.applications} />
+          <DataSection title="Application intelligence" count={detail.totals.applicationIntelligence} items={detail.applicationIntelligence} />
+          <DataSection title="Application timeline" count={detail.totals.applicationEvents} items={detail.applicationEvents} />
+          <DataSection title="Application follow-ups" count={detail.totals.applicationFollowUps} items={detail.applicationFollowUps} />
+          <DataSection title="Application attachments" count={detail.totals.applicationAttachments} items={detail.applicationAttachments} />
           <DataSection title="Job descriptions" count={detail.totals.jobDescriptions} items={detail.jobDescriptions} />
           <DataSection title="GitHub projects" count={detail.totals.generatedProjects} items={detail.generatedProjects} />
           <DataSection title="Project library contributions" count={detail.totals.projectTemplates} items={detail.projectTemplates} />
           <DataSection title="LinkedIn reports" count={detail.totals.linkedinAudits} items={detail.linkedinAudits} />
+          <DataSection title="Portfolio analyses" count={detail.totals.portfolioAnalyses} items={detail.portfolioAnalyses} />
+          <DataSection title="Portfolio recommendation decisions" count={detail.totals.portfolioRecommendations} items={detail.portfolioRecommendations} />
+          <DataSection title="Unified profile versions" count={detail.totals.unifiedProfiles} items={detail.unifiedProfiles} />
+          <DataSection title="Profile sync decisions" count={detail.totals.profileSyncSuggestions} items={detail.profileSyncSuggestions} />
+          <DataSection title="Career Memory snapshots" count={detail.totals.careerMemorySnapshots} items={detail.careerMemorySnapshots} />
+          <DataSection title="Career goals" count={detail.totals.careerGoals} items={detail.careerGoals} />
+          <DataSection title="Learning history" count={detail.totals.careerLearning} items={detail.careerLearning} />
+          <DataSection title="Interview sessions" count={detail.totals.interviewSessions} items={detail.interviewSessions} />
+          <DataSection title="Recruiter sharing requests" count={detail.totals.recruiterShareRequests} items={detail.recruiterShareRequests} />
+          <DataSection title="Recruiter sharing grants" count={detail.totals.candidateSharingGrants} items={detail.candidateSharingGrants} />
         </div>
       </Section>
 

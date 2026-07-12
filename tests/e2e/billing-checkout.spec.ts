@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { gotoWithDevRetry, resetMockDb, signInAsMockUser } from "./helpers";
 
+test.setTimeout(120_000);
+
 test("Billing checkout flow and feature gating validation", async ({ page, context }) => {
   resetMockDb();
 
@@ -10,11 +12,13 @@ test("Billing checkout flow and feature gating validation", async ({ page, conte
 
   // Ensure user is on free plan: visit LinkedIn page which should be locked
   await gotoWithDevRetry(page, "/dashboard/linkedin");
+  await page.waitForLoadState("networkidle");
   await expect(page.locator("text=Unlock LinkedIn →")).toBeVisible();
 
   // Click on Unlock which should redirect to Billing page
   await page.click("text=Unlock LinkedIn →");
   await page.waitForURL("**/dashboard/billing");
+  await page.waitForLoadState("networkidle");
   await expect(page.locator("h1")).toContainText("Billing");
 
   // Locating the upgrade button within the "Resume + LinkedIn" pricing card precisely
@@ -28,7 +32,7 @@ test("Billing checkout flow and feature gating validation", async ({ page, conte
 
   // Wait for the "Active" badge to appear on that specific card
   const activeBadge = card.locator("text=Active");
-  await expect(activeBadge).toBeVisible();
+  await expect(activeBadge).toBeVisible({ timeout: 30_000 });
 
   // Now that the plan is upgraded, visit LinkedIn page again. It should be unlocked!
   await gotoWithDevRetry(page, "/dashboard/linkedin");

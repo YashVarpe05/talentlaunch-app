@@ -21,6 +21,7 @@ Current implementation and operations documentation:
 
 - [Engineering architecture](docs/ENGINEERING.md)
 - [Environment, deployment, and production operations](docs/OPERATIONS.md)
+- [AI engineering context index](.ai/README.md)
 
 ### 1. Clerk (auth)
 Create an app at [dashboard.clerk.com](https://dashboard.clerk.com) → API keys → copy:

@@ -22,7 +22,8 @@ artifacts.
 
 For an existing database, apply pending files from `supabase/migrations` in timestamp order. Do not
 re-run migrations already recorded or paste the complete schema snapshot over a live database.
-`supabase/schema.sql` is the idempotent bootstrap snapshot for a new project.
+`supabase/schema.sql` is the idempotent bootstrap baseline for a new project; apply every migration
+that is not already represented in the target database after loading it.
 
 After migrations run:
 
@@ -88,6 +89,55 @@ Supported bootstrap providers are listed in `.env.local.example`. `AI_SERVICE_UR
 override. Keep `ALLOW_PRIVATE_AI_ENDPOINTS=false` unless the service is intentionally hosted on a
 trusted private network.
 
+### Portfolio Intelligence
+
+- `BROWSERLESS_URL` and `BROWSERLESS_TOKEN` enable the bounded rendered-HTML fallback for
+  JavaScript-heavy portfolio websites. They may instead be stored encrypted in Admin Integrations.
+- `PAGESPEED_API_KEY` is optional and may instead be stored encrypted in
+  `/dashboard/admin/integrations`.
+- Apply `20260711125000_portfolio_intelligence_platform.sql` before enabling portfolio analysis.
+- Without Browser Rendering, JavaScript shells are marked incomplete instead of being scored as a
+  complete website. Without PageSpeed, Lighthouse and Core Web Vitals fields are marked unavailable.
+- The crawler accepts public HTTP/HTTPS pages only, rejects private networks and custom ports,
+  revalidates redirects, respects `robots.txt`, and stores only bounded structured evidence.
+
+### Application Intelligence
+
+- Apply `20260711210000_application_intelligence_platform.sql` before enabling intelligent
+  analysis, custom stages, reminders, company profiles, and private attachments.
+- The existing five application statuses remain a compatibility projection; `stage_key` is the
+  customizable workflow state.
+- The reminder cron also delivers due application follow-ups into `user_notifications`.
+- Application documents use the hardened PDF/DOCX validator and private Resume Storage bucket.
+  Signed download links expire after five minutes.
+- Match and outcome-readiness scores describe visible preparation evidence, not hiring probability.
+
+### Career Memory
+
+- Apply `20260711230000_career_memory_knowledge_graph.sql` after the Profile Sync, Portfolio, and
+  Application Intelligence migrations.
+- `CONFIG_ENCRYPTION_KEY` also encrypts the reusable AI career context. Losing or rotating this key
+  without re-encrypting stored contexts makes those contexts unreadable.
+- Career Memory tables are service-role only. Source modules remain authoritative; snapshots and
+  graph records are derived, append-only projections.
+- Users can export or delete derived memory from `/dashboard/memory`. Account deletion removes it
+  through the existing `app_users` cascade.
+- Source updates schedule idempotent post-response refreshes. Opening Career Memory also repairs a
+  missed refresh from the latest source records.
+
+### Interview Intelligence
+
+- Apply `20260711233000_interview_intelligence_platform.sql` after Resume Foundation, Profile Sync,
+  Application Intelligence, and Career Memory migrations.
+- The existing `interview_prep` entitlement and daily usage limit govern session creation; this does
+  not introduce a second billing model.
+- Answer attempts are append-only. Session answer and completion writes use ownership-checked,
+  row-locked database functions.
+- AI feedback uses configured model routing and Career Memory. Deterministic scoring remains available
+  during provider outages, and protected traits are excluded from scoring.
+- Completing a session schedules a Career Memory refresh after the response. Opening Career Memory
+  repairs a missed derived refresh from source records.
+
 ### Scheduled work
 
 - `CRON_SECRET`: bearer credential for reminder and domain-event worker endpoints.
@@ -98,6 +148,33 @@ Configure a scheduler for:
 - `POST /api/admin/reminders/run`
 
 Both calls require `Authorization: Bearer <CRON_SECRET>`.
+
+### Recruiter Workspace
+
+- Apply `20260712010000_recruiter_workspace.sql` after the Profile Sync, Application Intelligence,
+  Career Memory, and Interview Intelligence migrations.
+- Confirm `/dashboard/admin` reports the recruiter tables and consent functions as ready.
+- Test with two accounts: a recruiter requests specific scopes, the candidate approves only some,
+  and the recruiter sees only those sources.
+- Revoke the grant from `/dashboard/sharing`; the recruiter must immediately lose candidate detail,
+  match snapshots must clear, and non-final pipeline entries must become withdrawn.
+- Resume downloads must use expiring signed URLs. Never make the existing Resume bucket public.
+
+### Enterprise Workspaces
+
+- Apply `20260712050000_enterprise_workspaces.sql` after
+  `20260712010000_recruiter_workspace.sql`.
+- Confirm `/dashboard/admin` reports the enterprise tables and invitation/workspace functions as
+  ready before enabling `/dashboard/organization`.
+- Test isolation with two workspaces: a manager from one workspace must not read, invite, update,
+  export, or restore records from the other.
+- Accept invitations only from an active TalentLaunch account whose verified email exactly matches
+  the invited address.
+- Rotate enterprise API keys by creating a replacement and revoking the previous key. Plaintext keys
+  cannot be recovered because only the hash and display prefix are stored.
+- Treat enterprise backups as configuration backups. Student records, consent, API keys, and audit
+  history are deliberately excluded and cannot be overwritten by restore.
+- Run `npm run test:recruiter` after schema or permission changes.
 
 ## Optional observability
 
@@ -150,3 +227,15 @@ artifact and must remain ignored locally.
   push as successful.
 - Resume parsing failure: retain the source only when secure publication completed; otherwise clean
   quarantine storage and return a safe validation error.
+## AI Intelligence Operations
+
+Apply `supabase/migrations/20260712030000_ai_intelligence_platform.sql` after the AI orchestration migrations. The migration is server-only: RLS is enabled, browser roles are revoked, and only `service_role` receives table access.
+
+Use `/dashboard/admin/ai` to inspect prompt, model, agent, cost, latency, fallback, quality, feedback, alert, and experiment metrics. Prompt activation, rollback, experiments, alerts, and recommendation decisions are audited. Generated optimization recommendations are advisory and never modify routing automatically.
+
+Operational checks:
+
+- Treat schema compliance below 90%, failure rates above 30%, model failure above 50%, average latency above 20 seconds, or sustained retries as investigation triggers.
+- Keep `CONFIG_ENCRYPTION_KEY` stable; changing it makes encrypted feedback corrections unreadable.
+- Run `npm run test:ai` and `npm run eval:ai` before activating a prompt version.
+- Never put prompts, resumes, model outputs, API keys, or manual correction plaintext into logs or analytics metadata.

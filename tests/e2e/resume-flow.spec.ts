@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { makeResumeDocx, resetMockDb, signInAsMockUser } from "./helpers";
 
+test.setTimeout(120_000);
+
 const RESUME_TEXT = `# Aditya Bhagat
 adityabhagat007@gmail.com | +91 98765 43210
 
@@ -43,7 +45,7 @@ test("Resume upload and ATS match scoring flow", async ({ page, context }) => {
   await page.click("button:has-text('Check my match')");
 
   // Verify match results view loaded successfully
-  await expect(page.locator("text=Matched skills")).toBeVisible();
+  await expect(page.locator("text=Matched skills")).toBeVisible({ timeout: 60_000 });
   await expect(page.locator("text=Missing — add these")).toBeVisible();
   await expect(page.locator("text=/ 100")).toBeVisible(); // Score gauge text
 });

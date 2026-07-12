@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
 import { getCurrentAdmin } from "@/lib/admin";
-import { getProjectUnlockPricing } from "@/lib/admin-config";
+import { getCareerGuidancePricing, getProjectUnlockPricing } from "@/lib/admin-config";
 import {
   PRICING_FEATURES,
   USAGE_LIMIT_FEATURES,
@@ -32,6 +32,7 @@ import {
   savePricingCouponAction,
   saveSubscriptionPlanAction,
   setPricingCouponActiveAction,
+  updateCareerGuidancePricingAction,
   updateProjectUnlockPricingAction,
 } from "./actions";
 
@@ -42,10 +43,11 @@ export default async function AdminPricingPage({
 }) {
   const admin = await getCurrentAdmin();
   if (!admin) return null;
-  const [params, dashboard, projectUnlock] = await Promise.all([
+  const [params, dashboard, projectUnlock, careerGuidance] = await Promise.all([
     searchParams,
     getPricingDashboardData(),
     getProjectUnlockPricing(),
+    getCareerGuidancePricing(),
   ]);
   const message = params.error ?? params.updated;
 
@@ -187,6 +189,17 @@ export default async function AdminPricingPage({
           <Field label="Currency"><input name="currency" defaultValue={projectUnlock.currency} maxLength={3} className="field uppercase" /></Field>
           <label className="flex min-h-10 items-center gap-2 border border-white/10 px-3 text-xs text-foreground/60"><input name="isActive" type="checkbox" defaultChecked={projectUnlock.isActive} className="h-4 w-4 accent-brand" /> Require unlock</label>
           <button className="inline-flex items-center justify-center gap-2 bg-brand px-4 py-2.5 text-sm font-medium text-white sm:col-span-3 sm:justify-self-start"><Save className="h-4 w-4" /> Save project price</button>
+        </form>
+      </section>
+
+      <section aria-labelledby="career-guidance-price">
+        <h3 id="career-guidance-price" className="font-semibold">Career Launch 1:1 pricing</h3>
+        <p className="mt-1 text-xs text-foreground/45">One-time price charged before a user selects an industry-mentor call slot.</p>
+        <form action={updateCareerGuidancePricingAction} className="mt-3 grid gap-4 border border-white/10 p-4 sm:grid-cols-[1fr_160px_auto] sm:items-end">
+          <Field label="Amount in paise"><input name="amount" defaultValue={careerGuidance.amount} inputMode="numeric" min="0" className="field" /></Field>
+          <Field label="Currency"><input name="currency" defaultValue={careerGuidance.currency} maxLength={3} className="field uppercase" /></Field>
+          <label className="flex min-h-10 items-center gap-2 border border-white/10 px-3 text-xs text-foreground/60"><input name="isActive" type="checkbox" defaultChecked={careerGuidance.isActive} className="h-4 w-4 accent-brand" /> Available for booking</label>
+          <button className="inline-flex items-center justify-center gap-2 bg-brand px-4 py-2.5 text-sm font-medium text-white sm:col-span-3 sm:justify-self-start"><Save className="h-4 w-4" /> Save call price</button>
         </form>
       </section>
     </div>

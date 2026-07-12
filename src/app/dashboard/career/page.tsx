@@ -3,6 +3,7 @@ import { Target } from "lucide-react";
 import { CareerDashboard } from "@/components/career/career-dashboard";
 import { CareerIntelligenceError, getCareerIntelligence } from "@/lib/career-service";
 import { getAuthUserId } from "@/lib/server-auth";
+import { getProfileSyncState } from "@/lib/profile-sync-service";
 
 export const metadata = {
   title: "Career Intelligence",
@@ -13,9 +14,14 @@ export default async function CareerPage() {
   const userId = await getAuthUserId();
   if (!userId) return null;
   let result: Awaited<ReturnType<typeof getCareerIntelligence>> | null = null;
+  let profileSync: Awaited<ReturnType<typeof getProfileSyncState>> | null = null;
+  let profileSyncError: string | null = null;
   let loadError: unknown = null;
   try {
-    result = await getCareerIntelligence(userId);
+    [result, profileSync] = await Promise.all([
+      getCareerIntelligence(userId),
+      getProfileSyncState(userId).catch((error: unknown) => { profileSyncError = error instanceof Error ? error.message : "Profile Sync is unavailable."; return null; }),
+    ]);
   } catch (error) {
     loadError = error;
   }
@@ -36,7 +42,7 @@ export default async function CareerPage() {
         <div><h1 className="text-2xl font-semibold tracking-tight">Career Intelligence</h1><p className="mt-1 text-sm text-foreground/55">Your current evidence, role gaps, and next best work in one living profile.</p></div>
         <span className="rounded border border-white/10 px-2.5 py-1 text-xs text-foreground/45">Evidence-grounded</span>
       </div>
-      <div className="mt-7"><CareerDashboard initialReport={result.report} initialPersisted={result.persisted} /></div>
+      <div className="mt-7"><CareerDashboard initialReport={result.report} initialPersisted={result.persisted} initialProfileSync={profileSync} profileSyncError={profileSyncError} /></div>
     </div>
   );
 }

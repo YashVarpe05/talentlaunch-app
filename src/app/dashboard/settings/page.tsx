@@ -2,16 +2,22 @@ import { ensureAppUser } from "@/lib/users";
 import { getSubscriptionPlan } from "@/lib/pricing";
 import { UserProfile } from "@clerk/nextjs";
 import { DeleteAccountButton } from "@/components/delete-account-button";
+import { getUserSettings } from "@/lib/user-settings";
+import { updateUserSettingsAction } from "./actions";
 
 export const metadata = {
   title: "Settings",
   description: "Manage your account, view your plan, and account settings.",
 };
 
-export default async function SettingsPage() {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string; error?: string }> }) {
   const user = await ensureAppUser();
   const plan = user?.current_plan ?? "free";
-  const configuredPlan = await getSubscriptionPlan(plan);
+  const [configuredPlan, settings, query] = await Promise.all([
+    getSubscriptionPlan(plan),
+    user ? getUserSettings(user.id) : null,
+    searchParams,
+  ]);
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -19,6 +25,8 @@ export default async function SettingsPage() {
       <p className="mt-1 text-sm text-foreground/55">
         Manage your account and preferences.
       </p>
+      {query.saved && <p className="mt-4 border border-emerald-400/25 bg-emerald-400/[0.06] px-3 py-2 text-sm text-emerald-200">Preferences saved.</p>}
+      {query.error && <p className="mt-4 border border-rose-400/25 bg-rose-400/[0.06] px-3 py-2 text-sm text-rose-200">{query.error}</p>}
 
       {/* Profile info */}
       <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.02] p-6">
@@ -42,6 +50,20 @@ export default async function SettingsPage() {
           </div>
         </dl>
       </div>
+
+      {settings && <div className="mt-6 rounded-lg border border-ui p-6">
+        <h2 className="text-sm font-medium">TalentLaunch preferences</h2>
+        <p className="mt-2 text-sm text-muted">These settings are stored with your TalentLaunch profile and are visible to authorized administrators.</p>
+        <form action={updateUserSettingsAction} className="mt-5 space-y-4">
+          <label className="block text-xs text-muted">Time zone<input className="field mt-1 w-full" name="timezone" defaultValue={settings.timezone} maxLength={100} required /></label>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Preference name="emailNotifications" label="Account notifications" defaultChecked={settings.emailNotifications} />
+            <Preference name="weeklyDigest" label="Weekly career digest" defaultChecked={settings.weeklyDigest} />
+            <Preference name="productUpdates" label="Product updates" defaultChecked={settings.productUpdates} />
+          </div>
+          <button className="inline-flex h-10 items-center justify-center rounded-md bg-brand px-4 text-sm font-medium text-white hover:bg-brand/90">Save preferences</button>
+        </form>
+      </div>}
 
       {/* Clerk account management */}
       <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.02] p-6">
@@ -75,4 +97,8 @@ export default async function SettingsPage() {
       </div>
     </div>
   );
+}
+
+function Preference({ name, label, defaultChecked }: { name: string; label: string; defaultChecked: boolean }) {
+  return <label className="flex min-h-12 items-center gap-3 rounded-md border border-ui px-3 text-xs text-muted"><input type="checkbox" name={name} defaultChecked={defaultChecked} className="h-4 w-4 accent-brand" />{label}</label>;
 }

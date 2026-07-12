@@ -36,6 +36,7 @@ export function PlansGrid({
   const router = useRouter();
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [busy, setBusy] = useState<string | null>(null);
+  const [activePlanId, setActivePlanId] = useState(currentPlan);
   const [error, setError] = useState("");
   const [couponCode, setCouponCode] = useState("");
   const [periods, setPeriods] = useState<Record<string, string>>(() => Object.fromEntries(
@@ -58,6 +59,7 @@ export function PlansGrid({
       }
       if (data.mock) {
         trackProductEvent("payment_completed", { plan_id: planId, mode: "free_or_mock" });
+        setActivePlanId(planId);
         router.refresh();
         return;
       }
@@ -115,9 +117,10 @@ export function PlansGrid({
       <div className="grid gap-4 md:grid-cols-3">
         {plans.map((plan) => {
           const selected = plan.priceOptions.find((option) => option.period === periods[plan.id]) ?? plan.priceOptions[0];
-          const isCurrent = currentPlan === plan.id;
+          const activePlanOrder = plans.find((item) => item.id === activePlanId)?.displayOrder ?? currentPlanOrder;
+          const isCurrent = activePlanId === plan.id;
           const canRenew = isCurrent && selected?.period !== "lifetime";
-          const owned = !canRenew && (isCurrent || currentPlanOrder >= plan.displayOrder);
+          const owned = !canRenew && (isCurrent || activePlanOrder >= plan.displayOrder);
           return (
             <Card as="article" key={plan.id} className={`flex flex-col p-5 ${owned ? "border-brand/40 bg-brand/[0.06]" : ""}`}>
               <div className="flex items-start justify-between gap-3">

@@ -5,6 +5,7 @@ import { razorpay, verifyCheckoutSignature } from "@/lib/razorpay";
 import { activatePaidPlan, getPaymentByOrderId, markPaymentPaid, recordPayment } from "@/lib/billing";
 import { getTemplateForUser } from "@/lib/admin-projects";
 import { grantProjectUnlock } from "@/lib/project-unlocks";
+import { activateCareerGuidanceBooking } from "@/lib/career-guidance";
 
 export const runtime = "nodejs";
 
@@ -113,6 +114,10 @@ async function POSTHandler(req: Request) {
       if (unlocked.ok) return NextResponse.json({ ok: true, itemType: "project_unlock", templateId: rec.itemId });
     }
   }
+  if (rec && rec.itemType === "career_call" && rec.itemId) {
+    const activated = await activateCareerGuidanceBooking({ userId, bookingId: rec.itemId, paymentId: rec.id });
+    if (activated) return NextResponse.json({ ok: true, itemType: "career_call", bookingId: rec.itemId });
+  }
 
   // Recovery path: the payments row is missing (insert failed at order time).
   // Provider lookup confirmed the captured payment; recover attribution from
@@ -176,6 +181,23 @@ async function POSTHandler(req: Request) {
             recovered: true,
           });
         }
+      }
+    }
+    if (notedUser === userId && order.notes?.itemType === "career_call" && order.notes.bookingId) {
+      await recordPayment({
+        userId,
+        itemType: "career_call",
+        itemId: order.notes.bookingId,
+        orderId: razorpay_order_id,
+        paymentId: razorpay_payment_id,
+        amount: money.amount,
+        currency: money.currency,
+        status: "paid",
+        metadata: { recoveredFrom: "verify", title: "Career Launch 1:1" },
+      });
+      const recovered = await markPaymentPaid(razorpay_order_id, razorpay_payment_id);
+      if (recovered && await activateCareerGuidanceBooking({ userId, bookingId: order.notes.bookingId, paymentId: recovered.id })) {
+        return NextResponse.json({ ok: true, itemType: "career_call", bookingId: order.notes.bookingId, recovered: true });
       }
     }
   } catch (e) {

@@ -11,6 +11,7 @@ import {
   Code2,
   ExternalLink,
   GitBranch,
+  Globe2,
   GraduationCap,
   RefreshCw,
   Route,
@@ -22,6 +23,8 @@ import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/form";
 import { Alert, Progress } from "@/components/ui/feedback";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
+import { ProfileSyncPanel } from "./profile-sync-panel";
+import type { ProfileSyncState } from "@/lib/profile-sync-repository";
 
 type ApiResponse = { data?: { report?: CareerIntelligenceReport; persisted?: boolean }; detail?: string; error?: string };
 
@@ -36,7 +39,7 @@ function scoreTone(score: number): string {
   return score >= 75 ? "text-emerald-300" : score >= 50 ? "text-amber-200" : "text-rose-300";
 }
 
-export function CareerDashboard({ initialReport, initialPersisted }: { initialReport: CareerIntelligenceReport; initialPersisted: boolean }) {
+export function CareerDashboard({ initialReport, initialPersisted, initialProfileSync, profileSyncError }: { initialReport: CareerIntelligenceReport; initialPersisted: boolean; initialProfileSync: ProfileSyncState | null; profileSyncError?: string | null }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [report, setReport] = useState(initialReport);
   const [selectedRole, setSelectedRole] = useState(CAREER_TARGET_ROLES.includes(report.targetRole as (typeof CAREER_TARGET_ROLES)[number]) ? report.targetRole : "Custom Role");
@@ -129,6 +132,10 @@ export function CareerDashboard({ initialReport, initialPersisted }: { initialRe
         </div>
       </section>
 
+      <ProfileSyncPanel initialState={initialProfileSync} unavailableReason={profileSyncError} />
+
+      {report.portfolio && <section className="border-y border-white/10 py-5" aria-labelledby="portfolio-health-heading"><div className="flex flex-wrap items-start justify-between gap-4"><div><div className="flex items-center gap-2"><Globe2 className="h-4 w-4 text-sky-300" /><h2 id="portfolio-health-heading" className="font-semibold">Portfolio health</h2></div><p className="mt-1 text-xs text-muted">Public project evidence, recruiter experience, accessibility, SEO, and performance.</p></div><Link href="/dashboard/portfolio" className="inline-flex items-center gap-1 text-xs text-brand-light">Open Portfolio Intelligence <ArrowRight className="h-3 w-3" /></Link></div><div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-6"><PortfolioMetric label="Overall" value={report.portfolio.overallScore} /><PortfolioMetric label="Performance" value={report.portfolio.performance} /><PortfolioMetric label="Accessibility" value={report.portfolio.accessibility} /><PortfolioMetric label="SEO" value={report.portfolio.seo} /><PortfolioMetric label="Project quality" value={report.portfolio.projectQuality} /><PortfolioMetric label="Verified projects" value={report.portfolio.verifiedProjects} plain /></div>{report.portfolio.priorityIssues.length > 0 && <p className="mt-3 text-xs text-foreground/45">Priority: {report.portfolio.priorityIssues.slice(0, 3).join("; ")}</p>}</section>}
+
       <section className="grid gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(320px,0.8fr)]">
         <div className="min-w-0 border-y border-white/10 py-5">
           <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Skill evidence graph</h2><p className="mt-1 text-xs text-muted">Confidence grows when a skill appears in applied evidence, not only a list.</p></div><Select aria-label="Filter skill category" value={skillCategory} onChange={(event) => setSkillCategory(event.target.value)} className="w-auto min-w-40 text-xs"><option value="all">All categories</option>{categories.map((item) => <option key={item} value={item}>{CATEGORY_LABELS[item] ?? item}</option>)}</Select></div>
@@ -197,7 +204,7 @@ export function CareerDashboard({ initialReport, initialPersisted }: { initialRe
 }
 
 function SkillRow({ skill }: { skill: CareerSkill }) {
-  return <div className="min-w-0"><div className="flex items-center gap-2"><span className="truncate text-sm font-medium">{skill.name}</span><span className="rounded border border-ui px-1.5 py-0.5 text-[9px] uppercase text-subtle">{skill.maturity}</span><span className={`ml-auto text-xs tabular-nums ${scoreTone(skill.evidenceScore)}`}>{skill.evidenceScore}</span></div><Progress className="mt-1.5" value={skill.evidenceScore} /><div className="mt-1.5 flex flex-wrap gap-2 text-[10px] text-subtle"><span>{CATEGORY_LABELS[skill.category]}</span>{skill.experienceCount > 0 && <span>{skill.experienceCount} exp</span>}{skill.projectCount > 0 && <span>{skill.projectCount} projects</span>}{skill.githubEvidence && <span>GitHub</span>}<span>{skill.trend}</span></div></div>;
+  return <div className="min-w-0"><div className="flex items-center gap-2"><span className="truncate text-sm font-medium">{skill.name}</span><span className="rounded border border-ui px-1.5 py-0.5 text-[9px] uppercase text-subtle">{skill.maturity}</span><span className={`ml-auto text-xs tabular-nums ${scoreTone(skill.evidenceScore)}`}>{skill.evidenceScore}</span></div><Progress className="mt-1.5" value={skill.evidenceScore} /><div className="mt-1.5 flex flex-wrap gap-2 text-[10px] text-subtle"><span>{CATEGORY_LABELS[skill.category]}</span>{skill.experienceCount > 0 && <span>{skill.experienceCount} exp</span>}{skill.projectCount > 0 && <span>{skill.projectCount} projects</span>}{skill.githubEvidence && <span>GitHub</span>}{skill.portfolioEvidence && <span>Portfolio</span>}<span>{skill.trend}</span></div></div>;
 }
 
 function RecommendationRow({ item }: { item: CareerRecommendation }) {
@@ -212,8 +219,11 @@ function RecommendationIcon({ kind }: { kind: CareerRecommendation["kind"] }) {
   if (kind === "learning" || kind === "certification") return <GraduationCap className={className} />;
   if (kind === "interview") return <BriefcaseBusiness className={className} />;
   if (kind === "github") return <GitBranch className={className} />;
+  if (kind === "portfolio") return <Globe2 className={className} />;
   return <Sparkles className={className} />;
 }
+
+function PortfolioMetric({ label, value, plain = false }: { label: string; value: number; plain?: boolean }) { return <div className="border-l border-white/10 pl-3"><p className="text-[10px] text-foreground/40">{label}</p><p className={`mt-1 text-xl font-semibold tabular-nums ${plain ? "" : scoreTone(value)}`}>{value}{plain ? "" : "%"}</p></div>; }
 
 function ProgressDelta({ label, value }: { label: string; value: number | null }) {
   const tone = value == null ? "text-foreground/40" : value > 0 ? "text-emerald-300" : value < 0 ? "text-rose-300" : "text-foreground/60";

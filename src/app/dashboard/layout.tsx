@@ -14,6 +14,7 @@ const baseNav: NavItem[] = [
   { href: "/dashboard/checker", label: "Resume Checker", icon: "checker" },
   { href: "/dashboard/linkedin", label: "LinkedIn", icon: "linkedin" },
   { href: "/dashboard/github", label: "GitHub", icon: "github" },
+  { href: "/dashboard/portfolio", label: "Portfolio", icon: "portfolio" },
   { href: "/dashboard/applications", label: "Applications", icon: "applications" },
   { href: "/dashboard/billing", label: "Billing", icon: "billing" },
   { href: "/dashboard/settings", label: "Settings", icon: "settings" },
@@ -39,7 +40,10 @@ export default async function DashboardLayout({
     );
   }
   const nav: NavItem[] = isAdmin
-    ? [...baseNav, { href: "/dashboard/admin", label: "Admin", icon: "admin" }]
+    ? [
+        ...baseNav,
+        { href: "/dashboard/admin", label: "Admin", icon: "admin" },
+      ]
     : baseNav;
 
   return (

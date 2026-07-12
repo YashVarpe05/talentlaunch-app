@@ -14,18 +14,26 @@ import { getCheckerPersistenceStatus } from "@/lib/resume-checker-persistence";
 import { getAdminResumeAnalytics, type AdminResumeAnalytics } from "@/lib/admin-resume-analytics";
 import { getAdminCareerAnalytics, type AdminCareerAnalytics } from "@/lib/admin-career-analytics";
 import { getAiUsageOverview, type AiUsageOverview } from "@/lib/admin-ai";
+import { getAdminLinkedInAnalytics, type AdminLinkedInAnalytics } from "@/lib/admin-linkedin-analytics";
+import { getAdminProfileSyncAnalytics, type AdminProfileSyncAnalytics } from "@/lib/admin-profile-sync-analytics";
+import { getAdminPortfolioAnalytics, type AdminPortfolioAnalytics } from "@/lib/admin-portfolio-analytics";
+import { getAdminApplicationAnalytics, type AdminApplicationAnalytics } from "@/lib/admin-application-analytics";
 
 export default async function AdminOverviewPage() {
   const admin = await getCurrentAdmin();
   if (!admin) return null;
 
-  const [overview, pricing, integrations, checkerPersistence, resumeAnalytics, careerAnalytics, aiUsage] = await Promise.all([
+  const [overview, pricing, integrations, checkerPersistence, resumeAnalytics, careerAnalytics, linkedinAnalytics, portfolioAnalytics, profileSyncAnalytics, applicationAnalytics, aiUsage] = await Promise.all([
     getAdminOverview(),
     getProjectUnlockPricing(),
     listIntegrationAdminViews(),
     getCheckerPersistenceStatus(),
     getAdminResumeAnalytics(),
     getAdminCareerAnalytics(),
+    getAdminLinkedInAnalytics(),
+    getAdminPortfolioAnalytics(),
+    getAdminProfileSyncAnalytics(),
+    getAdminApplicationAnalytics(),
     getAiUsageOverview("24h"),
   ]);
 
@@ -171,6 +179,10 @@ export default async function AdminOverviewPage() {
 
       <ResumeIntelligencePanel analytics={resumeAnalytics} />
       <CareerAnalyticsPanel analytics={careerAnalytics} />
+      <LinkedInAnalyticsPanel analytics={linkedinAnalytics} />
+      <PortfolioAnalyticsPanel analytics={portfolioAnalytics} />
+      <ProfileSyncAnalyticsPanel analytics={profileSyncAnalytics} />
+      <ApplicationAnalyticsPanel analytics={applicationAnalytics} />
       <AiUsageOverviewPanel usage={aiUsage} />
 
       {/* Analytics Trend & Live Telemetry Layout */}
@@ -325,6 +337,66 @@ function CareerAnalyticsPanel({ analytics }: { analytics: AdminCareerAnalytics }
       <div className="mt-4 flex flex-wrap gap-2 text-xs text-foreground/50">{analytics.projectTrends.map((item) => <span key={item.id} className="rounded-lg border border-white/10 px-3 py-1.5">{item.label}: {item.count}</span>)}{!analytics.projectTrends.length && <span>No project recommendation trend yet.</span>}</div>
     </section>
   );
+}
+
+function LinkedInAnalyticsPanel({ analytics }: { analytics: AdminLinkedInAnalytics }) {
+  const maxSeo = Math.max(1, ...analytics.seoTrend.map((point) => point.averageSeoScore));
+  return (
+    <section className="border-t border-white/10 pt-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-semibold">LinkedIn intelligence</h3>
+          <p className="mt-1 text-sm text-foreground/45">Connection, completeness, branding issues, and recruiter-search visibility from user-owned imports.</p>
+        </div>
+        <Link href="/dashboard/linkedin" className="rounded-lg border border-white/10 px-3 py-2 text-xs text-foreground/60 hover:bg-white/5">Open LinkedIn workspace</Link>
+      </div>
+      {!analytics.ready && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-sm text-amber-200">Apply the LinkedIn Intelligence migration to enable these analytics.</p>}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+        <ResumeMetric label="Profile audits" value={analytics.totalAudits} />
+        <ResumeMetric label="Users analyzed" value={analytics.usersAnalyzed} />
+        <ResumeMetric label="Connection rate" value={`${analytics.connectionRate}%`} />
+        <ResumeMetric label="Avg. completion" value={`${analytics.averageCompletion}%`} />
+        <ResumeMetric label="Avg. branding" value={`${analytics.averageBranding}%`} />
+        <ResumeMetric label="Avg. SEO" value={`${analytics.averageSeo}%`} />
+      </div>
+      <div className="mt-4 grid gap-4 xl:grid-cols-3">
+        <AnalyticsList title="Common missing sections" items={analytics.commonMissingSections} />
+        <AnalyticsList title="Common branding issues" items={analytics.commonBrandingIssues} />
+        <div className="rounded-lg border border-white/10 bg-white/[0.02] p-5">
+          <div className="flex items-center justify-between gap-3"><h4 className="text-sm font-medium">14-day SEO trend</h4><span className="text-xs text-foreground/40">Daily average</span></div>
+          <div className="mt-4 flex h-24 items-end gap-1" aria-label="LinkedIn SEO score trend">
+            {analytics.seoTrend.map((point) => <div key={point.date} className="flex h-full min-w-0 flex-1 items-end" title={`${point.date}: ${point.averageSeoScore}% from ${point.audits} audit(s)`}><div className={point.audits ? "w-full rounded-t-sm bg-sky-400" : "w-full rounded-t-sm bg-white/8"} style={{ height: `${point.audits ? Math.max(4, point.averageSeoScore / maxSeo * 100) : 2}%` }} /></div>)}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ProfileSyncAnalyticsPanel({ analytics }: { analytics: AdminProfileSyncAnalytics }) {
+  return (
+    <section className="border-t border-white/10 pt-6">
+      <div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="text-lg font-semibold">Unified profile sync</h3><p className="mt-1 text-sm text-foreground/45">Versioned cross-platform profiles, conflicts, and user approval outcomes.</p></div><Link href="/dashboard/career" className="rounded-lg border border-white/10 px-3 py-2 text-xs text-foreground/60 hover:bg-white/5">Open profile sync</Link></div>
+      {!analytics.ready && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-sm text-amber-200">Apply the AI Profile Sync migration to enable these analytics.</p>}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5"><ResumeMetric label="Users synced" value={analytics.usersSynced} /><ResumeMetric label="Profile versions" value={analytics.profileVersions} /><ResumeMetric label="Avg. completeness" value={`${analytics.averageCompleteness}%`} /><ResumeMetric label="Verified claims" value={analytics.verifiedClaims} /><ResumeMetric label="Needs evidence" value={analytics.needsEvidenceClaims} /><ResumeMetric label="Evidence confidence" value={`${analytics.averageEvidenceConfidence}%`} /><ResumeMetric label="Open conflicts" value={analytics.openConflicts} /><ResumeMetric label="Pending" value={analytics.pendingSuggestions} /><ResumeMetric label="Approved" value={analytics.approvedSuggestions} /><ResumeMetric label="Rejected" value={analytics.rejectedSuggestions} /></div>
+    </section>
+  );
+}
+
+function PortfolioAnalyticsPanel({ analytics }: { analytics: AdminPortfolioAnalytics }) {
+  const maxScore = Math.max(1, ...analytics.trend.map((point) => point.averageScore));
+  return (
+    <section className="border-t border-white/10 pt-6">
+      <div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="text-lg font-semibold">Portfolio intelligence</h3><p className="mt-1 text-sm text-foreground/45">Public evidence coverage, health scores, accessibility, SEO, and common improvements.</p></div><Link href="/dashboard/portfolio" className="rounded-lg border border-white/10 px-3 py-2 text-xs text-foreground/60 hover:bg-white/5">Open Portfolio Intelligence</Link></div>
+      {!analytics.ready && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-sm text-amber-200">Apply the Portfolio Intelligence migration to enable these analytics.</p>}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-7"><ResumeMetric label="Analyses" value={analytics.totalAnalyses} /><ResumeMetric label="Users analyzed" value={analytics.usersAnalyzed} /><ResumeMetric label="Completion rate" value={`${analytics.completionRate}%`} /><ResumeMetric label="Avg. health" value={`${analytics.averageScore}%`} /><ResumeMetric label="Avg. SEO" value={`${analytics.averageSeo}%`} /><ResumeMetric label="Avg. accessibility" value={`${analytics.averageAccessibility}%`} /><ResumeMetric label="Verified projects/user" value={analytics.averageVerifiedProjects} /></div>
+      <div className="mt-4 grid gap-4 xl:grid-cols-3"><AnalyticsList title="Common portfolio issues" items={analytics.commonIssues} /><AnalyticsList title="Most recommended improvements" items={analytics.commonRecommendations} /><div className="rounded-lg border border-white/10 bg-white/[0.02] p-5"><div className="flex items-center justify-between gap-3"><h4 className="text-sm font-medium">14-day health trend</h4><span className="text-xs text-foreground/40">Daily average</span></div><div className="mt-4 flex h-24 items-end gap-1" aria-label="Portfolio health score trend">{analytics.trend.map((point) => <div key={point.date} className="flex h-full min-w-0 flex-1 items-end" title={`${point.date}: ${point.averageScore}% from ${point.analyses} analysis`}> <div className={point.analyses ? "w-full rounded-t-sm bg-emerald-400" : "w-full rounded-t-sm bg-white/8"} style={{ height: `${point.analyses ? Math.max(4, point.averageScore / maxScore * 100) : 2}%` }} /></div>)}</div></div></div>
+    </section>
+  );
+}
+
+function ApplicationAnalyticsPanel({ analytics }: { analytics: AdminApplicationAnalytics }) {
+  return <section className="border-t border-ui pt-6"><div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="text-lg font-semibold">Application intelligence</h3><p className="mt-1 text-sm text-muted">Live pipeline outcomes, role demand, and Resume match performance.</p></div><Link href="/dashboard/applications" className={buttonStyles({ size: "sm" })}>Open applications</Link></div>{!analytics.ready && <p className="mt-4 rounded-lg border border-warning/25 bg-warning/8 p-3 text-sm text-warning-light">Apply the Application Intelligence migration to enable these analytics.</p>}<div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-6"><ResumeMetric label="Applications" value={analytics.total} /><ResumeMetric label="Users tracking" value={analytics.users} /><ResumeMetric label="Interview rate" value={`${analytics.interviewRate}%`} /><ResumeMetric label="Offer rate" value={`${analytics.offerRate}%`} /><ResumeMetric label="Avg. match" value={`${analytics.averageMatchScore}%`} /><ResumeMetric label="Avg. Resume match" value={`${analytics.averageResumeScore}%`} /></div><div className="mt-4 grid gap-4 xl:grid-cols-3"><AnalyticsList title="Most applied companies" items={analytics.topCompanies} /><AnalyticsList title="Most applied roles" items={analytics.topRoles} /><AnalyticsList title="Most used Resume variants" items={analytics.topVariants} /></div></section>;
 }
 
 function AiUsageOverviewPanel({ usage }: { usage: AiUsageOverview }) {

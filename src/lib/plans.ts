@@ -72,7 +72,7 @@ export function planAllows(plan: Plan, feature: Feature): boolean {
 }
 
 export const DEFAULT_DAILY_LIMITS: Record<string, Record<string, number>> = {
-  free: { resume_match: 5, resume_export: 5, resume_check: 5, github_readme: 3, cover_letter: 3 },
+  free: { resume_match: 5, resume_export: 5, resume_check: 5, github_readme: 3, cover_letter: 3, portfolio_scan: 2 },
   resume_ats: {
     resume_match: 20,
     resume_optimize: 15,
@@ -82,6 +82,7 @@ export const DEFAULT_DAILY_LIMITS: Record<string, Record<string, number>> = {
     interview_prep: 10,
     github_readme: 10,
     cover_letter: 15,
+    portfolio_scan: 8,
   },
   resume_linkedin: {
     resume_match: 20,
@@ -93,6 +94,7 @@ export const DEFAULT_DAILY_LIMITS: Record<string, Record<string, number>> = {
     interview_prep: 10,
     github_readme: 10,
     cover_letter: 15,
+    portfolio_scan: 10,
   },
   full_package: {
     resume_match: 30,
@@ -104,5 +106,6 @@ export const DEFAULT_DAILY_LIMITS: Record<string, Record<string, number>> = {
     interview_prep: 15,
     github_readme: 15,
     cover_letter: 20,
+    portfolio_scan: 15,
   },
 };

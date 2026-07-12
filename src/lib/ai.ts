@@ -58,9 +58,10 @@ export type MatchInput = {
 import { getIntegrationRuntimeConfig } from "./admin-config";
 import { generateJSON, generateText, isLlmConfigured } from "./llm";
 import { hasSection, parseResume } from "./resume-parse";
-import { REFERENCE_SKILLS, detectTrack } from "./peer-benchmark";
+import { detectTrack } from "./peer-benchmark";
 import {
   auditLinkedIn,
+  parseLinkedIn,
   type LinkedInBreakdownRow,
   type LinkedInCheck,
 } from "./linkedin-parse";
@@ -78,7 +79,8 @@ import {
   type ResumeImprovementSuggestion,
 } from "./resume-improvement";
 import { parseStructuredAiResponse } from "./ai-json";
-import { promptBlock, talentLaunchSystem } from "./ai-prompt";
+import { promptBlock } from "./ai-prompt";
+import { registeredPrompt } from "./ai-prompt-registry";
 import { isLocalPlaywrightRuntime } from "./runtime-mode";
 
 const MATCH_RESULT_SCHEMA = {
@@ -328,13 +330,6 @@ function tokens(text: string): Set<string> {
       .split(/[^a-z0-9+#.]+/)
       .filter((w) => w.length > 2 && !STOP.has(w)),
   );
-}
-
-function jaccard(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 || b.size === 0) return 0;
-  let inter = 0;
-  for (const x of a) if (b.has(x)) inter++;
-  return inter / (a.size + b.size - inter);
 }
 
 /**
@@ -636,14 +631,14 @@ const lowerFirst = (s: string) => (s ? s[0].toLowerCase() + s.slice(1) : s);
 // LinkedIn optimization (Phase 4) — analyze-and-advise (no write API).
 //   Contract for the AI dev:
 //   POST {AI_SERVICE_URL}/linkedin/analyze
-//     → { profile_text, jd_text, category? }
+//     → { profile_text, resume_text?, github_evidence? }
 //     ← LinkedInResult
 // ─────────────────────────────────────────────────────────────────────
 
 export type LinkedInInput = {
   profileText: string;
-  jdText?: string;
-  category?: Category;
+  resumeText?: string;
+  githubEvidence?: string;
 };
 
 export type LinkedInChecklistItem = {
@@ -668,12 +663,11 @@ export type LinkedInResult = {
 };
 
 export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInResult> {
-  const category = input.category ?? detectTrack(input.profileText);
-  const jdSkills = input.jdText?.trim() ? findSkills(input.jdText) : REFERENCE_SKILLS[category];
+  const evidenceSkills = unique(findSkills(`${input.profileText}\n${input.resumeText ?? ""}\n${input.githubEvidence ?? ""}`));
 
   // Structural scoring is deterministic in every mode. AI only enriches the
   // wording, so provider changes cannot alter the audit itself.
-  const audit = auditLinkedIn(input.profileText, jdSkills);
+  const audit = auditLinkedIn(input.profileText, evidenceSkills);
   if (isLocalPlaywrightRuntime()) {
     return { ...buildDevelopmentLinkedInResult(input), score: audit.score, breakdown: audit.breakdown, checks: audit.checks };
   }
@@ -681,8 +675,9 @@ export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInRes
     "/linkedin/analyze",
     {
       profile_text: input.profileText,
-      jd_text: input.jdText ?? "",
-      category: input.category,
+      resume_text: input.resumeText ?? "",
+      github_evidence: input.githubEvidence ?? "",
+      analysis_mode: "evidence_based",
     },
     "/linkedin/analyze",
     LINKEDIN_RESULT_SCHEMA,
@@ -708,39 +703,33 @@ export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInRes
 }
 
 function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
-  const { profileText, jdText } = input;
-  const category = input.category ?? detectTrack(profileText);
-  const required = jdText ? findSkills(jdText) : REFERENCE_SKILLS[category];
+  const { profileText } = input;
+  const parsed = parseLinkedIn(profileText);
   const profileSkills = findSkills(profileText);
+  const externalEvidenceSkills = unique(findSkills(`${input.resumeText ?? ""}\n${input.githubEvidence ?? ""}`));
+  const required = unique([...profileSkills, ...externalEvidenceSkills]);
   const profSet = new Set(profileSkills);
-  const missing = required.filter((s) => !profSet.has(s));
-  const title = jdText ? (firstLine(jdText) || "your target role") : (category === "web_dev" ? "Web Developer" : category === "ai_ml" ? "AI/ML Engineer" : "Software Engineer");
+  const missing = externalEvidenceSkills.filter((skill) => !profSet.has(skill));
+  const inferredTrack = detectTrack(`${profileText}\n${input.resumeText ?? ""}\n${input.githubEvidence ?? ""}`);
+  const inferredTitle = inferredTrack === "web_dev" ? "Web Developer" : inferredTrack === "ai_ml" ? "AI/ML Engineer" : "Software Engineer";
+  const title = parsed.headline?.split(/[|·•]/)[0]?.trim() || inferredTitle;
 
-  const skillRatio = required.length ? (required.length - missing.length) / required.length : 0.5;
-  const kw = jdText ? jaccard(tokens(profileText), tokens(jdText)) : jaccard(tokens(profileText), new Set(required.map((s) => s.toLowerCase())));
   const hasAbout = /\b(about|summary)\b/i.test(profileText);
-  const titleWords = title.split(/\s+/).filter((w) => w.length > 3);
-  const headlineHasRole = titleWords.some((w) => profileText.toLowerCase().includes(w.toLowerCase()));
+  const headlineIsSpecific = Boolean(parsed.headline && parsed.headline.length >= 12 && !/^(student|fresher|graduate)\b/i.test(parsed.headline));
+  const score = auditLinkedIn(profileText, required).score;
 
-  const score = round(
-    Math.min(100, skillRatio * 50 + kw * 30 + (hasAbout ? 10 : 0) + (headlineHasRole ? 10 : 0)),
-  );
-
-  const profTok = tokens(profileText);
-  const missingKw = jdText
-    ? [...tokens(jdText)].filter((t) => !profTok.has(t) && t.length > 3).slice(0, 8)
-    : required.filter((s) => !profSet.has(s)).slice(0, 8);
-  const topSkills = unique([...profileSkills, ...missing]).slice(0, 5);
+  const missingKw = missing.slice(0, 8);
+  const topSkills = unique([...profileSkills, ...externalEvidenceSkills]).slice(0, 5);
 
   const suggested_headline = `${title} | ${topSkills.slice(0, 3).join(" · ")} | Open to opportunities`;
-  const suggested_about = `Aspiring ${title} with hands-on experience in ${(profileSkills.length ? profileSkills : topSkills).slice(0, 4).join(", ")}. I enjoy building reliable, well-tested software and shipping features that move metrics. Currently deepening my skills in ${missing.slice(0, 3).join(", ") || "modern tooling"}, and looking to contribute to a team where I can grow and deliver measurable impact.`;
+  const suggested_about = `Aspiring ${title} with profile evidence in ${(profileSkills.length ? profileSkills : topSkills).slice(0, 4).join(", ")}. I focus on building clear, reliable software and documenting the work behind it. I am currently strengthening ${missing.slice(0, 3).join(", ") || "role-relevant technical skills"} and looking for opportunities to apply verified project and experience evidence.`;
 
   const checklist: LinkedInChecklistItem[] = [];
-  if (!headlineHasRole) {
+  if (!headlineIsSpecific) {
     checklist.push({
       section: "Headline",
       priority: "high",
-      issue: `Your headline doesn't signal "${title}" — recruiters search and filter by headline keywords.`,
+      issue: "Your headline does not clearly communicate your professional identity and strongest verified skills.",
       suggestion: suggested_headline,
     });
   }
@@ -748,7 +737,7 @@ function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
     checklist.push({
       section: "Skills",
       priority: "high",
-      issue: `${missing.length} skill${missing.length > 1 ? "s" : ""} from the JD are missing from your profile.`,
+      issue: `${missing.length} skill${missing.length > 1 ? "s are" : " is"} supported by your Resume or GitHub but missing from LinkedIn.`,
       suggestion: `Add to your Skills section: ${missing.join(", ")}.`,
     });
   }
@@ -756,7 +745,7 @@ function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
     section: "About",
     priority: "medium",
     issue: hasAbout
-      ? "Your About section could carry more of the JD's keywords."
+      ? "Your About section could surface more evidence-backed skills and outcomes."
       : "No clear About section — it's prime keyword real estate recruiters read first.",
     suggestion: suggested_about,
   });
@@ -764,7 +753,7 @@ function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
     checklist.push({
       section: "Keywords",
       priority: "low",
-      issue: "Weave these role keywords naturally through your headline, About and experience.",
+      issue: "Weave these supported professional keywords naturally through your headline, About, and experience.",
       suggestion: missingKw.join(", "),
     });
   }
@@ -776,6 +765,11 @@ function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
     suggested_headline,
     suggested_about,
     missing_keywords: missingKw,
+    post_ideas: [
+      `A practical lesson I learned while working with ${topSkills[0] ?? "software projects"}, and how I would apply it differently in my next build.`,
+      `A behind-the-scenes look at a project where I used ${topSkills.slice(0, 3).join(", ") || "my core technical skills"}, focusing on the problem, decisions, and evidence rather than hype.`,
+      `What I am learning next to grow toward ${title}, based on the gaps between my current project evidence and the roles I want.`,
+    ],
   };
 }
 
@@ -888,14 +882,12 @@ ${tree}
 // instant, explainable and free (it re-runs on every editor keystroke).
 // ─────────────────────────────────────────────────────────────────────
 
-const ATS_MARKDOWN_RULES = `Use one column and standard headings: Professional Summary, Skills, Experience, Projects, Education. Start with "# Full Name" and a contact line. Use concise action-led bullets. Keep unsupported target keywords out of claimed work history.`;
-
 async function llmOptimizeResume(input: OptimizeInput): Promise<OptimizeResult> {
   const gaps = scoreResumeMatch(input); // deterministic gap analysis feeds the prompt
   return generateJSON<OptimizeResult>({
     feature: "resume_optimize",
     agent: "resume",
-    system: talentLaunchSystem(`Optimize an early-career resume for one job. ${ATS_MARKDOWN_RULES} Mirror role language only where the source supports it. Return the complete Markdown resume and a short list of concrete changes.`),
+    ...registeredPrompt("resume.optimize"),
     prompt: [
       promptBlock("job_description", input.jdText, 14_000),
       promptBlock("resume", input.resumeText, 18_000),
@@ -915,13 +907,13 @@ async function llmAnalyzeLinkedIn(
   const result = await generateJSON<LinkedInResult>({
     feature: "linkedin_analyze",
     agent: "linkedin",
-    system: talentLaunchSystem(`Review an early-career LinkedIn profile for recruiter search and conversion. Prioritize headline, About, skills, keywords, and evidence. Make every suggestion copy-ready. Post ideas must use real work; when none exists, propose a build-and-share plan.`),
+    ...registeredPrompt("linkedin.analyze"),
     prompt: [
-      input.jdText ? promptBlock("job_description", input.jdText, 12_000) : "",
-      input.category ? promptBlock("target_track", input.category, 100) : "",
       promptBlock("linkedin_profile", input.profileText, 20_000),
+      input.resumeText ? promptBlock("authoritative_base_resume", input.resumeText, 14_000) : "",
+      input.githubEvidence ? promptBlock("github_public_evidence", input.githubEvidence, 4_000) : "",
       promptBlock("deterministic_audit", failedChecks.length ? failedChecks.join("\n") : "All structural checks passed.", 5_000),
-      "Return a 0-100 score; a verdict of at most 5 words; a prioritized checklist; a headline under 220 characters; a 3-5 sentence About; missing keywords; and exactly 3 grounded post ideas.",
+      "Infer professional positioning from the supplied evidence. Do not optimize for an unstated role. Return a 0-100 score; a verdict of at most 5 words; a prioritized checklist; a headline under 220 characters; a 3-5 sentence About; evidence-backed missing keywords; and exactly 3 grounded post ideas.",
     ].filter(Boolean).join("\n\n"),
     schema: LINKEDIN_RESULT_SCHEMA,
     maxTokens: 2_200,
@@ -944,7 +936,7 @@ async function llmGenerateReadme(input: ReadmeInput): Promise<string> {
   const markdown = await generateText({
     feature: "github_readme",
     agent: "github",
-    system: talentLaunchSystem(`Write a concise, recruiter-facing GitHub project README in Markdown. Include title, overview, evidence-backed features, tech stack, verified setup, usage, project structure, and three project-specific interview questions. Add badges only for supplied technologies. Add a license section only when a license file is listed.`),
+    ...registeredPrompt("github.project_readme"),
     prompt: promptBlock("project", `Name: ${input.name}\nTitle: ${input.title}\nDescription: ${input.description}\nTech stack: ${input.skills.join(", ") || "not provided"}\nFiles:\n${input.fileTree.map((file) => `- ${file}`).join("\n") || "none"}`, 14_000),
     maxTokens: 2_000,
   });
@@ -1191,7 +1183,7 @@ async function llmGenerateInterviewPrep(input: InterviewPrepInput): Promise<Inte
   return generateJSON<InterviewPrep>({
     feature: "interview_prep",
     agent: "career",
-    system: talentLaunchSystem(`Prepare an early-career candidate for one interview. Return 8-10 mixed technical, behavioral, and role questions. Ground every answer guide in supplied resume evidence. Include 1-2 honest gap questions, 3-5 questions to ask, and 3-5 concise prep actions.`),
+    ...registeredPrompt("interview.prepare"),
     prompt: [
       promptBlock("target", `Role: ${role}${company ? `\nCompany: ${company}` : ""}`, 500),
       promptBlock("job_description", input.jdText, 14_000),
@@ -1210,7 +1202,7 @@ async function llmGenerateApplicationKit(input: ApplicationKitInput): Promise<Ap
   return generateJSON<ApplicationKit>({
     feature: "application_kit",
     agent: "job_description",
-    system: talentLaunchSystem(`Create a copy-ready application kit for an early-career candidate. ${ATS_MARKDOWN_RULES} Include a 150-220 word role-specific cover letter, exactly five standard application answers, the complete tailored resume, and 3-5 reusable highlights. Use placeholders for unknown salary, notice period, or project choice.`),
+    ...registeredPrompt("application.kit"),
     prompt: [
       promptBlock("target", `Role: ${role}${company ? `\nCompany: ${company}` : ""}`, 500),
       promptBlock("job_description", input.jdText, 14_000),
@@ -1261,7 +1253,7 @@ export async function generateResumeRedFlags(input: {
     out = await generateJSON<RedFlagsRaw>({
       feature: "resume_check",
       agent: "resume",
-      system: talentLaunchSystem(`Act as a skeptical technical recruiter. Assess credibility from chronology, title-to-scope alignment, and supporting detail. Identify interview risks with natural follow-up questions and one-line fixes. Quotes must be exact resume text. Treat deterministic timeline facts as ground truth and never silently correct dates.`),
+      ...registeredPrompt("resume.red_flags"),
       prompt: [
         promptBlock("assessment_context", `Target role: ${targetRole}\nToday: ${today}`, 500),
         promptBlock("timeline_facts", facts, 4_000),
@@ -1383,7 +1375,7 @@ export async function improveResumeLine(input: ImproveInput): Promise<string> {
     const out = await generateJSON<{ improved: string }>({
       feature: "resume_optimize",
       agent: "resume",
-      system: talentLaunchSystem(`Rewrite exactly one resume line. Preserve meaning and approximate length, imply first person without "I", and return one line. For bullets, start with a strong action verb and surface a supported result. For other content, improve clarity and truthful role language.`),
+      ...registeredPrompt("resume.line_rewrite"),
       prompt: [
         promptBlock("rewrite_request", `Kind: ${input.kind}\nText: ${clean}`, 2_500),
         input.jdText ? promptBlock("job_description", input.jdText, 4_000) : "",
@@ -1443,7 +1435,7 @@ export async function generateResumeImprovement(
     const raw = await generateJSON<ResumeImprovementRaw>({
       feature: "resume_optimize",
       agent: "resume",
-      system: talentLaunchSystem(`Improve only the requested resume content and require user review before application. Strengthen supported action, context, technical depth, and outcomes. Preserve meaning for grammar and tone. Put unsupported target terms in suggestedKeywords, never suggestedContent. When a fact is missing, use a bracketed placeholder, request one precise clarification, and mark needsClarification. Return alternatives only for summary work.`),
+      ...registeredPrompt("resume.improvement"),
       prompt: [
         promptBlock("request", `Technique: ${input.technique}\nKind: ${input.kind}\nSummary style: ${input.summaryStyle}\nProblem: ${input.recommendation.problem}\nWhy: ${input.recommendation.whyItMatters}\nAction: ${input.recommendation.action}`, 3_000),
         promptBlock("current_content", input.target.currentContent || "No current content was detected.", 6_000),
@@ -1570,7 +1562,7 @@ export async function suggestProjectMeta(
     const out = await generateJSON<SuggestedProjectMeta>({
       feature: "project_metadata",
       agent: "project",
-      system: talentLaunchSystem(`Classify one coding project for a student portfolio. Return a clean title, a 1-2 sentence recruiter-facing description, at most 10 evidenced technologies, 2-5 short lowercase tags, and one category: dsa, web_dev, or ai_ml.`),
+      ...registeredPrompt("project.classify"),
       prompt: [
         promptBlock("file_list", fileList, 5_000),
         promptBlock("file_samples", sample.join("\n\n"), 10_000),
@@ -1621,7 +1613,7 @@ export async function generateProfileReadme(input: ProfileReadmeInput): Promise<
   return generateText({
     feature: "github_readme",
     agent: "github",
-    system: talentLaunchSystem(`Write a concise GitHub profile README in Markdown for an early-career developer. Include a handle/tagline, a 2-3 sentence About, an evidence-only tech stack, 3-4 real featured repositories linked as https://github.com/USERNAME/REPO, and a Connect line. Never invent projects, metrics, employers, credentials, or repository activity.`),
+    ...registeredPrompt("github.profile_readme"),
     prompt: promptBlock("github_profile", `Username: ${input.username}\nLanguages: ${input.languages.join(", ") || "unknown"}\nRepositories:\n${repoLines || "none"}${input.gaps?.length ? `\nProfile gaps to address subtly: ${input.gaps.join("; ")}` : ""}`, 12_000),
     maxTokens: 1_400,
   });
@@ -1648,7 +1640,7 @@ export async function generateCoverLetter(input: CoverLetterInput): Promise<stri
     return await generateText({
       feature: "cover_letter",
       agent: "career",
-      system: talentLaunchSystem(`Write a natural, specific cover letter for an early-career candidate in 3-4 short paragraphs. Connect supplied resume evidence to the role, avoid clichés and letterhead placeholders, and end with a confident call to action.`),
+      ...registeredPrompt("cover_letter.generate"),
       prompt: [
         promptBlock("target", `Role: ${role}${company ? `\nCompany: ${company}` : ""}`, 500),
         promptBlock("job_description", input.jdText, 14_000),

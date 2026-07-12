@@ -18,6 +18,8 @@ import { isMissingSchemaError } from "./supabase-errors";
 import { allowPrivateAiEndpoints, assertSafeOutboundUrl, parseOutboundHttpUrl } from "./network-security";
 import { isStrictJsonSchema } from "./ai-json";
 import { AI_PROMPT_VERSION } from "./ai-prompt";
+import { registeredPrompt, resolveRegisteredPrompt, type AiPromptId } from "./ai-prompt-registry";
+import { getCareerAiContextForUser } from "./career-ai-context";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -109,6 +111,10 @@ type DatabaseRouting = {
 
 export type AiGenerateOptions = {
   system: string;
+  promptId?: AiPromptId;
+  promptVersion?: number;
+  promptExperimentId?: string | null;
+  promptVariant?: "control" | "challenger";
   prompt: string;
   schema?: Record<string, unknown>;
   maxTokens?: number;
@@ -117,6 +123,7 @@ export type AiGenerateOptions = {
   agent?: AiAgent;
   userId?: string;
   cacheKey?: string;
+  useCareerMemory?: boolean;
   validateResponse?: (text: string) => void;
 };
 
@@ -145,6 +152,7 @@ const DEFAULT_MAX_OUTPUT_TOKENS = 2_048;
 const MAX_OUTPUT_TOKENS = 8_192;
 const MAX_SYSTEM_CHARS = 12_000;
 const MAX_PROMPT_CHARS = 64_000;
+const MEMORY_CONTEXT_FEATURES = new Set(["application_kit", "interview_prep", "cover_letter", "project_metadata", "github_readme"]);
 
 const FEATURE_AGENTS: Record<string, AiAgent> = {
   resume_match: "resume",
@@ -710,6 +718,7 @@ async function startAttemptLog(
   attemptNumber: number,
   retryCount: number,
   fallbackFrom: string | null,
+  opts: AiGenerateOptions,
   userId?: string,
 ): Promise<string | null> {
   const supabase = getSupabaseAdmin();
@@ -731,6 +740,11 @@ async function startAttemptLog(
       attempt_number: attemptNumber,
       retry_count: retryCount,
       fallback_from: fallbackFrom,
+      prompt_id: opts.promptId ?? null,
+      prompt_version: opts.promptVersion ?? null,
+      prompt_experiment_id: opts.promptExperimentId ?? null,
+      prompt_variant: opts.promptVariant ?? null,
+      context_chars: opts.prompt.length + opts.system.length,
     })
     .select("id")
     .single();
@@ -746,6 +760,8 @@ async function finishAttemptLog(
   cost?: number,
   errorCode?: string,
   errorMessage?: string,
+  schemaValid?: boolean | null,
+  qualityScore?: number | null,
 ): Promise<void> {
   if (!logId) return;
   const supabase = getSupabaseAdmin();
@@ -760,9 +776,67 @@ async function finishAttemptLog(
       estimated_cost: cost ?? null,
       error_code: errorCode?.slice(0, 80) ?? null,
       error_message: errorMessage?.slice(0, 300) ?? null,
+      schema_valid: schemaValid ?? null,
+      quality_score: qualityScore ?? (schemaValid === false ? 0 : null),
       completed_at: new Date().toISOString(),
     })
     .eq("id", logId);
+}
+
+export function evaluateRuntimeOutput(
+  source: string,
+  output: string,
+  schemaValid: boolean | null,
+): { groundingScore: number | null; hallucinationRisk: number | null; qualityScore: number | null } {
+  const evidencePattern = /\b(?:https?:\/\/\S+|\d+(?:\.\d+)?%?|(?:19|20)\d{2})\b/gi;
+  const normalizeSignal = (value: string) => value.toLowerCase().replace(/[%),.;]+$/, "");
+  const sourceSignals = new Set((source.match(evidencePattern) ?? []).map(normalizeSignal));
+  const outputSignals = [...new Set((output.match(evidencePattern) ?? []).map(normalizeSignal))];
+  const groundingScore = outputSignals.length
+    ? Math.round(outputSignals.filter((value) => sourceSignals.has(value)).length / outputSignals.length * 100)
+    : null;
+  const hallucinationRisk = groundingScore == null ? null : 100 - groundingScore;
+  const qualityParts = [schemaValid == null ? null : schemaValid ? 100 : 0, groundingScore]
+    .filter((value): value is number => value !== null);
+  return {
+    groundingScore,
+    hallucinationRisk,
+    qualityScore: qualityParts.length ? Math.round(qualityParts.reduce((sum, value) => sum + value, 0) / qualityParts.length) : null,
+  };
+}
+
+async function recordRuntimeQuality(
+  logId: string | null,
+  requestId: string,
+  opts: AiGenerateOptions,
+  candidate: RuntimeCandidate,
+  schemaValid: boolean | null,
+  output: string | null,
+): Promise<void> {
+  if (!logId || !opts.promptId) return;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  const evaluation = output ? evaluateRuntimeOutput(`${opts.system}\n${opts.prompt}`, output, schemaValid) : { groundingScore: null, hallucinationRisk: null, qualityScore: schemaValid === false ? 0 : null };
+  const { error } = await supabase.from("ai_quality_evaluations").insert({
+    request_log_id: logId,
+    request_id: requestId,
+    prompt_id: opts.promptId,
+    prompt_version: opts.promptVersion ?? 1,
+    experiment_id: opts.promptExperimentId ?? null,
+    prompt_variant: opts.promptVariant ?? null,
+    provider_slug: candidate.providerSlug,
+    model_name: candidate.modelName,
+    agent: opts.agent ?? null,
+    evaluation_source: "runtime_contract",
+    json_valid: schemaValid,
+    schema_compliant: schemaValid,
+    grounding_score: evaluation.groundingScore,
+    hallucination_risk: evaluation.hallucinationRisk,
+    quality_score: evaluation.qualityScore,
+    metrics: { structured: Boolean(opts.schema), contextChars: opts.prompt.length + opts.system.length },
+  });
+  if (error && !isMissingSchemaError(error))
+    console.error("[ai-orchestrator] quality log insert failed", { code: error.code ?? "unknown" });
 }
 
 async function recordAttemptHealth(
@@ -837,13 +911,13 @@ async function orchestrateTextUncached(opts: AiGenerateOptions, userId: string |
       if (attemptNumber >= routing.maxAttempts) break;
       attemptNumber += 1;
       if (!(await withinProviderRateLimit(candidate))) {
-        const logId = await startAttemptLog(requestId, feature, routing.agent, routing.mode, candidate, attemptNumber, retry, fallbackFrom, userId);
+        const logId = await startAttemptLog(requestId, feature, routing.agent, routing.mode, candidate, attemptNumber, retry, fallbackFrom, opts, userId);
         await finishAttemptLog(logId, "failed", 0, undefined, undefined, "local_rate_limit", "Configured provider request limit reached");
         lastError = new Error("Configured provider request limit reached");
         break;
       }
 
-      const logId = await startAttemptLog(requestId, feature, routing.agent, routing.mode, candidate, attemptNumber, retry, fallbackFrom, userId);
+      const logId = await startAttemptLog(requestId, feature, routing.agent, routing.mode, candidate, attemptNumber, retry, fallbackFrom, opts, userId);
       const startedAt = Date.now();
       let attemptResult: ProviderResult | undefined;
       try {
@@ -860,9 +934,11 @@ async function orchestrateTextUncached(opts: AiGenerateOptions, userId: string |
           candidate.inputCostPerMillion,
           candidate.outputCostPerMillion,
         );
+        const runtimeQuality = evaluateRuntimeOutput(`${opts.system}\n${opts.prompt}`, result.text, opts.schema ? true : null);
         await Promise.all([
-          finishAttemptLog(logId, "success", Date.now() - startedAt, result, cost),
+          finishAttemptLog(logId, "success", Date.now() - startedAt, result, cost, undefined, undefined, opts.schema ? true : null, runtimeQuality.qualityScore),
           recordAttemptHealth(candidate, true),
+          recordRuntimeQuality(logId, requestId, opts, candidate, opts.schema ? true : null, result.text),
         ]);
         return result.text;
       } catch (error) {
@@ -883,8 +959,10 @@ async function orchestrateTextUncached(opts: AiGenerateOptions, userId: string |
             failedCost,
             providerError.code ?? classification.kind,
             safeMessage,
+            providerError.code === "invalid_response" ? false : null,
           ),
           recordAttemptHealth(candidate, false, safeMessage),
+          recordRuntimeQuality(logId, requestId, opts, candidate, providerError.code === "invalid_response" ? false : null, attemptResult?.text ?? null),
         ]);
         lastError = providerError;
         if (classification.kind === "authentication" || classification.kind === "quota") {
@@ -902,16 +980,27 @@ async function orchestrateTextUncached(opts: AiGenerateOptions, userId: string |
 }
 
 export async function orchestrateText(opts: AiGenerateOptions): Promise<string> {
-  if (!opts.system.trim() || !opts.prompt.trim()) throw new Error("AI system and prompt are required.");
-  if (opts.system.length > MAX_SYSTEM_CHARS) throw new Error("AI system prompt exceeds the configured limit.");
-  if (opts.prompt.length > MAX_PROMPT_CHARS) throw new Error("AI prompt exceeds the configured context limit.");
-
   const feature = opts.feature ?? "default";
   const userId = opts.userId ?? requestContext.getStore()?.userId;
+  const selection = opts.promptId ? await resolveRegisteredPrompt(opts.promptId, userId ?? "anonymous") : null;
+  const sourceOpts: AiGenerateOptions = selection ? { ...opts, system: selection.system, promptVersion: selection.version, promptExperimentId: selection.experimentId, promptVariant: selection.variant } : opts;
+  if (!sourceOpts.system.trim() || !sourceOpts.prompt.trim()) throw new Error("AI system and prompt are required.");
+  if (sourceOpts.system.length > MAX_SYSTEM_CHARS) throw new Error("AI system prompt exceeds the configured limit.");
+  if (sourceOpts.prompt.length > MAX_PROMPT_CHARS) throw new Error("AI prompt exceeds the configured context limit.");
   const agent = routeAgent(feature, opts.agent);
+  const useCareerMemory = opts.useCareerMemory ?? MEMORY_CONTEXT_FEATURES.has(feature);
+  const memory = userId && useCareerMemory ? await getCareerAiContextForUser(userId) : null;
+  const memoryHeader = "\n\nCareer Memory context (evidence-backed; do not treat missing evidence as fact):\n";
+  const availableMemoryChars = Math.max(0, MAX_PROMPT_CHARS - sourceOpts.prompt.length - memoryHeader.length);
+  const memoryPrompt = memory && availableMemoryChars > 0 ? `${memoryHeader}${memory.text.slice(0, availableMemoryChars)}` : "";
+  const prompt = `${sourceOpts.prompt}${memoryPrompt}`;
+  if (prompt.length > MAX_PROMPT_CHARS) throw new Error("AI prompt exceeds the configured context limit.");
+  const defaultCacheKey = `${defaultPromptCacheKey(feature, agent, userId)}${selection ? `:${selection.promptId}:v${selection.version}:${selection.variant}` : ""}`;
   const requestOpts = {
-    ...opts,
-    cacheKey: opts.cacheKey ?? defaultPromptCacheKey(feature, agent, userId),
+    ...sourceOpts,
+    agent,
+    prompt,
+    cacheKey: opts.cacheKey ?? `${defaultCacheKey}${memory ? `:memory:${memory.fingerprint.slice(0, 16)}` : ""}`,
   };
   const fingerprint = requestFingerprint(requestOpts, userId);
   const existing = inFlightRequests.get(fingerprint);
@@ -940,7 +1029,7 @@ export async function testAiProvider(providerId: string): Promise<{ ok: boolean;
   if (!candidate) return { ok: false, message: "Add an enabled model and key before testing this provider." };
   try {
     const result = await callProvider(candidate, {
-      system: "Return only the word OK.",
+      ...registeredPrompt("system.provider_health"),
       prompt: "Health check",
       maxTokens: 16,
       feature: "provider_health",

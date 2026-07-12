@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { buildApplicationIntelligence, calculateApplicationAnalytics, DEFAULT_APPLICATION_STAGES } from "../src/lib/application-intelligence";
+import { summarizeAdminApplications } from "../src/lib/admin-application-analytics";
+import { buildCanonicalResumeDocument } from "../src/lib/resume-foundation";
+
+const document = buildCanonicalResumeDocument(`# Yash Varpe
+
+## Summary
+Full stack developer building reliable web products.
+
+## Skills
+TypeScript, React, Node.js, PostgreSQL
+
+## Experience
+### Software Engineer | Acme | Jan 2024 - Present
+- Built TypeScript APIs and React interfaces used by 2,000 users.
+
+## Projects
+### Launch Tracker
+- Built a PostgreSQL application tracker with automated tests.
+`, { source: "upload" }).document;
+
+const intelligence = buildApplicationIntelligence({
+  application: { id: "00000000-0000-4000-8000-000000000001", company: "Example", roleTitle: "Platform Engineer", jdText: "Platform Engineer required to build TypeScript services with PostgreSQL, Docker, Kubernetes, automated testing, and three years of backend experience.", stageKey: "applied", applicationDate: "2026-07-01" },
+  document, resumeVersionId: "resume-version", resumeVariantId: null, profileVersionId: "profile-version", portfolioAnalysisId: null,
+  portfolio: null, github: null, linkedin: null, sourceFingerprint: "a".repeat(64), generatedAt: "2026-07-11T00:00:00.000Z",
+});
+
+assert.equal(intelligence.scores.length, 10);
+assert.ok(intelligence.overallScore >= 0 && intelligence.overallScore <= 100);
+assert.ok(intelligence.confidence >= 0 && intelligence.confidence <= 100);
+assert.ok(intelligence.missingRequirements.includes("Docker"));
+assert.ok(intelligence.risks.some((risk) => risk.key === "missing-required"));
+assert.ok(intelligence.recommendations.every((item) => item.why && item.evidence.length && item.expectedImprovement && item.action));
+assert.ok(intelligence.followUps.some((item) => item.kind === "application_follow_up"));
+assert.match(intelligence.disclaimer, /cannot predict/i);
+assert.equal(DEFAULT_APPLICATION_STAGES.some((stage) => stage.key === "technical_interview"), true);
+
+const applications = [
+  { company: "Example", role_title: "Platform Engineer", status: "applied", stage_key: "technical_interview", created_at: "2026-07-01T00:00:00.000Z", application_date: "2026-07-01", match_score: 72, ats_score: 74, resume_variant_id: "variant-1", resume_variant_name: "Platform Resume" },
+  { company: "Example", role_title: "Backend Engineer", status: "offer", stage_key: "offer", created_at: "2026-07-08T00:00:00.000Z", application_date: "2026-07-08", match_score: 84, ats_score: 80, resume_variant_id: "variant-1", resume_variant_name: "Platform Resume" },
+];
+const analytics = calculateApplicationAnalytics(applications, 1);
+assert.equal(analytics.total, 2);
+assert.equal(analytics.interviews, 1);
+assert.equal(analytics.offers, 1);
+assert.equal(analytics.averageMatchScore, 78);
+assert.equal(analytics.bestResumeVariant?.id, "variant-1");
+
+const admin = summarizeAdminApplications(applications.map((item, index) => ({ user_id: `user-${index}`, company: item.company, role_title: item.role_title, status: item.status, stage_key: item.stage_key, match_score: item.match_score, resume_variant_id: item.resume_variant_id, intelligence: intelligence as unknown as Record<string, unknown> })), new Map([["variant-1", "Platform Resume"]]));
+assert.equal(admin.total, 2);
+assert.equal(admin.users, 2);
+assert.equal(admin.offerRate, 50);
+assert.equal(admin.topCompanies[0]?.label, "Example");
+
+const migration = fs.readFileSync(path.join(process.cwd(), "supabase/migrations/20260711210000_application_intelligence_platform.sql"), "utf8");
+for (const table of ["application_stages", "application_intelligence_snapshots", "application_events", "application_follow_ups", "application_companies", "application_attachments"]) assert.match(migration, new RegExp(`create table if not exists public\\.${table}`, "i"));
+assert.match(migration, /save_application_intelligence[\s\S]+pg_advisory_xact_lock/i);
+assert.match(migration, /deliver_application_follow_up_notifications[\s\S]+for update skip locked/i);
+assert.match(migration, /enable row level security/g);
+assert.match(migration, /revoke all on table[\s\S]+anon, authenticated/i);
+
+console.log("application intelligence tests passed");

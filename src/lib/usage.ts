@@ -12,6 +12,8 @@ export type UsageFeature =
   | "resume_export"
   | "resume_check"
   | "linkedin_analyze"
+  | "linkedin_connect"
+  | "linkedin_content"
   | "application_kit"
   | "interview_prep"
   | "github_readme"
@@ -19,6 +21,10 @@ export type UsageFeature =
   | "payment_order"
   | "github_connect"
   | "github_scan"
+  | "portfolio_scan"
+  | "recruiter_invite"
+  | "recruiter_match"
+  | "ai_feedback"
   | "resume_upload";
 
 // Daily caps per plan. Free gets enough to genuinely evaluate the product;

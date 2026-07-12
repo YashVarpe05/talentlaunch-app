@@ -6,6 +6,7 @@ import { hasBootstrapAdminAccess } from "./admin";
 import { getAiUserUsage, type AiUserUsageDetail } from "./admin-ai";
 import { recordAdminAudit } from "./admin-config";
 import { saveBaseResume, validateLinkedInUrl } from "./base-resume";
+import { normalizeLinkedInIntelligenceProjection } from "./linkedin-intelligence";
 import { scanGithubPublicProfile } from "./github-public-scan";
 import { MAX_UPLOAD_BYTES } from "./limits";
 import type { Plan } from "./plans";
@@ -157,9 +158,23 @@ export type AdminUserDetail = {
   checkerReports: Record<string, unknown>[];
   legacyResumes: Record<string, unknown>[];
   applications: Record<string, unknown>[];
+  applicationIntelligence: Record<string, unknown>[];
+  applicationEvents: Record<string, unknown>[];
+  applicationFollowUps: Record<string, unknown>[];
+  applicationAttachments: Record<string, unknown>[];
   jobDescriptions: Record<string, unknown>[];
   githubIntegration: Record<string, unknown> | null;
   linkedinAudits: Record<string, unknown>[];
+  portfolioAnalyses: Record<string, unknown>[];
+  portfolioRecommendations: Record<string, unknown>[];
+  unifiedProfiles: Record<string, unknown>[];
+  profileSyncSuggestions: Record<string, unknown>[];
+  careerMemorySnapshots: Record<string, unknown>[];
+  careerGoals: Record<string, unknown>[];
+  careerLearning: Record<string, unknown>[];
+  interviewSessions: Record<string, unknown>[];
+  recruiterShareRequests: Record<string, unknown>[];
+  candidateSharingGrants: Record<string, unknown>[];
   generatedProjects: Record<string, unknown>[];
   projectTemplates: Record<string, unknown>[];
   projectUnlocks: Record<string, unknown>[];
@@ -363,16 +378,30 @@ export async function getAdminUserDetail(
     };
   }
 
-  const [clerk, base, checker, legacy, applications, jds, github, linkedin, projects, templates, unlocks, payments, usage, aiUsage, audits] =
+  const [clerk, base, checker, legacy, applications, applicationIntelligence, applicationEvents, applicationFollowUps, applicationAttachments, jds, github, linkedin, portfolioAnalyses, portfolioRecommendations, unifiedProfiles, profileSuggestions, careerMemorySnapshots, careerGoals, careerLearning, interviewSessions, recruiterShareRequests, candidateSharingGrants, projects, templates, unlocks, payments, usage, aiUsage, audits] =
     await Promise.all([
       loadClerkUser(userId),
       supabase.from("base_resumes").select("id, version, original_name, file_path, file_mime, file_size, parsed_data, report, overall_score, target_role, links, github_scan, linkedin_scan, is_current, uploaded_at, updated_at", { count: "exact" }).eq("user_id", userId).order("version", { ascending: false }).limit(50),
       supabase.from("resume_checker_reports").select("id, original_name, report, overall_score, report_pdf_path, metadata, created_at, updated_at", { count: "exact" }).eq("user_id", userId).order("updated_at", { ascending: false }).limit(50),
       supabase.from("resumes").select("id, jd_id, original_name, storage_path, optimized_path, parsed_data, ats_score, match_breakdown, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
-      supabase.from("applications").select("id, company, role_title, jd_text, status, notes, kit, interview_prep, created_at, updated_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
+      supabase.from("applications").select("id, company, role_title, department, location, employment_type, salary_min, salary_max, salary_currency, salary_period, recruiter_name, recruiter_email, recruiter_phone, recruiter_url, jd_text, status, stage_key, priority, application_date, application_source, deadline, offer_expires_at, notes, kit, interview_prep, intelligence, intelligence_version, match_score, ats_score, metadata, resume_version_id, portfolio_analysis_id, created_at, updated_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
+      supabase.from("application_intelligence_snapshots").select("id, application_id, version_number, overall_score, resume_score, confidence_score, intelligence_json, generated_at", { count: "exact" }).eq("user_id", userId).order("generated_at", { ascending: false }).limit(50),
+      supabase.from("application_events").select("id, application_id, event_type, title, summary, occurred_at, metadata, created_at", { count: "exact" }).eq("user_id", userId).order("occurred_at", { ascending: false }).limit(100),
+      supabase.from("application_follow_ups").select("id, application_id, kind, title, reason, due_at, status, completed_at, notified_at, created_at", { count: "exact" }).eq("user_id", userId).order("due_at", { ascending: false }).limit(100),
+      supabase.from("application_attachments").select("id, application_id, original_name, mime_type, byte_size, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
       supabase.from("job_descriptions").select("id, company, title, category, raw_text, parsed_data, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
       supabase.from("github_integrations").select("id, github_username, profile_score, repo_count, audit_gaps, audited_at, created_at").eq("user_id", userId).maybeSingle(),
       supabase.from("linkedin_audits").select("id, jd_id, storage_path, score, checklist, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
+      supabase.from("portfolio_analyses").select("id, version_number, portfolio_url, overall_score, performance_score, seo_score, accessibility_score, project_quality_score, lighthouse_status, analysis_json, generated_at", { count: "exact" }).eq("user_id", userId).order("generated_at", { ascending: false }).limit(30),
+      supabase.from("portfolio_recommendations").select("id, analysis_id, category, priority, status, recommendation_json, decision_reason, decided_at, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
+      supabase.from("unified_career_profile_versions").select("id, version_number, resume_id, resume_version_id, completeness_score, conflict_count, suggestion_count, profile_json, generated_at", { count: "exact" }).eq("user_id", userId).order("version_number", { ascending: false }).limit(30),
+      supabase.from("profile_sync_suggestions").select("id, profile_version_id, suggestion_key, target_source, operation, status, suggestion_json, decision_reason, decided_at, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
+      supabase.from("career_memory_snapshots").select("id, version_number, graph_health, career_growth, memory_json, generated_at", { count: "exact" }).eq("user_id", userId).order("version_number", { ascending: false }).limit(30),
+      supabase.from("career_goal_versions").select("id, goal_id, version_number, goal_json, is_current, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
+      supabase.from("career_learning_versions").select("id, learning_id, version_number, learning_json, is_current, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
+      supabase.from("resume_interview_sessions").select("id, application_id, resume_version_id, target_role, company, interview_type, difficulty, status, readiness, metrics, final_report, completed_at, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
+      supabase.from("recruiter_share_requests").select("id, workspace_id, job_id, requested_scopes, message, status, decided_at, expires_at, created_at", { count: "exact" }).eq("candidate_user_id", userId).order("created_at", { ascending: false }).limit(50),
+      supabase.from("candidate_sharing_grants").select("id, workspace_id, request_id, scopes, status, consent_version, granted_at, revoked_at, expires_at, updated_at", { count: "exact" }).eq("candidate_user_id", userId).order("updated_at", { ascending: false }).limit(50),
       supabase.from("generated_projects").select("id, template_ref, admin_template_id, repo_name, repo_url, category, skills, pushed_files, commit_sha, mock, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
       supabase.from("admin_project_templates").select("id, name, title, category, tags, visibility, is_active, created_at, updated_at", { count: "exact" }).eq("owner_user_id", userId).order("created_at", { ascending: false }).limit(50),
       supabase.from("project_unlocks").select("id, template_ref, admin_template_id, payment_id, amount, currency, source, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
@@ -409,8 +438,22 @@ export async function getAdminUserDetail(
         checkerReports: checker.count ?? checker.data?.length ?? 0,
         resumes: legacy.count ?? legacyRows.length,
         applications: applications.count ?? applications.data?.length ?? 0,
+        applicationIntelligence: applicationIntelligence.count ?? applicationIntelligence.data?.length ?? 0,
+        applicationEvents: applicationEvents.count ?? applicationEvents.data?.length ?? 0,
+        applicationFollowUps: applicationFollowUps.count ?? applicationFollowUps.data?.length ?? 0,
+        applicationAttachments: applicationAttachments.count ?? applicationAttachments.data?.length ?? 0,
         jobDescriptions: jds.count ?? jds.data?.length ?? 0,
         linkedinAudits: linkedin.count ?? linkedin.data?.length ?? 0,
+        portfolioAnalyses: portfolioAnalyses.count ?? portfolioAnalyses.data?.length ?? 0,
+        portfolioRecommendations: portfolioRecommendations.count ?? portfolioRecommendations.data?.length ?? 0,
+        unifiedProfiles: unifiedProfiles.count ?? unifiedProfiles.data?.length ?? 0,
+        profileSyncSuggestions: profileSuggestions.count ?? profileSuggestions.data?.length ?? 0,
+        careerMemorySnapshots: careerMemorySnapshots.count ?? careerMemorySnapshots.data?.length ?? 0,
+        careerGoals: careerGoals.count ?? careerGoals.data?.length ?? 0,
+        careerLearning: careerLearning.count ?? careerLearning.data?.length ?? 0,
+        interviewSessions: interviewSessions.count ?? interviewSessions.data?.length ?? 0,
+        recruiterShareRequests: recruiterShareRequests.count ?? recruiterShareRequests.data?.length ?? 0,
+        candidateSharingGrants: candidateSharingGrants.count ?? candidateSharingGrants.data?.length ?? 0,
         generatedProjects: projects.count ?? projects.data?.length ?? 0,
         projectTemplates: templates.count ?? templates.data?.length ?? 0,
         projectUnlocks: unlocks.count ?? unlocks.data?.length ?? 0,
@@ -422,9 +465,23 @@ export async function getAdminUserDetail(
       checkerReports: rows(checker as QueryResult),
       legacyResumes: legacyRows,
       applications: rows(applications as QueryResult),
+      applicationIntelligence: rows(applicationIntelligence as QueryResult),
+      applicationEvents: rows(applicationEvents as QueryResult),
+      applicationFollowUps: rows(applicationFollowUps as QueryResult),
+      applicationAttachments: rows(applicationAttachments as QueryResult),
       jobDescriptions: rows(jds as QueryResult),
       githubIntegration: github.data ? (github.data as Record<string, unknown>) : null,
       linkedinAudits: rows(linkedin as QueryResult),
+      portfolioAnalyses: rows(portfolioAnalyses as QueryResult),
+      portfolioRecommendations: rows(portfolioRecommendations as QueryResult),
+      unifiedProfiles: rows(unifiedProfiles as QueryResult),
+      profileSyncSuggestions: rows(profileSuggestions as QueryResult),
+      careerMemorySnapshots: rows(careerMemorySnapshots as QueryResult),
+      careerGoals: rows(careerGoals as QueryResult),
+      careerLearning: rows(careerLearning as QueryResult),
+      interviewSessions: rows(interviewSessions as QueryResult),
+      recruiterShareRequests: rows(recruiterShareRequests as QueryResult),
+      candidateSharingGrants: rows(candidateSharingGrants as QueryResult),
       generatedProjects: rows(projects as QueryResult),
       projectTemplates: rows(templates as QueryResult),
       projectUnlocks: rows(unlocks as QueryResult),
@@ -1003,13 +1060,15 @@ export async function rescanAdminUserLinkedIn(admin: AdminUser, targetUserId: st
   if (invalid) return invalid;
   const supabase = getSupabaseAdmin();
   if (!supabase) return { ok: false, error: "Supabase is not configured." };
-  const { data: user } = await supabase.from("app_users").select("linkedin_url").eq("id", targetUserId).maybeSingle();
+  const { data: user } = await supabase.from("app_users").select("linkedin_url, linkedin_scan").eq("id", targetUserId).maybeSingle();
   if (!user?.linkedin_url) return { ok: false, error: "Add a LinkedIn profile URL first." };
   const scan = await validateLinkedInUrl(String(user.linkedin_url));
   if (!scan) return { ok: false, error: "LinkedIn URL is not valid." };
+  const intelligence = normalizeLinkedInIntelligenceProjection(user.linkedin_scan);
+  const nextScan = intelligence ? { ...intelligence, profileUrl: scan.url } : scan;
   const now = new Date().toISOString();
-  await supabase.from("app_users").update({ linkedin_scan: scan, linkedin_scanned_at: now, updated_at: now }).eq("id", targetUserId);
-  await supabase.from("base_resumes").update({ linkedin_scan: scan, updated_at: now }).eq("user_id", targetUserId).eq("is_current", true);
+  await supabase.from("app_users").update({ linkedin_scan: nextScan, linkedin_scanned_at: now, updated_at: now }).eq("id", targetUserId);
+  await supabase.from("base_resumes").update({ linkedin_scan: nextScan, updated_at: now }).eq("user_id", targetUserId).eq("is_current", true);
   await recordAdminAudit(admin.id, "user.linkedin.checked", "user", targetUserId, {
     url: scan.url,
     status: scan.status,

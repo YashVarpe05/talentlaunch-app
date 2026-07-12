@@ -50,7 +50,7 @@ export const getCurrentAdmin = cache(async (): Promise<AdminUser | null> => {
 
   const supabase = getSupabaseAdmin();
   if (!supabase) {
-    return process.env.NODE_ENV !== "production" ? user : null;
+    return null;
   }
 
   const { data, error } = await supabase

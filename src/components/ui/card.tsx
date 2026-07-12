@@ -2,7 +2,7 @@ import type { HTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
 type CardProps = HTMLAttributes<HTMLElement> & {
-  as?: "article" | "div" | "section";
+  as?: "article" | "aside" | "div" | "section";
 };
 
 export function Card({ as: Component = "div", className, ...props }: CardProps) {

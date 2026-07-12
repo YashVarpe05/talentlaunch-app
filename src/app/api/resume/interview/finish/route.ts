@@ -1,14 +1,17 @@
 import { apiLogError, withApiContract } from "@/lib/api-contract";
+import { requireAdminApi } from "@/lib/admin";
 import { NextResponse } from "next/server";
 import { finishResumeInterviewSession, ResumeInterviewError } from "@/lib/resume-interview";
-import { getAuthUserId } from "@/lib/server-auth";
 import { handleResumeApiError, isResumeUuid, readResumeJson } from "@/lib/resume-api";
+import { refreshCareerMemoryInBackground } from "@/lib/career-memory-service";
+import { after } from "next/server";
 
 export const runtime = "nodejs";
 
 async function POSTHandler(req: Request) {
-  const userId = await getAuthUserId();
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await requireAdminApi(req);
+  if (auth.response) return auth.response;
+  const userId = auth.admin.id;
 
   let body: Record<string, unknown>;
   try {
@@ -21,6 +24,7 @@ async function POSTHandler(req: Request) {
 
   try {
     const session = await finishResumeInterviewSession(userId, sessionId);
+    after(() => refreshCareerMemoryInBackground(userId));
     return NextResponse.json({ session });
   } catch (error) {
     if (error instanceof ResumeInterviewError) {
