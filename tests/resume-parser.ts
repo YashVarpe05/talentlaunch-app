@@ -20,6 +20,9 @@ Projects
 Application Tracker
 - Designed a React application with accessible forms and automated tests.
 
+NOVA | NLP, VADER, BART-MNLI
+- Built a production-grade AI chatbot with an end-to-end NLP pipeline.
+
 Skills
 TypeScript, React, PostgreSQL, Playwright
 
@@ -70,11 +73,33 @@ async function main() {
   assert.ok(textResult.document.experience?.length);
   assert.ok(textResult.document.education?.length);
   assert.ok(textResult.document.projects?.length);
+  assert.deepEqual(textResult.document.projects?.map((project) => project.name), ["Application Tracker", "NOVA | NLP, VADER, BART-MNLI"]);
+  assert.equal(textResult.document.customSections?.some((section) => section.title.startsWith("NOVA")), false);
   assert.ok(textResult.document.skills?.some((skill) => skill.canonicalName === "TypeScript"));
   assert.ok(textResult.timeline.length >= 2);
   assert.equal(textResult.validation.schemaValid, true);
   assert.ok(textResult.confidence.overall > 0 && textResult.confidence.overall <= 1);
   assert.ok(Object.keys(textResult.fieldProvenance).includes("/basics/name"));
+
+  const onboardingResult = parseResumeTextDocument(`# Yash Varpe
+Full Stack Developer
+yash@example.com | linkedin.com/in/yash
+
+## Education
+PDEA's College of Engineering, Manjari(Bk.) Bachelor of Engineering - BE, Information Technology · (September 2024 - June 2027)`);
+  assert.equal(onboardingResult.document.basics.headline, "Full Stack Developer");
+  assert.equal(onboardingResult.document.education?.[0]?.institution, "PDEA's College of Engineering, Manjari(Bk.)");
+  assert.equal(onboardingResult.document.education?.[0]?.credential, "Bachelor of Engineering - BE");
+  assert.equal(onboardingResult.document.education?.[0]?.fieldOfStudy, "Information Technology");
+
+  const builderMarkdownResult = parseResumeTextDocument(`# Yash Varpe
+Full Stack Developer
+yash@example.com
+
+## Projects
+**NOVA** | NLP, VADER, BART-MNLI
+- Built a production-grade AI chatbot with an end-to-end NLP pipeline.`);
+  assert.equal(builderMarkdownResult.document.projects?.[0]?.name, "NOVA | NLP, VADER, BART-MNLI");
 
   const docx = await docxFixture();
   const extractedDocx = await extractResumeDocument(docx, "docx");

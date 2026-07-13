@@ -42,6 +42,7 @@ import {
   type ValidatedResumeUpload,
 } from "./resume-upload-security";
 import { getSupabaseAdmin } from "./supabase/admin";
+import { reconcileBuilderDocument, validateBuilderDocument } from "./resume-builder-document";
 
 // OCR can take several minutes. Reclaim only after a worker is very likely gone.
 const UPLOAD_PROCESSING_LEASE_MS = 10 * 60 * 1000;
@@ -61,6 +62,7 @@ export type SaveResumeFoundationInput = {
   requestId?: string | null;
   extractedDocument?: ExtractedResumeDocument | null;
   creationReason?: ResumeCreationReason;
+  identitySourceDocument?: CanonicalResumeDocument | null;
 };
 
 export type SavedResumeFoundation = PublishedResumeVersion & {
@@ -135,6 +137,11 @@ async function parseFoundationResume(input: SaveResumeFoundationInput, documentI
   if (parsed.validation.status === "failed") {
     const detail = parsed.validation.issues.find((issue) => issue.severity === "error")?.message ?? "The resume could not be normalized safely.";
     throw new ResumeUploadError("UPLOAD_FORMAT_UNSUPPORTED", detail);
+  }
+  if (input.identitySourceDocument) {
+    const errors = validateBuilderDocument(input.identitySourceDocument);
+    if (errors.length) throw new ResumeUploadError("UPLOAD_FORMAT_UNSUPPORTED", errors[0]);
+    parsed.document = reconcileBuilderDocument(input.identitySourceDocument, parsed.document);
   }
   return parsed;
 }

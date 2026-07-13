@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  atsSafeBuilderSettings,
+  estimateScorePath,
+  evaluateAtsFormat,
+  orderResumeSectionsForAts,
+} from "../src/lib/resume-builder-quality";
+import {
+  RESUME_TEMPLATES,
+  getResumePrintLayout,
+  normalizeBuilderSettings,
+  resumePointsToCssPixels,
+} from "../src/lib/resume-templates";
+import { buildResumeTemplateModel } from "../src/lib/resume-template-model";
+import { buildCanonicalResumeDocument } from "../src/lib/resume-foundation";
+
+const unordered = `# Yash Varpe
+
+yash@example.com | +91 9876543210
+
+## Education
+
+B.Tech Computer Science | Example University | 2021 - 2025
+
+## Additional Information
+
+Open source contributor.
+
+## Projects
+
+**TalentLaunch** | TypeScript
+- Built a Resume Intelligence workflow.
+
+## Skills
+
+TypeScript, React, PostgreSQL
+
+## Professional Summary
+
+Software engineer building reliable products.
+`;
+
+const ordered = orderResumeSectionsForAts(unordered);
+assert.ok(ordered.indexOf("## Professional Summary") < ordered.indexOf("## Skills"));
+assert.ok(ordered.indexOf("## Skills") < ordered.indexOf("## Projects"));
+assert.ok(ordered.indexOf("## Projects") < ordered.indexOf("## Education"));
+assert.ok(ordered.indexOf("## Education") < ordered.indexOf("## Additional Information"));
+
+const safeSettings = atsSafeBuilderSettings();
+assert.equal(safeSettings.templateId, "ats-clean");
+assert.equal(safeSettings.headingStyle, "ruled");
+assert.equal(safeSettings.bulletStyle, "dot");
+assert.equal(new Set(RESUME_TEMPLATES.map((template) => template.templateId)).size, RESUME_TEMPLATES.length, "template IDs must be unique");
+for (const template of RESUME_TEMPLATES) {
+  const normalized = normalizeBuilderSettings({ templateId: template.templateId });
+  assert.equal(normalized.templateId, template.templateId);
+  assert.equal(normalized.font, template.font, `${template.templateId} must inherit its own font preset`);
+  assert.equal(normalized.contactAlignment, template.contactAlignment, `${template.templateId} must inherit its own header alignment`);
+  assert.ok(template.bestFor.length >= 12, `${template.templateId} must explain its intended use`);
+  assert.ok(template.atsNote.length >= 24, `${template.templateId} must explain its ATS tradeoff`);
+  if (template.atsProfile === "strict") {
+    const styleChecks = evaluateAtsFormat(ordered, normalized).filter((check) => ["layout", "headings", "typography", "bullets"].includes(check.id));
+    assert.equal(styleChecks.every((check) => check.passed), true, `${template.templateId} strict preset must pass deterministic style checks`);
+  }
+}
+const engineeringLayout = getResumePrintLayout(normalizeBuilderSettings({ templateId: "engineering" }));
+assert.deepEqual(engineeringLayout, { paddingVertical: 28, paddingHorizontal: 36, bodyFontSize: 9.25, lineHeight: 1.18, sectionGap: 8, entryGap: 4 });
+assert.equal(resumePointsToCssPixels(engineeringLayout.paddingVertical), 37.333);
+const executiveLayout = getResumePrintLayout(normalizeBuilderSettings({ templateId: "executive-polished" }));
+assert.equal(executiveLayout.paddingVertical, 56);
+assert.equal(executiveLayout.paddingHorizontal, 60);
+
+const safeChecks = evaluateAtsFormat(ordered, safeSettings, 2);
+assert.equal(safeChecks.every((check) => check.passed), true, "safe layout should pass deterministic format checks");
+const longResumeChecks = evaluateAtsFormat(ordered, safeSettings, 3);
+assert.equal(longResumeChecks.find((check) => check.id === "length")?.passed, false);
+
+assert.deepEqual(estimateScorePath(92, [], 90), { gap: 0, projectedScore: 92, targetReached: true });
+assert.deepEqual(estimateScorePath(78, [{ expectedMechanicalDelta: { max: 4 } }, { expectedMechanicalDelta: { max: 9 } }]), { gap: 12, projectedScore: 91, targetReached: false });
+assert.deepEqual(estimateScorePath(null, []), { gap: null, projectedScore: null, targetReached: false });
+
+const linkDocument = buildCanonicalResumeDocument(`# Yash Varpe\nyash@example.com | linkedin.com/in/yash | github.com/yash\n\n## Skills\nTypeScript\n\n## Projects\n**Example** | github.com/yash/example\n- Built an example.`).document;
+const linkModel = buildResumeTemplateModel(linkDocument);
+assert.ok(linkModel.contact.some((value) => value.includes("linkedin.com/in/yash")));
+assert.ok(linkModel.contact.some((value) => value.includes("github.com/yash")));
+assert.equal(linkModel.contact.some((value) => value.includes("github.com/yash/example")), false);
+
+const root = process.cwd();
+const editor = fs.readFileSync(path.join(root, "src/components/resume/document-editor.tsx"), "utf8");
+const css = fs.readFileSync(path.join(root, "src/app/globals.css"), "utf8");
+const workspace = fs.readFileSync(path.join(root, "src/components/resume/builder-workspace.tsx"), "utf8");
+assert.match(editor, /getResumePrintLayout/);
+assert.match(css, /\.resume-tiptap h2 \{[\s\S]*font-size: 14px/);
+assert.match(css, /\.resume-tiptap h1 \+ p \+ p/);
+assert.match(css, /padding: var\(--resume-padding-v/);
+assert.match(workspace, /aspect-\[210\/297\]/);
+assert.match(workspace, /function printResume\(\)[\s\S]*setCanvasView\("preview"\)[\s\S]*window\.print/);
+assert.match(workspace, /function applyTemplate[\s\S]*setCanvasView\("preview"\)/);
+assert.match(workspace, /90\+ quality target/);
+assert.match(workspace, /Apply safe layout/);
+assert.match(workspace, /Impacts can overlap/);
+assert.match(workspace, /accepted_change/, "accepted improvements must trigger post-analysis PDF verification");
+assert.match(workspace, /Best next step/, "the highest-ranked actionable recommendation must be explicit");
+assert.match(workspace, /Undo last fix/, "an accepted improvement must offer one-step undo");
+assert.match(workspace, /role="progressbar"/, "the quality target must expose progress semantics");
+assert.match(workspace, /queue\.map/, "the complete ranked recommendation queue must remain accessible");
+assert.match(workspace, /builderDocumentToMarkdown\(resumeDocumentRef\.current\)\.trim\(\) === markdown\.trim\(\)/, "canonical apply must not overwrite unreconciled canvas edits");
+
+const improvementStudio = fs.readFileSync(path.join(root, "src/components/resume/resume-improvement-studio.tsx"), "utf8");
+assert.match(improvementStudio, /Evidence interview/);
+assert.match(improvementStudio, /changing recommendations clears them/);
+assert.match(workspace, /key=\{selectedRecommendation\.recommendationId\}/, "recommendation-specific state must reset through a keyed studio session");
+
+console.log("Resume Builder quality tests passed");

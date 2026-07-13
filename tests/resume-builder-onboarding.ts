@@ -27,6 +27,7 @@ const answers = {
 
 const markdown = buildOnboardingResumeMarkdown(answers);
 assert.match(markdown, /^# Yash Varpe/m);
+assert.match(markdown, /^Software Engineer$/m);
 assert.match(markdown, /## Skills/);
 assert.match(markdown, /## Projects/);
 assert.doesNotMatch(markdown, /## Experience/);
@@ -66,7 +67,8 @@ assert.match(workspace, /disabled=\{busy \|\| !canExport\}/);
 assert.match(workspace, /Builder workspace views/);
 assert.match(workspace, /Unsaved changes/);
 assert.match(workspace, /warnBeforeUnsavedExit/);
-assert.match(workspace, /aspect-\[0\.77\]/);
+assert.match(workspace, /aspect-\[210\/297\]/);
+assert.match(workspace, /ResumeTemplatePreview/);
 assert.match(workspace, /data-save-state=\{state\}/);
 assert.match(workspace, /PageFitStatus/);
 assert.match(workspace, /fontSize=\{settings\.fontSize\}/);
@@ -106,12 +108,12 @@ assert.match(editor, /targetRole: targetRole \|\| null/);
 const builderRoute = fs.readFileSync(path.join(process.cwd(), "src/app/api/v1/resume-builder/route.ts"), "utf8");
 assert.match(builderRoute, /export const POST = withApiContract\(POSTHandler\)/);
 assert.match(builderRoute, /parseResumeTextDocument/);
-assert.match(builderRoute, /runResumeIntelligence/);
+assert.match(builderRoute, /analyzeResumeBuilderDocument/);
 assert.match(builderRoute, /resume_builder_analysis/);
 assert.match(builderRoute, /recommendations: intelligence\.recommendations/);
 
 const pdf = fs.readFileSync(path.join(process.cwd(), "src/lib/resume-pdf.tsx"), "utf8");
-assert.match(pdf, /if \(font === "verdanaSerif"\)/);
+assert.match(pdf, /font === "verdanaSerif"[\s\S]*Times-Roman/);
 assert.doesNotMatch(pdf, /font === "droid" \|\| font === "verdanaSerif"/);
 
 console.log("resume builder onboarding tests passed");

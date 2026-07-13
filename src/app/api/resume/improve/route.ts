@@ -7,6 +7,8 @@ import { MAX_TEXT_CHARS } from "@/lib/limits";
 import { withAiRequestContext } from "@/lib/llm";
 import { parseResumeImprovementRequest } from "@/lib/resume-improvement";
 import { handleResumeApiError, readResumeJson } from "@/lib/resume-api";
+import { getResumeBuilderEvidenceContext } from "@/lib/profile-sync-repository";
+import { recordResumeImprovementEvent } from "@/lib/resume-builder-repository";
 
 export const runtime = "nodejs";
 
@@ -25,13 +27,54 @@ async function POSTHandler(req: Request) {
     return handleResumeApiError(req, error);
   }
 
+  if (body?.mode === "decision") {
+    const resumeVersionId = typeof body.resumeVersionId === "string" && /^[0-9a-f-]{36}$/i.test(body.resumeVersionId) ? body.resumeVersionId : null;
+    const suggestionId = typeof body.suggestionId === "string" ? body.suggestionId.trim().slice(0, 160) : "";
+    const recommendationId = typeof body.recommendationId === "string" ? body.recommendationId.trim().slice(0, 120) : "";
+    const outcome = body.outcome === "accepted" || body.outcome === "rejected" ? body.outcome : null;
+    const evidenceClaimIds = Array.isArray(body.evidenceClaimIds) ? body.evidenceClaimIds.filter((id): id is string => typeof id === "string" && /^evidence_[0-9a-f]{8}$/.test(id)).slice(0, 12) : [];
+    if (!resumeVersionId || !suggestionId || !recommendationId || !outcome) return NextResponse.json({ error: "Improvement decision is incomplete." }, { status: 400 });
+    try {
+      await recordResumeImprovementEvent({ userId: gate.user.id, resumeVersionId, suggestionId, recommendationId, outcome, evidenceClaimIds });
+      return NextResponse.json({ recorded: true }, { status: 201 });
+    } catch (error) {
+      apiLogError(req, "resume_improve.decision_failed", error);
+      return NextResponse.json({ error: "The improvement decision could not be recorded." }, { status: 503 });
+    }
+  }
+
   if (body?.mode === "suggestion") {
     const parsed = parseResumeImprovementRequest(body);
     if (!parsed.value) return NextResponse.json({ error: parsed.error }, { status: 400 });
+    let request = parsed.value;
+    if (request.evidenceClaimIds.length) {
+      if (!request.profileVersionId || !request.resumeVersionId) return NextResponse.json({ error: "Evidence context is incomplete. Refresh the Builder and try again." }, { status: 409 });
+      try {
+        const context = await getResumeBuilderEvidenceContext(gate.user.id, request.profileVersionId);
+        if (!context || context.resumeVersionId !== request.resumeVersionId) return NextResponse.json({ error: "Evidence context is stale. Refresh your Career Profile before generating this fix." }, { status: 409 });
+        const requested = new Set(request.evidenceClaimIds);
+        const evidence = context.claims.filter((claim) => requested.has(claim.id));
+        if (evidence.length !== requested.size) return NextResponse.json({ error: "One or more evidence claims are unavailable." }, { status: 404 });
+        request = { ...request, evidence };
+      } catch (error) {
+        apiLogError(req, "resume_improve.evidence_failed", error);
+        return NextResponse.json({ error: "Career evidence is temporarily unavailable. Generate without evidence or try again." }, { status: 503 });
+      }
+    }
     const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "resume_optimize");
     if (limited) return limited;
     try {
-      const suggestion = await withAiRequestContext(gate.user.id, () => generateResumeImprovement(parsed.value!));
+      const suggestion = await withAiRequestContext(gate.user.id, () => generateResumeImprovement(request));
+      if (request.resumeVersionId) {
+        await recordResumeImprovementEvent({
+          userId: gate.user.id,
+          resumeVersionId: request.resumeVersionId,
+          suggestionId: suggestion.id,
+          recommendationId: request.recommendation.id,
+          outcome: suggestion.needsClarification ? "blocked" : "generated",
+          evidenceClaimIds: request.evidenceClaimIds,
+        }).catch((error) => apiLogError(req, "resume_improve.audit_failed", error));
+      }
       return NextResponse.json({ suggestion });
     } catch (error) {
       if (error instanceof AiBusyError) return NextResponse.json({ error: error.message }, { status: 503 });

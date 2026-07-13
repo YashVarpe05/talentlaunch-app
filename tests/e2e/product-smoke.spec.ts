@@ -50,10 +50,34 @@ test("primary workspaces do not overflow on mobile", async ({ page, context }) =
   await signInAsMockUser(context, "test_playwright_mobile_smoke");
   await page.setViewportSize({ width: 390, height: 844 });
 
-  for (const route of ["/dashboard/checker", "/dashboard/resume", "/dashboard/portfolio", "/dashboard/applications", "/dashboard/billing", "/dashboard/admin"]) {
+  for (const route of ["/dashboard", "/dashboard/checker", "/dashboard/resume", "/dashboard/portfolio", "/dashboard/applications", "/dashboard/billing", "/dashboard/admin"]) {
     await page.goto(route, { waitUntil: "domcontentloaded" });
     await expect(page.locator("main")).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
     expect(overflow, `${route} should not overflow horizontally`).toBe(false);
   }
+});
+
+test("dashboard shell exposes route context and accessible mobile navigation", async ({ page, context }) => {
+  await signInAsMockUser(context, "test_playwright_dashboard_shell");
+  await page.goto("/dashboard/resume", { waitUntil: "domcontentloaded" });
+
+  await expect(page.getByRole("banner")).toContainText("Career profile");
+  await expect(page.getByRole("banner")).toContainText("Resume");
+  await expect(page.getByRole("link", { name: "Resume", exact: true }).first()).toHaveAttribute("aria-current", "page");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForLoadState("load");
+  const trigger = page.getByRole("button", { name: "Open navigation menu" });
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const drawer = page.getByRole("dialog", { name: "Talent Launch navigation" });
+  await expect(drawer).toBeVisible();
+  expect(await drawer.evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThan(800);
+  const currentLink = drawer.getByRole("link", { name: "Resume", exact: true });
+  await expect(currentLink).toBeVisible();
+  await expect(currentLink).toHaveAttribute("aria-current", "page");
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(trigger).toBeFocused();
 });

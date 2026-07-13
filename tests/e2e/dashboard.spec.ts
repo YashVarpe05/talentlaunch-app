@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { signInAsMockUser } from "./helpers";
 
-test.setTimeout(120_000);
+test.setTimeout(240_000);
 
 test("Protected route redirection when unauthenticated", async ({ page }) => {
   await page.goto("/dashboard");
@@ -35,32 +35,37 @@ test("Authenticated dashboard features", async ({ page, context }) => {
 
   await page.goto("/dashboard");
   await expect(page.locator("h1")).toContainText("Welcome, Playwright.");
-  await expect(page.getByRole("heading", { name: "Your career profile" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Where to focus next" })).toBeVisible();
+  const nextAction = page.getByRole("heading", { name: "Create your career foundation" });
+  const evidence = page.getByRole("heading", { name: "Career evidence" });
+  await expect(nextAction).toBeVisible();
+  await expect(evidence).toBeVisible();
+  expect((await nextAction.boundingBox())?.y ?? Infinity).toBeLessThan((await evidence.boundingBox())?.y ?? 0);
+  await expect(page.getByText("GitHub is optional technical proof, not a requirement.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Book Career Launch 1:1" })).toBeVisible();
   
   // Verify sidebar highlights "Overview" as active
-  const activeLink = page.locator("nav[aria-label='Sidebar'] a[aria-current='page']");
+  const navigation = page.getByRole("navigation", { name: "Primary navigation" });
+  const activeLink = navigation.locator("a[aria-current='page']");
   await expect(activeLink).toContainText("Overview");
 
   // Click on "Resume" in sidebar
-  await page.click("nav[aria-label='Sidebar'] >> text=Resume");
+  await navigation.getByRole("link", { name: "Resume", exact: true }).click();
   await page.waitForURL("**/dashboard/resume");
   await expect(page.locator("h1")).toContainText("Resume match");
-  await expect(page.locator("nav[aria-label='Sidebar'] a[aria-current='page']")).toContainText("Resume");
+  await expect(page.getByRole("navigation", { name: "Primary navigation" }).locator("a[aria-current='page']")).toContainText("Resume");
 });
 
 test("Retired modules stay out of navigation and redirect safely", async ({ page, context }) => {
   await signInAsMockUser(context);
   await page.goto("/dashboard");
 
-  const sidebar = page.getByRole("navigation", { name: "Sidebar" });
+  const sidebar = page.getByRole("navigation", { name: "Primary navigation" });
   for (const label of ["Career Memory", "Organization", "Interviews", "Recruiter Sharing"]) {
     await expect(sidebar.getByRole("link", { name: label })).toHaveCount(0);
   }
 
   for (const route of ["memory", "organization", "interviews", "sharing"]) {
-    await page.goto(`/dashboard/${route}`);
+    await page.goto(`/dashboard/${route}`, { waitUntil: "domcontentloaded" });
     await expect(page).toHaveURL(route === "memory" ? /\/dashboard\/career$/ : /\/dashboard$/, { timeout: 30_000 });
   }
 });

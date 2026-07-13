@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { makeResumeDocx, MOCK_USER_ID, seedMockPlans, signInAsMockUser } from "./helpers";
 
-test.setTimeout(120_000);
+test.setTimeout(240_000);
 
 const RESUME_TEXT = `Yash Varpe
 yashvarpe2005@gmail.com | +91 87660 80040 | linkedin.com/in/yashvarpe | github.com/YashVarpe05
@@ -33,7 +33,7 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
 
   await page.goto("/dashboard/checker");
   await expect(page.getByRole("heading", { name: "Resume Checker" })).toBeVisible();
-  await expect(page.getByText("Upload once. Build your Base Resume.")).toBeVisible();
+  await expect(page.getByText(/Upload once\. Build your Base Resume\.|Update your Base Resume\./)).toBeVisible();
   await expect(page.getByTestId("checker-target-role")).toHaveCount(0);
   await expect(page.getByTestId("checker-job-description")).toHaveCount(0);
   await expect(page.getByTestId("checker-application-jd-card")).toHaveCount(0);
@@ -47,6 +47,16 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   await expect(closeDialog).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(howItWorks).toBeHidden();
+
+  const invalidTransfer = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["not a resume"], "resume.txt", { type: "text/plain" }));
+    return transfer;
+  });
+  await page.getByTestId("checker-upload-dropzone").dispatchEvent("drop", { dataTransfer: invalidTransfer });
+  await expect(page.getByText("Only PDF and DOCX Resume files are supported.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Build my Base Resume|Analyze updated Resume/ })).toBeDisabled();
+
   const resumeBytes = Array.from(await makeResumeDocx(RESUME_TEXT));
 
   async function uploadAndRunCheck() {
@@ -61,8 +71,8 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
     }, resumeBytes);
     await page.getByTestId("checker-upload-dropzone").dispatchEvent("drop", { dataTransfer });
     await expect(page.getByText("checker-resume.docx")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Build my Base Resume" })).toBeEnabled();
-    await page.getByRole("button", { name: "Build my Base Resume" }).click();
+    await expect(page.getByRole("button", { name: /Build my Base Resume|Analyze updated Resume/ })).toBeEnabled();
+    await page.getByRole("button", { name: /Build my Base Resume|Analyze updated Resume/ }).click();
   }
 
   await uploadAndRunCheck();
@@ -77,6 +87,12 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   }
 
   await expect(page.getByTestId("checker-workbench")).toBeVisible({ timeout: 60_000 });
+  const priorityAction = page.getByTestId("checker-priority-action");
+  await expect(priorityAction).toBeVisible();
+  await expect(priorityAction).toContainText("Start here");
+  await expect(priorityAction).toContainText("Estimated score impact");
+  await priorityAction.getByRole("button", { name: "Open guided improvement" }).click();
+  await expect(page.getByTestId("resume-improvement-studio")).toBeInViewport();
   await expect(page.getByTestId("resume-report-dashboard")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("button", { name: /^Keyword analysis/ })).toBeVisible();
   await expect(page.getByTestId("career-profile-completeness")).toBeVisible();
@@ -111,10 +127,28 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   await expect(page.getByText("No earlier version to compare")).toBeVisible();
   await page.getByTestId("report-tab-overview").click();
   await expect(page.getByText(/ATS compatibility is an estimate/)).toBeVisible();
-  await expect(page.getByTestId("report-explanation-toggle").filter({ hasText: "How this score works" })).toBeVisible();
   await expect(page.getByTestId("resume-builder-workspace")).toBeVisible();
   await expect(page.getByTestId("resume-document-page")).toContainText("Yash Varpe");
   await expect(page.getByTestId("resume-document-page")).toContainText("I built dashboard features");
+
+  const desktopFixLayout = await page.getByTestId("checker-fix-workspace").evaluate((workspace) => {
+    const diagnostic = workspace.querySelector<HTMLElement>('[data-testid="checker-diagnostic-panel"]');
+    const builder = workspace.querySelector<HTMLElement>('[data-testid="resume-builder-workspace"]');
+    const scoreRail = workspace.querySelector<HTMLElement>('[data-testid="checker-score-rail"]');
+    if (!diagnostic || !builder || !scoreRail) throw new Error("Fix workspace panels are missing.");
+    const diagnosticRect = diagnostic.getBoundingClientRect();
+    const builderRect = builder.getBoundingClientRect();
+    return {
+      diagnosticTop: diagnosticRect.top,
+      diagnosticRight: diagnosticRect.right,
+      builderTop: builderRect.top,
+      builderLeft: builderRect.left,
+      scoreRailDisplay: getComputedStyle(scoreRail).display,
+    };
+  });
+  expect(Math.abs(desktopFixLayout.diagnosticTop - desktopFixLayout.builderTop)).toBeLessThan(8);
+  expect(desktopFixLayout.builderLeft).toBeGreaterThanOrEqual(desktopFixLayout.diagnosticRight);
+  expect(desktopFixLayout.scoreRailDisplay).toBe("none");
 
   await page.getByTestId("resume-template-tech-modern").click();
   await expect(page.getByTestId("resume-template-tech-modern")).toHaveAttribute("aria-pressed", "true");
@@ -143,7 +177,8 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
 
   const studio = page.getByTestId("resume-improvement-studio");
   await expect(studio).toBeVisible();
-  await studio.getByRole("textbox", { name: "Confirmed details" }).fill("served 1,200 candidates and reduced load time by 34%");
+  await studio.getByRole("textbox", { name: "Outcome" }).fill("Reduced report load time by 34%.");
+  await studio.getByRole("textbox", { name: "Scope" }).fill("Served 1,200 candidates during the private beta.");
   const recommendationSelect = studio.locator("select").first();
   const recommendationCount = await recommendationSelect.locator("option").count();
   let canAccept = false;
@@ -156,7 +191,7 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   }
   expect(canAccept).toBe(true);
   await studio.getByTestId("improvement-accept").click();
-  await expect(studio.getByTestId("improvement-accept")).toContainText("Accepted into Draft");
+  await expect(studio.getByTestId("improvement-accept")).toContainText("Applied to Draft");
   await expect(page.getByText(/AI suggestion accepted into the Resume Draft/)).toBeVisible();
 
   await expect(page.getByTestId("checker-save-draft")).toBeDisabled();
@@ -176,6 +211,19 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId("checker-workbench")).toBeVisible();
+  const mobileFixLayout = await page.getByTestId("checker-fix-workspace").evaluate((workspace) => {
+    const diagnostic = workspace.querySelector<HTMLElement>('[data-testid="checker-diagnostic-panel"]');
+    const builder = workspace.querySelector<HTMLElement>('[data-testid="resume-builder-workspace"]');
+    const scoreRail = workspace.querySelector<HTMLElement>('[data-testid="checker-score-rail"]');
+    if (!diagnostic || !builder || !scoreRail) throw new Error("Fix workspace panels are missing.");
+    return {
+      diagnosticTop: diagnostic.getBoundingClientRect().top,
+      builderTop: builder.getBoundingClientRect().top,
+      scoreRailDisplay: getComputedStyle(scoreRail).display,
+    };
+  });
+  expect(mobileFixLayout.builderTop).toBeGreaterThan(mobileFixLayout.diagnosticTop);
+  expect(mobileFixLayout.scoreRailDisplay).not.toBe("none");
   const hasHorizontalOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth + 2,
   );

@@ -1,14 +1,15 @@
 import "server-only";
 import React from "react";
-import { marked } from "marked";
-import { Document, Font, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
+import { Document, Font, Link, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
+import { buildCanonicalResumeDocument, type CanonicalResumeDocument } from "./resume-foundation";
+import { buildResumeTemplateModel, type ResumeTemplateEntry } from "./resume-template-model";
 import {
-  DEFAULT_BUILDER_SETTINGS,
   getResumeTemplate,
+  getResumePrintLayout,
   normalizeBuilderSettings,
   type EditorBulletStyle,
-  type EditorDensity,
   type EditorContactAlignment,
+  type EditorDensity,
   type EditorFont,
   type EditorFontSize,
   type EditorHeadingCase,
@@ -20,10 +21,6 @@ import {
   type ResumePdfTemplate,
   type ResumeTemplateId,
 } from "./resume-templates";
-
-// Convert (edited) Markdown → a professional, ATS-safe PDF.
-// Same single-column rules as the DOCX exporter; built-in Helvetica only
-// (no font files to bundle — keeps the serverless bundle tiny).
 
 export type PdfTemplate = ResumePdfTemplate;
 export type ResumePdfOptions = {
@@ -48,6 +45,10 @@ export function parsePdfTemplate(raw: unknown): PdfTemplate {
   return raw === "modern" ? "modern" : "classic";
 }
 
+function oneOf<const T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value) ? value as T : undefined;
+}
+
 export function parseResumePdfOptions(raw: unknown): Partial<ResumePdfOptions> {
   if (!raw || typeof raw !== "object") return {};
   const input = raw as Record<string, unknown>;
@@ -64,7 +65,6 @@ export function parseResumePdfOptions(raw: unknown): Partial<ResumePdfOptions> {
   const rulePosition = oneOf(input.rulePosition, ["above", "below"]);
   const fontSize = oneOf(input.fontSize, ["small", "normal", "large"]);
   const contactAlignment = oneOf(input.contactAlignment, ["left", "center", "right"]);
-
   if (templateId) parsed.templateId = templateId;
   if (template) parsed.template = template;
   if (density) parsed.density = density;
@@ -81,119 +81,43 @@ export function parseResumePdfOptions(raw: unknown): Partial<ResumePdfOptions> {
   return parsed;
 }
 
-function oneOf<const T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
-  return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : undefined;
-}
-
 function resolvePdfOptions(input: PdfTemplate | ResumePdfOptions = "classic"): ResolvedPdfOptions {
   const partial = typeof input === "string" ? { template: input } : input;
   return normalizeBuilderSettings({
-    ...DEFAULT_BUILDER_SETTINGS,
     ...partial,
     pdfTemplate: partial.template ?? (partial as Partial<ResumeBuilderSettings>).pdfTemplate,
   });
 }
 
-// Resumes read badly with mid-word hyphenation — disable it globally.
 Font.registerHyphenationCallback((word) => [word]);
 
-type Block =
-  | { type: "name"; text: string }
-  | { type: "contact"; text: string }
-  | { type: "heading"; text: string }
-  | { type: "para"; text: string }
-  | { type: "bullet"; text: string; depth: number };
-
-const visibleLinks = (value: string) => value.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)/gi, "$1 ($2)");
-const stripInline = (s: string) => visibleLinks(s).replace(/[*_`]/g, "").replace(/\s*\n\s*/g, " ").trim();
-// Keep ** pairs (rendered bold below), drop other markdown markers.
-const normalize = (s: string) => visibleLinks(s).replace(/[_`]/g, "").replace(/\s*\n\s*/g, " ").trim();
-
-/** Flatten a (possibly nested) markdown list into bullet blocks with depth.
- *  LLM output regularly nests: project title bullet → achievement sub-bullets. */
-function pushListItems(list: { items: { text: string; tokens: unknown[] }[] }, depth: number, blocks: Block[]) {
-  for (const item of list.items) {
-    const nested = (item.tokens as { type: string }[]).filter((tk) => tk.type === "list");
-    // The item's own text = everything except nested lists.
-    const own = (item.tokens as { type: string; raw?: string; text?: string }[])
-      .filter((tk) => tk.type !== "list")
-      .map((tk) => tk.text ?? "")
-      .join(" ");
-    const text = normalize(own || item.text);
-    if (text) blocks.push({ type: "bullet", text, depth });
-    for (const tk of nested) {
-      pushListItems(tk as unknown as { items: { text: string; tokens: unknown[] }[] }, Math.min(depth + 1, 2), blocks);
-    }
-  }
+function fontFamilyFor(font: EditorFont) {
+  return font === "verdanaSerif"
+    ? { regular: "Times-Roman", bold: "Times-Bold", italic: "Times-Italic" }
+    : { regular: "Helvetica", bold: "Helvetica-Bold", italic: "Helvetica-Oblique" };
 }
 
-function toBlocks(markdown: string): Block[] {
-  const tokens = marked.lexer(markdown);
-  const blocks: Block[] = [];
-  let seenName = false;
-  let seenSection = false;
-
-  for (const t of tokens) {
-    if (t.type === "heading") {
-      if (t.depth === 1 && !seenName) {
-        blocks.push({ type: "name", text: stripInline(t.text) });
-        seenName = true;
-      } else {
-        blocks.push({ type: "heading", text: stripInline(t.text) });
-        seenSection = true;
-      }
-    } else if (t.type === "paragraph") {
-      // Paragraphs between the name and the first section heading are the
-      // contact line — styled smaller, like the header of a real resume.
-      blocks.push({ type: seenName && !seenSection ? "contact" : "para", text: normalize(t.text) });
-    } else if (t.type === "list") {
-      pushListItems(t as unknown as { items: { text: string; tokens: unknown[] }[] }, 0, blocks);
-    } else if (t.type !== "space" && "text" in t && typeof t.text === "string" && t.text.trim()) {
-      blocks.push({ type: "para", text: normalize(t.text) });
-    }
-  }
-  return blocks;
+function bulletGlyph(style: EditorBulletStyle, index: number) {
+  if (style === "decimal") return `${index + 1}.`;
+  if (style === "dash") return "-";
+  // Built-in PDF fonts reliably encode the standard bullet; geometric
+  // variants can turn into unrelated glyphs in ATS text extraction.
+  return "\u2022";
 }
 
-/** Render `**bold**` spans inside a react-pdf <Text>. */
-function inline(text: string, boldFamily: string): React.ReactNode[] {
-  return text.split(/\*\*(.+?)\*\*/g).map((part, i) =>
-    i % 2 === 1 ? (
-      <Text key={i} style={{ fontFamily: boldFamily }}>
-        {part}
-      </Text>
-    ) : (
-      part
-    ),
-  );
+function contactHref(value: string): string | null {
+  const clean = value.trim();
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return `mailto:${clean}`;
+  if (/^https?:\/\//i.test(clean)) return clean;
+  if (/^(?:www\.)?(?:linkedin\.com|github\.com)\//i.test(clean)) return `https://${clean.replace(/^www\./i, "")}`;
+  return null;
 }
 
-function fontFamilyFor(font: ResolvedPdfOptions["font"]) {
-  if (font === "verdanaSerif") {
-    return { regular: "Times-Roman", bold: "Times-Bold" };
-  }
-  return { regular: "Helvetica", bold: "Helvetica-Bold" };
-}
-
-function pagePaddingFor(options: ResolvedPdfOptions) {
-  const densityOffset = options.density === "compact" ? -6 : options.density === "spacious" ? 6 : 0;
-  const vertical = (options.margin === "narrow" ? 34 : options.margin === "wide" ? 50 : 42) + densityOffset;
-  const horizontal = options.margin === "narrow" ? 36 : options.margin === "wide" ? 60 : 48;
-  return { vertical, horizontal };
-}
-
-function lineHeightFor(lineHeight: ResolvedPdfOptions["lineHeight"]) {
-  if (lineHeight === "tight") return 1.18;
-  if (lineHeight === "relaxed") return 1.5;
-  return 1.35;
-}
-
-function bulletGlyphFor(style: ResolvedPdfOptions["bulletStyle"], depth: number, index?: number) {
-  if (style === "decimal" && depth === 0 && index) return `${index}.`;
-  if (style === "square") return "▪";
-  if (style === "circle") return "◦";
-  if (style === "dash" || depth > 0) return "-";
-  return "•";
+function ContactLine({ values, style }: { values: string[]; style: ReturnType<typeof makeStyles>["contact"] | ReturnType<typeof makeStyles>["links"] }) {
+  return <Text style={style}>{values.map((value, index) => {
+    const href = contactHref(value);
+    return <React.Fragment key={`${value}-${index}`}>{index > 0 ? " | " : ""}{href ? <Link src={href}>{value}</Link> : value}</React.Fragment>;
+  })}</Text>;
 }
 
 function makeStyles(options: ResolvedPdfOptions) {
@@ -201,136 +125,107 @@ function makeStyles(options: ResolvedPdfOptions) {
   const modern = options.pdfTemplate === "modern";
   const accent = options.accentColor ?? template.accent;
   const font = fontFamilyFor(options.font);
-  const padding = pagePaddingFor(options);
-  const lineHeight = lineHeightFor(options.lineHeight);
-  const baseSize = options.fontSize === "small" ? 9.5 : options.fontSize === "large" ? 10.75 : 10;
-  const sectionSpacing = options.density === "compact" ? 9 : options.density === "spacious" ? 15 : 12;
-  const rowSpacing = options.density === "compact" ? 1.5 : options.density === "spacious" ? 3.5 : 2.5;
-  const headingRule =
-    options.headingStyle === "shaded"
-      ? {
-          backgroundColor: "#d7d7d7",
-          borderBottomWidth: 0,
-          borderTopWidth: 0,
-          paddingHorizontal: 6,
-          paddingTop: 2,
-          paddingBottom: 2,
-        }
-      : options.rulePosition === "above"
-        ? { borderTopWidth: 0.75, borderBottomWidth: 0, paddingTop: 2, paddingBottom: 1 }
-        : { borderTopWidth: 0, borderBottomWidth: 0.75, paddingTop: 0, paddingBottom: 2 };
+  const layout = getResumePrintLayout(options);
+  const baseSize = layout.bodyFontSize;
+  const ruledAbove = options.headingStyle === "ruled" && options.rulePosition === "above";
+  const ruledBelow = options.headingStyle === "ruled" && options.rulePosition === "below";
   return StyleSheet.create({
-    // No page-level lineHeight: react-pdf inherits it as a *computed* value
-    // (body-size line box), which makes the large name overlap the contact
-    // line — each text style sets its own multiplier instead.
-    page: {
-      fontFamily: font.regular,
-      fontSize: baseSize,
-      color: "#141414",
-      paddingVertical: padding.vertical,
-      paddingHorizontal: padding.horizontal,
-    },
-    name: {
-      fontFamily: font.bold,
-      fontSize: modern ? baseSize + 11 : baseSize + 8,
-      lineHeight: 1.15,
-      textAlign: options.contactAlignment,
-      color: modern ? accent : "#141414",
-      marginBottom: 3,
-    },
-    nameRule: {
-      borderBottomWidth: modern ? 2 : 0,
-      borderBottomColor: accent,
-      marginBottom: 6,
-      paddingBottom: modern ? 4 : 0,
-    },
-    contact: {
-      fontSize: 9,
-      lineHeight: 1.4,
-      color: "#444444",
-      textAlign: options.contactAlignment,
-      marginBottom: 1,
-    },
-    heading: {
+    page: { fontFamily: font.regular, fontSize: baseSize, color: "#15171a", paddingVertical: layout.paddingVertical, paddingHorizontal: layout.paddingHorizontal },
+    header: { borderBottomWidth: modern ? 2 : 0.8, borderBottomColor: modern ? accent : "#30343b", paddingBottom: 7, textAlign: options.contactAlignment },
+    name: { fontFamily: font.bold, fontSize: modern ? baseSize + 10 : baseSize + 8, lineHeight: 1.1, color: modern ? accent : "#101216" },
+    headline: { fontFamily: font.bold, fontSize: baseSize + 1, lineHeight: 1.25, marginTop: 3 },
+    contact: { fontSize: Math.max(8.2, baseSize - 1), lineHeight: 1.35, color: "#4b5563", marginTop: 3 },
+    section: { marginTop: layout.sectionGap },
+    sectionHeading: {
       fontFamily: font.bold,
       fontSize: baseSize + 0.5,
       lineHeight: 1.2,
-      textTransform: options.headingCase === "uppercase" ? ("uppercase" as const) : ("none" as const),
-      letterSpacing: 0.8,
-      color: options.headingStyle === "shaded" ? "#222222" : modern ? accent : "#141414",
-      borderTopColor: modern ? accent : "#3a3a3a",
-      borderBottomColor: modern ? accent : "#3a3a3a",
-      ...headingRule,
-      marginTop: sectionSpacing,
+      textTransform: options.headingCase === "uppercase" ? "uppercase" : "none",
+      color: options.headingStyle === "shaded" ? "#20242a" : modern ? accent : "#17191d",
+      backgroundColor: options.headingStyle === "shaded" ? "#e9edf2" : undefined,
+      borderTopWidth: ruledAbove ? 0.75 : 0,
+      borderBottomWidth: ruledBelow ? 0.75 : 0,
+      borderColor: modern ? accent : "#30343b",
+      paddingTop: options.headingStyle === "shaded" || ruledAbove ? 2 : 0,
+      paddingBottom: options.headingStyle === "shaded" || ruledBelow ? 2 : 0,
+      paddingHorizontal: options.headingStyle === "shaded" ? 5 : 0,
       marginBottom: 5,
     },
-    para: { lineHeight, marginBottom: rowSpacing + 0.5 },
-    bulletRow: { flexDirection: "row" as const, marginBottom: rowSpacing, paddingRight: 6 },
-    bulletGlyph: { width: 16, lineHeight, color: modern ? accent : "#141414" },
-    bulletText: { flex: 1, lineHeight },
-    bold: { fontFamily: font.bold },
+    entry: { marginBottom: layout.entryGap },
+    entryHeading: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
+    entryTitle: { flex: 1, paddingRight: 10, lineHeight: layout.lineHeight },
+    primary: { fontFamily: font.bold },
+    secondary: { color: "#30343b" },
+    meta: { fontFamily: font.italic, fontSize: baseSize - 0.5, lineHeight: layout.lineHeight },
+    detail: { lineHeight: layout.lineHeight, marginTop: 1.5 },
+    tags: { lineHeight: layout.lineHeight, marginTop: 1.5 },
+    links: { color: modern ? accent : "#1d4ed8", lineHeight: layout.lineHeight, marginTop: 1.5, textDecoration: "underline" },
+    bullets: { marginTop: 2 },
+    bullet: { flexDirection: "row", paddingRight: 4, marginBottom: options.density === "compact" ? 1.2 : 2 },
+    bulletGlyph: { width: 14, lineHeight: layout.lineHeight, color: modern ? accent : "#15171a" },
+    bulletText: { flex: 1, lineHeight: layout.lineHeight },
   });
 }
 
-function ResumePdf({ blocks, options }: { blocks: Block[]; options: ResolvedPdfOptions }) {
-  const s = makeStyles(options);
-  const font = fontFamilyFor(options.font);
-  // Group the header (name + contact lines) so the modern accent rule sits
-  // under the whole block.
-  const headerEnd = blocks.findIndex((b) => b.type !== "name" && b.type !== "contact");
-  const header = headerEnd === -1 ? blocks : blocks.slice(0, headerEnd);
-  const body = headerEnd === -1 ? [] : blocks.slice(headerEnd);
-  let topBulletIndex = 0;
+function Entry({ entry, styles, options }: { entry: ResumeTemplateEntry; styles: ReturnType<typeof makeStyles>; options: ResolvedPdfOptions }) {
+  return (
+    <View style={styles.entry}>
+      {(entry.primary || entry.secondary || entry.meta) && (
+        <View style={styles.entryHeading}>
+          <Text style={styles.entryTitle}>
+            {entry.primary && <Text style={styles.primary}>{entry.primary}</Text>}
+            {entry.secondary && <Text style={styles.secondary}>{entry.primary ? `  ${entry.secondary}` : entry.secondary}</Text>}
+          </Text>
+          {entry.meta && <Text style={styles.meta}>{entry.meta}</Text>}
+        </View>
+      )}
+      {entry.detail && <Text style={styles.detail}>{entry.detail}</Text>}
+      {entry.tags.length > 0 && <Text style={styles.tags}><Text style={styles.primary}>Technologies: </Text>{entry.tags.join(", ")}</Text>}
+      {entry.links.length > 0 && <ContactLine values={entry.links} style={styles.links} />}
+      {entry.bullets.length > 0 && <View style={styles.bullets}>{entry.bullets.map((bullet, bulletIndex) => (
+        <View key={`${entry.id}-${bulletIndex}`} style={styles.bullet} wrap={false}>
+          <Text style={styles.bulletGlyph}>{bulletGlyph(options.bulletStyle, bulletIndex)}</Text>
+          <Text style={styles.bulletText}>{bullet}</Text>
+        </View>
+      ))}</View>}
+    </View>
+  );
+}
 
+function ResumePdf({ document, options }: { document: CanonicalResumeDocument; options: ResolvedPdfOptions }) {
+  const model = buildResumeTemplateModel(document);
+  const styles = makeStyles(options);
   return (
     <Document>
-      <Page size="A4" style={s.page}>
-        <View style={s.nameRule}>
-          {header.map((b, i) =>
-            b.type === "name" ? (
-              <Text key={i} style={s.name}>
-                {b.text}
-              </Text>
-            ) : (
-              <Text key={i} style={s.contact}>
-                {stripInline(b.text)}
-              </Text>
-            ),
-          )}
+      <Page size="A4" style={styles.page}>
+        <View style={styles.header}>
+          <Text style={styles.name}>{model.name}</Text>
+          {model.headline && <Text style={styles.headline}>{model.headline}</Text>}
+          {model.contact.length > 0 && <ContactLine values={model.contact} style={styles.contact} />}
         </View>
-        {body.map((b, i) => {
-          if (b.type === "heading") {
-            return (
-              <Text key={i} style={s.heading}>
-                {b.text}
-              </Text>
-            );
-          }
-          if (b.type === "bullet") {
-            const bulletIndex = b.depth === 0 ? ++topBulletIndex : undefined;
-            return (
-              <View key={i} style={[s.bulletRow, { paddingLeft: b.depth * 14 }]} wrap={false}>
-                <Text style={s.bulletGlyph}>{bulletGlyphFor(options.bulletStyle, b.depth, bulletIndex)}</Text>
-                <Text style={s.bulletText}>{inline(b.text, font.bold)}</Text>
-              </View>
-            );
-          }
-          return (
-            <Text key={i} style={s.para}>
-              {inline(b.text, font.bold)}
-            </Text>
-          );
-        })}
+        {model.sections.map((section) => (
+          <React.Fragment key={section.id}>
+            <Text style={[styles.section, styles.sectionHeading]} minPresenceAhead={72}>{section.heading}</Text>
+            {section.entries.map((entry) => <Entry key={entry.id} entry={entry} styles={styles} options={options} />)}
+          </React.Fragment>
+        ))}
       </Page>
     </Document>
   );
+}
+
+export async function resumeDocumentToPdf(
+  document: CanonicalResumeDocument,
+  options: PdfTemplate | ResumePdfOptions = "classic",
+): Promise<Buffer> {
+  const buffer = await renderToBuffer(<ResumePdf document={document} options={resolvePdfOptions(options)} />);
+  return Buffer.from(buffer);
 }
 
 export async function markdownToPdf(
   markdown: string,
   options: PdfTemplate | ResumePdfOptions = "classic",
 ): Promise<Buffer> {
-  const resolved = resolvePdfOptions(options);
-  const buffer = await renderToBuffer(<ResumePdf blocks={toBlocks(markdown)} options={resolved} />);
-  return Buffer.from(buffer);
+  const document = buildCanonicalResumeDocument(markdown, { source: "builder" }).document;
+  return resumeDocumentToPdf(document, options);
 }

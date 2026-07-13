@@ -1,12 +1,15 @@
 import { withApiContract } from "@/lib/api-contract";
 import { discardResumeBuilderDraft, getResumeBuilderState, ResumeBuilderError, saveResumeBuilderDraft } from "@/lib/resume-builder-repository";
-import { runResumeIntelligence } from "@/lib/resume-intelligence";
 import { parseResumeTextDocument } from "@/lib/resume-parser";
+import { verifyResumeExport, verifyResumeExports } from "@/lib/resume-export-verification";
 import { normalizeTargetRole } from "@/lib/resume-checker";
 import { readResumeJson, resumeData, resumeProblem } from "@/lib/resume-api";
 import { getAuthUserId } from "@/lib/server-auth";
 import { enforceFixedWindowLimit } from "@/lib/usage";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
+import { normalizeCanonicalResumeDocument } from "@/lib/resume-foundation";
+import { normalizeBuilderSettings } from "@/lib/resume-templates";
+import { analyzeResumeBuilderDocument } from "@/lib/resume-builder-analysis";
 
 export const runtime = "nodejs";
 
@@ -31,6 +34,11 @@ async function PUTHandler(request: Request) {
       baseVersionId: typeof body.baseVersionId === "string" ? body.baseVersionId : "",
       title: typeof body.title === "string" ? body.title : "Resume Draft",
       markdown: typeof body.markdown === "string" ? body.markdown : "",
+      document: body.document,
+      source: body.source === "document" ? "document" : "markdown",
+      expectedRevision: Number.isInteger(body.expectedRevision) ? Number(body.expectedRevision) : null,
+      activeVariantId: body.activeVariantId,
+      targetRole: body.targetRole,
       settings: body.settings,
       hiddenSections: body.hiddenSections,
     }));
@@ -40,20 +48,44 @@ async function PUTHandler(request: Request) {
 async function POSTHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to analyze a Resume Draft.");
-  const limited = await enforceFixedWindowLimit(userId, "resume_builder_analysis", 120, 600);
-  if (limited) return limited;
   try {
-    const body = await readResumeJson(request, MAX_TEXT_CHARS + 4_096);
+    const body = await readResumeJson(request, 300_000);
+    if (body.mode === "verify_export" || body.mode === "verify_exports") {
+      const limited = await enforceFixedWindowLimit(userId, "resume_builder_export_verify", 10, 600);
+      if (limited) return limited;
+      let document;
+      try {
+        document = normalizeCanonicalResumeDocument(body.document);
+      } catch {
+        return resumeProblem(request, 400, "DOCUMENT_SCHEMA_INVALID", "The Resume Draft must match the canonical Resume JSON before export verification.");
+      }
+      const settings = normalizeBuilderSettings(body.settings);
+      const verificationInput = {
+        document,
+        settings,
+        targetRole: normalizeTargetRole(typeof body.targetRole === "string" ? body.targetRole : null),
+      };
+      const verification = body.mode === "verify_exports"
+        ? await verifyResumeExports(verificationInput)
+        : await verifyResumeExport(verificationInput);
+      return resumeData(request, verification);
+    }
+    const limited = await enforceFixedWindowLimit(userId, "resume_builder_analysis", 120, 600);
+    if (limited) return limited;
     const markdown = typeof body.markdown === "string" ? body.markdown.replace(/\r\n/g, "\n").trim() : "";
+    const jobDescription = typeof body.jobDescription === "string" ? body.jobDescription.replace(/\r\n/g, "\n").trim() : "";
     if (markdown.length < 50) return resumeProblem(request, 400, "DRAFT_INVALID", "Add more Resume content before running analysis.");
     if (markdown.length > MAX_TEXT_CHARS) return resumeProblem(request, 413, "UPLOAD_TOO_LARGE", "The Resume Draft is too large to analyze.");
+    if (jobDescription.length > MAX_TEXT_CHARS) return resumeProblem(request, 413, "UPLOAD_TOO_LARGE", "The selected job description is too large to analyze.");
     const parserResult = parseResumeTextDocument(markdown, { source: "builder" });
     if (parserResult.validation.status === "failed") {
       return resumeProblem(request, 422, "DOCUMENT_SCHEMA_INVALID", parserResult.validation.issues.find((issue) => issue.severity === "error")?.message ?? "The Resume Draft could not be normalized safely.");
     }
-    const intelligence = runResumeIntelligence({
+    const normalizedTargetRole = normalizeTargetRole(typeof body.targetRole === "string" ? body.targetRole : null);
+    const { intelligence, jobMatch, tailoringRecommendations } = analyzeResumeBuilderDocument({
       parserResult,
-      targetRole: normalizeTargetRole(typeof body.targetRole === "string" ? body.targetRole : null),
+      targetRole: normalizedTargetRole,
+      jobDescription: jobDescription || null,
     });
     return resumeData(request, {
       overallScore: intelligence.overallScore,
@@ -62,6 +94,8 @@ async function POSTHandler(request: Request) {
       recommendations: intelligence.recommendations,
       confidence: intelligence.confidence.overall,
       analyzedAt: intelligence.methodology.generatedAt,
+      jobMatch,
+      tailoringRecommendations,
     });
   } catch (error) {
     return failure(request, error);

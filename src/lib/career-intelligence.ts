@@ -3,7 +3,7 @@ import type { CanonicalDateRange, CanonicalResumeDocument } from "./resume-found
 import type { ResumeIntelligenceReport } from "./resume-intelligence-types";
 import { RESUME_SKILL_NAMES, resumeSkillCategory } from "./resume-skill-taxonomy";
 import { textHasSkill } from "./skill-match";
-import { normalizeCareerTargetRole } from "./career-roles";
+import { getCareerRoleProfile, normalizeCareerTargetRole, type CareerRoleProfile } from "./career-roles";
 import { normalizeLinkedInIntelligenceProjection } from "./linkedin-intelligence";
 import type { PortfolioIntelligence } from "./portfolio-intelligence";
 
@@ -146,35 +146,6 @@ export type CareerIntelligenceReport = {
   limitations: string[];
 };
 
-type RoleSkill = { name: string; priority: "core" | "supporting" | "emerging" };
-type RoleProfile = { label: string; skills: RoleSkill[]; certifications: Array<{ title: string; href: string }> };
-
-const role = (label: string, core: string[], supporting: string[], emerging: string[] = [], certifications: RoleProfile["certifications"] = []): RoleProfile => ({
-  label,
-  skills: [
-    ...core.map((name) => ({ name, priority: "core" as const })),
-    ...supporting.map((name) => ({ name, priority: "supporting" as const })),
-    ...emerging.map((name) => ({ name, priority: "emerging" as const })),
-  ],
-  certifications,
-});
-
-const ROLE_PROFILES: Record<string, RoleProfile> = Object.fromEntries([
-  role("Frontend Developer", ["JavaScript", "React", "HTML", "CSS"], ["TypeScript", "REST APIs", "Web Accessibility", "Unit Testing", "Git"], ["Next.js"]),
-  role("Backend Developer", ["REST APIs", "SQL", "Database Design", "Git"], ["Node.js", "Docker", "Unit Testing", "System Design", "Security"], ["Microservices"]),
-  role("Full Stack Developer", ["JavaScript", "React", "REST APIs", "SQL"], ["TypeScript", "Node.js", "Database Design", "Git", "Unit Testing", "Docker"], ["Next.js"]),
-  role("AI Engineer", ["Python", "Machine Learning", "LLM", "Data Analysis"], ["RAG", "FastAPI", "Docker", "MLOps", "PyTorch"], ["Hugging Face"]),
-  role("Machine Learning Engineer", ["Python", "Machine Learning", "Statistics", "Data Structures"], ["PyTorch", "TensorFlow", "Feature Engineering", "MLOps", "Docker"], ["Deep Learning"]),
-  role("Data Scientist", ["Python", "Statistics", "Data Analysis", "SQL"], ["pandas", "NumPy", "Data Visualization", "Machine Learning", "A/B Testing"], ["Data Engineering"]),
-  role("DevOps Engineer", ["Linux", "Docker", "CI/CD", "Git"], ["Kubernetes", "Terraform", "AWS", "Monitoring", "Security"], ["Site Reliability"], [{ title: "Cloud and DevOps certification paths", href: "https://aws.amazon.com/certification/" }]),
-  role("Cloud Engineer", ["AWS", "Linux", "Networking", "Security"], ["Docker", "Terraform", "Kubernetes", "Serverless", "Monitoring"], ["Site Reliability"], [{ title: "Cloud certification paths", href: "https://cloud.google.com/learn/certification" }]),
-  role("Android Developer", ["Kotlin", "Android", "Git"], ["Jetpack Compose", "REST APIs", "Unit Testing", "Database Design"], ["Firebase"]),
-  role("Cybersecurity Engineer", ["Security", "Linux", "Computer Networks"], ["Python", "Cryptography", "Cloud", "Testing", "Git"], ["DevOps"], [{ title: "Security certification paths", href: "https://www.comptia.org/certifications/security" }]),
-  role("Product Manager", ["Communication", "Data Analysis", "Agile"], ["A/B Testing", "Jira", "Leadership", "User Research"], ["AI"]),
-  role("UI/UX Designer", ["Figma", "UI/UX", "Communication"], ["Web Accessibility", "User Research", "Responsive Design", "HTML", "CSS"], ["Data Visualization"]),
-  role("Research Engineer", ["Python", "Research", "Statistics"], ["Machine Learning", "Data Analysis", "Technical Writing", "Git"], ["Deep Learning"]),
-].map((profile) => [profile.label.toLowerCase(), profile]));
-
 const EXTRA_SKILLS = ["Communication", "Leadership", "User Research", "UI/UX", "Research", "Technical Writing", "Networking", "Cloud", "Monitoring", "AI"];
 const ALL_SKILLS = [...new Set([...RESUME_SKILL_NAMES, ...EXTRA_SKILLS])];
 
@@ -202,11 +173,19 @@ function hash(value: unknown): string { return createHash("sha256").update(JSON.
 function unique(values: string[]): string[] { return [...new Set(values.map((value) => value.trim()).filter(Boolean))]; }
 function record(value: unknown): Record<string, unknown> { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
 
-function roleProfile(targetRole: string, document: CanonicalResumeDocument): RoleProfile {
-  const known = ROLE_PROFILES[targetRole.toLowerCase()];
+function roleProfile(targetRole: string, document: CanonicalResumeDocument): CareerRoleProfile {
+  const known = getCareerRoleProfile(targetRole);
   if (known) return known;
   const current = (document.skills ?? []).slice(0, 6).map((skill) => skill.displayName);
-  return role(targetRole, current.slice(0, 3), [...current.slice(3), "Communication", "Git"]);
+  return {
+    label: targetRole,
+    skills: [
+      ...current.slice(0, 3).map((name) => ({ name, priority: "core" as const })),
+      ...[...current.slice(3), "Communication", "Git"].map((name) => ({ name, priority: "supporting" as const })),
+    ],
+    responsibilities: [],
+    certifications: [],
+  };
 }
 
 function category(name: string): CareerSkillCategory {
@@ -273,7 +252,7 @@ function inferStage(document: CanonicalResumeDocument, now: Date): { stage: Care
   return { stage: "junior", confidence: 0.78, currentPosition: currentRole };
 }
 
-function skillGraph(input: CareerIntelligenceInput, profile: RoleProfile, now: Date): CareerSkill[] {
+function skillGraph(input: CareerIntelligenceInput, profile: CareerRoleProfile, now: Date): CareerSkill[] {
   const document = input.document;
   const resumeText = document.sections.flatMap((section) => section.items.map((item) => item.text)).join("\n");
   const linkedInText = JSON.stringify(input.linkedinScan ?? {}).slice(0, 20_000);
@@ -340,7 +319,7 @@ function skillGraph(input: CareerIntelligenceInput, profile: RoleProfile, now: D
   }).sort((left, right) => right.evidenceScore - left.evidenceScore || left.name.localeCompare(right.name));
 }
 
-function buildGaps(skills: CareerSkill[], profile: RoleProfile): CareerSkillGap[] {
+function buildGaps(skills: CareerSkill[], profile: CareerRoleProfile): CareerSkillGap[] {
   const byName = new Map(skills.map((skill) => [skill.name.toLowerCase(), skill]));
   const gaps: CareerSkillGap[] = [];
   for (const expected of profile.skills) {
@@ -407,7 +386,7 @@ function completeness(input: CareerIntelligenceInput): CareerIntelligenceReport[
   return rows.map((item) => ({ ...item, score: round(item.score) }));
 }
 
-function recommendations(input: CareerIntelligenceInput, profile: RoleProfile, gaps: CareerSkillGap[]): CareerRecommendation[] {
+function recommendations(input: CareerIntelligenceInput, profile: CareerRoleProfile, gaps: CareerSkillGap[]): CareerRecommendation[] {
   const items: CareerRecommendation[] = gaps.slice(0, 5).map((gap, index) => ({
     id: `learning-${gap.id}`,
     kind: "learning",

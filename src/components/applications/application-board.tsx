@@ -1,16 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ApplicationKit, InterviewPrep, InterviewQuestion } from "@/lib/ai";
 import type { Application, ApplicationAttachment, ApplicationCompany, ApplicationEvent, ApplicationFollowUp } from "@/lib/applications";
 import type { ApplicationAnalytics, ApplicationStage } from "@/lib/application-intelligence";
+import { normalizeApplicationResumeArtifact } from "@/lib/application-resume-artifacts";
+import { readResumeVariantMetrics, resumeVariantFreshnessMessages } from "@/lib/resume-variants";
+import type { ResumeVariantSummary } from "@/lib/resume-builder-repository";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
-import { Activity, BellRing, Building2, CalendarClock, ChartNoAxesCombined, CircleCheck, Gauge, Plus, RefreshCw, Search, Sparkles } from "lucide-react";
+import { Activity, BellRing, Building2, CalendarClock, ChartNoAxesCombined, CircleCheck, Download, FileCheck2, Gauge, LoaderCircle, Plus, RefreshCw, Search, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Label, Select } from "@/components/ui/form";
 import { Progress } from "@/components/ui/feedback";
+import { Dialog } from "@/components/ui/dialog";
 
 const COLUMNS: { id: Application["status"]; label: string; hint: string }[] = [
   { id: "saved", label: "Saved", hint: "JDs you're targeting" },
@@ -32,14 +36,18 @@ export function ApplicationBoard({
   initialFollowUps,
   initialCompanies,
   initialAnalytics,
+  initialResumeVariants,
   canKit,
+  canExport,
 }: {
   initialApplications: Application[];
   initialStages: ApplicationStage[];
   initialFollowUps: ApplicationFollowUp[];
   initialCompanies: ApplicationCompany[];
   initialAnalytics: ApplicationAnalytics;
+  initialResumeVariants: ResumeVariantSummary[];
   canKit: boolean;
+  canExport: boolean;
 }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [apps, setApps] = useState<Application[]>(initialApplications);
@@ -171,6 +179,8 @@ export function ApplicationBoard({
           key={selected.id}
           app={selected}
           canKit={canKit}
+          canExport={canExport}
+          resumeVariant={initialResumeVariants.find((variant) => variant.id === selected.resume_variant_id) ?? null}
           onUpdated={upsert}
           onDelete={() => remove(selected)}
           followUps={followUps.filter((item) => item.applicationId === selected.id)}
@@ -419,9 +429,124 @@ function AddForm({
   );
 }
 
+function ApplicationResumeHandoff({ app, canExport, resumeVariant, events, onTimelineChanged }: { app: Application; canExport: boolean; resumeVariant: ResumeVariantSummary | null; events: ApplicationEvent[]; onTimelineChanged: () => Promise<void> }) {
+  const { authenticatedFetch } = useAuthenticatedFetch();
+  const [busy, setBusy] = useState<"open" | "pdf" | "docx" | "submit" | null>(null);
+  const [message, setMessage] = useState("");
+  const [confirmingSubmission, setConfirmingSubmission] = useState(false);
+  const metrics = readResumeVariantMetrics(app.tailoring_report);
+  const qualityScore = metrics.resumeQualityScore ?? app.ats_score;
+  const jobFitScore = metrics.jobFitScore ?? app.match_score;
+  const freshness = resumeVariant?.freshness ?? { status: "unknown" as const, reasons: ["verification_context_missing" as const] };
+  const isCurrent = freshness.status === "current";
+  const canDownload = isCurrent && metrics.exportCertified;
+  const latestExport = useMemo(() => events
+    .filter((event) => event.type === "resume_exported")
+    .map((event) => ({ event, artifact: normalizeApplicationResumeArtifact(event.metadata) }))
+    .find((item) => item.artifact?.variantId === app.resume_variant_id && item.artifact.applicationId === app.id) ?? null, [app.id, app.resume_variant_id, events]);
+  const confirmedSubmission = useMemo(() => latestExport ? events.find((event) => event.type === "resume_submitted" && event.metadata.exportEventId === latestExport.event.id) ?? null : null, [events, latestExport]);
+
+  if (!app.resume_variant_id) {
+    return <section className="mt-5 flex flex-col gap-3 border-y border-ui py-4 sm:flex-row sm:items-center sm:justify-between" aria-labelledby="application-resume">
+      <div><h3 id="application-resume" className="text-sm font-medium">Application resume</h3><p className="mt-1 text-xs text-subtle">Create a role-specific Resume Variant from this saved job description.</p></div>
+      <Link href="/dashboard/builder" className="inline-flex h-9 items-center justify-center rounded-md border border-brand/30 bg-brand/10 px-3 text-xs font-medium text-brand-light">Open Resume Builder</Link>
+    </section>;
+  }
+
+  async function openInBuilder() {
+    setBusy("open"); setMessage("");
+    try {
+      const response = await authenticatedFetch(`/api/v1/resume-variants/${app.resume_variant_id}/restore`, { method: "POST" });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.detail ?? payload.error ?? "The linked Resume Variant could not be opened.");
+      }
+      window.location.assign("/dashboard/builder");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The linked Resume Variant could not be opened.");
+      setBusy(null);
+    }
+  }
+
+  async function download(format: "pdf" | "docx") {
+    if (!canExport) { setMessage("Resume downloads require a configured paid plan."); return; }
+    setBusy(format); setMessage("");
+    try {
+      const response = await authenticatedFetch(`/api/v1/resume-variants/${app.resume_variant_id}/export?format=${format}`, { method: "POST" });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.detail ?? payload.error ?? "The certified Resume Variant could not be downloaded.");
+      }
+      const disposition = response.headers.get("Content-Disposition") ?? "";
+      const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] ?? `${app.company}_${app.role_title}_Resume.${format}`.replace(/[^\w.-]+/g, "_");
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+      await onTimelineChanged();
+      setMessage(`Certified ${format.toUpperCase()} exported and recorded in the application timeline.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The certified Resume Variant could not be downloaded.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function confirmSubmission() {
+    if (!latestExport) return;
+    setBusy("submit"); setMessage("");
+    try {
+      const response = await authenticatedFetch(`/api/applications/${app.id}/events`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "resume_submitted", exportEventId: latestExport.event.id }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error ?? "The Resume submission could not be confirmed.");
+      setConfirmingSubmission(false);
+      await onTimelineChanged();
+      setMessage("Resume submission confirmed. The exact exported artifact is now in the timeline.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The Resume submission could not be confirmed.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return <><section className="mt-5 border-y border-ui py-4" aria-labelledby="application-resume">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><div className="flex items-center gap-2"><FileCheck2 className={`h-4 w-4 ${canDownload ? "text-success-light" : "text-warning-light"}`} aria-hidden="true" /><h3 id="application-resume" className="text-sm font-medium">Application resume</h3></div><p className="mt-1 text-xs text-subtle">The exact Resume Variant linked to this application.</p></div>
+      <span className={`rounded border px-2 py-1 text-[10px] font-medium ${canDownload ? "border-success/25 text-success-light" : "border-warning/25 text-warning-light"}`}>{!isCurrent ? "Update required" : metrics.verified90Plus ? "90+ verified" : metrics.exportCertified ? "PDF and DOCX verified" : "Verification required"}</span>
+    </div>
+    <div className="mt-3 grid max-w-sm grid-cols-2 gap-3 text-xs"><div className="border-l border-ui pl-3"><p className="text-subtle">Resume quality</p><p className="mt-1 font-semibold tabular-nums">{qualityScore == null ? "--" : `${Math.round(qualityScore)}/100`}</p></div><div className="border-l border-ui pl-3"><p className="text-subtle">Job fit</p><p className="mt-1 font-semibold tabular-nums">{jobFitScore == null ? "--" : `${Math.round(jobFitScore)}/100`}</p></div></div>
+    <div className="mt-3 border-l border-ui pl-3 text-xs">
+      <p className="text-subtle">Submission artifact</p>
+      {latestExport?.artifact ? <p className="mt-1 text-foreground/80"><span className="font-medium">{latestExport.artifact.format.toUpperCase()}</span> exported {new Date(latestExport.artifact.exportedAt).toLocaleString()} <span className="text-subtle">- SHA-256 {latestExport.artifact.sha256.slice(0, 12)}</span></p> : <p className="mt-1 text-subtle">Download a certified PDF or DOCX to create an exact artifact record.</p>}
+      {confirmedSubmission && <p className="mt-1 inline-flex items-center gap-1.5 font-medium text-success-light"><CircleCheck className="h-3.5 w-3.5" aria-hidden="true" />Submission confirmed {new Date(confirmedSubmission.occurredAt).toLocaleString()}</p>}
+    </div>
+    <div className="mt-4 flex flex-wrap items-center gap-2">
+      <Button variant="secondary" size="sm" onClick={() => isCurrent ? void openInBuilder() : window.location.assign(`/dashboard/builder?variantId=${encodeURIComponent(app.resume_variant_id!)}`)} disabled={busy !== null}>{busy === "open" ? <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <FileCheck2 className="h-4 w-4" />}{isCurrent ? metrics.exportCertified ? "Open linked resume" : "Reopen and verify" : "Review updates"}</Button>
+      {canDownload && <><Button variant="secondary" size="sm" onClick={() => download("pdf")} disabled={busy !== null || !canExport}>{busy === "pdf" ? <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Download className="h-4 w-4" />}PDF</Button><Button variant="secondary" size="sm" onClick={() => download("docx")} disabled={busy !== null || !canExport}>{busy === "docx" ? <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Download className="h-4 w-4" />}DOCX</Button></>}
+      {latestExport && !confirmedSubmission && <Button variant="primary" size="sm" onClick={() => setConfirmingSubmission(true)} disabled={busy !== null}><CircleCheck className="h-4 w-4" />Mark as submitted</Button>}
+      {!canExport && <Link href="/dashboard/billing" className="text-xs text-brand-light">Unlock downloads</Link>}
+    </div>
+    {!isCurrent && <p className="mt-3 text-[11px] leading-4 text-warning-light">{resumeVariantFreshnessMessages(freshness).join(" ")} Review competing section changes in the Builder before rebasing.</p>}
+    {message && <p role="status" className="mt-3 text-xs text-warning-light">{message}</p>}
+  </section><Dialog
+    open={confirmingSubmission}
+    onClose={() => { if (busy !== "submit") setConfirmingSubmission(false); }}
+    title="Confirm Resume submission"
+    description="Only confirm this after you sent this exact Resume artifact with the application."
+    footer={<><Button variant="ghost" onClick={() => setConfirmingSubmission(false)} disabled={busy === "submit"}>Cancel</Button><Button variant="primary" onClick={() => void confirmSubmission()} disabled={busy === "submit"}>{busy === "submit" && <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" />}Confirm submitted</Button></>}
+  >
+    {latestExport?.artifact && <div className="space-y-2 text-sm"><p className="font-medium">{latestExport.artifact.filename}</p><p className="text-muted">{latestExport.artifact.format.toUpperCase()} - {Math.ceil(latestExport.artifact.byteSize / 1024)} KB</p><p className="break-all font-mono text-xs text-subtle">SHA-256 {latestExport.artifact.sha256}</p></div>}
+  </Dialog></>;
+}
+
 function ApplicationDetail({
   app,
   canKit,
+  canExport,
+  resumeVariant,
   onUpdated,
   onDelete,
   followUps,
@@ -432,6 +557,8 @@ function ApplicationDetail({
 }: {
   app: Application;
   canKit: boolean;
+  canExport: boolean;
+  resumeVariant: ResumeVariantSummary | null;
   onUpdated: (app: Application) => void;
   onDelete: () => void;
   followUps: ApplicationFollowUp[];
@@ -446,6 +573,11 @@ function ApplicationDetail({
   const [analysisError, setAnalysisError] = useState("");
   const [events, setEvents] = useState<ApplicationEvent[]>([]);
   const [attachments, setAttachments] = useState<ApplicationAttachment[]>([]);
+
+  const refreshEvents = useCallback(async () => {
+    const response = await authenticatedFetch(`/api/applications/${app.id}/events`);
+    if (response.ok) setEvents((await response.json()).events ?? []);
+  }, [app.id, authenticatedFetch]);
 
   useEffect(() => {
     authenticatedFetch(`/api/applications/${app.id}/events`).then(async (response) => {
@@ -500,6 +632,8 @@ function ApplicationDetail({
       </div>
 
       <div className="mt-5"><ApplicationIntelligencePanel intelligence={app.intelligence} busy={analysisBusy} error={analysisError} onAnalyze={analyze} /></div>
+
+      <ApplicationResumeHandoff app={app} canExport={canExport} resumeVariant={resumeVariant} events={events} onTimelineChanged={refreshEvents} />
 
       <ApplicationMetadataEditor app={app} onUpdated={onUpdated} />
       <AttachmentManager applicationId={app.id} attachments={attachments} onChange={setAttachments} />

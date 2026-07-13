@@ -1552,6 +1552,11 @@ export async function generateResumeImprovement(
     return buildDevelopmentResumeImprovement(input);
   }
   try {
+    const groundedEvidence = input.evidence.map((claim) => [
+      `Claim: ${claim.claim} | Status: ${claim.status} | Confidence: ${claim.confidence}%`,
+      ...claim.sources.filter((source) => source.source !== "applications" && source.status === "found").map((source) => `${source.source}: ${source.summary}${source.evidence.length ? ` | ${source.evidence.join(" | ")}` : ""}`),
+    ].join("\n")).join("\n\n");
+    const confirmedFacts = input.confirmedFacts.map((fact) => `${fact.label}: ${fact.value}`).join("\n");
     const raw = await generateJSON<ResumeImprovementRaw>({
       feature: "resume_optimize",
       agent: "resume",
@@ -1562,6 +1567,8 @@ export async function generateResumeImprovement(
         promptBlock("resume_context", input.resumeContext, 16_000),
         input.targetRole ? promptBlock("target_role", input.targetRole, 500) : "",
         input.jobDescription ? promptBlock("job_description", input.jobDescription, 12_000) : "",
+        groundedEvidence ? promptBlock("verified_candidate_evidence", groundedEvidence, 6_000) : "",
+        confirmedFacts ? promptBlock("user_confirmed_facts", confirmedFacts, 3_000) : "",
         input.missingDetails ? promptBlock("confirmed_details", input.missingDetails, 2_000) : "",
       ].filter(Boolean).join("\n\n"),
       schema: {
@@ -1618,8 +1625,9 @@ function buildDevelopmentResumeImprovement(input: ResumeImprovementRequest): Res
   ) {
     suggestedContent = current.replace(/^(built|developed|created|implemented|delivered)\b/i, (verb) => verb.toLowerCase() === "built" ? "Developed" : "Built");
   }
-  if (input.missingDetails && /\[[^\]]+\]/.test(suggestedContent)) {
-    suggestedContent = `${current.replace(/[.;\s]+$/, "")}, with ${input.missingDetails.replace(/[.;\s]+$/, "")}.`;
+  const confirmed = input.confirmedFacts.map((fact) => fact.value).join("; ") || input.missingDetails;
+  if (confirmed && /\[[^\]]+\]/.test(suggestedContent)) {
+    suggestedContent = `${current.replace(/[.;\s]+$/, "")}, with ${confirmed.replace(/[.;\s]+$/, "")}.`;
   }
   const needsClarification = !current || /\[[^\]]+\]/.test(suggestedContent) || input.target.operation === "manual";
   return sanitizeResumeImprovementSuggestion({

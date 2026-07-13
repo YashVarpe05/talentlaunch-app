@@ -56,6 +56,8 @@ export const EMPTY_RESUME_ONBOARDING: ResumeOnboardingAnswers = {
 
 export function buildOnboardingResumeMarkdown(input: ResumeOnboardingAnswers): string {
   const lines = [`# ${clean(input.fullName) || "Resume"}`];
+  const targetRole = clean(input.targetRole);
+  if (targetRole) lines.push(targetRole);
   const contact = [input.email, input.phone, input.location, input.linkedin, input.github, input.portfolio]
     .map(clean)
     .filter(Boolean);

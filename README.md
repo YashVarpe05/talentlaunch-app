@@ -19,6 +19,7 @@ application storage are disabled automatically in production.
 
 Current implementation and operations documentation:
 
+- [Product requirements and release scope](docs/PRODUCT_REQUIREMENTS.md)
 - [Engineering architecture](docs/ENGINEERING.md)
 - [Environment, deployment, and production operations](docs/OPERATIONS.md)
 - [AI engineering context index](.ai/README.md)

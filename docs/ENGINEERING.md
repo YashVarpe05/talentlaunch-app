@@ -105,6 +105,55 @@ a bounded debounce. It returns only score, section, and recommendation projectio
 or Resume version is written until the user publishes. Recommendation fixes reuse the shared Resume
 Improvement contract and require an explicit before/after approval.
 
+Builder drafts persist both canonical `document_json` and derived Markdown. Structured forms write
+the canonical document; direct canvas edits pass through the parser and ID reconciler before the
+server returns the authoritative document and Markdown. The `revision` column provides optimistic
+concurrency, and Builder publication reads the owned persisted draft at that exact revision before
+creating an immutable Resume version. Legacy checker clients may still publish Markdown directly.
+The ATS-safe layout action changes only deterministic presentation settings and section order. The
+90+ indicator projects the existing recommendation deltas with an overlap warning; it never changes
+the fixed scoring methodology or invents candidate evidence.
+
+The Builder improvement queue joins current Resume Intelligence recommendations to the latest
+ownership-scoped Career Evidence Graph. Planning and evidence selection are deterministic; the AI
+receives only selected claim IDs resolved by the server plus facts explicitly confirmed by the user.
+Applications and job descriptions are relevance context, never candidate proof. Unsupported numbers,
+dates, URLs, organizations, and known technologies block application, and every accepted change is
+re-analyzed instead of promising a guaranteed score.
+
+The Builder loads owned saved application JDs through a narrow application query and combines them
+with ten deterministic practice role targets ranked against the current Base Resume. Practice targets
+are labelled as simulated rather than live vacancies. Selecting a JD feeds the existing job-match,
+editor-improvement, and application-linked variant paths without changing the general Resume score.
+Variant creation resolves saved-application context from the owned database row, then re-runs the shared
+Builder analysis and certifies both PDF and DOCX exports on the server. The resulting versioned readiness
+snapshot keeps Resume Quality, Job Fit, and export integrity separate; client-supplied scores are ignored.
+The working draft may reference one active variant. Reopening a variant merges its sparse patch onto the
+current Base Resume, while updates use the stored timestamp for optimistic concurrency and re-run server-side
+analysis and export certification. Certified variant downloads reconstruct the exact stored variant from its
+immutable Base version; linked Applications expose that same artifact instead of exporting browser draft state.
+Variant certification also records the Base version and a hash of the owned application role, company, and job
+description. Freshness is derived at read time: a newer Base version, changed application context, missing
+application, or legacy report without verification context disables export. Rebase is an explicit user action;
+the rebased draft must be reviewed and re-certified before it becomes downloadable again.
+Rebasing uses the variant's immutable Base version as the merge base. Non-overlapping section changes are
+combined deterministically; competing header, section, removal, or ordering changes block restore until the
+user chooses the current Base content or the tailored variant content for every conflict.
+
+Resume templates are presentation settings on the canonical Resume JSON, not separate document
+schemas. `resume-template-model.ts` creates the semantic header, section, entry, date, detail, and
+bullet projection consumed by both the Builder preview and PDF export. Existing template IDs remain
+backward compatible. `getResumePrintLayout()` owns the print measurements used by the editor canvas,
+semantic preview, and PDF renderer so margins, type scale, line height, and spacing stay aligned.
+All production formats stay single-column, keep contact links visible, and avoid
+headers, footers, tables, graphics, and text boxes. The editable Tiptap canvas remains available as an
+explicit edit mode; the default preview is the export-oriented semantic rendering.
+PDF and DOCX exports both consume that semantic model. Builder export certification re-parses each
+artifact with the production parser and reports Draft, PDF, and DOCX scores separately. The `90+ verified`
+state requires all three scores to reach the target and both artifacts to preserve text, sections, contacts,
+links, and readable section boundaries; page-length warnings remain advisory rather than changing the
+fixed intelligence score.
+
 The compatibility adapter is active code. Its name describes the report surface, not a second
 intelligence methodology.
 

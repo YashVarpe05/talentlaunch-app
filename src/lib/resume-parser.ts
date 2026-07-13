@@ -40,8 +40,8 @@ import type {
 } from "./resume-parser-types";
 
 export const RESUME_PARSER_NAME = "talentlaunch-resume-parser";
-export const RESUME_PARSER_VERSION = "2.0.0";
-export const RESUME_NORMALIZER_VERSION = "2.1.0";
+export const RESUME_PARSER_VERSION = "2.1.0";
+export const RESUME_NORMALIZER_VERSION = "2.2.0";
 
 type ParserInput = {
   documentId?: string;
@@ -59,17 +59,17 @@ type EntryGroup = {
 };
 
 const SECTION_PATTERNS: Array<{ type: ResumeSectionType; pattern: RegExp }> = [
-  { type: "summary", pattern: /^(?:professional\s+)?(?:summary|profile)|^(?:career\s+)?objective|^about\s+me$/i },
-  { type: "experience", pattern: /^(?:professional\s+|work\s+)?experience|employment|work\s+history|internships?$/i },
-  { type: "education", pattern: /^(?:academic\s+)?education|academics?|qualifications?$/i },
-  { type: "skills", pattern: /^(?:technical\s+)?skills|technologies|tech\s+stack|competencies|proficiencies$/i },
+  { type: "summary", pattern: /^(?:(?:professional\s+)?(?:summary|profile)|(?:career\s+)?objective|about\s+me)$/i },
+  { type: "experience", pattern: /^(?:(?:professional\s+|work\s+)?experience|employment|work\s+history|internships?)$/i },
+  { type: "education", pattern: /^(?:(?:academic\s+)?education|academics?|qualifications?)$/i },
+  { type: "skills", pattern: /^(?:(?:technical\s+)?skills|technologies|tech\s+stack|competencies|proficiencies)$/i },
   { type: "projects", pattern: /^(?:selected\s+|personal\s+|academic\s+)?projects?$/i },
-  { type: "certifications", pattern: /^(?:licenses?\s*(?:and|&)\s*)?certifications?|courses?$/i },
-  { type: "awards", pattern: /^awards?|honou?rs?|recognition$/i },
-  { type: "publications", pattern: /^publications?|patents?|research(?:\s+work|\s+papers?)?$/i },
-  { type: "languages", pattern: /^languages?|language\s+proficiency$/i },
-  { type: "volunteering", pattern: /^volunteer(?:ing)?|community\s+service|social\s+work$/i },
-  { type: "achievements", pattern: /^achievements?|accomplishments?|positions?\s+of\s+responsibility$/i },
+  { type: "certifications", pattern: /^(?:(?:licenses?\s*(?:and|&)\s*)?certifications?|courses?)$/i },
+  { type: "awards", pattern: /^(?:awards?|honou?rs?|recognition)$/i },
+  { type: "publications", pattern: /^(?:publications?|patents?|research(?:\s+work|\s+papers?)?)$/i },
+  { type: "languages", pattern: /^(?:languages?|language\s+proficiency)$/i },
+  { type: "volunteering", pattern: /^(?:volunteer(?:ing)?|community\s+service|social\s+work)$/i },
+  { type: "achievements", pattern: /^(?:achievements?|accomplishments?|positions?\s+of\s+responsibility)$/i },
 ];
 
 const MONTHS: Record<string, number> = {
@@ -124,9 +124,62 @@ function sectionHeading(line: ResumeDirLine, semanticIndex: number): { type: Res
   if (semanticIndex < 2) return null;
   const styleHeading = /(?:heading|title)/i.test(line.styleName ?? "");
   const letters = text.replace(/[^A-Za-z]/g, "");
-  const upperHeading = letters.length >= 3 && letters === letters.toUpperCase() && text.split(/\s+/).length <= 5;
+  const upperHeading = letters.length >= 3
+    && letters === letters.toUpperCase()
+    && text.split(/\s+/).length <= 5
+    && !/[|,]/.test(text);
   if (styleHeading || upperHeading) return { type: "custom", confidence: styleHeading ? 0.86 : 0.72 };
   return null;
+}
+
+function shouldMergeWrappedPdfLine(previous: ResumeDirLine, current: ResumeDirLine, index: number): boolean {
+  if (previous.method !== "pdf_native" || current.method !== "pdf_native" || previous.pageNumber !== current.pageNumber) return false;
+  if (!previous.boundingBox || !current.boundingBox || current.isListItem) return false;
+  if (sectionHeading(previous, Math.max(0, index - 1)) || sectionHeading(current, index)) return false;
+  if (extractDateRange(current.text)) return false;
+  if (previous.fontSize != null && current.fontSize != null) {
+    const fontDelta = Math.abs(previous.fontSize - current.fontSize);
+    if (fontDelta > Math.max(0.8, Math.min(previous.fontSize, current.fontSize) * 0.12)) return false;
+  }
+
+  const previousBottom = previous.boundingBox.y + previous.boundingBox.height;
+  const verticalGap = current.boundingBox.y - previousBottom;
+  const maximumGap = Math.max(0.018, previous.boundingBox.height * 1.45);
+  if (verticalGap < -0.004 || verticalGap > maximumGap) return false;
+
+  const horizontalDelta = current.boundingBox.x - previous.boundingBox.x;
+  if (previous.isListItem || BULLET_RE.test(previous.text)) {
+    return horizontalDelta >= 0.004 && horizontalDelta <= 0.085;
+  }
+  return Math.abs(horizontalDelta) <= 0.018;
+}
+
+function mergeWrappedPdfLines(lines: ResumeDirLine[]): ResumeDirLine[] {
+  const merged: ResumeDirLine[] = [];
+  for (const line of lines) {
+    const previous = merged.at(-1);
+    if (!previous || !shouldMergeWrappedPdfLine(previous, line, merged.length)) {
+      merged.push(line);
+      continue;
+    }
+
+    const previousBox = previous.boundingBox!;
+    const currentBox = line.boundingBox!;
+    const x = Math.min(previousBox.x, currentBox.x);
+    const y = Math.min(previousBox.y, currentBox.y);
+    const right = Math.max(previousBox.x + previousBox.width, currentBox.x + currentBox.width);
+    const bottom = Math.max(previousBox.y + previousBox.height, currentBox.y + currentBox.height);
+    const text = `${previous.text.trimEnd()} ${line.text.trimStart()}`.replace(/\s+/g, " ").trim();
+    merged[merged.length - 1] = {
+      ...previous,
+      text,
+      normalizedText: text.toLowerCase(),
+      confidence: average([previous.confidence, line.confidence], previous.confidence),
+      boundingBox: { x, y, width: right - x, height: bottom - y },
+      linkTargets: [...new Set([...previous.linkTargets, ...line.linkTargets])],
+    };
+  }
+  return merged.map((line, order) => ({ ...line, order }));
 }
 
 function semanticLines(extracted: ExtractedResumeDocument): ResumeDirLine[] {
@@ -138,13 +191,14 @@ function semanticLines(extracted: ExtractedResumeDocument): ResumeDirLine[] {
     pages.add(line.pageNumber);
     occurrences.set(line.normalizedText, pages);
   }
-  return all.filter((line) => {
+  const filtered = all.filter((line) => {
     if (/^\d{1,3}$/.test(line.text.trim()) && line.region === "footer") return false;
     const repeats = occurrences.get(line.normalizedText)?.size ?? 0;
     if (repeats < 2) return true;
     if (line.region === "footer") return false;
     return !(line.region === "header" && line.pageNumber > 1);
   });
+  return mergeWrappedPdfLines(filtered);
 }
 
 export function detectResumeSections(lines: ResumeDirLine[]): ResumeDetectedSection[] {
@@ -282,7 +336,13 @@ function extractDateRange(text: string): CanonicalDateRange | null {
 }
 
 function removeDateRange(text: string): string {
-  return text.replace(DATE_RANGE_RE, " ").replace(/\s*[|,;\u2013\u2014-]\s*$/, "").replace(/\s+/g, " ").trim();
+  return text
+    .replace(DATE_RANGE_RE, " ")
+    .replace(/\(\s*\)/g, " ")
+    .replace(/[*_`]/g, "")
+    .replace(/\s*[|,;\u00b7\u2022\u2013\u2014-]\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function groupSectionEntries(lines: ResumeDirLine[]): EntryGroup[] {
@@ -360,7 +420,7 @@ function buildExperience(sections: ResumeDetectedSection[], byId: Map<string, Re
       summary: null,
       bullets: canonicalBullets(group.bulletLines, id, fileHash),
       skills: findKnownResumeSkills(sourceLines.map((line) => line.text).join(" ")),
-      links: [],
+      links: extractLinks(sourceLines, [], fileHash),
       sourceRefs: sourceLines.map((line) => sourceRef(line, fileHash).id),
     };
   }).filter((entry) => entry.role || entry.organization || entry.bullets.length);
@@ -369,9 +429,19 @@ function buildExperience(sections: ResumeDetectedSection[], byId: Map<string, Re
 function buildEducation(sections: ResumeDetectedSection[], byId: Map<string, ResumeDirLine>, fileHash: string): CanonicalEducation[] {
   return sections.filter((section) => section.type === "education").flatMap((section) => groupSectionEntries(sectionLines(section, byId))).map((group, index) => {
     const parts = group.headerLines.map((line) => removeDateRange(line.text)).filter(Boolean).flatMap((line) => line.split(/\s*(?:\||\u2013|\u2014|\t)\s*/)).filter(Boolean);
-    const credential = parts.find((part) => DEGREE_RE.test(part)) ?? null;
-    const institution = parts.find((part) => INSTITUTION_RE.test(part)) ?? parts.find((part) => part !== credential) ?? null;
-    const fieldOfStudy = parts.find((part) => part !== credential && part !== institution && /(?:computer|engineering|science|business|arts|commerce|technology|design|economics|mathematics)/i.test(part)) ?? null;
+    let credential = parts.find((part) => DEGREE_RE.test(part)) ?? null;
+    let institution = parts.find((part) => INSTITUTION_RE.test(part)) ?? parts.find((part) => part !== credential) ?? null;
+    let fieldOfStudy = parts.find((part) => part !== credential && part !== institution && /(?:computer|engineering|science|business|arts|commerce|technology|design|economics|mathematics)/i.test(part)) ?? null;
+    if (parts.length === 1) {
+      const degree = DEGREE_RE.exec(parts[0]);
+      if (degree && degree.index > 0) {
+        const institutionCandidate = parts[0].slice(0, degree.index).replace(/[\s,;|\u00b7-]+$/, "").trim();
+        const degreeParts = parts[0].slice(degree.index).split(/\s*[,|\u00b7]\s*/).filter(Boolean);
+        institution = INSTITUTION_RE.test(institutionCandidate) ? institutionCandidate : institution;
+        credential = degreeParts[0] ?? credential;
+        fieldOfStudy = degreeParts.slice(1).find((part) => /(?:computer|engineering|science|business|arts|commerce|technology|design|economics|mathematics)/i.test(part)) ?? fieldOfStudy;
+      }
+    }
     const gradeMatch = group.headerLines.map((line) => line.text).join(" ").match(/\b(?:CGPA|GPA|percentage)\s*[:\-]?\s*([\d.]+\s*(?:\/\s*10|%?))/i);
     const sourceLines = [...group.headerLines, ...group.bulletLines];
     const id = stableUuid(`${fileHash}:education:${index}:${parts.join("|")}`);
@@ -394,7 +464,7 @@ function buildProjects(sections: ResumeDetectedSection[], byId: Map<string, Resu
       id, name, role: null, organization: null, dateRange: group.dateRange,
       description: headers.slice(1).join(" ") || null,
       bullets: canonicalBullets(group.bulletLines, id, fileHash),
-      technologies: findKnownResumeSkills(text), links: [],
+      technologies: findKnownResumeSkills(text), links: extractLinks(sourceLines, [], fileHash),
       sourceRefs: sourceLines.map((line) => sourceRef(line, fileHash).id),
     };
   }).filter((entry) => entry.name || entry.bullets.length);
@@ -552,11 +622,25 @@ export function normalizeResumeDocument(extracted: ExtractedResumeDocument, inpu
     .find((entry) => entry.match && entry.match.replace(/\D/g, "").length >= 10 && entry.match.replace(/\D/g, "").length <= 15);
   const email = emailMatch?.match ? { value: emailMatch.match.toLowerCase(), line: emailMatch.line } : null;
   const phone = phoneMatch?.match ? { value: phoneMatch.match.replace(/\s+/g, " "), line: phoneMatch.line } : null;
-  const links = extractLinks(lines, extracted.dir.links, extracted.dir.fileHash);
+  const allLinks = extractLinks(lines, extracted.dir.links, extracted.dir.fileHash);
+  const contactLinks = extractLinks(contactLines, [], extracted.dir.fileHash);
+  const unlocatedProfileLinks = allLinks.filter((link) => {
+    if (link.sourceRefs.length) return false;
+    const url = new URL(link.url);
+    const pathParts = url.pathname.split("/").filter(Boolean);
+    return link.type === "linkedin" ? pathParts[0]?.toLowerCase() === "in" && pathParts.length === 2 : link.type === "github" && pathParts.length === 1;
+  });
+  const links = [...new Map([...contactLinks, ...unlocatedProfileLinks].map((link) => [link.url, link])).values()];
   const linkedIn = links.find((link) => link.type === "linkedin")?.url.replace(/^https?:\/\/(?:www\.)?/i, "") ?? null;
   const github = links.find((link) => link.type === "github")?.url.replace(/^https?:\/\/(?:www\.)?/i, "") ?? null;
   const nameIndex = name ? lines.findIndex((line) => line.id === name.line.id) : -1;
-  const headlineLine = nameIndex >= 0 ? lines.slice(nameIndex + 1, firstHeadingIndex > nameIndex ? firstHeadingIndex : nameIndex + 4).find((line) => !/@|https?:|www\.|\d{5,}/i.test(line.text) && line.text.split(/\s+/).length <= 12) : null;
+  const headlineLine = nameIndex >= 0 ? lines.slice(nameIndex + 1, firstHeadingIndex > nameIndex ? firstHeadingIndex : nameIndex + 4).find((line) => {
+    const value = line.text.replace(/^#+\s*/, "").trim();
+    return /[A-Za-z0-9]/.test(value)
+      && !/@|https?:|www\.|\d{5,}/i.test(value)
+      && value.split(/\s+/).length <= 12
+      && !SECTION_PATTERNS.some((section) => section.pattern.test(value));
+  }) : null;
   const experience = buildExperience(sections, byId, extracted.dir.fileHash, "experience");
   const volunteering = buildExperience(sections, byId, extracted.dir.fileHash, "volunteering");
   const education = buildEducation(sections, byId, extracted.dir.fileHash);
@@ -612,7 +696,7 @@ export function normalizeResumeDocument(extracted: ExtractedResumeDocument, inpu
       phone: phone?.value ?? null,
       linkedin: linkedIn,
       github,
-      headline: headlineLine?.text ?? null,
+      headline: headlineLine?.text.replace(/^#+\s*/, "").trim() || null,
       location: null,
       links,
     },
@@ -643,7 +727,7 @@ export function normalizeResumeDocument(extracted: ExtractedResumeDocument, inpu
     extensions: {},
   };
   const timeline = timelineFromDocument(document);
-  const entities = buildEntities({ name, email, phone, links, document, skills });
+  const entities = buildEntities({ name, email, phone, links: allLinks, document, skills });
   const confidence = computeConfidence({ extracted, sections, nameConfidence: name?.confidence ?? 0.2, hasContact: Boolean(email || phone), entities, skillsCount: skills.length, timeline });
   const validation = validateDocument({ document, text: documentText, confidence, timeline, dirWarnings: extracted.dir.warnings });
   document.metadata.qualityStatus = validation.status;

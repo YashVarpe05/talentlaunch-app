@@ -152,7 +152,7 @@ export type ResumeIntelligenceReport = {
   };
   methodology: {
     id: "resume_quality_early_career_technical";
-    version: "1.0.0";
+    version: string;
     categoryWeights: Record<string, number>;
     fixedWeights: true;
     generatedAt: string;

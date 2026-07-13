@@ -98,6 +98,7 @@ const documentEditor = source("src/components/resume/document-editor.tsx");
 const resumeExtract = source("src/lib/extract.ts");
 const resumeService = source("src/lib/resume-service.ts");
 const resumeRepository = source("src/lib/resume-repository.ts");
+const resumeBuilderRepository = source("src/lib/resume-builder-repository.ts");
 const architectureMigration = source("supabase/migrations/20260711103000_resume_architecture_hardening.sql");
 const interviewStore = source("src/lib/resume-interview.ts");
 const reportExport = source("src/app/api/resume/check/export-report/route.ts");
@@ -146,7 +147,9 @@ for (const clientPath of [
   assert.doesNotMatch(clientSource, /\bfetch\(/, `${clientPath} cannot bypass Clerk-aware requests`);
 }
 assert.ok(checkerFlow.includes("The analysis completed, but the report response was incomplete"), "Resume Checker rejects an incomplete report payload explicitly");
-assert.ok(improvementRoute.indexOf('requireFeature("resume_optimize", req)') < improvementRoute.indexOf("generateResumeImprovement(parsed.value"), "structured AI suggestions remain behind the optimize feature gate");
+assert.ok(improvementRoute.indexOf('requireFeature("resume_optimize", req)') < improvementRoute.indexOf("generateResumeImprovement("), "structured AI suggestions remain behind the optimize feature gate");
+assert.ok(improvementRoute.includes("recordResumeImprovementEvent"), "Resume improvement generation and decisions emit domain audit events");
+assert.ok(resumeBuilderRepository.includes('.eq("id", input.resumeVersionId).eq("user_id", input.userId)'), "Resume improvement audit ownership-checks the referenced Resume version");
 assert.ok(createVersionRoute.indexOf("getAuthUserId()") < createVersionRoute.indexOf("await saveResumeFoundation"), "Resume Version creation verifies ownership before persistence");
 assert.ok(createVersionRoute.indexOf("await getCheckerReport(userId, reportId)") < createVersionRoute.indexOf("await saveResumeFoundation"), "Resume Version metadata accepts only an owned checker report");
 assert.ok(documentEditor.includes("setPendingLine") && documentEditor.includes("acceptPendingLine"), "editor AI rewrites require explicit approval");

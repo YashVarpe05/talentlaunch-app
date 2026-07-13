@@ -2,22 +2,22 @@ import { UserButton } from "@clerk/nextjs";
 import { Logo } from "@/components/logo";
 import { PoweredByDorkLab } from "@/components/powered-by-dorklab";
 import { SidebarNav, type NavItem } from "@/components/sidebar-nav";
-import { MobileNav } from "@/components/mobile-nav";
+import { DashboardTopbar } from "@/components/dashboard-topbar";
 import { isCurrentUserAdmin } from "@/lib/admin";
 import { ensureAppUser } from "@/lib/users";
 
 const baseNav: NavItem[] = [
-  { href: "/dashboard", label: "Overview", icon: "overview" },
-  { href: "/dashboard/career", label: "Career", icon: "career" },
-  { href: "/dashboard/resume", label: "Resume", icon: "resume" },
-  { href: "/dashboard/builder", label: "Builder", icon: "builder" },
-  { href: "/dashboard/checker", label: "Resume Checker", icon: "checker" },
-  { href: "/dashboard/linkedin", label: "LinkedIn", icon: "linkedin" },
-  { href: "/dashboard/github", label: "GitHub", icon: "github" },
-  { href: "/dashboard/portfolio", label: "Portfolio", icon: "portfolio" },
-  { href: "/dashboard/applications", label: "Applications", icon: "applications" },
-  { href: "/dashboard/billing", label: "Billing", icon: "billing" },
-  { href: "/dashboard/settings", label: "Settings", icon: "settings" },
+  { href: "/dashboard", label: "Overview", icon: "overview", section: "workspace" },
+  { href: "/dashboard/career", label: "Career", icon: "career", section: "workspace" },
+  { href: "/dashboard/resume", label: "Resume", icon: "resume", section: "profile" },
+  { href: "/dashboard/builder", label: "Builder", icon: "builder", section: "profile" },
+  { href: "/dashboard/checker", label: "Resume Checker", icon: "checker", section: "profile" },
+  { href: "/dashboard/linkedin", label: "LinkedIn", icon: "linkedin", section: "profile" },
+  { href: "/dashboard/github", label: "GitHub", icon: "github", section: "profile" },
+  { href: "/dashboard/portfolio", label: "Portfolio", icon: "portfolio", section: "profile" },
+  { href: "/dashboard/applications", label: "Applications", icon: "applications", section: "opportunities" },
+  { href: "/dashboard/billing", label: "Billing", icon: "billing", section: "account" },
+  { href: "/dashboard/settings", label: "Settings", icon: "settings", section: "account" },
 ];
 
 export default async function DashboardLayout({
@@ -42,33 +42,24 @@ export default async function DashboardLayout({
   const nav: NavItem[] = isAdmin
     ? [
         ...baseNav,
-        { href: "/dashboard/admin", label: "Admin", icon: "admin" },
+        { href: "/dashboard/admin", label: "Admin", icon: "admin", section: "administration" },
       ]
     : baseNav;
 
   return (
-    <div className="flex min-h-screen">
-      {/* Desktop sidebar */}
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-ui bg-surface/55 p-4 md:flex">
-        <div className="px-2 py-2">
-          <Logo href="/dashboard" />
+    <div className="flex min-h-dvh bg-background">
+      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-ui bg-background px-3 py-4 md:flex">
+        <div className="border-b border-ui px-2 pb-3">
+          <Logo href="/dashboard" variant="signal" />
         </div>
-        <SidebarNav items={nav} />
-        <div className="mt-auto border-t border-white/10 px-2 pt-4">
-          <PoweredByDorkLab />
+        <SidebarNav items={nav} className="mt-5" />
+        <div className="mt-4 border-t border-ui px-2 pt-4">
+          <PoweredByDorkLab compact />
         </div>
       </aside>
 
-      {/* Main */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex min-h-14 items-center justify-between border-b border-ui bg-background/90 px-4 backdrop-blur sm:px-6">
-          <div className="flex items-center gap-3 md:hidden">
-            <MobileNav items={nav} />
-            <Logo href="/dashboard" />
-          </div>
-          <span className="hidden text-xs font-medium text-muted md:block">Workspace</span>
-          <UserButton />
-        </header>
+        <DashboardTopbar items={nav} />
         <main id="main-content" className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
     </div>

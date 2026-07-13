@@ -25,6 +25,7 @@ import {
   markdownToTiptapDoc,
   tiptapDocToMarkdown,
 } from "@/lib/resume-editor-doc";
+import { getResumePrintLayout, resumePointsToCssPixels } from "@/lib/resume-templates";
 import type {
   EditorBulletStyle,
   EditorContactAlignment,
@@ -42,7 +43,7 @@ import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 export type EditorAiPreset = { label: string; kind: ResumeImprovementKind; technique: ResumeImprovementTechnique };
 export type DocumentPageMetrics = { pages: number; utilization: number };
-export type DocumentFocusRequest = { id: number; text: string };
+export type DocumentFocusRequest = { id: number; text: string; section?: string | null; occurrence?: number };
 
 export type {
   EditorBulletStyle,
@@ -183,14 +184,31 @@ export function DocumentEditor({
   useEffect(() => {
     if (!editor || !focusRequest?.text.trim()) return;
     const needle = focusRequest.text.trim().toLowerCase();
+    const requestedSection = focusRequest.section?.trim().toLowerCase() ?? "";
+    const requestedOccurrence = Math.max(0, focusRequest.occurrence ?? 0);
+    let inSection = !requestedSection;
+    let seen = 0;
     let match: { from: number; to: number } | null = null;
     editor.state.doc.descendants((node, position) => {
       if (match || !node.isTextblock) return !match;
+      if (node.type.name === "heading" && Number(node.attrs.level) === 2) {
+        inSection = !requestedSection || node.textContent.trim().toLowerCase() === requestedSection;
+        return true;
+      }
+      if (!inSection) return true;
       const haystack = node.textContent.toLowerCase();
-      const index = haystack.indexOf(needle);
-      if (index < 0) return true;
-      match = { from: position + 1 + index, to: position + 1 + index + needle.length };
-      return false;
+      let offset = 0;
+      while (offset <= haystack.length - needle.length) {
+        const index = haystack.indexOf(needle, offset);
+        if (index < 0) break;
+        if (seen === requestedOccurrence) {
+          match = { from: position + 1 + index, to: position + 1 + index + needle.length };
+          return false;
+        }
+        seen += 1;
+        offset = index + needle.length;
+      }
+      return !match;
     });
     if (match) editor.chain().focus().setTextSelection(match).scrollIntoView().run();
   }, [editor, focusRequest]);
@@ -538,7 +556,6 @@ function fontFamilyFor(font: EditorFont): string {
 }
 
 function paddingFor(margin: EditorMargin, density: EditorDensity): string {
-  const vertical = density === "compact" ? "20px" : density === "spacious" ? "34px" : "28px";
-  const horizontal = margin === "narrow" ? "32px" : margin === "wide" ? "58px" : "44px";
-  return `${vertical} ${horizontal}`;
+  const layout = getResumePrintLayout({ margin, density, fontSize: "normal", lineHeight: "normal" });
+  return `${resumePointsToCssPixels(layout.paddingVertical)}px ${resumePointsToCssPixels(layout.paddingHorizontal)}px`;
 }

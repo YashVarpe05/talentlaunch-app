@@ -1,5 +1,5 @@
 import { isApiUuid, readApiJson, withApiContract } from "@/lib/api-contract";
-import { listApplicationEvents, recordApplicationEvent } from "@/lib/applications";
+import { confirmApplicationResumeSubmission, listApplicationEvents, recordApplicationEvent } from "@/lib/applications";
 import { getAuthUserId } from "@/lib/server-auth";
 import { NextResponse } from "next/server";
 
@@ -18,6 +18,12 @@ async function POSTHandler(request: Request, context: { params: Promise<{ id: st
   const body = await readApiJson(request, 12_000);
   const type = String(body.type ?? ""); const title = typeof body.title === "string" ? body.title.replace(/\s+/g, " ").trim() : "";
   const summary = typeof body.summary === "string" ? body.summary.trim().slice(0, 4_000) : null;
+  if (type === "resume_submitted") {
+    const exportEventId = typeof body.exportEventId === "string" ? body.exportEventId : "";
+    if (!isApiUuid(exportEventId)) return NextResponse.json({ error: "A valid Resume export is required." }, { status: 422 });
+    const event = await confirmApplicationResumeSubmission(userId, id, exportEventId);
+    return event ? NextResponse.json({ event }, { status: 201 }) : NextResponse.json({ error: "The owned Resume export could not be confirmed." }, { status: 404 });
+  }
   if (!TYPES.includes(type) || title.length < 2 || title.length > 160) return NextResponse.json({ error: "A valid event type and title are required." }, { status: 422 });
   const occurredAt = typeof body.occurredAt === "string" && Number.isFinite(Date.parse(body.occurredAt)) ? new Date(body.occurredAt).toISOString() : null;
   const event = await recordApplicationEvent(userId, id, { type, title, summary, occurredAt, metadata: body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata) ? body.metadata as Record<string, unknown> : {} });

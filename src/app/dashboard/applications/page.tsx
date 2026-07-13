@@ -2,6 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
 import { isUsingMockAi } from "@/lib/ai";
 import { getApplicationWorkspace, usingDevApplicationStore } from "@/lib/applications";
+import { listResumeVariants } from "@/lib/resume-builder-repository";
 import { ApplicationBoard } from "@/components/applications/application-board";
 
 export const metadata = {
@@ -12,8 +13,14 @@ export const metadata = {
 export default async function ApplicationsPage() {
   const { userId } = await auth();
   const user = await ensureAppUser();
-  const canKit = await appUserAllowsConfiguredFeature(user, "application_kit");
-  const workspace = userId ? await getApplicationWorkspace(userId) : { applications: [], stages: [], followUps: [], companies: [], analytics: { total: 0, active: 0, interviews: 0, offers: 0, accepted: 0, rejected: 0, followUpsDue: 0, interviewRate: 0, offerRate: 0, successRate: 0, averageMatchScore: 0, averageResumeScore: 0, averageAtsScore: 0, applicationsByWeek: [], applicationsByMonth: [], topCompanies: [], topRoles: [], bestResumeVariant: null } };
+  const [canKit, canExport] = await Promise.all([
+    appUserAllowsConfiguredFeature(user, "application_kit"),
+    appUserAllowsConfiguredFeature(user, "resume_export"),
+  ]);
+  const [workspace, resumeVariants] = userId ? await Promise.all([
+    getApplicationWorkspace(userId),
+    listResumeVariants(userId).catch(() => []),
+  ]) : [{ applications: [], stages: [], followUps: [], companies: [], analytics: { total: 0, active: 0, interviews: 0, offers: 0, accepted: 0, rejected: 0, followUpsDue: 0, interviewRate: 0, offerRate: 0, successRate: 0, averageMatchScore: 0, averageResumeScore: 0, averageAtsScore: 0, applicationsByWeek: [], applicationsByMonth: [], topCompanies: [], topRoles: [], bestResumeVariant: null } }, []];
   const usingMockAi = await isUsingMockAi();
 
   return (
@@ -42,7 +49,7 @@ export default async function ApplicationsPage() {
       )}
 
       <div className="mt-8">
-        <ApplicationBoard initialApplications={workspace.applications} initialStages={workspace.stages} initialFollowUps={workspace.followUps} initialCompanies={workspace.companies} initialAnalytics={workspace.analytics} canKit={canKit} />
+        <ApplicationBoard initialApplications={workspace.applications} initialStages={workspace.stages} initialFollowUps={workspace.followUps} initialCompanies={workspace.companies} initialAnalytics={workspace.analytics} initialResumeVariants={resumeVariants} canKit={canKit} canExport={canExport} />
       </div>
     </div>
   );

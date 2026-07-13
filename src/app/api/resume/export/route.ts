@@ -1,8 +1,8 @@
 import { apiLogError, withApiContract } from "@/lib/api-contract";
 import { after } from "next/server";
 import { requireFeature } from "@/lib/users";
-import { markdownToDocx } from "@/lib/resume-docx";
-import { markdownToPdf, parsePdfTemplate, parseResumePdfOptions } from "@/lib/resume-pdf";
+import { resumeDocumentToDocx } from "@/lib/resume-docx";
+import { parsePdfTemplate, parseResumePdfOptions, resumeDocumentToPdf } from "@/lib/resume-pdf";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
 import { enforceDailyLimit } from "@/lib/usage";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
@@ -76,11 +76,14 @@ async function POSTHandler(req: Request) {
 
   const isPdf = format === "pdf";
   const buffer = isPdf
-    ? await markdownToPdf(markdown, {
+    ? await resumeDocumentToPdf(document, {
         template: pdfOptions.template ?? parsePdfTemplate(params.get("template")),
         ...pdfOptions,
       })
-    : await markdownToDocx(markdown);
+    : await resumeDocumentToDocx(document, {
+        ...pdfOptions,
+        pdfTemplate: pdfOptions.template ?? parsePdfTemplate(params.get("template")),
+      });
   const contentType = isPdf
     ? "application/pdf"
     : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";

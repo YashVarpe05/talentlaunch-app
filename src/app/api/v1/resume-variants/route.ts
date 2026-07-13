@@ -2,6 +2,7 @@ import { withApiContract } from "@/lib/api-contract";
 import { createResumeVariant, listResumeVariants, ResumeBuilderError } from "@/lib/resume-builder-repository";
 import { isResumeUuid, readResumeJson, resumeData, resumeProblem } from "@/lib/resume-api";
 import { getAuthUserId } from "@/lib/server-auth";
+import { enforceFixedWindowLimit } from "@/lib/usage";
 
 export const runtime = "nodejs";
 
@@ -21,13 +22,20 @@ async function POSTHandler(request: Request) {
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to create a Resume Variant.");
   try {
     const body = await readResumeJson(request, 350_000);
+    const limited = await enforceFixedWindowLimit(userId, "resume_variant_create", 8, 600);
+    if (limited) return limited;
+    if (typeof body.applicationId === "string" && !isResumeUuid(body.applicationId)) {
+      return resumeProblem(request, 400, "DOCUMENT_SCHEMA_INVALID", "Invalid application ID.");
+    }
     const applicationId = typeof body.applicationId === "string" && isResumeUuid(body.applicationId) ? body.applicationId : null;
     return resumeData(request, await createResumeVariant({
       userId, name: typeof body.name === "string" ? body.name : "", type: body.type,
       targetRole: typeof body.targetRole === "string" ? body.targetRole : null,
       company: typeof body.company === "string" ? body.company : null,
       applicationId, markdown: typeof body.markdown === "string" ? body.markdown : "",
-      settings: body.settings, tailoringReport: body.tailoringReport,
+      jobTargetSource: body.jobTargetSource,
+      jobDescription: typeof body.jobDescription === "string" ? body.jobDescription : null,
+      settings: body.settings,
     }), 201);
   } catch (error) { return failure(request, error); }
 }

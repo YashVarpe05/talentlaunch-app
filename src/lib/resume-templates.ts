@@ -44,6 +44,18 @@ export type ResumeTemplateConfig = Omit<ResumeBuilderSettings, "accentColor"> & 
   description: string;
   accent: string;
   previewSections: string[];
+  atsProfile: "strict" | "standard";
+  bestFor: string;
+  atsNote: string;
+};
+
+export type ResumePrintLayout = {
+  paddingVertical: number;
+  paddingHorizontal: number;
+  bodyFontSize: number;
+  lineHeight: number;
+  sectionGap: number;
+  entryGap: number;
 };
 
 export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
@@ -54,6 +66,9 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     description: "Conservative layout for internships, campus roles, and ATS-heavy applications.",
     accent: "#1f5fa8",
     previewSections: ["Summary", "Skills", "Experience"],
+    atsProfile: "strict",
+    bestFor: "Most applications and first exports",
+    atsNote: "Uses standard headings, conservative spacing, and conventional bullets.",
     pdfTemplate: "classic",
     density: "comfortable",
     font: "droid",
@@ -73,6 +88,9 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     description: "Left-aligned header, blue accent, and tighter scanning for tech/product resumes.",
     accent: "#2563eb",
     previewSections: ["Stack", "Projects", "Impact"],
+    atsProfile: "strict",
+    bestFor: "Engineering and product roles",
+    atsNote: "Keeps a linear reading order while making technical evidence easier to scan.",
     pdfTemplate: "modern",
     density: "compact",
     font: "roboto",
@@ -92,6 +110,9 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     description: "Narrower spacing for users trying to keep the resume to one strong page.",
     accent: "#0f766e",
     previewSections: ["Skills", "Experience", "Education"],
+    atsProfile: "strict",
+    bestFor: "Dense early-career resumes",
+    atsNote: "Uses the smallest safe preset to help strong evidence fit within one or two pages.",
     pdfTemplate: "classic",
     density: "compact",
     font: "verdanaSans",
@@ -111,6 +132,9 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     description: "More whitespace, serif type, and quiet dividers for senior or formal roles.",
     accent: "#334155",
     previewSections: ["Profile", "Leadership", "Experience"],
+    atsProfile: "standard",
+    bestFor: "Senior, formal, and research-adjacent roles",
+    atsNote: "Remains single-column, but spacious typography should be verified after export.",
     pdfTemplate: "classic",
     density: "spacious",
     font: "verdanaSerif",
@@ -130,6 +154,9 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     description: "A structured, recruiter-friendly layout for product, design, and startup roles.",
     accent: "#7c3aed",
     previewSections: ["Narrative", "Proof", "Projects"],
+    atsProfile: "standard",
+    bestFor: "Product, design, and startup roles",
+    atsNote: "Uses stronger visual section treatment; verify the exported PDF before applying.",
     pdfTemplate: "modern",
     density: "comfortable",
     font: "verdanaSans",
@@ -143,19 +170,19 @@ export const RESUME_TEMPLATES: ResumeTemplateConfig[] = [
     contactAlignment: "left",
   },
   {
-    templateId: "classic", label: "Classic", group: "Traditional", description: "A familiar single-column format with restrained typography and clear hierarchy.", accent: "#1f2937", previewSections: ["Summary", "Experience", "Education"], pdfTemplate: "classic", density: "comfortable", font: "verdanaSerif", bulletStyle: "dot", margin: "normal", lineHeight: "normal", headingCase: "normal", headingStyle: "ruled", rulePosition: "below", fontSize: "normal", contactAlignment: "center",
+    templateId: "classic", label: "Classic", group: "Traditional", description: "A familiar single-column format with restrained typography and clear hierarchy.", accent: "#1f2937", previewSections: ["Summary", "Experience", "Education"], atsProfile: "strict", bestFor: "Business and general professional roles", atsNote: "Uses simple ruled headings and standard bullets in a linear document.", pdfTemplate: "classic", density: "comfortable", font: "verdanaSerif", bulletStyle: "dot", margin: "normal", lineHeight: "normal", headingCase: "normal", headingStyle: "ruled", rulePosition: "below", fontSize: "normal", contactAlignment: "center",
   },
   {
-    templateId: "engineering", label: "Engineering", group: "Technical", description: "Compact technical evidence, project depth, and stack visibility for engineering roles.", accent: "#0f766e", previewSections: ["Skills", "Projects", "Experience"], pdfTemplate: "modern", density: "compact", font: "roboto", bulletStyle: "dash", margin: "narrow", lineHeight: "tight", headingCase: "uppercase", headingStyle: "ruled", rulePosition: "below", fontSize: "small", contactAlignment: "left",
+    templateId: "engineering", label: "Engineering", group: "Technical", description: "Compact technical evidence, project depth, and stack visibility for engineering roles.", accent: "#0f766e", previewSections: ["Skills", "Projects", "Experience"], atsProfile: "strict", bestFor: "Software, data, and infrastructure roles", atsNote: "Prioritizes searchable project and skill evidence with standard dash bullets.", pdfTemplate: "modern", density: "compact", font: "roboto", bulletStyle: "dash", margin: "narrow", lineHeight: "tight", headingCase: "uppercase", headingStyle: "ruled", rulePosition: "below", fontSize: "small", contactAlignment: "left",
   },
   {
-    templateId: "student", label: "Student", group: "Early career", description: "Education and project-forward hierarchy for internships, placements, and graduate roles.", accent: "#1d4ed8", previewSections: ["Education", "Projects", "Skills"], pdfTemplate: "classic", density: "comfortable", font: "droid", bulletStyle: "dot", margin: "normal", lineHeight: "normal", headingCase: "uppercase", headingStyle: "ruled", rulePosition: "below", fontSize: "normal", contactAlignment: "center",
+    templateId: "student", label: "Student", group: "Early career", description: "Education and project-forward hierarchy for internships, placements, and graduate roles.", accent: "#1d4ed8", previewSections: ["Education", "Projects", "Skills"], atsProfile: "strict", bestFor: "Internships, placements, and graduate roles", atsNote: "Keeps education and projects readable without tables, columns, or decorative graphics.", pdfTemplate: "classic", density: "comfortable", font: "droid", bulletStyle: "dot", margin: "normal", lineHeight: "normal", headingCase: "uppercase", headingStyle: "ruled", rulePosition: "below", fontSize: "normal", contactAlignment: "center",
   },
   {
-    templateId: "academic", label: "Academic", group: "Research", description: "A spacious research-focused format for publications, education, and technical work.", accent: "#4338ca", previewSections: ["Research", "Publications", "Education"], pdfTemplate: "classic", density: "spacious", font: "verdanaSerif", bulletStyle: "circle", margin: "wide", lineHeight: "relaxed", headingCase: "normal", headingStyle: "ruled", rulePosition: "above", fontSize: "normal", contactAlignment: "center",
+    templateId: "academic", label: "Academic", group: "Research", description: "A spacious research-focused format for publications, education, and technical work.", accent: "#4338ca", previewSections: ["Research", "Publications", "Education"], atsProfile: "standard", bestFor: "Research, publications, and postgraduate roles", atsNote: "The linear structure parses cleanly; verify page length after adding publications.", pdfTemplate: "classic", density: "spacious", font: "verdanaSerif", bulletStyle: "circle", margin: "wide", lineHeight: "relaxed", headingCase: "normal", headingStyle: "ruled", rulePosition: "above", fontSize: "normal", contactAlignment: "center",
   },
   {
-    templateId: "designer", label: "Designer", group: "Creative", description: "A polished but ATS-safe layout with stronger visual section cues for design portfolios.", accent: "#be185d", previewSections: ["Profile", "Experience", "Portfolio"], pdfTemplate: "modern", density: "comfortable", font: "verdanaSans", bulletStyle: "square", margin: "normal", lineHeight: "normal", headingCase: "normal", headingStyle: "shaded", rulePosition: "below", fontSize: "normal", contactAlignment: "left",
+    templateId: "designer", label: "Designer", group: "Creative", description: "A polished single-column layout with stronger visual section cues for design portfolios.", accent: "#be185d", previewSections: ["Profile", "Experience", "Portfolio"], atsProfile: "standard", bestFor: "Design roles with a separate portfolio", atsNote: "Searchable and single-column, but use Export rescan after changing visual treatments.", pdfTemplate: "modern", density: "comfortable", font: "verdanaSans", bulletStyle: "square", margin: "normal", lineHeight: "normal", headingCase: "normal", headingStyle: "shaded", rulePosition: "below", fontSize: "normal", contactAlignment: "left",
   },
 ];
 
@@ -207,4 +234,22 @@ export function normalizeBuilderSettings(raw: unknown): ResumeBuilderSettings {
     contactAlignment: oneOf(input.contactAlignment, ["left", "center", "right"], base.contactAlignment),
     accentColor: typeof input.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(input.accentColor) ? input.accentColor : base.accent,
   };
+}
+
+export function getResumePrintLayout(
+  settings: Pick<ResumeBuilderSettings, "density" | "fontSize" | "lineHeight" | "margin">,
+): ResumePrintLayout {
+  const densityOffset = settings.density === "compact" ? -6 : settings.density === "spacious" ? 6 : 0;
+  return {
+    paddingVertical: (settings.margin === "narrow" ? 34 : settings.margin === "wide" ? 50 : 42) + densityOffset,
+    paddingHorizontal: settings.margin === "narrow" ? 36 : settings.margin === "wide" ? 60 : 48,
+    bodyFontSize: settings.fontSize === "small" ? 9.25 : settings.fontSize === "large" ? 10.75 : 10,
+    lineHeight: settings.lineHeight === "tight" ? 1.18 : settings.lineHeight === "relaxed" ? 1.45 : 1.32,
+    sectionGap: settings.density === "compact" ? 8 : settings.density === "spacious" ? 14 : 11,
+    entryGap: settings.density === "compact" ? 4 : settings.density === "spacious" ? 8 : 6,
+  };
+}
+
+export function resumePointsToCssPixels(points: number): number {
+  return Math.round(points * (96 / 72) * 1_000) / 1_000;
 }

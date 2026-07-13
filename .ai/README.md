@@ -7,6 +7,7 @@ schemas, prompts, checklists, or architecture documents. Update the canonical fi
 
 | Concern | Canonical source |
 | --- | --- |
+| Product requirements and launch scope | [`docs/PRODUCT_REQUIREMENTS.md`](../docs/PRODUCT_REQUIREMENTS.md) |
 | Runtime and module architecture | [`docs/ENGINEERING.md`](../docs/ENGINEERING.md) |
 | Deployment, migrations, and incidents | [`docs/OPERATIONS.md`](../docs/OPERATIONS.md) |
 | Production release checklist | [`PRODUCTION_READINESS_AUDIT.md`](../PRODUCTION_READINESS_AUDIT.md) |

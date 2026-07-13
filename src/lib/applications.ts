@@ -5,6 +5,12 @@ import { getSupabaseAdmin } from "./supabase/admin";
 import type { ApplicationKit, InterviewPrep } from "./ai";
 import { isMissingSchemaError } from "./supabase-errors";
 import {
+  normalizeApplicationResumeArtifact,
+  resumeArtifactEventKey,
+  resumeArtifactEventSummary,
+  type ApplicationResumeArtifactSnapshot,
+} from "./application-resume-artifacts";
+import {
   calculateApplicationAnalytics,
   DEFAULT_APPLICATION_STAGES,
   type ApplicationAnalytics,
@@ -78,6 +84,8 @@ export type Application = {
   updated_at: string;
 };
 
+export type ApplicationJobDescription = Pick<Application, "id" | "company" | "role_title" | "jd_text" | "updated_at">;
+
 export type ApplicationEvent = { id: string; applicationId: string; type: string; title: string; summary: string | null; occurredAt: string; metadata: Record<string, unknown> };
 export type ApplicationFollowUp = { id: string; applicationId: string; kind: ApplicationFollowUpSuggestion["kind"]; title: string; reason: string; dueAt: string; status: "pending" | "completed" | "dismissed" };
 export type ApplicationAttachment = { id: string; applicationId: string; originalName: string; mimeType: string; byteSize: number; createdAt: string };
@@ -126,6 +134,25 @@ export async function listApplications(userId: string): Promise<Application[]> {
   if (error && isMissingSchemaError(error)) { const legacy = await supabase.from("applications").select(LEGACY_APPLICATION_SELECT).eq("user_id", userId).order("created_at", { ascending: false }); data = legacy.data as unknown as typeof data; error = legacy.error; }
   if (error || !data) return [];
   return (data as Record<string, unknown>[]).map(applicationFromRow);
+}
+
+export async function listApplicationJobDescriptions(userId: string): Promise<ApplicationJobDescription[]> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return devStoreAllowed() ? devRows(userId).map(({ id, company, role_title, jd_text, updated_at }) => ({ id, company, role_title, jd_text, updated_at })) : [];
+  let { data, error } = await supabase
+    .from("applications")
+    .select("id, company, role_title, jd_text, updated_at")
+    .eq("user_id", userId)
+    .is("deleted_at", null)
+    .order("updated_at", { ascending: false })
+    .limit(20);
+  if (error && isMissingSchemaError(error)) {
+    const legacy = await supabase.from("applications").select("id, company, role_title, jd_text, updated_at").eq("user_id", userId).order("updated_at", { ascending: false }).limit(20);
+    data = legacy.data;
+    error = legacy.error;
+  }
+  if (error || !data) return [];
+  return data.map((row) => ({ id: String(row.id), company: String(row.company), role_title: String(row.role_title), jd_text: String(row.jd_text), updated_at: String(row.updated_at) }));
 }
 
 export async function listApplicationsPage(
@@ -332,8 +359,52 @@ export async function recordApplicationEvent(userId: string, applicationId: stri
   const owned = await getApplication(userId, applicationId);
   if (!owned) return null;
   const { data, error } = await supabase.from("application_events").insert({ user_id: userId, application_id: applicationId, event_type: input.type, title: input.title, summary: input.summary ?? null, occurred_at: input.occurredAt ?? new Date().toISOString(), metadata: input.metadata ?? {}, idempotency_key: input.idempotencyKey ?? null }).select("id, application_id, event_type, title, summary, occurred_at, metadata").single();
+  if (error?.code === "23505" && input.idempotencyKey) {
+    const existing = await supabase.from("application_events")
+      .select("id, application_id, event_type, title, summary, occurred_at, metadata")
+      .eq("user_id", userId)
+      .eq("idempotency_key", input.idempotencyKey)
+      .maybeSingle();
+    return existing.data ? eventFromRow(existing.data) : null;
+  }
   if (error || !data) return null;
   return eventFromRow(data);
+}
+
+export async function recordApplicationResumeExport(userId: string, snapshot: ApplicationResumeArtifactSnapshot): Promise<ApplicationEvent | null> {
+  const artifact = normalizeApplicationResumeArtifact(snapshot);
+  if (!artifact) return null;
+  return recordApplicationEvent(userId, artifact.applicationId, {
+    type: "resume_exported",
+    title: "Certified Resume exported",
+    summary: resumeArtifactEventSummary(artifact),
+    occurredAt: artifact.exportedAt,
+    metadata: artifact,
+    idempotencyKey: resumeArtifactEventKey("exported", artifact),
+  });
+}
+
+export async function confirmApplicationResumeSubmission(userId: string, applicationId: string, exportEventId: string): Promise<ApplicationEvent | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase || !await getApplication(userId, applicationId)) return null;
+  const exported = await supabase.from("application_events")
+    .select("id, application_id, event_type, metadata")
+    .eq("id", exportEventId)
+    .eq("user_id", userId)
+    .eq("application_id", applicationId)
+    .eq("event_type", "resume_exported")
+    .maybeSingle();
+  const artifact = normalizeApplicationResumeArtifact(exported.data?.metadata);
+  if (exported.error || !exported.data || !artifact || artifact.applicationId !== applicationId) return null;
+  const submittedAt = new Date().toISOString();
+  return recordApplicationEvent(userId, applicationId, {
+    type: "resume_submitted",
+    title: "Resume submission confirmed",
+    summary: resumeArtifactEventSummary(artifact),
+    occurredAt: submittedAt,
+    metadata: { ...artifact, exportEventId, submittedAt, confirmation: "user" },
+    idempotencyKey: resumeArtifactEventKey("submitted", artifact, exportEventId),
+  });
 }
 
 export async function listApplicationEvents(userId: string, applicationId?: string | null, limit = 100): Promise<ApplicationEvent[]> {
