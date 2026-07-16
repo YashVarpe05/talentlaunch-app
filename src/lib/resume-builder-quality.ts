@@ -1,4 +1,5 @@
 import { DEFAULT_BUILDER_SETTINGS, type ResumeBuilderSettings } from "./resume-templates";
+import type { ResumeIntelligenceReport } from "./resume-intelligence-types";
 import { joinResumeMarkdown, splitResumeMarkdown } from "./resume-variants";
 
 export type AtsFormatCheck = {
@@ -7,6 +8,96 @@ export type AtsFormatCheck = {
   passed: boolean;
   guidance: string;
 };
+
+export type ResumeDocumentQualityMarker = {
+  blockId: string;
+  recommendationId: string | null;
+  tone: "strong" | "watch" | "issue";
+  severity: "critical" | "high" | "medium" | "low" | null;
+  categoryId: string;
+  label: string;
+  message: string;
+  expectedUserValue: string | null;
+  evidence: string | null;
+  confidence: number;
+  scoreImpact: { min: number; max: number } | null;
+};
+
+export function buildResumeDocumentQualityMarkers(
+  report: Pick<ResumeIntelligenceReport, "sectionScores" | "recommendations"> | null,
+): ResumeDocumentQualityMarker[] {
+  if (!report) return [];
+  const markers = new Map<string, { rank: number; marker: ResumeDocumentQualityMarker }>();
+
+  for (const section of report.sectionScores) {
+    const tone = section.score >= 80 ? "strong" : section.score < 60 ? "issue" : "watch";
+    markers.set(section.sectionId, {
+      rank: tone === "issue" ? 2 : tone === "watch" ? 1 : 0,
+      marker: {
+        blockId: section.sectionId,
+        recommendationId: null,
+        tone,
+        severity: null,
+        categoryId: "section_quality",
+        label: `${section.heading || "Section"}: ${Math.round(section.score)}/100`,
+        message: section.issueCount > 0
+          ? `${section.issueCount} open ${section.issueCount === 1 ? "issue" : "issues"} in this section.`
+          : "This section currently meets the report's quality checks.",
+        expectedUserValue: null,
+        evidence: null,
+        confidence: section.confidence,
+        scoreImpact: null,
+      },
+    });
+  }
+
+  const severityRank = { critical: 6, high: 5, medium: 4, low: 3 } as const;
+  for (const recommendation of report.recommendations) {
+    const blockId = recommendation.evidenceTarget?.itemId;
+    if (!blockId) continue;
+    const rank = severityRank[recommendation.severity];
+    if ((markers.get(blockId)?.rank ?? -1) > rank) continue;
+    markers.set(blockId, {
+      rank,
+      marker: {
+        blockId,
+        recommendationId: recommendation.recommendationId,
+        tone: recommendation.severity === "critical" || recommendation.severity === "high" ? "issue" : "watch",
+        severity: recommendation.severity,
+        categoryId: recommendation.categoryId,
+        label: recommendation.title,
+        message: recommendation.action,
+        expectedUserValue: recommendation.expectedUserValue,
+        evidence: recommendation.evidenceTarget?.quote ?? null,
+        confidence: recommendation.confidence,
+        scoreImpact: recommendation.expectedMechanicalDelta,
+      },
+    });
+  }
+
+  return [...markers.values()].map((entry) => entry.marker);
+}
+
+export function nextResumeQualityBlockId(
+  orderedBlockIds: string[],
+  markers: Array<Pick<ResumeDocumentQualityMarker, "blockId">>,
+  currentBlockId: string | null,
+  direction: 1 | -1,
+): string | null {
+  const markerIds = new Set(markers.map((marker) => marker.blockId));
+  const candidates = orderedBlockIds.filter((blockId) => markerIds.has(blockId));
+  if (!candidates.length) return null;
+
+  const selectedIndex = currentBlockId ? candidates.indexOf(currentBlockId) : -1;
+  if (selectedIndex >= 0) return candidates[(selectedIndex + direction + candidates.length) % candidates.length];
+
+  const currentIndex = currentBlockId ? orderedBlockIds.indexOf(currentBlockId) : -1;
+  if (currentIndex < 0) return direction === 1 ? candidates[0] : candidates.at(-1) ?? null;
+  if (direction === 1) {
+    return candidates.find((blockId) => orderedBlockIds.indexOf(blockId) > currentIndex) ?? candidates[0];
+  }
+  return [...candidates].reverse().find((blockId) => orderedBlockIds.indexOf(blockId) < currentIndex) ?? candidates.at(-1) ?? null;
+}
 
 const SECTION_PRIORITY: Array<[RegExp, number]> = [
   [/summary|profile|objective/i, 0],

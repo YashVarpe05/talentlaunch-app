@@ -28,13 +28,22 @@ export default async function CheckerPage({
   const application = userId && applicationId && applicationId.length <= 100
     ? await getApplication(userId, applicationId)
     : null;
+  const applicationJobDescription = application && application.jd_text.trim().length >= 20
+    ? {
+        id: application.id,
+        company: application.company,
+        roleTitle: application.role_title,
+        jobDescription: application.jd_text,
+        uploadedAt: application.created_at,
+      }
+    : null;
   return (
     <Page size="full" className="min-w-0 overflow-x-clip">
       <PageHeader
         title="Resume Checker"
         description="Create or update your Base Resume, understand its ATS and recruiter signals, and apply evidence-backed improvements."
         actions={
-          <span className="rounded-full border border-ui bg-surface-raised px-3 py-1.5 text-xs font-medium text-muted">
+          <span className="rounded-md border border-ui bg-surface-raised px-3 py-1.5 text-xs font-medium text-muted">
             Free analysis
           </span>
         }
@@ -50,13 +59,7 @@ export default async function CheckerPage({
         <CheckerFlow
           persistence={persistence}
           canUseInterview={canUseInterview}
-          applicationJobDescription={application ? {
-            id: application.id,
-            company: application.company,
-            roleTitle: application.role_title,
-            jobDescription: application.jd_text,
-            uploadedAt: application.created_at,
-          } : null}
+          applicationJobDescription={applicationJobDescription}
         />
       </div>
     </Page>

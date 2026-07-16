@@ -1,12 +1,12 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Menu, X } from "lucide-react";
+import { Menu, Search, X } from "lucide-react";
 import type { NavItem } from "./sidebar-nav";
 import { SidebarNav } from "./sidebar-nav";
 import { Logo } from "./logo";
 
-export function MobileNav({ items }: { items: NavItem[] }) {
+export function MobileNav({ items, onOpenSearch }: { items: NavItem[]; onOpenSearch?: () => void }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -75,7 +75,7 @@ export function MobileNav({ items }: { items: NavItem[] }) {
         aria-label="Talent Launch navigation"
         aria-hidden={!open}
         inert={open ? undefined : true}
-        className={`fixed inset-y-0 left-0 z-50 flex w-[min(88vw,288px)] flex-col border-r border-ui bg-background p-4 shadow-dialog transition-transform duration-200 ease-out motion-reduce:transition-none md:hidden ${
+        className={`fixed left-0 top-0 z-50 flex h-dvh w-[min(88vw,288px)] flex-col border-r border-ui bg-background p-4 shadow-dialog transition-transform duration-200 ease-out motion-reduce:transition-none md:hidden ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -91,6 +91,7 @@ export function MobileNav({ items }: { items: NavItem[] }) {
           </button>
         </div>
 
+        {onOpenSearch && <button type="button" onClick={() => { close(); onOpenSearch(); }} className="mt-4 flex min-h-11 items-center gap-2.5 rounded-md border border-ui bg-control px-3 text-sm text-muted transition-colors hover:bg-surface-hover hover:text-foreground"><Search className="h-4 w-4" aria-hidden="true" />Search workspace</button>}
         <SidebarNav items={items} onNavigate={close} className="mt-5" />
       </aside>
     </>

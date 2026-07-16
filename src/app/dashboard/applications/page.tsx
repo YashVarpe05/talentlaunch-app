@@ -10,7 +10,8 @@ export const metadata = {
   description: "Track job applications, generate tailored kits, and prep for interviews.",
 };
 
-export default async function ApplicationsPage() {
+export default async function ApplicationsPage({ searchParams }: { searchParams: Promise<{ start?: string | string[] }> }) {
+  const params = await searchParams;
   const { userId } = await auth();
   const user = await ensureAppUser();
   const [canKit, canExport] = await Promise.all([
@@ -49,7 +50,7 @@ export default async function ApplicationsPage() {
       )}
 
       <div className="mt-8">
-        <ApplicationBoard initialApplications={workspace.applications} initialStages={workspace.stages} initialFollowUps={workspace.followUps} initialCompanies={workspace.companies} initialAnalytics={workspace.analytics} initialResumeVariants={resumeVariants} canKit={canKit} canExport={canExport} />
+        <ApplicationBoard initialApplications={workspace.applications} initialStages={workspace.stages} initialFollowUps={workspace.followUps} initialCompanies={workspace.companies} initialAnalytics={workspace.analytics} initialResumeVariants={resumeVariants} initialAdding={params.start === "job"} canKit={canKit} canExport={canExport} />
       </div>
     </div>
   );

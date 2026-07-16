@@ -23,6 +23,7 @@ import {
   compareResumeIntelligence,
   getResumeKeywordAnalysis,
 } from "@/lib/resume-report-view-model";
+import { EmptyState } from "@/components/ui/feedback";
 import { ReportExplanation, ReportTooltip, type ReportExplanationProps } from "./report-explanation";
 
 export type ResumeReportVersion = {
@@ -36,15 +37,15 @@ export type ResumeReportVersion = {
 type ReportTab = "overview" | "skills" | "experience" | "projects" | "education" | "keywords" | "timeline" | "roadmap" | "compare";
 
 const TABS: Array<{ id: ReportTab; label: string; icon: ReactNode }> = [
-  { id: "overview", label: "Dashboard", icon: <BarChart3 className="h-3.5 w-3.5" /> },
+  { id: "overview", label: "Overview", icon: <BarChart3 className="h-3.5 w-3.5" /> },
   { id: "skills", label: "Skills", icon: <Code2 className="h-3.5 w-3.5" /> },
   { id: "experience", label: "Experience", icon: <BriefcaseBusiness className="h-3.5 w-3.5" /> },
   { id: "projects", label: "Projects", icon: <FileSearch className="h-3.5 w-3.5" /> },
   { id: "education", label: "Education", icon: <GraduationCap className="h-3.5 w-3.5" /> },
-  { id: "keywords", label: "Keywords", icon: <KeyRound className="h-3.5 w-3.5" /> },
+  { id: "keywords", label: "Role match", icon: <KeyRound className="h-3.5 w-3.5" /> },
   { id: "timeline", label: "Timeline", icon: <Clock3 className="h-3.5 w-3.5" /> },
-  { id: "roadmap", label: "Roadmap", icon: <ListChecks className="h-3.5 w-3.5" /> },
-  { id: "compare", label: "Compare", icon: <GitCompare className="h-3.5 w-3.5" /> },
+  { id: "roadmap", label: "Action plan", icon: <ListChecks className="h-3.5 w-3.5" /> },
+  { id: "compare", label: "Versions", icon: <GitCompare className="h-3.5 w-3.5" /> },
 ];
 
 function roundedScore(value: number | null | undefined): number | null {
@@ -115,13 +116,7 @@ function ScoreBar({ label, score, detail, onClick }: { label: string; score: num
 }
 
 function EmptyAnalysis({ title, detail }: { title: string; detail: string }) {
-  return (
-    <div className="flex min-h-36 flex-col items-center justify-center rounded-lg border border-dashed border-white/12 px-5 py-8 text-center">
-      <Activity className="h-5 w-5 text-foreground/30" />
-      <p className="mt-3 text-sm font-medium text-foreground/72">{title}</p>
-      <p className="mt-1 max-w-lg text-xs leading-relaxed text-foreground/42">{detail}</p>
-    </div>
-  );
+  return <EmptyState icon={<Activity className="h-5 w-5" />} title={title} description={detail} className="rounded-lg border-white/12" />;
 }
 
 function FactorRows({ factors, empty }: { factors: IntelligenceFactor[]; empty: string }) {
@@ -177,8 +172,8 @@ function OverviewPanel({ intelligence, report, onOpenTab }: { intelligence: Resu
   return (
     <div className="space-y-4" data-testid="report-overview-panel">
       <div className="grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard onClick={() => onOpenTab("roadmap")} icon={<Target className="h-4 w-4" />} label="Overall score" value={overall == null ? "Withheld" : `${overall}/100`} detail={`${Math.round(intelligence.overallScore.confidence * 100)}% confidence, ${Math.round(intelligence.overallScore.coverage * 100)}% evidence coverage`} tone="emerald" explanation={{ what: "A weighted summary of the active resume-quality categories.", why: "It gives you one consistent baseline for prioritizing the most valuable changes.", how: "Open the roadmap and resolve high-priority recommendations before smaller polish items.", expectedImprovement: `${report.summary.estimatedImpactPoints || 0} estimated points are available across current recommendations.`, evidence: `${Math.round(intelligence.overallScore.coverage * 100)}% of expected evidence was available to the scoring engines.`, scoreImpact: "This is the final weighted score; category weights remain fixed when evidence is missing." }} />
-        <MetricCard onClick={() => onOpenTab("roadmap")} icon={<ShieldCheck className="h-4 w-4" />} label="ATS score" value={ats == null ? "N/A" : `${ats}/100`} detail="Extraction, reading order, structure, contact, and file integrity" tone="sky" explanation={{ what: "An estimate of how reliably common applicant tracking systems can read this resume.", why: "Parsing failures can hide otherwise strong experience from recruiters.", how: "Use standard headings, readable text, consistent dates, and simple document structure.", expectedImprovement: ats == null ? "Add enough structured content to enable scoring." : ats >= 80 ? "Maintain the current parser-safe structure." : "Resolve ATS and section-structure issues, then re-analyze.", evidence: "Based on parser output, section hierarchy, contact extraction, reading order, and file checks.", scoreImpact: "Contributes through the ATS interoperability category in Resume Quality." }} />
+        <MetricCard onClick={() => onOpenTab("roadmap")} icon={<Target className="h-4 w-4" />} label="Overall score" value={overall == null ? "Withheld" : `${overall}/100`} detail={`${Math.round(intelligence.overallScore.confidence * 100)}% confidence, ${Math.round(intelligence.overallScore.coverage * 100)}% evidence coverage`} tone={overall == null ? "amber" : overall >= 80 ? "emerald" : overall >= 55 ? "amber" : "rose"} explanation={{ what: "A weighted summary of the active resume-quality categories.", why: "It gives you one consistent baseline for prioritizing the most valuable changes.", how: "Open the action plan and resolve high-priority recommendations before smaller polish items.", expectedImprovement: `${report.summary.estimatedImpactPoints || 0} estimated points are available across current recommendations.`, evidence: `${Math.round(intelligence.overallScore.coverage * 100)}% of expected evidence was available to the scoring engines.`, scoreImpact: "This is the final weighted score; category weights remain fixed when evidence is missing." }} />
+        <MetricCard onClick={() => onOpenTab("roadmap")} icon={<ShieldCheck className="h-4 w-4" />} label="ATS compatibility" value={ats == null ? "N/A" : `${ats}/100`} detail="Extraction, reading order, structure, contact, and file integrity" tone="sky" explanation={{ what: "An estimate of how reliably common applicant tracking systems can read this Resume.", why: "Parsing failures can hide otherwise strong experience from recruiters.", how: "Use standard headings, readable text, consistent dates, and simple document structure.", expectedImprovement: ats == null ? "Add enough structured content to enable scoring." : ats >= 80 ? "Maintain the current parser-safe structure." : "Resolve ATS and section-structure issues, then re-analyze.", evidence: "Based on parser output, section hierarchy, contact extraction, reading order, and file checks.", scoreImpact: "Contributes through the ATS interoperability category in Resume Quality; it is not a score from a specific employer system." }} />
         <MetricCard onClick={() => onOpenTab("roadmap")} icon={<Activity className="h-4 w-4" />} label="Resume health" value={healthLabel(overall, issues)} detail={`${issues} open issue${issues === 1 ? "" : "s"} across the complete report`} tone={issues > 6 ? "rose" : issues > 2 ? "amber" : "emerald"} explanation={{ what: "A plain-language status derived from your score and open issue count.", why: "It separates a technically high score from a report that still contains important risks.", how: "Clear failed checks first, then warnings, then optional informational improvements.", expectedImprovement: issues ? `Resolving ${issues} open issue${issues === 1 ? "" : "s"} should move the report toward Healthy or Excellent.` : "No issue-driven improvement is currently required.", evidence: `${report.summary.failedChecks} failed and ${report.summary.warningChecks} warning checks are currently open.`, scoreImpact: "Health is descriptive; the underlying category checks determine the score." }} />
         <MetricCard onClick={() => onOpenTab("keywords")} icon={<KeyRound className="h-4 w-4" />} label={report.jdMatchScore == null ? "Keyword analysis" : "JD match"} value={`${roundedScore(report.jdMatchScore ?? keywords) ?? "N/A"}${report.jdMatchScore == null && keywords == null ? "" : "%"}`} detail={report.jdMatchScore == null ? "Role-language coverage is scored separately from Resume Quality" : "Evidence matched against the selected job description"} tone="amber" explanation={{ what: report.jdMatchScore == null ? "Coverage of role-relevant language found in the resume." : "Evidence-backed alignment with the selected job description.", why: "Relevant terms help recruiters and search systems find truthful role fit faster.", how: "Add only skills and language you can support with experience or project evidence.", expectedImprovement: "Improves role match and keyword coverage without changing unsupported facts.", evidence: "Required, matched, evidenced, and missing terms are shown in the Keywords view.", scoreImpact: report.jdMatchScore == null ? "Tracked separately unless a target job activates role matching." : "Affects JD match; it does not alter the fixed Resume Quality score." }} />
       </div>
@@ -409,9 +404,9 @@ export const ResumeIntelligenceDashboard = memo(function ResumeIntelligenceDashb
   }
 
   return (
-    <section id="report-overview" data-testid="resume-report-dashboard" className="min-w-0 scroll-mt-20 overflow-hidden rounded-2xl border border-white/10 bg-[#0f1720]/95 shadow-[0_20px_70px_rgba(0,0,0,0.2)]">
+    <section id="report-overview" data-testid="resume-report-dashboard" className="min-w-0 scroll-mt-24 overflow-hidden rounded-lg border border-white/10 bg-[#0f1720]/95 shadow-[0_16px_48px_rgba(0,0,0,0.18)]">
       <div className="flex flex-col gap-3 border-b border-white/10 px-3 py-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0"><p className="flex items-center gap-2 text-sm font-semibold text-white"><Activity className="h-4 w-4 text-emerald-300" />Resume report dashboard <ReportTooltip label="Use the tabs to move between score evidence, parsed resume sections, keywords, the improvement roadmap, and saved-version comparison." /></p><p className="mt-1 truncate text-xs text-foreground/38">ID {intelligence.analysisId.slice(0, 12)} - generated {dateLabel(intelligence.methodology.generatedAt)} - view {activeIndex + 1} of {TABS.length}</p></div>
+        <div className="min-w-0"><h2 className="flex items-center gap-2 text-sm font-semibold text-white"><Activity className="h-4 w-4 text-emerald-300" />Report details <ReportTooltip label="Use the tabs to review score evidence, parsed Resume sections, role alignment, the action plan, and saved-version comparison." /></h2><p className="mt-1 text-xs text-foreground/38">Generated {dateLabel(intelligence.methodology.generatedAt)} / {Math.round(intelligence.overallScore.coverage * 100)}% evidence coverage / view {activeIndex + 1} of {TABS.length}</p></div>
         <div role="tablist" aria-label="Resume report views" aria-orientation="horizontal" className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/15 p-1 [scrollbar-width:thin]">
           {TABS.map((tab) => <button id={`report-tab-${tab.id}`} key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls="resume-report-tabpanel" tabIndex={activeTab === tab.id ? 0 : -1} data-testid={`report-tab-${tab.id}`} onClick={() => setActiveTab(tab.id)} onKeyDown={(event) => handleTabKeyDown(event, tab.id)} className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/70 ${activeTab === tab.id ? "bg-brand text-white shadow-sm" : "text-foreground/48 hover:bg-white/[0.05] hover:text-foreground/78"}`}>{tab.icon}{tab.label}</button>)}
         </div>

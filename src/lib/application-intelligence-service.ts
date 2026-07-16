@@ -1,6 +1,11 @@
 import "server-only";
 
-import { buildApplicationIntelligence, type ApplicationIntelligence } from "./application-intelligence";
+import {
+  APPLICATION_INTELLIGENCE_ENGINE_VERSION,
+  APPLICATION_INTELLIGENCE_SCHEMA_VERSION,
+  buildApplicationIntelligence,
+  type ApplicationIntelligence,
+} from "./application-intelligence";
 import { getApplication, saveApplicationIntelligence, updateApplication } from "./applications";
 import { getLatestLinkedInAnalysis } from "./linkedin-repository";
 import { getLatestPortfolioAnalysis } from "./portfolio-intelligence-repository";
@@ -36,6 +41,10 @@ export async function analyzeApplication(userId: string, applicationId: string, 
   }
   if (!document || !versionId) throw new ApplicationIntelligenceError("BASE_RESUME_REQUIRED", "Upload a Base Resume before analyzing this application.", 409);
   const sourceFingerprint = sha256Hex(stableResumeJson({
+    engine: {
+      schemaVersion: APPLICATION_INTELLIGENCE_SCHEMA_VERSION,
+      engineVersion: APPLICATION_INTELLIGENCE_ENGINE_VERSION,
+    },
     application: { id: application.id, company: application.company, role: application.role_title, jd: application.jd_text, department: application.department, location: application.location, employmentType: application.employment_type, stage: application.stage_key, deadline: application.deadline, offerExpiresAt: application.offer_expires_at },
     resumeVersionId: versionId,
     resumeVariantId: application.resume_variant_id,
@@ -46,7 +55,7 @@ export async function analyzeApplication(userId: string, applicationId: string, 
   }));
   if (!force && application.intelligence?.sourceFingerprint === sourceFingerprint) return application.intelligence;
   const intelligence = buildApplicationIntelligence({
-    application: { id: application.id, company: application.company, roleTitle: application.role_title, jdText: application.jd_text, department: application.department, location: application.location, employmentType: application.employment_type, stageKey: application.stage_key, applicationDate: application.application_date, deadline: application.deadline, offerExpiresAt: application.offer_expires_at },
+    application: { id: application.id, company: application.company, roleTitle: application.role_title, jdText: application.jd_text, department: application.department, location: application.location, employmentType: application.employment_type, applicationSource: application.application_source, metadata: application.metadata, stageKey: application.stage_key, applicationDate: application.application_date, deadline: application.deadline, offerExpiresAt: application.offer_expires_at },
     document,
     resumeVersionId: versionId,
     resumeVariantId: application.resume_variant_id,
@@ -55,6 +64,7 @@ export async function analyzeApplication(userId: string, applicationId: string, 
     portfolio: portfolio?.analysis_json ?? null,
     github,
     linkedin: linkedin?.intelligence ?? null,
+    careerProfile: profile?.profile_json ?? null,
     sourceFingerprint,
   });
   const saved = await saveApplicationIntelligence(userId, intelligence);

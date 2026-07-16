@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   CalendarCheck2,
   ChevronDown,
@@ -14,6 +15,7 @@ import {
   FileUp,
   FileText,
   Filter,
+  Gauge,
   GitBranch,
   HelpCircle,
   History,
@@ -25,6 +27,8 @@ import {
   RotateCcw,
   Save,
   Send,
+  Share2,
+  ShieldCheck,
   Sparkles,
   Trophy,
   X,
@@ -35,14 +39,17 @@ import {
   filterMarkdownSections,
   findBlockForEvidence,
   getMarkdownSections,
+  getResumeEvidenceMatches,
+  isDeterministicCheckerFix,
   moveMarkdownSection,
+  previewLocalCheckerFix,
   resumeTextToMarkdown,
 } from "@/lib/resume-checker-builder";
 import { ScoreGauge } from "@/components/score-gauge";
 import { Dialog } from "@/components/ui/dialog";
 import { Alert, Skeleton } from "@/components/ui/feedback";
-import { Card } from "@/components/ui/card";
 import { Button, buttonStyles } from "@/components/ui/button";
+import { Input, Label, Textarea } from "@/components/ui/form";
 import { ReportExplanation } from "./report-explanation";
 import type { IntelligenceRecommendation } from "@/lib/resume-intelligence-types";
 import {
@@ -81,6 +88,18 @@ const ResumeImprovementStudio = dynamic(
 );
 
 type Status = "idle" | "loading" | "done" | "error";
+type DraftSaveState = "session" | "pending" | "saving" | "saved" | "error";
+type DiagnosticFilter = "all" | CheckResult["status"];
+type DiagnosticCounts = Record<DiagnosticFilter, number>;
+type ScoreChange = { before: number; after: number; delta: number };
+
+const DRAFT_SAVE_STATUS: Record<DraftSaveState, { label: string; className: string; dotClassName: string }> = {
+  session: { label: "Session draft", className: "text-muted", dotClassName: "bg-muted" },
+  pending: { label: "Changes waiting to save", className: "text-amber-200", dotClassName: "bg-amber-400" },
+  saving: { label: "Saving changes", className: "text-sky-200", dotClassName: "animate-pulse bg-sky-400" },
+  saved: { label: "All changes saved", className: "text-emerald-200", dotClassName: "bg-emerald-400" },
+  error: { label: "Autosave failed", className: "text-rose-200", dotClassName: "bg-rose-400" },
+};
 
 type CheckerHistoryItem = {
   id: string;
@@ -197,6 +216,37 @@ function selectedResumeFileError(file: File): string | null {
   return null;
 }
 
+function resumeScoreLabel(score: number): string {
+  if (score >= 85) return "Excellent foundation";
+  if (score >= 70) return "Strong foundation";
+  if (score >= 55) return "Developing foundation";
+  return "Needs focused work";
+}
+
+function AnimatedReportScore({ value }: { value: number }) {
+  const [displayValue, setDisplayValue] = useState(0);
+
+  useEffect(() => {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const startedAt = performance.now();
+    let frame = 0;
+    const update = (now: number) => {
+      if (reduceMotion) {
+        setDisplayValue(value);
+        return;
+      }
+      const progress = Math.min(1, (now - startedAt) / 700);
+      const eased = 1 - Math.pow(1 - progress, 4);
+      setDisplayValue(Math.round(value * eased));
+      if (progress < 1) frame = window.requestAnimationFrame(update);
+    };
+    frame = window.requestAnimationFrame(update);
+    return () => window.cancelAnimationFrame(frame);
+  }, [value]);
+
+  return <ScoreGauge value={displayValue} />;
+}
+
 export function CheckerFlow({
   persistence = DEFAULT_PERSISTENCE,
   applicationJobDescription = null,
@@ -210,6 +260,7 @@ export function CheckerFlow({
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
+  const [fileError, setFileError] = useState("");
   const [report, setReport] = useState<ResumeReport | null>(null);
   const [resumeText, setResumeText] = useState("");
   const [builderMarkdown, setBuilderMarkdown] = useState("");
@@ -273,22 +324,23 @@ export function CheckerFlow({
 
   function pickFile(f: File | null) {
     if (status === "loading") return;
+    if (status === "error") {
+      setError("");
+      setStatus("idle");
+    }
     if (!f) {
       setFile(null);
-      setError("");
-      if (status === "error") setStatus("idle");
+      setFileError("");
       return;
     }
     const selectionError = selectedResumeFileError(f);
     if (selectionError) {
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
-      setError(selectionError);
-      setStatus("error");
+      setFileError(selectionError);
       return;
     }
-    setError("");
-    if (status === "error") setStatus("idle");
+    setFileError("");
     setFile(f);
   }
 
@@ -362,6 +414,8 @@ export function CheckerFlow({
     await runCheck();
   }
 
+  const savedBaseResume = history.find((item) => item.baseResume)?.baseResume ?? null;
+
   if (status === "done" && report) {
     return (
       <Report
@@ -380,7 +434,10 @@ export function CheckerFlow({
           setBaseResume(null);
           setGithubScan(null);
           setFile(null);
+          setFileError("");
+          setError("");
           setNote(undefined);
+          if (inputRef.current) inputRef.current.value = "";
           void loadHistory();
         }}
         resumeText={resumeText}
@@ -402,13 +459,22 @@ export function CheckerFlow({
     );
   }
 
+  if (status === "loading" && file) {
+    return (
+      <CheckerAnalysisState
+        file={file}
+        targetRole={targetRole.trim()}
+        updatingBaseResume={Boolean(savedBaseResume)}
+      />
+    );
+  }
+
   const canRun = Boolean(file) && status !== "loading" && isLoaded && isSignedIn;
-  const savedBaseResume = history.find((item) => item.baseResume)?.baseResume ?? null;
   const isUpdatingBaseResume = Boolean(savedBaseResume);
 
   return (
-    <div className="space-y-10">
-      <form onSubmit={onSubmit} className="border-y border-ui py-7 sm:py-9">
+    <div className="checker-journey-landing space-y-10">
+      <form onSubmit={onSubmit} className="border-y border-ui py-8 sm:py-10">
         <div className="grid gap-8 xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)] xl:gap-10">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -432,10 +498,10 @@ export function CheckerFlow({
                 How it works
               </button>
             </div>
-            <h2 className="mt-4 max-w-3xl text-2xl font-semibold text-balance sm:text-3xl">
+            <h2 className="mt-4 max-w-3xl text-3xl font-semibold text-balance sm:text-4xl">
               {isUpdatingBaseResume ? "Update your Base Resume." : "Upload once. Build your Base Resume."}
             </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-muted sm:text-base">
               {isUpdatingBaseResume
                 ? "A successful analysis creates a new version while your earlier Resume and report remain in history."
                 : "We parse the file, create structured Resume data, run the full report, and save a version you can keep improving."}
@@ -445,6 +511,7 @@ export function CheckerFlow({
               <span className="mb-2 block text-sm font-medium">{isUpdatingBaseResume ? "Updated Resume file" : "Resume file"}</span>
               <div
                 data-testid="checker-upload-dropzone"
+                data-state={file ? "ready" : dragging ? "dragging" : "empty"}
                 aria-busy={status === "loading"}
                 onDragOver={(event) => {
                   event.preventDefault();
@@ -460,8 +527,12 @@ export function CheckerFlow({
                   const droppedFile = event.dataTransfer.files?.[0];
                   if (droppedFile) pickFile(droppedFile);
                 }}
-                className={`flex min-h-40 items-center justify-center rounded-lg border border-dashed px-5 py-8 transition-[background-color,border-color] ${
-                  dragging ? "border-brand bg-brand/8" : "border-ui-strong bg-surface/45"
+                className={`checker-upload-stage flex min-h-56 items-center justify-center rounded-lg border border-dashed px-5 py-10 transition-[background-color,border-color,box-shadow] ${
+                  fileError
+                    ? "border-danger/60 bg-danger/5"
+                    : dragging
+                      ? "border-brand bg-brand/8"
+                      : "border-ui-strong bg-surface/45"
                 }`}
               >
                 <input
@@ -474,17 +545,23 @@ export function CheckerFlow({
                   tabIndex={-1}
                   aria-label="Resume file"
                   disabled={status === "loading"}
-                  aria-describedby="checker-resume-help"
+                  aria-invalid={Boolean(fileError)}
+                  aria-describedby={fileError ? "checker-resume-help checker-resume-error" : "checker-resume-help"}
                   onChange={(event) => pickFile(event.target.files?.[0] ?? null)}
                 />
                 {file ? (
-                  <div className="flex w-full max-w-xl flex-col gap-4 text-left sm:flex-row sm:items-center">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-brand/25 bg-brand/10 text-brand-light">
-                      <FileText className="h-5 w-5" aria-hidden="true" />
+                  <div className="flex w-full max-w-2xl flex-col gap-5 text-left sm:flex-row sm:items-center">
+                    <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-success/25 bg-success/8 text-success-light">
+                      <FileText className="h-6 w-6" aria-hidden="true" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-foreground">{file.name}</span>
-                      <span className="mt-0.5 block text-xs text-muted">{formatFileSize(file.size)} · Ready for analysis</span>
+                      <span className="block truncate text-base font-semibold text-foreground">{file.name}</span>
+                      <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+                        <span>{formatFileSize(file.size)}</span>
+                        <span aria-hidden="true">/</span>
+                        <span className="inline-flex items-center gap-1 font-medium text-success-light"><CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />Validated and ready</span>
+                      </span>
+                      <span className="mt-2 block text-xs leading-5 text-subtle">The current Resume remains unchanged until this analysis completes successfully.</span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1">
                       <Button
@@ -502,6 +579,7 @@ export function CheckerFlow({
                         disabled={status === "loading"}
                         onClick={() => {
                           setFile(null);
+                          setFileError("");
                           if (inputRef.current) inputRef.current.value = "";
                         }}
                         className={buttonStyles({ variant: "ghost", size: "icon", className: "h-11 w-11 sm:h-8 sm:w-8" })}
@@ -511,23 +589,31 @@ export function CheckerFlow({
                     </span>
                   </div>
                 ) : (
-                  <div className="text-center">
-                    <FileUp className="mx-auto h-6 w-6 text-brand-light" aria-hidden="true" />
-                    <p className="mt-3 text-sm font-medium">Drop your Resume here</p>
-                    <p className="mt-1 text-xs text-muted">PDF or DOCX, up to 5 MB</p>
+                  <div className="max-w-lg text-center">
+                    <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-lg border border-brand/25 bg-brand/10 text-brand-light">
+                      <FileUp className="h-6 w-6" aria-hidden="true" />
+                    </span>
+                    <p className="mt-4 text-base font-semibold">Drop your Resume to begin</p>
+                    <p className="mt-1.5 text-sm leading-6 text-muted">We will structure the document, evaluate recruiter evidence, and build a prioritized improvement plan.</p>
                     <Button
                       variant="secondary"
                       size="sm"
-                      className="mt-4 h-11 sm:h-8"
+                      className="mt-5 h-11 px-5"
                       disabled={status === "loading"}
                       onClick={() => inputRef.current?.click()}
                     >
-                      Choose file
+                      Choose PDF or DOCX
                     </Button>
+                    <p className="mt-3 text-xs text-subtle">Maximum 5 MB / private and securely processed</p>
                   </div>
                 )}
               </div>
               <p id="checker-resume-help" className="mt-2 text-xs leading-5 text-subtle">File contents are validated before parsing. Password-protected PDFs and unsafe DOCX files are rejected.</p>
+              {fileError && (
+                <div id="checker-resume-error" className="mt-3">
+                  <Alert tone="danger">{fileError}</Alert>
+                </div>
+              )}
             </div>
 
             {applicationJobDescription && !showDifferentJd && (
@@ -583,6 +669,7 @@ export function CheckerFlow({
                 type="button"
                 onClick={() => setShowDifferentJd(true)}
                 aria-expanded={false}
+                aria-controls="checker-job-context"
                 className="mt-4 flex min-h-11 w-full items-center justify-between gap-4 border-y border-ui py-3 text-left text-sm transition-colors hover:text-brand-light"
               >
                 <span>
@@ -594,7 +681,7 @@ export function CheckerFlow({
             )}
 
             {showDifferentJd && (
-              <section className="mt-5 border-y border-ui py-4" aria-labelledby="job-context-title">
+              <section id="checker-job-context" className="mt-5 border-y border-ui py-4" aria-labelledby="job-context-title">
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <h3 id="job-context-title" className="text-sm font-semibold">Target job</h3>
@@ -618,9 +705,10 @@ export function CheckerFlow({
                   </Button>
                 </div>
                 <div className="mt-4 grid gap-4">
-                  <label className="grid gap-1.5 text-xs font-medium text-muted">
-                    Target role
-                    <input
+                  <div>
+                    <Label htmlFor="checker-target-role">Target role</Label>
+                    <Input
+                      id="checker-target-role"
                       data-testid="checker-target-role"
                       value={targetRole}
                       onChange={(event) => {
@@ -632,12 +720,13 @@ export function CheckerFlow({
                       }}
                       maxLength={120}
                       placeholder="e.g. Frontend Engineer"
-                      className="h-11 rounded-lg border border-ui bg-control px-3 text-sm font-normal text-foreground outline-none placeholder:text-subtle focus:border-brand/60 focus:ring-2 focus:ring-brand/20"
+                      className="h-11 sm:h-9"
                     />
-                  </label>
-                  <label className="grid gap-1.5 text-xs font-medium text-muted">
-                    Job description
-                    <textarea
+                  </div>
+                  <div>
+                    <Label htmlFor="checker-job-description">Job description</Label>
+                    <Textarea
+                      id="checker-job-description"
                       data-testid="checker-job-description"
                       value={jobDescription}
                       onChange={(event) => {
@@ -650,9 +739,9 @@ export function CheckerFlow({
                       rows={5}
                       maxLength={6_000}
                       placeholder="Paste the job description for ATS keyword and role-fit analysis"
-                      className="resize-y rounded-lg border border-ui bg-control px-3 py-2.5 text-sm font-normal leading-6 text-foreground outline-none placeholder:text-subtle focus:border-brand/60 focus:ring-2 focus:ring-brand/20"
+                      className="min-h-32 resize-y leading-6"
                     />
-                  </label>
+                  </div>
                   {applicationJobDescription && (
                     <Button
                       variant="ghost"
@@ -682,7 +771,7 @@ export function CheckerFlow({
                 </Alert>
               )}
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <Button variant="primary" size="lg" onClick={() => void runCheck()} disabled={!canRun} className="w-full sm:w-auto">
+                <Button type="submit" variant="primary" size="lg" disabled={!canRun} className="w-full sm:w-auto">
                   {status === "loading" ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
                   {status === "loading"
                     ? "Analyzing Resume..."
@@ -692,30 +781,31 @@ export function CheckerFlow({
                 </Button>
                 {!canRun && status !== "loading" && <span className="text-xs text-muted">Upload a PDF or DOCX to begin.</span>}
               </div>
-              {status === "loading" && <CheckerLoadingState />}
             </div>
           </div>
 
-          <aside className="border-t border-ui pt-6 xl:border-l xl:border-t-0 xl:pl-8 xl:pt-1" aria-labelledby="analysis-includes-title">
-            <h3 id="analysis-includes-title" className="text-sm font-semibold">What the report gives you</h3>
-            <ul className="mt-5 space-y-5">
+          <aside className="border-t border-ui pt-7 xl:border-l xl:border-t-0 xl:pl-8 xl:pt-1" aria-labelledby="analysis-includes-title">
+            <p className="text-xs font-medium uppercase text-brand-light">One analysis, clear next steps</p>
+            <h3 id="analysis-includes-title" className="mt-2 text-xl font-semibold">Know what recruiters will see.</h3>
+            <ul className="mt-6 space-y-0">
               {[
                 { icon: FileText, title: "ATS readability", description: "Checks whether systems can understand your sections, dates, links, and contact details." },
                 { icon: CheckCircle2, title: "Recruiter evidence", description: "Reviews impact, specificity, skills proof, projects, progression, and writing quality." },
                 { icon: Sparkles, title: "Prioritized fixes", description: "Shows the strongest next action first and links evidence to the editable Resume draft." },
-              ].map(({ icon: Icon, title, description }) => (
-                <li key={title} className="grid grid-cols-[28px_minmax(0,1fr)] gap-3">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light" aria-hidden="true">
-                    <Icon className="h-3.5 w-3.5" />
+              ].map(({ icon: Icon, title, description }, index) => (
+                <li key={title} className="grid grid-cols-[36px_minmax(0,1fr)] gap-3 border-b border-ui py-4 first:pt-0 last:border-b-0">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light" aria-hidden="true">
+                    <Icon className="h-4 w-4" />
                   </span>
                   <div>
-                    <p className="text-sm font-medium">{title}</p>
+                    <p className="text-sm font-medium"><span className="mr-2 text-xs text-subtle">0{index + 1}</span>{title}</p>
                     <p className="mt-1 text-xs leading-5 text-muted">{description}</p>
                   </div>
                 </li>
               ))}
             </ul>
-            <p className="mt-6 border-t border-ui pt-5 text-xs leading-5 text-subtle">
+            <p className="mt-5 flex items-start gap-2 border-t border-ui pt-5 text-xs leading-5 text-subtle">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success-light" aria-hidden="true" />
               General Resume quality works without a job description. Add one only when you need role-specific keyword matching.
             </p>
           </aside>
@@ -759,41 +849,171 @@ async function downloadBlob(res: Response, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-function CheckerLoadingState() {
+function CheckerAnalysisState({ file, targetRole, updatingBaseResume }: { file: File; targetRole: string; updatingBaseResume: boolean }) {
   return (
-    <div className="mt-2 border-y border-info/25 bg-info/5 py-4" role="status" aria-live="polite" aria-label="Base Resume processing in progress">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium text-sky-100">Analyzing your Resume</p>
-          <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">
-            Validating the file, extracting readable content, building Resume JSON, scoring evidence, and preparing the report and Base Resume version.
+    <section
+      className="checker-analysis-experience overflow-hidden border-y border-ui py-8 sm:py-10"
+      data-testid="checker-analysis-state"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      aria-label="Resume analysis in progress"
+    >
+      <div className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_420px] xl:items-center">
+        <div className="min-w-0">
+          <p className="inline-flex items-center gap-2 text-xs font-medium uppercase text-brand-light">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-info motion-reduce:animate-none" aria-hidden="true" />
+            Resume intelligence is working
+          </p>
+          <h2 className="mt-4 max-w-2xl text-3xl font-semibold text-balance sm:text-4xl">Building your Resume report.</h2>
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-muted sm:text-base">
+            We are reading the document, checking what an ATS can recover, and connecting recommendations to exact Resume evidence.
+          </p>
+
+          <div className="mt-6 flex max-w-2xl items-center gap-3 border-y border-ui py-4">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-success/25 bg-success/8 text-success-light"><CheckCircle2 className="h-5 w-5" aria-hidden="true" /></span>
+            <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{file.name}</p><p className="mt-0.5 text-xs text-muted">{formatFileSize(file.size)} / file validated</p></div>
+            <span className="text-xs font-medium text-success-light">Ready</span>
+          </div>
+
+          <ol className="mt-7 max-w-2xl" aria-label="Resume analysis stages">
+            <AnalysisStage state="complete" icon={<FileText className="h-4 w-4" />} title="Document received" detail="The file type, size, and upload boundary passed validation." />
+            <AnalysisStage state="active" icon={<Gauge className="h-4 w-4" />} title="Resume intelligence in progress" detail="Parsing sections, evaluating ATS compatibility, reviewing evidence, and prioritizing improvements." />
+            <AnalysisStage state="pending" icon={<Sparkles className="h-4 w-4" />} title={updatingBaseResume ? "New version and report" : "Base Resume and report"} detail="This appears only after the complete analysis succeeds." />
+          </ol>
+
+          <p className="mt-6 flex max-w-2xl items-start gap-2 text-xs leading-5 text-subtle">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success-light" aria-hidden="true" />
+            {targetRole ? `Role context: ${targetRole}. ` : "General Resume analysis. "}Scanned files and OCR checks may take longer; keep this page open until the report appears.
           </p>
         </div>
-        <RefreshCw className="h-4 w-4 animate-spin text-sky-300" aria-hidden="true" />
+
+        <div className="checker-analysis-document" aria-hidden="true">
+          <div className="checker-analysis-paper">
+            <span className="checker-analysis-name" />
+            <span className="checker-analysis-contact" />
+            {[0, 1, 2, 3].map((section) => (
+              <span key={section} className="checker-analysis-section">
+                <i />
+                <b />
+                <b />
+              </span>
+            ))}
+            <span className="checker-analysis-scanline" />
+          </div>
+          <p>Analyzing the document you uploaded</p>
+        </div>
       </div>
-      <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/8" aria-hidden="true">
-        <span className="report-indeterminate block h-full w-1/3 rounded-full bg-sky-400" />
+    </section>
+  );
+}
+
+function AnalysisStage({ state, icon, title, detail }: { state: "complete" | "active" | "pending"; icon: ReactNode; title: string; detail: string }) {
+  return (
+    <li className="grid grid-cols-[36px_minmax(0,1fr)_auto] gap-3 border-b border-ui py-4 first:pt-0 last:border-b-0" data-state={state}>
+      <span className="checker-analysis-stage-icon" aria-hidden="true">{state === "active" ? <RefreshCw className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : icon}</span>
+      <div><p className="text-sm font-medium">{title}</p><p className="mt-1 text-xs leading-5 text-muted">{detail}</p></div>
+      <span className="text-xs font-medium capitalize text-muted">{state === "complete" ? "Complete" : state === "active" ? "Working" : "Next"}</span>
+    </li>
+  );
+}
+
+function ResumeReportReveal({ report, primaryAction, builderHref, onReview, onOpenEditor }: { report: ResumeReport; primaryAction: ReportAction | null; builderHref: string | null; onReview: () => void; onOpenEditor: () => void }) {
+  const revealRef = useRef<HTMLElement>(null);
+  const issueCount = report.summary.failedChecks + report.summary.warningChecks;
+  const coverage = report.intelligence ? Math.round(report.intelligence.overallScore.coverage * 100) : null;
+  const recommendations = report.intelligence?.recommendations.slice(0, 3).map((item) => ({
+    id: item.recommendationId,
+    title: item.title,
+    reason: item.expectedUserValue,
+    impact: item.expectedMechanicalDelta,
+    confidence: Math.round(item.confidence * 100),
+  })) ?? [];
+  const improvements = recommendations.length ? recommendations : report.summary.priorityActions.slice(0, 3).map((item) => ({
+    id: item.id,
+    title: item.title,
+    reason: item.why,
+    impact: { min: item.expectedImpact.minPoints, max: item.expectedImpact.maxPoints },
+    confidence: null,
+  }));
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => revealRef.current?.focus({ preventScroll: true }));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  return (
+    <section ref={revealRef} tabIndex={-1} className="checker-report-reveal overflow-hidden rounded-lg border border-ui bg-surface-elevated outline-none" data-testid="checker-report-reveal" aria-labelledby="checker-report-reveal-title">
+      <div className="grid min-w-0 xl:grid-cols-[320px_minmax(0,1fr)]">
+        <div className="checker-report-score flex min-w-0 flex-col items-center justify-center border-b border-ui p-6 text-center xl:border-b-0 xl:border-r xl:p-8">
+          <p className="text-xs font-medium uppercase text-brand-light">Resume Quality</p>
+          <div className="mt-2"><AnimatedReportScore value={report.overallScore} /></div>
+          <p className={`mt-1 text-base font-semibold ${scoreTone(report.overallScore)}`}>{resumeScoreLabel(report.overallScore)}</p>
+          <p className="mt-2 max-w-56 text-xs leading-5 text-muted">A transparent quality baseline, not an employer outcome guarantee.</p>
+        </div>
+
+        <div className="min-w-0 p-5 sm:p-7 xl:p-8">
+          <p className="inline-flex items-center gap-2 text-xs font-medium text-success-light"><CheckCircle2 className="h-4 w-4" aria-hidden="true" />Analysis complete</p>
+          <h2 id="checker-report-reveal-title" className="mt-3 max-w-3xl text-2xl font-semibold text-balance sm:text-3xl">Your Resume has a {resumeScoreLabel(report.overallScore).toLowerCase()}.</h2>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">{report.summary.headline}</p>
+
+          <dl className="mt-6 grid grid-cols-3 divide-x divide-ui border-y border-ui py-4">
+            <div className="min-w-0 pr-3"><dt className="text-[10px] uppercase text-subtle">Open issues</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{issueCount}</dd></div>
+            <div className="min-w-0 px-3"><dt className="text-[10px] uppercase text-subtle">Potential gain</dt><dd className="mt-1 text-xl font-semibold tabular-nums text-success-light">{report.summary.estimatedImpactPoints > 0 ? `+${report.summary.estimatedImpactPoints}` : "None"}</dd></div>
+            <div className="min-w-0 pl-3"><dt className="text-[10px] uppercase text-subtle">Evidence coverage</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{coverage == null ? "N/A" : `${coverage}%`}</dd></div>
+          </dl>
+
+          <div className="mt-6">
+            <div className="flex items-center justify-between gap-3"><h3 className="text-sm font-semibold">Highest-value improvements</h3><span className="text-xs text-muted">Prioritized by evidence and impact</span></div>
+            {improvements.length ? (
+              <ol className="mt-2 divide-y divide-ui border-y border-ui">
+                {improvements.map((item, index) => (
+                  <li key={item.id} className="grid gap-2 py-3 sm:grid-cols-[28px_minmax(0,1fr)_auto] sm:items-start">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-md border border-ui bg-surface-raised text-xs font-semibold text-muted">{index + 1}</span>
+                    <div className="min-w-0"><p className="text-sm font-medium">{item.title}</p><p className="mt-1 text-xs leading-5 text-muted">{item.reason}</p></div>
+                    <div className="flex items-center gap-2 text-xs sm:justify-end"><span className="font-semibold text-success-light">{item.impact.max > 0 ? `+${item.impact.min}-${item.impact.max}` : "Guidance"}</span>{item.confidence != null && <span className="text-subtle">{item.confidence}% confidence</span>}</div>
+                  </li>
+                ))}
+              </ol>
+            ) : <p className="mt-3 text-sm text-muted">No open improvement was produced by this report.</p>}
+          </div>
+
+          <div className="mt-6 flex flex-col gap-2 sm:flex-row">
+            {builderHref ? (
+              <Link href={builderHref} className={buttonStyles({ variant: "primary", size: "lg" })} data-testid="checker-review-first-fix">
+                Fix this in Builder <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            ) : (
+              <Button type="button" size="lg" onClick={onReview} disabled={!primaryAction} data-testid="checker-review-first-fix">Review highest-impact fix <ArrowRight className="h-4 w-4" aria-hidden="true" /></Button>
+            )}
+            <Button type="button" variant="secondary" size="lg" onClick={onOpenEditor}>Open editable Resume</Button>
+          </div>
+        </div>
       </div>
-      <p className="mt-2 text-xs text-subtle">OCR and AI checks can take longer. Keep this page open until the report appears.</p>
-    </div>
+    </section>
   );
 }
 
 function HowItWorksModal({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onClose={onClose} title="How Base Resume works" description="Upload once, understand the result, then enrich only when useful.">
-      <div className="grid gap-3">
+      <ol className="divide-y divide-ui border-y border-ui">
         {[
           ["Upload", "A PDF or DOCX becomes your versioned Base Resume and normalized Resume JSON."],
           ["Evaluate", "The report reviews ATS compatibility, structure, experience, projects, skills, education, and writing."],
           ["Enrich", "Connect GitHub, add a target job, or complete other career details after the core report is ready."],
         ].map(([title, text], index) => (
-          <Card key={title} className="p-4">
-            <p className="text-sm font-semibold">{index + 1}. {title}</p>
-            <p className="mt-1 text-sm leading-5 text-muted">{text}</p>
-          </Card>
+          <li key={title} className="grid grid-cols-[28px_minmax(0,1fr)] gap-3 py-4">
+            <span className="flex h-7 w-7 items-center justify-center rounded-md border border-brand/25 bg-brand/10 text-xs font-semibold text-brand-light" aria-hidden="true">
+              {index + 1}
+            </span>
+            <div>
+              <p className="text-sm font-semibold">{title}</p>
+              <p className="mt-1 text-sm leading-5 text-muted">{text}</p>
+            </div>
+          </li>
         ))}
-      </div>
+      </ol>
     </Dialog>
   );
 }
@@ -932,11 +1152,13 @@ function Report({
   const [builderMarkdown, setBuilderMarkdown] = useState(initialMarkdown || resumeTextToMarkdown(resumeText));
   const [editorRevision, setEditorRevision] = useState(0);
   const [message, setMessage] = useState("");
+  const [scoreChange, setScoreChange] = useState<ScoreChange | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saveState, setSaveState] = useState<"session" | "pending" | "saving" | "saved" | "error">(
+  const [saveState, setSaveState] = useState<DraftSaveState>(
     reportId ? "saved" : "session",
   );
   const [exportingReport, setExportingReport] = useState(false);
+  const [sharingReport, setSharingReport] = useState(false);
   const [resumeExporting, setResumeExporting] = useState(false);
   const [reanalyzing, setReanalyzing] = useState(false);
   const [density, setDensity] = useState<EditorDensity>(initialSettings.density);
@@ -950,7 +1172,7 @@ function Report({
   const [pdfTemplate, setPdfTemplate] = useState<ResumePdfTemplate>(initialSettings.pdfTemplate);
   const [selectedPreset, setSelectedPreset] = useState(initialSettings.templateId);
   const [hiddenSections, setHiddenSections] = useState<string[]>([]);
-  const [severityFilter, setSeverityFilter] = useState<"all" | CheckResult["status"]>("all");
+  const [severityFilter, setSeverityFilter] = useState<DiagnosticFilter>("all");
   const [interviewSession, setInterviewSession] = useState<ResumeInterviewSession | null>(null);
   const [interviewLoading, setInterviewLoading] = useState(false);
   const [interviewAnswering, setInterviewAnswering] = useState(false);
@@ -967,6 +1189,10 @@ function Report({
   const primaryRecommendation = report.intelligence?.recommendations.find(
     (recommendation) => recommendation.recommendationId === primaryAction?.id,
   ) ?? null;
+  const builderJourneyHref = reportId && primaryRecommendation
+    ? `/dashboard/builder?${new URLSearchParams({ reportId, recommendationId: primaryRecommendation.recommendationId }).toString()}`
+    : null;
+  const saveStatus = DRAFT_SAVE_STATUS[saveState];
 
   const visibleMarkdown = filterMarkdownSections(builderMarkdown, hiddenSections);
   const filteredCategories = useMemo(
@@ -979,6 +1205,43 @@ function Report({
         }))
         .filter((cat) => cat.checks.length > 0),
     [report.categories, severityFilter],
+  );
+  const diagnosticCounts = useMemo<DiagnosticCounts>(() => {
+    const checks = report.categories.flatMap((category) => category.checks);
+    return {
+      all: checks.length,
+      fail: checks.filter((check) => check.status === "fail").length,
+      warning: checks.filter((check) => check.status === "warning").length,
+      pass: checks.filter((check) => check.status === "pass").length,
+      info: checks.filter((check) => check.status === "info").length,
+    };
+  }, [report.categories]);
+  const evidenceMatches = useMemo(
+    () => getResumeEvidenceMatches(
+      builderMarkdown,
+      report.categories.flatMap((category) => category.checks.flatMap((check) => [
+        ...(check.evidence ?? []).map((item) => item.text),
+        ...(check.items ?? []).map((item) => item.evidence).filter((item): item is string => Boolean(item)),
+      ])),
+    ),
+    [builderMarkdown, report.categories],
+  );
+  const safeFixCount = useMemo(
+    () => report.categories.reduce(
+      (count, category) => count + category.checks.reduce((categoryCount, check) => {
+        if (check.status === "pass" || !isDeterministicCheckerFix(check.id)) return categoryCount;
+        const evidence = [
+          ...(check.evidence ?? []).map((item) => item.text),
+          ...(check.items ?? []).map((item) => item.evidence).filter((item): item is string => Boolean(item)),
+        ];
+        return categoryCount + evidence.filter((item) => {
+          const matchedText = evidenceMatches.get(item);
+          return Boolean(matchedText && previewLocalCheckerFix(matchedText, check.id));
+        }).length;
+      }, 0),
+      0,
+    ),
+    [evidenceMatches, report.categories],
   );
   const reportVersions = useMemo(
     () => history
@@ -1046,6 +1309,7 @@ function Report({
 
   function changeBuilderMarkdown(next: string) {
     setBuilderMarkdown(next);
+    setScoreChange(null);
     if (reportId && historyAvailable) setSaveState("pending");
   }
 
@@ -1145,13 +1409,12 @@ function Report({
   }
 
   function applySafeFixes() {
-    const safeCheckIds = new Set(["writing_hygiene", "personal_pronouns", "buzzwords", "action_verbs", "bullet_length"]);
     let next = builderMarkdown;
     let applied = 0;
 
     for (const category of report.categories) {
       for (const check of category.checks) {
-        if (!safeCheckIds.has(check.id) || check.status === "pass") continue;
+        if (!isDeterministicCheckerFix(check.id) || check.status === "pass") continue;
         for (const evidence of check.evidence ?? []) {
           const result = applyLocalCheckerFix(next, { evidence: evidence.text, checkId: check.id, fix: check.fix });
           if (!result.changed) continue;
@@ -1169,6 +1432,7 @@ function Report({
     if (builderMarkdown.trim().length < 50) return;
     setReanalyzing(true);
     setMessage("");
+    setScoreChange(null);
     const before = report.overallScore;
     const form = new FormData();
     form.append("resumeText", builderMarkdown);
@@ -1189,7 +1453,7 @@ function Report({
       setSelectedRecommendation(null);
       const after = Number(data.report.overallScore ?? before);
       const delta = after - before;
-      setMessage(`Draft re-analyzed at ${after}/100${delta === 0 ? "" : ` (${delta > 0 ? "+" : ""}${delta})`}.`);
+      setScoreChange({ before, after, delta });
       if (reportId) setSaveState("saved");
       await onSaved();
     } catch {
@@ -1263,6 +1527,53 @@ function Report({
       setMessage(error instanceof Error ? error.message : "Report PDF export failed.");
     } finally {
       setExportingReport(false);
+    }
+  }
+
+  async function shareReport() {
+    const summary = `TalentLaunch Resume Report: ${report.overallScore}/100 Resume Quality, ${report.summary.failedChecks} required fixes, and ${report.summary.warningChecks} warnings.`;
+    setSharingReport(true);
+    setMessage("");
+    try {
+      if (typeof navigator.share !== "function") {
+        await navigator.clipboard.writeText(summary);
+        setMessage("Report summary copied. Use Report PDF when you need to share the full diagnostic file.");
+        trackProductEvent("resume_report_shared", { mode: "clipboard" });
+        return;
+      }
+
+      if (typeof navigator.canShare !== "function") {
+        await navigator.share({ title: "TalentLaunch Resume Report", text: summary });
+        setMessage("Report summary shared from your device.");
+        trackProductEvent("resume_report_shared", { mode: "text" });
+        return;
+      }
+
+      const fileProbe = new File([], "resume-checker-report.pdf", { type: "application/pdf" });
+      if (!navigator.canShare({ files: [fileProbe] })) {
+        await navigator.share({ title: "TalentLaunch Resume Report", text: summary });
+        setMessage("Report summary shared from your device.");
+        trackProductEvent("resume_report_shared", { mode: "text" });
+        return;
+      }
+
+      const res = await apiFetch("/api/resume/check/export-report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reportId: reportId ?? undefined, report, filename: "resume-checker-report" }),
+      });
+      if (!res.ok) throw new Error("Report PDF could not be prepared for sharing.");
+
+      const file = new File([await res.blob()], "resume-checker-report.pdf", { type: "application/pdf" });
+      const shareData: ShareData = { title: "TalentLaunch Resume Report", text: summary, files: [file] };
+      await navigator.share(shareData);
+      setMessage("Report PDF shared from your device.");
+      trackProductEvent("resume_report_shared", { mode: "file" });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setMessage(error instanceof Error ? error.message : "Report sharing failed.");
+    } finally {
+      setSharingReport(false);
     }
   }
 
@@ -1404,36 +1715,41 @@ function Report({
 
   return (
     <div className="min-w-0 space-y-4 overflow-x-clip" data-testid="checker-workbench" aria-busy={reanalyzing || exportingReport || resumeExporting}>
-      <div className="flex flex-col gap-4 border-y border-ui py-4 lg:flex-row lg:items-center lg:justify-between">
+      <ResumeReportReveal
+        report={report}
+        primaryAction={primaryAction}
+        builderHref={builderJourneyHref}
+        onReview={reviewPriorityAction}
+        onOpenEditor={() => document.getElementById("resume-builder")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+      />
+
+      <div className="flex flex-col gap-4 border-y border-ui py-4 min-[1800px]:flex-row min-[1800px]:items-center min-[1800px]:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-base font-semibold tracking-tight">AI Resume Enhancement</h2>
-            <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300/85">
-              <span className="h-2 w-2 rounded-full bg-emerald-400" />
-              {saveState === "saving"
-                ? "Saving draft..."
-                : saveState === "pending"
-                  ? "Unsaved changes"
-                  : saveState === "error"
-                    ? "Autosave needs attention"
-                    : saveState === "saved"
-                      ? "Draft saved"
-                      : "Session draft"}
+            <h2 className="text-base font-semibold tracking-tight">Resume report</h2>
+            <span
+              role="status"
+              aria-live="polite"
+              data-testid="checker-draft-save-status"
+              className={`inline-flex items-center gap-1.5 text-xs ${saveStatus.className}`}
+            >
+              <span className={`h-2 w-2 rounded-full ${saveStatus.dotClassName}`} aria-hidden="true" />
+              {saveStatus.label}
             </span>
             {originalName && <span className="text-xs text-foreground/35">{originalName}</span>}
             {baseResume && (
-              <span className="rounded-full border border-emerald-400/15 bg-emerald-400/[0.07] px-2 py-0.5 text-xs text-emerald-200">
+              <span className="rounded-md border border-emerald-400/15 bg-emerald-400/[0.07] px-2 py-0.5 text-xs text-emerald-200">
                 Base Resume v{baseResume.version}
               </span>
             )}
             {displayRole && (
-              <span className="rounded-full border border-brand/20 bg-brand/10 px-2 py-0.5 text-xs text-brand-light">
-                {displayRole}
+              <span className="rounded-md border border-brand/20 bg-brand/10 px-2 py-0.5 text-xs text-brand-light">
+                Target: {displayRole}
               </span>
             )}
           </div>
           <p className="mt-1 text-xs text-foreground/45">
-            {report.summary.headline} · {active.length} active report sections · Base Resume version {baseResume?.version ?? 1}
+            {report.summary.headline} / {active.length} active report sections / Base Resume version {baseResume?.version ?? 1}
           </p>
           {githubScan && (
             <p className="mt-1 text-xs text-emerald-200/75">
@@ -1478,6 +1794,17 @@ function Report({
           <Button
             variant="secondary"
             size="sm"
+            onClick={shareReport}
+            disabled={sharingReport}
+            data-testid="checker-share-report"
+            className="h-11 sm:h-8"
+          >
+            <Share2 className="h-4 w-4" aria-hidden="true" />
+            {sharingReport ? "Preparing..." : "Share report"}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={onReset}
             data-testid="checker-update-resume"
             className="h-11 sm:h-8"
@@ -1502,18 +1829,18 @@ function Report({
               </button>
               <Link href="/dashboard/guidance" className="flex min-h-11 items-center gap-2 rounded-md px-3 text-sm text-muted transition-colors hover:bg-surface-hover hover:text-foreground">
                 <CalendarCheck2 className="h-4 w-4" aria-hidden="true" />
-                Expert review · ₹500
+                Expert review / INR 500
               </Link>
             </div>
           </details>
         </div>
       </div>
 
-      <nav aria-label="Resume report workspace" className="sticky top-2 z-20 flex max-w-full gap-1 overflow-x-auto rounded-lg border border-ui bg-background/95 p-1 shadow-sm [scrollbar-width:thin] supports-[backdrop-filter]:backdrop-blur">
+      <nav data-testid="checker-report-navigation" aria-label="Resume report navigation" className="sticky top-[72px] z-20 flex max-w-full gap-1 overflow-x-auto rounded-lg border border-ui bg-background/95 p-1 shadow-sm [scrollbar-width:thin] supports-[backdrop-filter]:backdrop-blur">
         {[
-          ["#report-overview", "Overview"],
+          ["#report-overview", "Report details"],
           ["#report-diagnostics", "Fix and edit"],
-          ["#report-improvements", "AI improvements"],
+          ["#report-improvements", "Improve Resume"],
           ...(canUseInterview ? [["#report-interview", "Interview"]] : []),
         ].map(([href, label]) => (
           <a key={href} href={href} className="inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 text-xs font-medium text-foreground/52 outline-none transition-colors hover:bg-white/[0.05] hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-brand/65">
@@ -1527,6 +1854,36 @@ function Report({
           <div className="flex items-center justify-between gap-3"><span>Re-analyzing the edited draft and recalculating report scores...</span><RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /></div>
           <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10"><span className="report-indeterminate block h-full w-1/3 rounded-full bg-brand-light" /></div>
         </div>
+      )}
+
+      {scoreChange && !reanalyzing && (
+        <section
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          data-testid="checker-score-change"
+          className={`report-section-enter flex flex-col gap-3 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${scoreChange.delta > 0 ? "border-emerald-400/20 bg-emerald-400/[0.055]" : scoreChange.delta < 0 ? "border-rose-400/20 bg-rose-400/[0.055]" : "border-sky-400/20 bg-sky-400/[0.055]"}`}
+        >
+          <div className="flex min-w-0 items-start gap-3">
+            <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${scoreChange.delta > 0 ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-300" : scoreChange.delta < 0 ? "border-rose-400/20 bg-rose-400/10 text-rose-300" : "border-sky-400/20 bg-sky-400/10 text-sky-300"}`} aria-hidden="true">
+              {scoreChange.delta > 0 ? <Trophy className="h-4 w-4" /> : scoreChange.delta < 0 ? <ArrowDown className="h-4 w-4" /> : <RefreshCw className="h-4 w-4" />}
+            </span>
+            <div className="min-w-0">
+              <p className={`text-sm font-semibold ${scoreChange.delta > 0 ? "text-emerald-100" : scoreChange.delta < 0 ? "text-rose-100" : "text-sky-100"}`}>Resume Quality updated</p>
+              <p className="mt-1 text-xs leading-5 text-foreground/50">
+                The edited draft was recalculated with the same methodology. Scores guide improvement; they do not guarantee an employer outcome.
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2 sm:justify-end" aria-label={`Score changed from ${scoreChange.before} to ${scoreChange.after} out of 100`}>
+            <span className="font-mono text-sm tabular-nums text-foreground/45">{scoreChange.before}</span>
+            <span className="text-xs text-foreground/30">to</span>
+            <span className="font-mono text-xl font-semibold tabular-nums text-white">{scoreChange.after}</span>
+            <span className={`rounded-md border px-2 py-1 font-mono text-xs font-semibold tabular-nums ${scoreChange.delta > 0 ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300" : scoreChange.delta < 0 ? "border-rose-400/25 bg-rose-400/10 text-rose-300" : "border-white/10 bg-white/[0.04] text-foreground/55"}`}>
+              {scoreChange.delta > 0 ? "+" : ""}{scoreChange.delta}
+            </span>
+          </div>
+        </section>
       )}
 
       {note && (
@@ -1583,11 +1940,14 @@ function Report({
           <DiagnosticPanel
             report={report}
             categories={filteredCategories}
+            counts={diagnosticCounts}
+            safeFixCount={safeFixCount}
             severityFilter={severityFilter}
             onSeverityChange={setSeverityFilter}
             onApplyFix={applyFix}
             onAiRewrite={rewriteWithAi}
             onApplySafeFixes={applySafeFixes}
+            evidenceMatches={evidenceMatches}
           />
           <BuilderWorkspace
             report={report}
@@ -1934,48 +2294,63 @@ function FeedbackList({ title, items, tone }: { title: string; items: string[]; 
 function DiagnosticPanel({
   report,
   categories,
+  counts,
+  safeFixCount,
   severityFilter,
   onSeverityChange,
   onApplyFix,
   onAiRewrite,
   onApplySafeFixes,
+  evidenceMatches,
 }: {
   report: ResumeReport;
   categories: CategoryReport[];
-  severityFilter: "all" | CheckResult["status"];
-  onSeverityChange: (value: "all" | CheckResult["status"]) => void;
+  counts: DiagnosticCounts;
+  safeFixCount: number;
+  severityFilter: DiagnosticFilter;
+  onSeverityChange: (value: DiagnosticFilter) => void;
   onApplyFix: (evidence: string, checkId?: string, fix?: string) => void;
   onAiRewrite: (evidence: string) => void;
   onApplySafeFixes: () => void;
+  evidenceMatches: ReadonlyMap<string, string>;
 }) {
+  const openCount = report.summary.failedChecks + report.summary.warningChecks;
+
   return (
     <section data-testid="checker-diagnostic-panel" aria-label="Detailed resume checks" className="min-h-0 min-w-0 self-start overflow-hidden rounded-lg border border-white/10 bg-[#0f1720]/95 xl:sticky xl:top-20 xl:max-h-[calc(100vh-96px)]">
       <div className="border-b border-white/10 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold uppercase tracking-wider">Diagnostic report</h3>
-          <div className="flex items-center gap-2">
-            <span className="rounded-full bg-brand/20 px-2 py-0.5 text-[10px] font-semibold text-brand-light">
-              {report.summary.failedChecks + report.summary.warningChecks}
-            </span>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h3 className="text-sm font-semibold">Diagnostic report</h3>
+            <p className="mt-1 text-xs leading-5 text-foreground/45">
+              {openCount === 0
+                ? "No open issues. Review passed checks or re-analyze after editing."
+                : `${report.summary.failedChecks} required ${report.summary.failedChecks === 1 ? "fix" : "fixes"} and ${report.summary.warningChecks} ${report.summary.warningChecks === 1 ? "warning" : "warnings"}.`}
+            </p>
+          </div>
+          <div className="shrink-0">
             <button
               type="button"
               onClick={onApplySafeFixes}
+              disabled={safeFixCount === 0}
               data-testid="checker-apply-safe-fixes"
-              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/20 bg-emerald-400/[0.08] px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-400/[0.13]"
+              title="Applies only rule-based edits that preserve the facts already in your resume."
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-emerald-400/20 bg-emerald-400/[0.08] px-3 py-2 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-400/[0.13] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Sparkles className="h-3 w-3" />
-              Apply safe fixes
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {safeFixCount > 0 ? `Apply ${safeFixCount} local ${safeFixCount === 1 ? "fix" : "fixes"}` : "No local fixes"}
             </button>
+            <p className="mt-1.5 text-right text-[10px] leading-4 text-foreground/35">Rule-based only. No facts added.</p>
           </div>
         </div>
-        <ReportFilterBar value={severityFilter} onChange={onSeverityChange} />
+        <ReportFilterBar value={severityFilter} counts={counts} onChange={onSeverityChange} />
       </div>
-      <div className="min-w-0 space-y-3 overflow-y-auto p-3 xl:max-h-[calc(100vh-190px)]">
+      <div className="min-w-0 overflow-y-auto xl:max-h-[calc(100vh-220px)]">
         {categories.map((cat) => (
-          <CategorySection key={cat.id} cat={cat} onApplyFix={onApplyFix} onAiRewrite={onAiRewrite} />
+          <CategorySection key={cat.id} cat={cat} onApplyFix={onApplyFix} onAiRewrite={onAiRewrite} evidenceMatches={evidenceMatches} />
         ))}
         {categories.length === 0 && (
-          <div className="rounded-xl border border-dashed border-white/12 bg-white/[0.02] p-5 text-center">
+          <div className="m-4 rounded-lg border border-dashed border-white/12 bg-white/[0.02] p-5 text-center">
             <Filter className="mx-auto h-5 w-5 text-foreground/30" aria-hidden="true" />
             <p className="mt-2 text-sm font-medium text-foreground/70">No checks match this filter</p>
             <p className="mt-1 text-xs text-foreground/42">The report still contains checks in other status groups.</p>
@@ -2080,42 +2455,53 @@ function ReportPriorityAction({
     <section
       aria-labelledby="checker-priority-title"
       data-testid="checker-priority-action"
-      className="grid min-w-0 gap-4 rounded-lg border border-brand/25 bg-brand/[0.065] p-4 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-center"
+      className="min-w-0 overflow-hidden rounded-lg border border-brand/25 bg-brand/[0.065]"
     >
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-brand-light">Start here</span>
-          <StatusBadge status={action.status} />
-          <span className="text-xs text-foreground/42">
-            1 of {issueCount} open improvement{issueCount === 1 ? "" : "s"}
-          </span>
-        </div>
-        <h3 id="checker-priority-title" className="mt-2 text-lg font-semibold text-white text-balance">
-          {action.title}
-        </h3>
-        <p className="mt-1 max-w-[72ch] text-sm leading-relaxed text-foreground/62">{action.detail}</p>
-        <p className="mt-2 max-w-[72ch] text-xs leading-relaxed text-foreground/48">
-          <span className="font-medium text-foreground/72">Why: </span>
-          {action.why}
-        </p>
-      </div>
-      <div className="min-w-0 border-t border-white/10 pt-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <p className="text-xs text-foreground/42">Estimated score impact</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums text-emerald-300">
-              {impact}
-            </p>
+      <div className="grid min-w-0 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-center">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-brand-light">Start here</span>
+            <StatusBadge status={action.status} />
+            <span className="text-xs text-foreground/42">
+              1 of {issueCount} open improvement{issueCount === 1 ? "" : "s"}
+            </span>
           </div>
-          <span className="rounded-md border border-white/10 px-2 py-1 text-[10px] font-medium text-foreground/50">
-            {action.priority} priority
-          </span>
+          <h3 id="checker-priority-title" className="mt-2 text-lg font-semibold text-white text-balance">
+            {action.title}
+          </h3>
+          <p className="mt-1 max-w-[72ch] text-sm leading-relaxed text-foreground/62">{action.detail}</p>
+          <p className="mt-2 max-w-[72ch] text-xs leading-relaxed text-foreground/48">
+            <span className="font-medium text-foreground/72">Why: </span>
+            {action.why}
+          </p>
         </div>
-        <Button type="button" size="sm" className="mt-3 w-full" onClick={onReview}>
-          {guided ? "Open guided improvement" : "Review exact evidence"}
-          <ArrowDown className="h-4 w-4" aria-hidden="true" />
-        </Button>
+        <div className="min-w-0 border-t border-white/10 pt-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-xs text-foreground/42">Estimated score impact</p>
+              <p className="mt-1 text-xl font-semibold tabular-nums text-emerald-300">
+                {impact}
+              </p>
+            </div>
+            <span className="rounded-md border border-white/10 px-2 py-1 text-[10px] font-medium text-foreground/50">
+              {action.priority} priority
+            </span>
+          </div>
+          <Button type="button" size="sm" className="mt-3 w-full" onClick={onReview}>
+            {guided ? "Open guided improvement" : "Review exact evidence"}
+            <ArrowDown className="h-4 w-4" aria-hidden="true" />
+          </Button>
+        </div>
       </div>
+      <ReportExplanation
+        summaryLabel="Why this is the priority"
+        what={action.detail}
+        why={action.why}
+        how={action.fix ?? "Review the exact evidence, make a truthful correction, and re-analyze the edited Resume."}
+        expectedImprovement={action.expectedImpact.label}
+        evidence={action.evidence ?? "The recommendation is grounded in the highest-priority open diagnostic check."}
+        scoreImpact={`${impact}; confirm the actual change by re-analyzing the edited Resume.`}
+      />
     </section>
   );
 }
@@ -2152,39 +2538,39 @@ function ActionRow({ action }: { action: ReportAction }) {
 
 function ReportFilterBar({
   value,
+  counts,
   onChange,
 }: {
-  value: "all" | CheckResult["status"];
-  onChange: (value: "all" | CheckResult["status"]) => void;
+  value: DiagnosticFilter;
+  counts: DiagnosticCounts;
+  onChange: (value: DiagnosticFilter) => void;
 }) {
-  const options: ["all" | CheckResult["status"], string][] = [
+  const options: [DiagnosticFilter, string][] = [
     ["all", "All"],
-    ["fail", "Fix"],
+    ["fail", "Required"],
     ["warning", "Warnings"],
     ["pass", "Passed"],
     ["info", "Info"],
   ];
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.025] p-4 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex items-center gap-2 text-sm font-medium">
-        <Filter className="h-4 w-4 text-brand-light" />
-        Detailed checks
-      </div>
-      <div className="flex flex-wrap gap-2">
+    <div className="mt-4 border-t border-white/8 pt-3">
+      <div role="group" aria-label="Filter diagnostic checks by status" className="flex flex-wrap gap-1.5">
         {options.map(([id, label]) => (
           <button
             key={id}
             type="button"
             data-testid={`checker-filter-${id}`}
             aria-pressed={value === id}
+            aria-label={`${label}: ${counts[id]} checks`}
             onClick={() => onChange(id)}
-            className={`min-h-9 rounded-full border px-3 py-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/65 ${
+            className={`inline-flex min-h-10 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/65 ${
               value === id
                 ? "border-brand/45 bg-brand/15 text-brand-light"
                 : "border-white/10 bg-black/10 text-foreground/55 hover:border-white/20 hover:text-foreground/80"
             }`}
           >
-            {label}
+            <span>{label}</span>
+            <span className="font-mono text-[10px] tabular-nums opacity-70">{counts[id]}</span>
           </button>
         ))}
       </div>
@@ -2213,15 +2599,17 @@ function CategorySection({
   cat,
   onApplyFix,
   onAiRewrite,
+  evidenceMatches,
 }: {
   cat: CategoryReport;
   onApplyFix: (evidence: string, checkId?: string, fix?: string) => void;
   onAiRewrite: (evidence: string) => void;
+  evidenceMatches: ReadonlyMap<string, string>;
 }) {
   return (
-    <section id={`cat-${cat.id}`} className="report-card scroll-mt-20 rounded-2xl border border-white/10 bg-white/[0.02]">
-      <div className="flex flex-col gap-2 border-b border-white/5 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-        <div><h3 className="text-sm font-semibold uppercase tracking-wider">{cat.name}</h3><p className="mt-1 text-[11px] text-foreground/35">{cat.rationale ?? `${cat.checks.length} evidence checks`} - {cat.confidence ?? "medium"} confidence</p></div>
+    <section id={`cat-${cat.id}`} className="scroll-mt-20 border-b border-white/10 last:border-b-0">
+      <div className="flex flex-col gap-2 border-b border-white/5 bg-white/[0.018] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div><h3 className="text-xs font-semibold uppercase tracking-wider text-foreground/75">{cat.name}</h3><p className="mt-1 text-[11px] leading-4 text-foreground/35">{cat.rationale ?? `${cat.checks.length} evidence checks`} - {cat.confidence ?? "medium"} confidence</p></div>
         <div className="flex items-center gap-3">
           {cat.issues > 0 && (
             <span className="text-xs text-foreground/40">
@@ -2233,7 +2621,7 @@ function CategorySection({
       </div>
       <div className="divide-y divide-white/5">
         {cat.checks.map((check) => (
-          <CheckCard key={check.id} check={check} onApplyFix={onApplyFix} onAiRewrite={onAiRewrite} />
+          <CheckCard key={check.id} check={check} onApplyFix={onApplyFix} onAiRewrite={onAiRewrite} evidenceMatches={evidenceMatches} />
         ))}
       </div>
     </section>
@@ -2244,10 +2632,12 @@ function CheckCard({
   check,
   onApplyFix,
   onAiRewrite,
+  evidenceMatches,
 }: {
   check: CheckResult;
   onApplyFix: (evidence: string, checkId?: string, fix?: string) => void;
   onAiRewrite: (evidence: string) => void;
+  evidenceMatches: ReadonlyMap<string, string>;
 }) {
   const [open, setOpen] = useState(check.status === "fail" || check.status === "warning");
   const icon = STATUS_ICON[check.status];
@@ -2268,6 +2658,7 @@ function CheckCard({
         <span className="flex-1">
           <span className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium">{check.title}</span>
+            <StatusBadge status={check.status} />
             {check.engine === "llm" && (
               <span title="This check includes AI-assisted analysis grounded in the visible resume evidence." className="rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-brand-light">
                 AI
@@ -2300,6 +2691,7 @@ function CheckCard({
                   fix={check.fix}
                   onApplyFix={onApplyFix}
                   onAiRewrite={onAiRewrite}
+                  matchedText={evidenceMatches.get(ev.text)}
                 />
               ))}
             </div>
@@ -2308,7 +2700,7 @@ function CheckCard({
           {check.items && check.items.length > 0 && (
             <div className="space-y-2.5">
               {check.items.map((item, i) => (
-                <div key={i} className="rounded-xl border border-white/10 bg-white/[0.02] p-3.5">
+                <div key={i} className="rounded-lg border border-white/10 bg-white/[0.02] p-3.5">
                   {item.title && (
                     <p className="text-sm font-medium text-rose-300/90">
                       <span className="mr-1.5">✗</span>
@@ -2323,6 +2715,7 @@ function CheckCard({
                         fix={item.fix ?? check.fix}
                         onApplyFix={onApplyFix}
                         onAiRewrite={onAiRewrite}
+                        matchedText={evidenceMatches.get(item.evidence)}
                       />
                     </div>
                   )}
@@ -2389,6 +2782,7 @@ function EvidenceFixRow({
   fix,
   onApplyFix,
   onAiRewrite,
+  matchedText,
 }: {
   text: string;
   note?: string;
@@ -2396,40 +2790,60 @@ function EvidenceFixRow({
   fix?: string;
   onApplyFix: (evidence: string, checkId?: string, fix?: string) => void;
   onAiRewrite: (evidence: string) => void;
+  matchedText?: string;
 }) {
+  const canTarget = Boolean(matchedText);
+  const localPreview = matchedText ? previewLocalCheckerFix(matchedText, checkId) : null;
+  const canApplyLocally = Boolean(localPreview);
+  const modeLabel = !canTarget ? "Manual edit" : canApplyLocally ? "Rule-based edit" : "AI review";
+  const modeDescription = !canTarget
+    ? "This quote is not present in the current draft, so TalentLaunch will not edit another line by mistake."
+    : canApplyLocally
+      ? "Applies a known text rule to this line only. No facts are added."
+      : "Opens a reviewable rewrite. Your draft changes only after you approve it.";
+
   return (
-    <div className="report-card rounded-xl border border-rose-400/15 bg-rose-400/[0.06] p-3" data-testid="checker-evidence-fix-row">
+    <div className="report-card rounded-lg border border-rose-400/15 bg-rose-400/[0.045] p-3" data-testid="checker-evidence-fix-row">
       <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="rounded-lg border border-white/8 bg-black/10 px-3 py-2">
-          <p className="text-[10px] uppercase tracking-wider text-rose-200/55">Evidence</p>
-          <p className="mt-1 text-xs leading-relaxed text-foreground/72">
-            &quot;{text}&quot;{note && <span className="ml-2 text-rose-300/80">- {note}</span>}
+          <p className="text-[10px] uppercase tracking-wider text-rose-200/55">{localPreview ? "Before" : "Current evidence"}</p>
+          <p data-testid={localPreview ? "checker-fix-preview-before" : undefined} className="mt-1 text-xs leading-relaxed text-foreground/72">
+            &quot;{localPreview?.before ?? matchedText ?? text}&quot;{note && <span className="ml-2 text-rose-300/80">- {note}</span>}
           </p>
         </div>
         <div className="rounded-lg border border-emerald-400/15 bg-emerald-400/[0.05] px-3 py-2">
-          <p className="text-[10px] uppercase tracking-wider text-emerald-200/55">Suggested fix</p>
-          <p className="mt-1 text-xs leading-relaxed text-foreground/72">
-            {fix || "Use AI rewrite or edit this exact line manually."}
+          <p className="text-[10px] uppercase tracking-wider text-emerald-200/55">{localPreview ? "After" : "Recommended change"}</p>
+          <p data-testid={localPreview ? "checker-fix-preview-after" : undefined} className="mt-1 text-xs leading-relaxed text-foreground/72">
+            {localPreview?.after ?? fix ?? "Open AI review to generate an evidence-grounded after version for this line."}
           </p>
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => onApplyFix(text, checkId, fix)}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/[0.08] px-2.5 py-1 text-[11px] text-emerald-200 outline-none transition-colors hover:bg-emerald-400/[0.12] focus-visible:ring-2 focus-visible:ring-emerald-400/60"
-        >
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          Apply exact line
-        </button>
-        <button
-          type="button"
-          onClick={() => onAiRewrite(text)}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-brand/30 bg-brand/10 px-2.5 py-1 text-[11px] text-brand-light outline-none transition-colors hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-brand/65"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          Rewrite with AI
-        </button>
+      <div data-testid="checker-fix-mode" className="mt-2 flex items-start gap-2 text-[11px] leading-4 text-foreground/45">
+        {canTarget ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" /> : <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />}
+        <p><span className="font-semibold text-foreground/70">{modeLabel}.</span> {modeDescription}</p>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {canTarget && canApplyLocally && (
+          <button
+            type="button"
+            onClick={() => onApplyFix(text, checkId, fix)}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-emerald-400/25 bg-emerald-400/[0.08] px-3 py-1.5 text-xs font-medium text-emerald-200 outline-none transition-colors hover:bg-emerald-400/[0.12] focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Apply local fix
+          </button>
+        )}
+        {canTarget && (
+          <button
+            type="button"
+            onClick={() => onAiRewrite(text)}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-brand/30 bg-brand/10 px-3 py-1.5 text-xs font-medium text-brand-light outline-none transition-colors hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-brand/65"
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            Review AI rewrite
+          </button>
+        )}
+        {!canTarget && <span className="text-xs text-amber-100/70">Copy the guidance and edit the intended line manually.</span>}
         {fix && <CopyButton value={fix} />}
       </div>
     </div>
@@ -2513,6 +2927,8 @@ function BuilderWorkspace({
   editorRevision: number;
   onError: (message: string) => void;
 }) {
+  type InspectorTab = "template" | "design" | "content";
+  const inspectorTabs: InspectorTab[] = ["template", "design", "content"];
   const sections = getMarkdownSections(markdown);
   const fixes = report.summary.editorHints.filter((hint) => hint.fix);
   const fixText = fixes.map((hint, index) => `${index + 1}. ${hint.title}: ${hint.fix}`).join("\n");
@@ -2521,7 +2937,8 @@ function BuilderWorkspace({
   const [minorVisible, setMinorVisible] = useState(true);
   const [contactLines, setContactLines] = useState("4");
   const [centerBlock, setCenterBlock] = useState("2");
-  const [inspectorTab, setInspectorTab] = useState<"template" | "design" | "content">("template");
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("template");
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [canvasZoom, setCanvasZoom] = useState<"fit" | "100">("fit");
 
   const marginLevel = margin === "narrow" ? "2" : margin === "wide" ? "6" : "4";
@@ -2561,28 +2978,75 @@ function BuilderWorkspace({
     onLineHeightChange(Number(level) <= 2 ? "tight" : Number(level) >= 5 ? "relaxed" : "normal");
   }
 
+  function handleInspectorTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, tab: InspectorTab) {
+    const current = inspectorTabs.indexOf(tab);
+    const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    const nextIndex = event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? inspectorTabs.length - 1
+        : offset
+          ? (current + offset + inspectorTabs.length) % inspectorTabs.length
+          : -1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextTab = inspectorTabs[nextIndex];
+    setInspectorTab(nextTab);
+    window.requestAnimationFrame(() => document.getElementById(`resume-inspector-tab-${nextTab}`)?.focus());
+  }
+
+  function toggleInspector() {
+    const nextOpen = !inspectorOpen;
+    setInspectorOpen(nextOpen);
+    if (nextOpen) {
+      window.requestAnimationFrame(() => document.getElementById(`resume-inspector-tab-${inspectorTab}`)?.focus());
+    }
+  }
+
+  function closeInspector() {
+    setInspectorOpen(false);
+    window.requestAnimationFrame(() => document.getElementById("resume-inspector-toggle")?.focus());
+  }
+
   return (
     <section
       id="resume-builder"
-      className="min-w-0 self-start scroll-mt-20 overflow-hidden rounded-lg border border-white/10 bg-[#0d141d]/95 p-3"
+      className="resume-builder-container min-w-0 self-start scroll-mt-20 overflow-clip rounded-lg border border-white/10 bg-[#0d141d]/95 p-3"
       data-testid="resume-builder-workspace"
     >
-      <div className="grid min-w-0 gap-3 min-[1800px]:grid-cols-[minmax(560px,1fr)_320px]">
-        <div className="min-w-0">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/15 px-3 py-2">
+      <div className="resume-builder-grid grid min-w-0 gap-3">
+        <div className="resume-builder-canvas min-w-0">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/15 px-3 py-2">
             <div className="flex items-center gap-2">
               <LayoutTemplate className="h-4 w-4 text-brand-light" />
-              <h3 className="text-sm font-semibold uppercase tracking-wider">Resume canvas</h3>
+              <div>
+                <h3 className="text-sm font-semibold">Resume canvas</h3>
+                <p className="text-[11px] text-foreground/40">Edit content and preview format changes live.</p>
+              </div>
             </div>
-            <Segmented
-              label="Zoom"
-              value="fit"
-              options={[
-                ["fit", "Fit width"],
-                ["100", "100%"],
-              ]}
-              onChange={(value) => setCanvasZoom(value as "fit" | "100")}
-            />
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                id="resume-inspector-toggle"
+                type="button"
+                data-testid="resume-inspector-toggle"
+                aria-expanded={inspectorOpen}
+                aria-controls="resume-builder-inspector"
+                onClick={toggleInspector}
+                className="resume-builder-inspector-toggle inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/12 bg-white/[0.04] px-3 text-xs font-medium text-foreground/75 transition-colors hover:border-white/20 hover:bg-white/[0.07] hover:text-white"
+              >
+                <LayoutTemplate className="h-3.5 w-3.5" />
+                Customize
+              </button>
+              <Segmented
+                label="Zoom"
+                value={canvasZoom}
+                options={[
+                  ["fit", "Fit width"],
+                  ["100", "100%"],
+                ]}
+                onChange={(value) => setCanvasZoom(value as "fit" | "100")}
+              />
+            </div>
           </div>
           <DocumentEditor
             markdown={markdown}
@@ -2605,23 +3069,56 @@ function BuilderWorkspace({
           />
         </div>
 
-        <aside className="min-w-0 space-y-4 overflow-hidden rounded-xl border border-white/10 bg-[#101923] p-3 min-[1800px]:max-h-[calc(100vh-116px)] min-[1800px]:overflow-y-auto">
-          <div className="flex border-b border-white/10 text-sm" role="tablist" aria-label="Resume inspector">
-            {(["template", "design", "content"] as const).map((tab) => (
+        <aside
+          id="resume-builder-inspector"
+          data-testid="resume-builder-inspector"
+          data-open={inspectorOpen}
+          aria-label="Resume customization inspector"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            closeInspector();
+          }}
+          className="resume-builder-inspector min-w-0 space-y-4 overflow-hidden rounded-lg border border-white/10 bg-[#101923] p-3"
+        >
+          <div className="flex items-start gap-2 border-b border-white/10">
+            <div className="flex min-w-0 flex-1 text-sm" role="tablist" aria-label="Resume inspector">
+            {inspectorTabs.map((tab) => (
               <button
+                id={`resume-inspector-tab-${tab}`}
                 key={tab}
                 type="button"
                 role="tab"
                 aria-selected={inspectorTab === tab}
+                aria-controls="resume-inspector-tabpanel"
+                tabIndex={inspectorTab === tab ? 0 : -1}
                 data-testid={`resume-inspector-${tab}`}
                 onClick={() => setInspectorTab(tab)}
-                className={`border-b px-2.5 pb-2 capitalize ${inspectorTab === tab ? "border-brand text-white" : "border-transparent text-foreground/55 hover:text-foreground/80"}`}
+                onKeyDown={(event) => handleInspectorTabKeyDown(event, tab)}
+                className={`min-h-9 border-b px-2.5 pb-2 capitalize outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/70 ${inspectorTab === tab ? "border-brand text-white" : "border-transparent text-foreground/55 hover:text-foreground/80"}`}
               >
                 {tab}
               </button>
             ))}
+            </div>
+            <button
+              type="button"
+              aria-label="Close resume inspector"
+              onClick={closeInspector}
+              className="resume-builder-inspector-close inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-foreground/50 transition-colors hover:bg-white/[0.06] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
+          <div
+            key={inspectorTab}
+            id="resume-inspector-tabpanel"
+            role="tabpanel"
+            aria-labelledby={`resume-inspector-tab-${inspectorTab}`}
+            tabIndex={0}
+            className="report-section-enter space-y-4 outline-none"
+          >
           {inspectorTab === "template" && (
             <>
           <InspectorSection title="Template">
@@ -2816,6 +3313,8 @@ function BuilderWorkspace({
             </>
           )}
 
+          </div>
+
           <InspectorSection title="Export">
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -2911,6 +3410,7 @@ function Segmented({
         <button
           key={id}
           type="button"
+          aria-pressed={value === id}
           onClick={() => onChange(id)}
           className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
             value === id ? "bg-brand/20 text-brand-light" : "text-foreground/50 hover:text-foreground/80"
@@ -2951,6 +3451,7 @@ function CompactControlGroup({
           <button
             key={id}
             type="button"
+            aria-pressed={value === id}
             onClick={() => onChange(id)}
             className={`px-2 py-1.5 transition-colors ${
               value === id ? "bg-brand text-white" : "text-foreground/60 hover:bg-white/[0.05]"
@@ -2983,6 +3484,7 @@ function NumberStrip({
           <button
             key={item}
             type="button"
+            aria-pressed={value === item}
             onClick={() => onChange(item)}
             className={`min-w-0 flex-1 px-2 py-1.5 tabular-nums transition-colors ${
               value === item ? "bg-brand text-white" : "text-foreground/60 hover:bg-white/[0.05]"

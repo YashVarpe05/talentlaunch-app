@@ -17,8 +17,7 @@ export type Block = {
   depth: number; // bullets only: 0 = top level, 1-2 = nested
 };
 
-let nextId = 0;
-export const newBlockId = () => `b${++nextId}`;
+export const newBlockId = () => globalThis.crypto.randomUUID();
 
 const normalize = (s: string) => s.replace(/\s*\n\s*/g, " ").trim();
 

@@ -3,7 +3,7 @@ import { discardResumeBuilderDraft, getResumeBuilderState, ResumeBuilderError, s
 import { parseResumeTextDocument } from "@/lib/resume-parser";
 import { verifyResumeExport, verifyResumeExports } from "@/lib/resume-export-verification";
 import { normalizeTargetRole } from "@/lib/resume-checker";
-import { readResumeJson, resumeData, resumeProblem } from "@/lib/resume-api";
+import { handleResumeApiError, readResumeJson, resumeData, resumeProblem } from "@/lib/resume-api";
 import { getAuthUserId } from "@/lib/server-auth";
 import { enforceFixedWindowLimit } from "@/lib/usage";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
@@ -15,7 +15,7 @@ export const runtime = "nodejs";
 
 function failure(request: Request, error: unknown) {
   if (error instanceof ResumeBuilderError) return resumeProblem(request, error.status, error.code, error.message, error.status >= 500);
-  return resumeProblem(request, 503, "DEPENDENCY_UNAVAILABLE", "Resume Builder is temporarily unavailable.", true);
+  return handleResumeApiError(request, error);
 }
 
 async function GETHandler(request: Request) {
@@ -29,14 +29,18 @@ async function PUTHandler(request: Request) {
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to save a Resume Draft.");
   try {
     const body = await readResumeJson(request, 300_000);
+    if (!Number.isInteger(body.expectedRevision) || Number(body.expectedRevision) < 0) {
+      return resumeProblem(request, 400, "DOCUMENT_SCHEMA_INVALID", "expectedRevision must be a non-negative integer.", false, { expectedRevision: "A current draft revision is required." });
+    }
     return resumeData(request, await saveResumeBuilderDraft({
       userId,
       baseVersionId: typeof body.baseVersionId === "string" ? body.baseVersionId : "",
       title: typeof body.title === "string" ? body.title : "Resume Draft",
       markdown: typeof body.markdown === "string" ? body.markdown : "",
       document: body.document,
+      identitySnapshot: body.identitySnapshot,
       source: body.source === "document" ? "document" : "markdown",
-      expectedRevision: Number.isInteger(body.expectedRevision) ? Number(body.expectedRevision) : null,
+      expectedRevision: Number(body.expectedRevision),
       activeVariantId: body.activeVariantId,
       targetRole: body.targetRole,
       settings: body.settings,
@@ -105,7 +109,12 @@ async function POSTHandler(request: Request) {
 async function DELETEHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to discard a Resume Draft.");
-  try { await discardResumeBuilderDraft(userId); return resumeData(request, { discarded: true }); } catch (error) { return failure(request, error); }
+  const expectedRevisionParam = new URL(request.url).searchParams.get("expectedRevision");
+  const expectedRevision = expectedRevisionParam === null ? Number.NaN : Number(expectedRevisionParam);
+  if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
+    return resumeProblem(request, 400, "DOCUMENT_SCHEMA_INVALID", "expectedRevision must be a non-negative integer.", false, { expectedRevision: "A current draft revision is required." });
+  }
+  try { await discardResumeBuilderDraft(userId, expectedRevision); return resumeData(request, { discarded: true }); } catch (error) { return failure(request, error); }
 }
 
 export const GET = withApiContract(GETHandler);

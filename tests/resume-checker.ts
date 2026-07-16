@@ -82,7 +82,10 @@ import { buildRuleReport, withExtraChecks, type CheckResult } from "../src/lib/r
 import { buildGithubEnrichmentChecks, type GithubPublicScan } from "../src/lib/github-public-scan";
 import {
   applyLocalCheckerFix,
+  getResumeEvidenceMatches,
+  isDeterministicCheckerFix,
   moveMarkdownSection,
+  previewLocalCheckerFix,
   replaceResumeEvidenceText,
   resumeTextToMarkdown,
 } from "../src/lib/resume-checker-builder";
@@ -246,12 +249,21 @@ Bachelor's degree or equivalent practical education. 1+ years of relevant experi
     checkId: "personal_pronouns",
   });
   check("apply fix rewrites one matching bullet", pronounFix.changed && pronounFix.markdown.includes("- Built dashboard"), pronounFix);
+  check("deterministic fix allowlist includes safe text rules", isDeterministicCheckerFix("personal_pronouns") && isDeterministicCheckerFix("writing_hygiene"));
+  check("deterministic fix allowlist excludes evidence-dependent checks", !isDeterministicCheckerFix("quantify_impact") && !isDeterministicCheckerFix("project_evidence"));
+  const evidenceMatches = getResumeEvidenceMatches(builderMd, ["I built dashboard", "missing bullet"]);
+  check("evidence targets are resolved in one draft pass", evidenceMatches.get("I built dashboard") === "I built dashboard" && !evidenceMatches.has("missing bullet"));
+  const pronounPreview = previewLocalCheckerFix(evidenceMatches.get("I built dashboard") ?? "", "personal_pronouns");
+  check("local fix preview matches the applied before and after text", pronounPreview?.before === pronounFix.before && pronounPreview?.after === pronounFix.after, pronounPreview);
 
   const aiReplace = replaceResumeEvidenceText(builderMd, "Worked on APIs", "Built APIs handling [N] requests/day");
   check("AI replacement targets evidence line", aiReplace.changed && aiReplace.markdown.includes("Built APIs handling [N] requests/day"), aiReplace);
 
   const noMatch = applyLocalCheckerFix(builderMd, { evidence: "missing bullet", checkId: "quantify_impact" });
   check("apply fix no match falls back safely", !noMatch.changed && noMatch.markdown === builderMd, noMatch);
+
+  const unsupportedLocalFix = applyLocalCheckerFix(builderMd, { evidence: "Worked on APIs", checkId: "quantify_impact" });
+  check("evidence-dependent check cannot apply a generic local rewrite", !unsupportedLocalFix.changed && unsupportedLocalFix.markdown === builderMd, unsupportedLocalFix);
 
   // Bad filename detection
   const bad = buildRuleReport({ resumeText: RESUME, file: { filename: "resume_final_v3 (2).pdf", sizeBytes: 3 * 1024 * 1024, mime: "application/pdf" }, now });

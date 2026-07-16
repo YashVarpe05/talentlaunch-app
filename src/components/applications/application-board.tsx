@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { ApplicationKit, InterviewPrep, InterviewQuestion } from "@/lib/ai";
 import type { Application, ApplicationAttachment, ApplicationCompany, ApplicationEvent, ApplicationFollowUp } from "@/lib/applications";
 import type { ApplicationAnalytics, ApplicationStage } from "@/lib/application-intelligence";
+import type { NormalizedJobProfile } from "@/lib/job-profile";
 import { normalizeApplicationResumeArtifact } from "@/lib/application-resume-artifacts";
 import { readResumeVariantMetrics, resumeVariantFreshnessMessages } from "@/lib/resume-variants";
 import type { ResumeVariantSummary } from "@/lib/resume-builder-repository";
@@ -12,9 +13,13 @@ import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import { Activity, BellRing, Building2, CalendarClock, ChartNoAxesCombined, CircleCheck, Download, FileCheck2, Gauge, LoaderCircle, Plus, RefreshCw, Search, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input, Label, Select } from "@/components/ui/form";
-import { Progress } from "@/components/ui/feedback";
-import { Dialog } from "@/components/ui/dialog";
+import { FormField as Field, Input, Label, Select } from "@/components/ui/form";
+import { ProcessingState, Progress } from "@/components/ui/feedback";
+import { ConfirmationDialog } from "@/components/ui/dialog";
+import { JobIntakeForm } from "@/components/applications/job-intake-form";
+import { JobEvidenceMatch } from "@/components/applications/job-evidence-match";
+import { ApplicationTailoringPlan } from "@/components/applications/application-tailoring-plan";
+import { JobJourneyProgress } from "@/components/applications/job-journey-progress";
 
 const COLUMNS: { id: Application["status"]; label: string; hint: string }[] = [
   { id: "saved", label: "Saved", hint: "JDs you're targeting" },
@@ -37,6 +42,7 @@ export function ApplicationBoard({
   initialCompanies,
   initialAnalytics,
   initialResumeVariants,
+  initialAdding = false,
   canKit,
   canExport,
 }: {
@@ -46,6 +52,7 @@ export function ApplicationBoard({
   initialCompanies: ApplicationCompany[];
   initialAnalytics: ApplicationAnalytics;
   initialResumeVariants: ResumeVariantSummary[];
+  initialAdding?: boolean;
   canKit: boolean;
   canExport: boolean;
 }) {
@@ -55,7 +62,7 @@ export function ApplicationBoard({
   const [followUps, setFollowUps] = useState<ApplicationFollowUp[]>(initialFollowUps);
   const [companies, setCompanies] = useState<ApplicationCompany[]>(initialCompanies);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(initialAdding);
   const [addingStage, setAddingStage] = useState(false);
   const [query, setQuery] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("all");
@@ -152,12 +159,12 @@ export function ApplicationBoard({
 
       {/* Add */}
       {adding ? (
-        <AddForm
+        <JobIntakeForm
           onCancel={() => setAdding(false)}
-          onCreated={(app) => {
-            upsert(app);
+          onCreated={(application) => {
+            upsert(application);
             setAdding(false);
-            setSelectedId(app.id);
+            setSelectedId(application.id);
           }}
           onError={setError}
         />
@@ -212,10 +219,62 @@ function AddStageForm({ onCreated, onError }: { onCreated: (stage: ApplicationSt
   return <form onSubmit={submit} className="flex flex-col gap-3 border-y border-ui py-4 sm:flex-row sm:items-end"><div className="flex-1"><Label htmlFor="stage-label">Stage name</Label><Input id="stage-label" value={label} onChange={(event) => setLabel(event.target.value)} maxLength={60} placeholder="On-site interview" /></div><div className="sm:w-40"><Label htmlFor="stage-category">Outcome</Label><Select id="stage-category" value={category} onChange={(event) => setCategory(event.target.value)}><option value="active">Active</option><option value="won">Won</option><option value="lost">Lost</option><option value="archived">Archived</option></Select></div><Button type="submit" variant="primary" disabled={busy || label.trim().length < 2}>{busy ? "Adding" : "Add stage"}</Button></form>;
 }
 
-function ApplicationIntelligencePanel({ intelligence, busy, error, onAnalyze }: { intelligence: Application["intelligence"]; busy: boolean; error: string; onAnalyze: () => void }) {
-  if (!intelligence) return <div className="flex flex-col gap-3 border-y border-ui py-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-sm font-medium">Application intelligence</p><p className="mt-1 text-xs text-subtle">Compare the selected Resume with this JD and connected career evidence.</p>{error && <p className="mt-2 text-xs text-danger-light">{error}</p>}</div><Button variant="primary" size="sm" onClick={onAnalyze} disabled={busy}>{busy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}{busy ? "Analyzing" : "Analyze application"}</Button></div>;
+function ApplicationIntelligencePanel({ app, busy, error, onAnalyze }: { app: Application; busy: boolean; error: string; onAnalyze: () => void }) {
+  const intelligence = app.intelligence;
+  if (!intelligence) return (
+    <section className="border-y border-ui py-5" aria-labelledby="application-intelligence">
+      <JobJourneyProgress current={2} className="mb-5" />
+      {busy ? (
+        <ProcessingState title="Matching your career evidence" description="Comparing the confirmed Job Profile with the Base Resume and connected GitHub, LinkedIn, project, and portfolio evidence." detail="Visible Resume proof and connected-but-hidden proof are scored separately." />
+      ) : (
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div><p className="text-[10px] font-semibold uppercase tracking-wider text-brand-light">Job Tailoring / Step 2</p><h3 id="application-intelligence" className="mt-1 text-base font-semibold">See how your evidence fits this role</h3><p className="mt-1 max-w-2xl text-xs leading-5 text-subtle">Compare the selected Resume with the confirmed job requirements and connected career proof.</p>{error && <p className="mt-2 text-xs text-danger-light" role="alert">{error}</p>}</div>
+          <Button variant="primary" size="sm" onClick={onAnalyze}><Sparkles className="h-4 w-4" />Analyze application</Button>
+        </div>
+      )}
+    </section>
+  );
   const visible = intelligence.scores.filter((score) => score.available).slice(0, 6);
-  return <section aria-labelledby="application-intelligence"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 id="application-intelligence" className="text-sm font-medium">Application intelligence</h3><p className="mt-1 text-xs text-subtle">Evidence readiness, not a hiring prediction. Confidence {intelligence.confidence}%.</p></div><Button variant="secondary" size="sm" onClick={onAnalyze} disabled={busy}><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />Refresh</Button></div>{error && <p className="mt-2 text-xs text-danger-light">{error}</p>}<div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{visible.map((item) => <div key={item.id} className="border-t border-ui pt-3"><div className="flex items-center justify-between gap-2"><span className="text-xs text-muted">{item.label}</span><span className="font-semibold tabular-nums">{item.score}</span></div><Progress value={item.score} className="mt-2" /><p className="mt-2 text-[11px] leading-4 text-subtle" title={item.how}>{item.evidence.slice(0, 2).join("; ")}</p></div>)}</div>{intelligence.risks.length > 0 && <div className="mt-5"><p className="text-xs font-medium text-warning-light">Priority risks</p><div className="mt-2 divide-y divide-ui border-y border-ui">{intelligence.risks.slice(0, 4).map((risk) => <div key={risk.key} className="py-3"><p className="text-xs font-medium">{risk.summary}</p><p className="mt-1 text-[11px] text-subtle">{risk.mitigation}</p></div>)}</div></div>}</section>;
+  return (
+    <section aria-labelledby="application-intelligence" aria-busy={busy}>
+      <JobJourneyProgress current={3} className="mb-5" />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><p className="text-[10px] font-semibold uppercase tracking-wider text-brand-light">Job Tailoring / Evidence analyzed</p><h3 id="application-intelligence" className="mt-1 text-base font-semibold">{app.role_title} at {app.company}</h3><p className="mt-1 text-xs text-subtle">Evidence readiness, not a hiring prediction. Analysis confidence {intelligence.confidence}%.</p></div>
+        <Button variant="secondary" size="sm" onClick={onAnalyze} disabled={busy}><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin motion-reduce:animate-none" : ""}`} />{busy ? "Refreshing" : "Refresh analysis"}</Button>
+      </div>
+      {busy && <ProcessingState className="mt-4" title="Refreshing the match" description="Rechecking the current Resume and connected evidence against the confirmed Job Profile." />}
+      {error && <p className="mt-2 text-xs text-danger-light" role="alert">{error}</p>}
+      {intelligence.jobProfile && <SavedJobProfileSummary profile={intelligence.jobProfile} confirmed={Boolean(intelligence.jobProfileConfirmed)} />}
+      {intelligence.jobMatch?.requirements && <JobEvidenceMatch jobMatch={intelligence.jobMatch} />}
+      {intelligence.tailoringPlan && <ApplicationTailoringPlan plan={intelligence.tailoringPlan} applicationId={app.id} roleTitle={app.role_title} company={app.company} />}
+      <div className="mt-5 grid gap-4 border-y border-ui py-4 sm:grid-cols-2 xl:grid-cols-3">{visible.map((item) => <div key={item.id}><div className="flex items-center justify-between gap-2"><span className="text-xs text-muted">{item.label}</span><span className="font-semibold tabular-nums">{item.score}</span></div><Progress value={item.score} className="mt-2" /><p className="mt-2 text-[11px] leading-4 text-subtle" title={item.how}>{item.evidence.slice(0, 2).join("; ")}</p></div>)}</div>
+      {intelligence.risks.length > 0 && <div className="mt-5"><p className="text-xs font-medium text-warning-light">Priority risks</p><div className="mt-2 divide-y divide-ui border-y border-ui">{intelligence.risks.slice(0, 4).map((risk) => <div key={risk.key} className="py-3"><p className="text-xs font-medium">{risk.summary}</p><p className="mt-1 text-[11px] text-subtle">{risk.mitigation}</p></div>)}</div></div>}
+    </section>
+  );
+}
+
+function SavedJobProfileSummary({ profile, confirmed }: { profile: NormalizedJobProfile; confirmed: boolean }) {
+  return (
+    <div className="mt-4 border-y border-ui py-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium">What TalentLaunch understood</p>
+          <p className="mt-1 text-[11px] text-subtle">{profile.target.roleTitle ?? "Role not detected"} at {profile.target.company ?? "company not detected"}</p>
+        </div>
+        <span className={`rounded border px-2 py-1 text-[10px] font-medium ${confirmed ? "border-success/30 bg-success/10 text-success-light" : "border-warning/30 bg-warning/10 text-warning-light"}`}>
+          {confirmed ? "Confirmed" : "Needs confirmation"}
+        </span>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        {profile.skills.slice(0, 12).map((skill) => <span key={skill.name} title={skill.evidence} className="rounded border border-ui px-2 py-1 text-[10px] text-muted">{skill.name} · {skill.priority}</span>)}
+        {!profile.skills.length && <span className="text-[11px] text-subtle">No known skill signals detected.</span>}
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <p className="text-[11px] leading-5 text-muted"><span className="font-medium text-foreground">Responsibilities:</span> {profile.responsibilities.slice(0, 3).join(" ") || "Review the source text."}</p>
+        <p className="text-[11px] leading-5 text-muted"><span className="font-medium text-foreground">Qualifications:</span> {profile.qualifications.slice(0, 3).join(" ") || "No explicit qualifications detected."}</p>
+      </div>
+    </div>
+  );
 }
 
 function ApplicationMetadataEditor({ app, onUpdated }: { app: Application; onUpdated: (application: Application) => void }) {
@@ -226,8 +285,6 @@ function ApplicationMetadataEditor({ app, onUpdated }: { app: Application; onUpd
   async function save() { setBusy(true); setMessage(""); try { const response = await authenticatedFetch(`/api/applications/${app.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) }); const payload = await response.json(); if (!response.ok) setMessage(payload.error ?? "Details could not be saved."); else { onUpdated(payload.application); setMessage("Saved"); } } catch { setMessage("Network error - try again."); } finally { setBusy(false); } }
   return <details className="mt-5 border-y border-ui py-3"><summary className="cursor-pointer text-xs font-medium">Application details</summary><div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Field label="Department"><Input value={form.department} onChange={(event) => set("department", event.target.value)} /></Field><Field label="Location"><Input value={form.location} onChange={(event) => set("location", event.target.value)} /></Field><Field label="Employment type"><Input value={form.employmentType} onChange={(event) => set("employmentType", event.target.value)} /></Field><Field label="Source"><Input value={form.applicationSource} onChange={(event) => set("applicationSource", event.target.value)} /></Field><Field label="Priority"><Select value={form.priority} onChange={(event) => set("priority", event.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></Select></Field><Field label="Deadline"><Input type="date" value={form.deadline} onChange={(event) => set("deadline", event.target.value)} /></Field><Field label="Recruiter"><Input value={form.recruiterName} onChange={(event) => set("recruiterName", event.target.value)} /></Field><Field label="Recruiter email"><Input type="email" value={form.recruiterEmail} onChange={(event) => set("recruiterEmail", event.target.value)} /></Field><Field label="Salary minimum"><Input type="number" min={0} value={form.salaryMin} onChange={(event) => set("salaryMin", event.target.value)} /></Field><Field label="Salary maximum"><Input type="number" min={0} value={form.salaryMax} onChange={(event) => set("salaryMax", event.target.value)} /></Field><Field label="Currency"><Input value={form.salaryCurrency} maxLength={3} onChange={(event) => set("salaryCurrency", event.target.value.toUpperCase())} /></Field><Field label="Period"><Select value={form.salaryPeriod} onChange={(event) => set("salaryPeriod", event.target.value)}><option value="hour">Hour</option><option value="month">Month</option><option value="year">Year</option></Select></Field></div><div className="mt-4 flex items-center gap-3"><Button variant="secondary" size="sm" onClick={save} disabled={busy}>{busy ? "Saving" : "Save details"}</Button>{message && <span className="text-xs text-subtle">{message}</span>}</div></details>;
 }
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) { return <div><Label>{label}</Label>{children}</div>; }
 
 function CompanyIntelligence({ company, applications, profile, onUpdated }: { company: string; applications: Application[]; profile: ApplicationCompany | null; onUpdated: (company: ApplicationCompany) => void }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
@@ -342,93 +399,6 @@ function ApplicationCard({
   );
 }
 
-function AddForm({
-  onCreated,
-  onCancel,
-  onError,
-}: {
-  onCreated: (app: Application) => void;
-  onCancel: () => void;
-  onError: (msg: string) => void;
-}) {
-  const { authenticatedFetch } = useAuthenticatedFetch();
-  const [company, setCompany] = useState("");
-  const [roleTitle, setRoleTitle] = useState("");
-  const [jd, setJd] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const canSubmit = company.trim() && roleTitle.trim() && jd.trim().length >= 30 && !busy;
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    onError("");
-    try {
-      const res = await authenticatedFetch("/api/applications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ company, roleTitle, jdText: jd }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        onError(data.error ?? "Something went wrong.");
-        return;
-      }
-      onCreated(data.application);
-    } catch {
-      onError("Network error — please try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const field =
-    "w-full rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-foreground placeholder:text-foreground/30 focus:border-brand/50 focus:outline-none";
-
-  return (
-    <form onSubmit={submit} className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-      <p className="text-sm font-medium text-foreground/80">Track a job</p>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <input
-          value={company}
-          onChange={(e) => setCompany(e.target.value)}
-          placeholder="Company (e.g. Zerodha)"
-          className={field}
-        />
-        <input
-          value={roleTitle}
-          onChange={(e) => setRoleTitle(e.target.value)}
-          placeholder="Role (e.g. SDE 1 — Backend)"
-          className={field}
-        />
-      </div>
-      <textarea
-        value={jd}
-        onChange={(e) => setJd(e.target.value)}
-        placeholder="Paste the full job description…"
-        rows={6}
-        className={`${field} mt-3 resize-y`}
-      />
-      <div className="mt-4 flex gap-2">
-        <button
-          type="submit"
-          disabled={!canSubmit}
-          className="rounded-full bg-brand px-5 py-2 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-40"
-        >
-          {busy ? "Saving…" : "Save"}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="rounded-full border border-white/10 px-5 py-2 text-sm text-foreground/60 hover:border-white/25"
-        >
-          Cancel
-        </button>
-      </div>
-    </form>
-  );
-}
-
 function ApplicationResumeHandoff({ app, canExport, resumeVariant, events, onTimelineChanged }: { app: Application; canExport: boolean; resumeVariant: ResumeVariantSummary | null; events: ApplicationEvent[]; onTimelineChanged: () => Promise<void> }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [busy, setBusy] = useState<"open" | "pdf" | "docx" | "submit" | null>(null);
@@ -447,16 +417,37 @@ function ApplicationResumeHandoff({ app, canExport, resumeVariant, events, onTim
   const confirmedSubmission = useMemo(() => latestExport ? events.find((event) => event.type === "resume_submitted" && event.metadata.exportEventId === latestExport.event.id) ?? null : null, [events, latestExport]);
 
   if (!app.resume_variant_id) {
+    const hasTailoringPlan = Boolean(app.intelligence?.tailoringPlan?.items.length);
     return <section className="mt-5 flex flex-col gap-3 border-y border-ui py-4 sm:flex-row sm:items-center sm:justify-between" aria-labelledby="application-resume">
-      <div><h3 id="application-resume" className="text-sm font-medium">Application resume</h3><p className="mt-1 text-xs text-subtle">Create a role-specific Resume Variant from this saved job description.</p></div>
-      <Link href="/dashboard/builder" className="inline-flex h-9 items-center justify-center rounded-md border border-brand/30 bg-brand/10 px-3 text-xs font-medium text-brand-light">Open Resume Builder</Link>
+      <div><h3 id="application-resume" className="text-sm font-medium">Application draft</h3><p className="mt-1 text-xs text-subtle">{hasTailoringPlan ? "Start from the verified tailoring plan so Builder opens on the highest-priority change." : "Create a role-specific Resume Variant from this saved job description."}</p></div>
+      {hasTailoringPlan
+        ? <a href="#tailoring-plan-heading" className="inline-flex h-9 items-center justify-center rounded-md border border-brand/30 bg-brand/10 px-3 text-xs font-medium text-brand-light">Review tailoring plan</a>
+        : <Link href="/dashboard/builder" className="inline-flex h-9 items-center justify-center rounded-md border border-brand/30 bg-brand/10 px-3 text-xs font-medium text-brand-light">Open Resume Builder</Link>}
     </section>;
   }
 
   async function openInBuilder() {
     setBusy("open"); setMessage("");
     try {
-      const response = await authenticatedFetch(`/api/v1/resume-variants/${app.resume_variant_id}/restore`, { method: "POST" });
+      const stateResponse = await authenticatedFetch("/api/v1/resume-builder");
+      const statePayload = await stateResponse.json().catch(() => ({})) as {
+        data?: { revision?: unknown };
+        revision?: unknown;
+        detail?: string;
+        error?: string;
+      };
+      if (!stateResponse.ok) {
+        throw new Error(statePayload.detail ?? statePayload.error ?? "The current Resume Draft could not be checked.");
+      }
+      const expectedRevision = Number(statePayload.data?.revision ?? statePayload.revision);
+      if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
+        throw new Error("The current Resume Draft revision is unavailable. Reload and try again.");
+      }
+      const response = await authenticatedFetch(`/api/v1/resume-variants/${app.resume_variant_id}/restore`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedRevision }),
+      });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
         throw new Error(payload.detail ?? payload.error ?? "The linked Resume Variant could not be opened.");
@@ -531,15 +522,19 @@ function ApplicationResumeHandoff({ app, canExport, resumeVariant, events, onTim
     </div>
     {!isCurrent && <p className="mt-3 text-[11px] leading-4 text-warning-light">{resumeVariantFreshnessMessages(freshness).join(" ")} Review competing section changes in the Builder before rebasing.</p>}
     {message && <p role="status" className="mt-3 text-xs text-warning-light">{message}</p>}
-  </section><Dialog
+  </section><ConfirmationDialog
     open={confirmingSubmission}
     onClose={() => { if (busy !== "submit") setConfirmingSubmission(false); }}
+    onConfirm={() => void confirmSubmission()}
     title="Confirm Resume submission"
     description="Only confirm this after you sent this exact Resume artifact with the application."
-    footer={<><Button variant="ghost" onClick={() => setConfirmingSubmission(false)} disabled={busy === "submit"}>Cancel</Button><Button variant="primary" onClick={() => void confirmSubmission()} disabled={busy === "submit"}>{busy === "submit" && <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" />}Confirm submitted</Button></>}
+    confirmLabel="Confirm submitted"
+    confirmVariant="primary"
+    pending={busy === "submit"}
+    pendingLabel="Confirming"
   >
     {latestExport?.artifact && <div className="space-y-2 text-sm"><p className="font-medium">{latestExport.artifact.filename}</p><p className="text-muted">{latestExport.artifact.format.toUpperCase()} - {Math.ceil(latestExport.artifact.byteSize / 1024)} KB</p><p className="break-all font-mono text-xs text-subtle">SHA-256 {latestExport.artifact.sha256}</p></div>}
-  </Dialog></>;
+  </ConfirmationDialog></>;
 }
 
 function ApplicationDetail({
@@ -631,7 +626,7 @@ function ApplicationDetail({
         </div>
       </div>
 
-      <div className="mt-5"><ApplicationIntelligencePanel intelligence={app.intelligence} busy={analysisBusy} error={analysisError} onAnalyze={analyze} /></div>
+      <div className="mt-5"><ApplicationIntelligencePanel app={app} busy={analysisBusy} error={analysisError} onAnalyze={analyze} /></div>
 
       <ApplicationResumeHandoff app={app} canExport={canExport} resumeVariant={resumeVariant} events={events} onTimelineChanged={refreshEvents} />
 
@@ -1005,8 +1000,8 @@ function KitView({ kit }: { kit: ApplicationKit }) {
             <div className="flex items-center justify-between">
               <p className="text-xs text-foreground/45">
                 JD-tailored resume (Markdown) — polish it further in the{" "}
-                <Link href="/dashboard/resume" className="text-brand-light underline">
-                  Resume editor
+                <Link href="/dashboard/builder" className="text-brand-light underline">
+                  Resume Builder
                 </Link>
                 .
               </p>

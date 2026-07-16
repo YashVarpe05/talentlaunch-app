@@ -10,6 +10,7 @@ import {
   createProjectAction,
   importProjectFromUrlAction,
 } from "@/app/dashboard/admin/projects/actions";
+import { FormField as Field } from "@/components/ui/form";
 
 type CategoryOption = {
   id: string;
@@ -376,14 +377,5 @@ export function ProjectUploadPanel({
         </button>
       </form>
     </section>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block">
-      <span className="mb-1.5 block text-xs font-medium text-foreground/55">{label}</span>
-      {children}
-    </label>
   );
 }

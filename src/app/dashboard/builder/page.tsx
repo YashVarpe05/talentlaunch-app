@@ -4,15 +4,38 @@ import { BuilderWorkspace } from "@/components/resume/builder-workspace";
 import { BuilderOnboarding } from "@/components/resume/builder-onboarding";
 import { getResumeBuilderState, ResumeBuilderError } from "@/lib/resume-builder-repository";
 import { getResumeBuilderSourceContext } from "@/lib/resume-builder-sources";
+import { getCheckerReport } from "@/lib/resume-checker-history";
+import { loadApplicationTailoringJourney } from "@/lib/application-tailoring-review";
+import type { ResumeBuilderJourneyContext } from "@/lib/resume-builder-contract";
 import { getAuthUserId } from "@/lib/server-auth";
 import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
 import { isResumeUuid } from "@/lib/resume-api";
 
 export const metadata = { title: "Resume Builder", description: "Edit, version, tailor, and export the Base Resume." };
 
-export default async function BuilderPage({ searchParams }: { searchParams: Promise<{ variantId?: string | string[] }> }) {
-  const requestedVariantId = (await searchParams).variantId;
+type BuilderSearchParams = {
+  variantId?: string | string[];
+  reportId?: string | string[];
+  recommendationId?: string | string[];
+  applicationId?: string | string[];
+  planFingerprint?: string | string[];
+};
+
+function singleParam(value: string | string[] | undefined): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export default async function BuilderPage({ searchParams }: { searchParams: Promise<BuilderSearchParams> }) {
+  const params = await searchParams;
+  const requestedVariantId = params.variantId;
   const focusedVariantId = typeof requestedVariantId === "string" && isResumeUuid(requestedVariantId) ? requestedVariantId : null;
+  const requestedReportId = singleParam(params.reportId);
+  const requestedRecommendationId = singleParam(params.recommendationId);
+  const reportId = isResumeUuid(requestedReportId) ? requestedReportId : null;
+  const recommendationId = /^[a-z0-9:+#._-]{3,180}$/i.test(requestedRecommendationId) ? requestedRecommendationId : null;
+  const requestedApplicationId = singleParam(params.applicationId);
+  const applicationId = isResumeUuid(requestedApplicationId) ? requestedApplicationId : null;
+  const planFingerprint = singleParam(params.planFingerprint);
   const [userId, user] = await Promise.all([getAuthUserId(), ensureAppUser()]);
   if (!userId) return null;
   const [canAi, canExport] = await Promise.all([appUserAllowsConfiguredFeature(user, "resume_optimize"), appUserAllowsConfiguredFeature(user, "resume_export")]);
@@ -28,5 +51,37 @@ export default async function BuilderPage({ searchParams }: { searchParams: Prom
     const detail = loadError instanceof ResumeBuilderError ? loadError.message : "Resume Builder storage is temporarily unavailable.";
     return <div className="mx-auto max-w-2xl py-16 text-center"><FileEdit className="mx-auto h-9 w-9 text-brand-light" /><h1 className="mt-4 text-2xl font-semibold">Resume Builder is unavailable</h1><p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-foreground/55">{detail}</p><Link href="/dashboard" className="mt-6 inline-flex h-10 items-center rounded-md bg-brand px-4 text-sm font-medium text-white">Back to dashboard</Link></div>;
   }
-  return <div className="mx-auto w-full max-w-[1800px]"><div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-semibold tracking-tight">Resume Builder</h1><p className="mt-1 text-sm text-foreground/55">Visual editing, AI suggestions, variants, and exports layered over your Base Resume.</p></div><span className="rounded border border-white/10 px-2.5 py-1 text-xs text-foreground/45">Base Resume source</span></div><div className="mt-6"><BuilderWorkspace initialState={state} canAi={canAi} canExport={canExport} focusedVariantId={focusedVariantId} /></div></div>;
+
+  let journeyContext: ResumeBuilderJourneyContext | null = null;
+  if (applicationId && focusedVariantId && /^[0-9a-f]{64}$/.test(planFingerprint)) {
+    journeyContext = await loadApplicationTailoringJourney({
+      userId,
+      applicationId,
+      variantId: focusedVariantId,
+      planFingerprint,
+      recommendationId,
+      currentBaseVersionId: state.baseVersionId,
+    }).catch(() => null);
+  } else if (reportId && recommendationId) {
+    const record = await getCheckerReport(userId, reportId);
+    const recommendation = record?.report?.intelligence?.recommendations.find(
+      (item) => item.recommendationId === recommendationId,
+    );
+    if (record && recommendation) {
+      const baseResume = record.metadata?.baseResume;
+      const baseVersionId = baseResume && typeof baseResume === "object" && typeof (baseResume as Record<string, unknown>).versionId === "string"
+        ? String((baseResume as Record<string, unknown>).versionId)
+        : null;
+      const score = record.overall_score ?? record.report?.overallScore ?? null;
+      journeyContext = {
+        source: "resume_check",
+        baseVersionId,
+        scoreBefore: typeof score === "number" && Number.isFinite(score) ? Math.max(0, Math.min(100, score)) : null,
+        targetRole: record.report?.targetRole ?? null,
+        recommendation,
+      };
+    }
+  }
+
+  return <div className="mx-auto w-full max-w-[1920px]"><h1 className="sr-only">Resume Builder</h1><BuilderWorkspace initialState={state} canAi={canAi} canExport={canExport} focusedVariantId={focusedVariantId} journeyContext={journeyContext} /></div>;
 }

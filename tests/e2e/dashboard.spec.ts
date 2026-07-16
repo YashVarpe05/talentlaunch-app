@@ -48,11 +48,31 @@ test("Authenticated dashboard features", async ({ page, context }) => {
   const activeLink = navigation.locator("a[aria-current='page']");
   await expect(activeLink).toContainText("Overview");
 
-  // Click on "Resume" in sidebar
-  await navigation.getByRole("link", { name: "Resume", exact: true }).click();
-  await page.waitForURL("**/dashboard/resume");
-  await expect(page.locator("h1")).toContainText("Resume match");
-  await expect(page.getByRole("navigation", { name: "Primary navigation" }).locator("a[aria-current='page']")).toContainText("Resume");
+  await navigation.getByRole("link", { name: "Applications", exact: true }).click();
+  await page.waitForURL("**/dashboard/applications");
+  await expect(page.locator("h1")).toContainText("Applications");
+  await expect(page.getByRole("navigation", { name: "Primary navigation" }).locator("a[aria-current='page']")).toContainText("Applications");
+});
+
+test("Dashboard remains task-focused without horizontal overflow", async ({ page, context }) => {
+  await signInAsMockUser(context);
+
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/dashboard");
+
+    await expect(page.getByRole("heading", { name: "Create your career foundation" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Career evidence" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Book Career Launch 1:1" })).toBeVisible();
+
+    const hasHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(hasHorizontalOverflow, `${viewport.width}px dashboard should not overflow horizontally`).toBe(false);
+  }
 });
 
 test("Retired modules stay out of navigation and redirect safely", async ({ page, context }) => {

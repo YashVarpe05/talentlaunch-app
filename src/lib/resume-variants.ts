@@ -10,6 +10,7 @@ export type ResumeVariantPatch = {
   sectionOrder?: string[];
   sections?: Record<string, { heading: string; markdown: string }>;
   removedSections?: string[];
+  draftContext?: { hiddenSections: Record<string, string> };
 };
 
 export type ResumeVariantComparison = {
@@ -211,7 +212,11 @@ export function joinResumeMarkdown(parts: ResumeMarkdownParts): string {
   return normalize([parts.header.trim(), ...parts.sections.map((section) => section.markdown.trim())].filter(Boolean).join("\n\n"));
 }
 
-export function buildResumeVariantPatch(baseMarkdown: string, variantMarkdown: string): ResumeVariantPatch {
+export function buildResumeVariantPatch(
+  baseMarkdown: string,
+  variantMarkdown: string,
+  draftContext?: ResumeVariantPatch["draftContext"],
+): ResumeVariantPatch {
   const base = splitResumeMarkdown(baseMarkdown);
   const variant = splitResumeMarkdown(variantMarkdown);
   const baseByKey = new Map(base.sections.map((section) => [section.key, section]));
@@ -226,6 +231,7 @@ export function buildResumeVariantPatch(baseMarkdown: string, variantMarkdown: s
     ...(baseOrder.join("|") !== sectionOrder.join("|") ? { sectionOrder } : {}),
     ...(Object.keys(sections).length ? { sections } : {}),
     ...(removedSections.length ? { removedSections } : {}),
+    ...(draftContext && Object.keys(draftContext.hiddenSections).length ? { draftContext } : {}),
   };
 }
 

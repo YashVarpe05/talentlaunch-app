@@ -111,7 +111,12 @@ assert.ok(
 assert.ok(github.includes('process.env.NODE_ENV !== "production"'), "GitHub simulation is environment-gated");
 assert.ok(githubConnect.includes("pkceChallenge(verifier)"), "GitHub OAuth uses an S256 PKCE challenge");
 assert.ok(githubCallback.includes("safeEqual(state, cookieState)") && githubCallback.includes("gh_oauth_verifier"), "GitHub OAuth validates state and the PKCE verifier");
-assert.ok(authenticatedFetch.includes("useAuth()") && authenticatedFetch.includes("await getToken()"), "authenticated client requests use the current Clerk token");
+assert.ok(
+  authenticatedFetch.includes("useAuth()")
+    && authenticatedFetch.includes("getTokenRef.current = getToken")
+    && authenticatedFetch.includes("await getTokenRef.current()"),
+  "authenticated client requests use the latest Clerk token without destabilizing the fetch callback",
+);
 assert.ok(githubFlow.includes("useAuthenticatedFetch()") && githubFlow.includes("authenticatedFetch(`/api/github/status"), "GitHub status waits for an authenticated client request");
 assert.ok(githubFlow.includes("initialStatusRequest.current"), "GitHub status makes one initial hydration request");
 assert.ok(githubPush.includes("isGithubDevModeAllowed()"), "production GitHub pushes cannot be simulated");

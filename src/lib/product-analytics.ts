@@ -6,6 +6,7 @@ import { sanitizeTelemetry } from "./telemetry-privacy";
 export type ProductEvent =
   | "resume_upload_started"
   | "resume_report_generated"
+  | "resume_report_shared"
   | "resume_fix_applied"
   | "resume_exported"
   | "project_unlocked"

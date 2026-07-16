@@ -142,7 +142,12 @@ check("checker history save fails when row missing", checkerHistory.includes("if
 check("checker export loads saved report by owner", checkerExportRoute.includes("getCheckerReport(userId, reportId)"));
 check("checker page reads persistence status server-side", checkerPage.includes("getCheckerPersistenceStatus()"));
 check("checker page passes persistence to client flow", checkerPage.includes("persistence={persistence}"));
-check("checker page passes an owned application JD to the client flow", checkerPage.includes("applicationJobDescription={application ?"));
+check(
+  "checker page passes a usable owned application JD to the client flow",
+  checkerPage.includes("await getApplication(userId, applicationId)")
+    && checkerPage.includes("application && application.jd_text.trim().length >= 20")
+    && checkerPage.includes("applicationJobDescription={applicationJobDescription}"),
+);
 check("checker check response reports history availability", checkerCheckRoute.includes("historyAvailable: Boolean(reportId)"));
 check("checker history route avoids listing when persistence unavailable", checkerHistoryRoute.includes("persistence.available ? await listCheckerReports(userId, limit + 1, offset) : []"));
 check("checker flow shows unavailable history panel", checkerFlow.includes("Saved checker history is temporarily unavailable."));

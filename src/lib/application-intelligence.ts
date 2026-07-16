@@ -5,10 +5,14 @@ import type { CanonicalResumeDocument } from "./resume-foundation";
 import { resumeDocumentToMarkdown } from "./resume-foundation";
 import { matchResumeDeterministic } from "./ai";
 import { buildJobMatchIntelligence, type JobMatchIntelligence } from "./resume-job-intelligence";
+import { buildJobProfile, isCurrentJobProfileConfirmation, type NormalizedJobProfile } from "./job-profile";
+import type { UnifiedCareerProfile } from "./profile-sync";
+import { buildResumeBuilderEvidenceContext } from "./resume-improvement-plan";
 import { textHasSkill } from "./skill-match";
+import { buildResumeTailoringPlan, type ResumeTailoringPlan } from "./resume-tailoring-plan";
 
-export const APPLICATION_INTELLIGENCE_SCHEMA_VERSION = "1.0";
-export const APPLICATION_INTELLIGENCE_ENGINE_VERSION = "1.0.0";
+export const APPLICATION_INTELLIGENCE_SCHEMA_VERSION = "1.3";
+export const APPLICATION_INTELLIGENCE_ENGINE_VERSION = "1.3.0";
 
 export const DEFAULT_APPLICATION_STAGES = [
   { key: "wishlist", label: "Wishlist", position: 10, category: "active" },
@@ -69,7 +73,10 @@ export type ApplicationIntelligence = {
   scores: ApplicationScore[];
   overallScore: number;
   confidence: number;
+  jobProfile: NormalizedJobProfile;
+  jobProfileConfirmed: boolean;
   jobMatch: JobMatchIntelligence;
+  tailoringPlan: ResumeTailoringPlan;
   missingRequirements: string[];
   transferableSkills: string[];
   risks: ApplicationRisk[];
@@ -100,7 +107,7 @@ export type ApplicationAnalytics = {
 };
 
 export function buildApplicationIntelligence(input: {
-  application: { id: string; company: string; roleTitle: string; jdText: string; department?: string | null; location?: string | null; employmentType?: string | null; stageKey?: string | null; applicationDate?: string | null; deadline?: string | null; offerExpiresAt?: string | null };
+  application: { id: string; company: string; roleTitle: string; jdText: string; department?: string | null; location?: string | null; employmentType?: string | null; applicationSource?: string | null; metadata?: Record<string, unknown>; stageKey?: string | null; applicationDate?: string | null; deadline?: string | null; offerExpiresAt?: string | null };
   document: CanonicalResumeDocument;
   resumeVersionId: string | null;
   resumeVariantId: string | null;
@@ -109,13 +116,32 @@ export function buildApplicationIntelligence(input: {
   portfolio: PortfolioIntelligence | null;
   github: GithubPublicScan | null;
   linkedin: LinkedInIntelligence | null;
+  careerProfile?: UnifiedCareerProfile | null;
   sourceFingerprint: string;
   generatedAt?: string;
 }): ApplicationIntelligence {
   const generatedAt = input.generatedAt ?? new Date().toISOString();
   const resumeText = resumeDocumentToMarkdown(input.document);
+  const jobProfile = buildJobProfile({
+    jobDescription: input.application.jdText,
+    generatedAt,
+    source: jobProfileSource(input.application.applicationSource),
+    hints: {
+      company: input.application.company,
+      roleTitle: input.application.roleTitle,
+      location: input.application.location,
+      employmentType: input.application.employmentType,
+    },
+  });
   const match = matchResumeDeterministic({ resumeText, jdText: input.application.jdText });
-  const jobMatch = buildJobMatchIntelligence({ document: input.document, jobDescription: input.application.jdText, targetRole: input.application.roleTitle, match });
+  const jobMatch = buildJobMatchIntelligence({ document: input.document, jobDescription: input.application.jdText, targetRole: input.application.roleTitle, jobProfile, careerProfile: input.careerProfile ?? null, match });
+  const tailoringPlan = buildResumeTailoringPlan({
+    document: input.document,
+    jobMatch,
+    evidenceContext: input.careerProfile && input.profileVersionId
+      ? buildResumeBuilderEvidenceContext(input.profileVersionId, input.careerProfile)
+      : null,
+  });
   const jobSkills = jobMatch.skills.map((item) => item.skill);
   const portfolioText = input.portfolio ? `${input.portfolio.evidence.skills.join(" ")} ${input.portfolio.evidence.searchableText}` : "";
   const githubText = input.github ? `${input.github.topLanguages.flatMap((item) => [item.name, item.lang]).join(" ")} ${[...input.github.featuredRepos, ...input.github.pinnedRepos].map((item) => `${item.name} ${item.description ?? ""} ${item.language ?? ""}`).join(" ")}` : "";
@@ -159,7 +185,10 @@ export function buildApplicationIntelligence(input: {
     scores,
     overallScore,
     confidence,
+    jobProfile,
+    jobProfileConfirmed: isCurrentJobProfileConfirmation(input.application.metadata ?? {}, jobProfile),
     jobMatch,
+    tailoringPlan,
     missingRequirements: [...new Set([...jobMatch.missingRequiredSkills, ...jobMatch.missingPreferredSkills])],
     transferableSkills: transferableSkills(jobMatch, input.document),
     risks,
@@ -167,6 +196,16 @@ export function buildApplicationIntelligence(input: {
     followUps: buildFollowUps(input.application, generatedAt),
     disclaimer: "Talent Launch measures visible evidence and preparation. It cannot predict interviews, offers, or hiring decisions.",
   };
+}
+
+function jobProfileSource(applicationSource: string | null | undefined): NormalizedJobProfile["source"] {
+  const source = applicationSource?.trim() ?? "";
+  if (/^https:\/\//i.test(source)) {
+    try { const url = new URL(source); return { kind: "url", label: url.hostname, url: url.toString() }; } catch { /* fall through to text source */ }
+  }
+  if (/\.pdf$/i.test(source)) return { kind: "pdf", label: source.slice(0, 200), url: null };
+  if (/\.docx$/i.test(source)) return { kind: "docx", label: source.slice(0, 200), url: null };
+  return { kind: "text", label: "Saved job description", url: null };
 }
 
 export function calculateApplicationAnalytics(applications: Array<{ company: string; role_title: string; status: string; stage_key?: string | null; created_at: string; application_date?: string | null; match_score?: number | null; ats_score?: number | null; resume_variant_id?: string | null; resume_variant_name?: string | null }>, followUpsDue = 0): ApplicationAnalytics {
@@ -197,7 +236,10 @@ export function calculateApplicationAnalytics(applications: Array<{ company: str
 
 function buildRisks(job: JobMatchIntelligence, input: Parameters<typeof buildApplicationIntelligence>[0]): ApplicationRisk[] {
   const risks: ApplicationRisk[] = [];
-  if (job.missingRequiredSkills.length) risks.push({ key: "missing-required", severity: job.missingRequiredSkills.length >= 3 ? "critical" : "high", summary: "Required skills lack Resume evidence.", evidence: job.missingRequiredSkills.slice(0, 8), mitigation: "Add truthful evidence, build a focused project, or target a closer role." });
+  const hiddenRequired = job.skills.filter((skill) => skill.priority === "required" && skill.visibility === "hidden").map((skill) => skill.skill);
+  const unsupportedRequired = job.skills.filter((skill) => skill.priority === "required" && skill.visibility === "missing").map((skill) => skill.skill);
+  if (unsupportedRequired.length) risks.push({ key: "missing-required", severity: unsupportedRequired.length >= 3 ? "critical" : "high", summary: "Required skills have no supporting evidence.", evidence: unsupportedRequired.slice(0, 8), mitigation: "Build defensible evidence, document existing work, or target a closer role. Never add an unsupported claim." });
+  if (hiddenRequired.length) risks.push({ key: "hidden-required", severity: "medium", summary: "Required evidence exists outside the Resume.", evidence: hiddenRequired.slice(0, 8), mitigation: "Review the connected proof, then surface only accurate evidence in a tailored Resume variant." });
   if (job.requiredExperienceYears != null && (job.resumeTimelineYears ?? 0) < job.requiredExperienceYears) risks.push({ key: "experience-gap", severity: "high", summary: "The visible experience timeline is shorter than requested.", evidence: [`Requested ${job.requiredExperienceYears}+ years`, `Visible timeline ${job.resumeTimelineYears ?? 0} years`], mitigation: "Lead with relevant ownership and project scope without inflating employment history." });
   if (!input.resumeVariantId) risks.push({ key: "base-resume", severity: "medium", summary: "No application-specific Resume variant is linked.", evidence: ["Application uses the current Base Resume"], mitigation: "Create and review a role-specific Resume variant before applying." });
   if (!input.portfolio && !input.github) risks.push({ key: "external-proof", severity: "medium", summary: "No Portfolio or GitHub analysis is available as external proof.", evidence: ["External technical evidence unavailable"], mitigation: "Connect public evidence that supports the strongest role claims." });
@@ -208,7 +250,10 @@ function buildRecommendations(job: JobMatchIntelligence, risks: ApplicationRisk[
   const rows: ApplicationRecommendation[] = [];
   const add = (category: ApplicationRecommendation["category"], priority: ApplicationRecommendation["priority"], title: string, why: string, evidence: string[], expectedImprovement: string, action: string) => rows.push({ key: key(`${category}:${title}`), category, priority, title, why, evidence, expectedImprovement, action });
   if (!sources.resumeVariantId) add("resume", "critical", "Create a role-specific Resume variant", "The current application is not linked to a tailored Resume version.", ["No Resume variant linked"], "Improves role-specific evidence ordering and traceability.", "Open Resume Builder, tailor from this JD, and link the reviewed variant.");
-  if (job.missingRequiredSkills.length) add("skill", "critical", "Resolve required evidence gaps", "Required JD signals carry the highest screening risk.", job.missingRequiredSkills.slice(0, 6), "Raises defensible required-skill coverage.", "Add evidence only for skills you can defend; otherwise prioritize a focused learning project.");
+  const hiddenRequired = job.skills.filter((skill) => skill.priority === "required" && skill.visibility === "hidden").map((skill) => skill.skill);
+  const unsupportedRequired = job.skills.filter((skill) => skill.priority === "required" && skill.visibility === "missing").map((skill) => skill.skill);
+  if (unsupportedRequired.length) add("skill", "critical", "Resolve unsupported requirements", "These required JD signals are absent from the Resume and connected evidence.", unsupportedRequired.slice(0, 6), "Raises defensible required-skill coverage after real evidence exists.", "Build or document genuine evidence first. Do not add a skill solely to improve a score.");
+  if (hiddenRequired.length) add("resume", "high", "Surface verified evidence in the Resume", "Connected proof exists, but recruiters and ATS tools cannot see it in the current Resume.", hiddenRequired.slice(0, 6), "Makes existing evidence visible without inventing new claims.", "Review the linked evidence and create a tailored variant that cites the real project or outcome.");
   if (job.breakdown.contextualLanguage < 65) add("resume", "high", "Align truthful role language", "The Resume describes relevant work differently from the employer's terminology.", [`${job.breakdown.contextualLanguage}% contextual alignment`], "Makes relevant evidence easier for recruiters and ATS tools to recognize.", "Rewrite the Summary and strongest bullets using accurate JD terminology without copying sentences.");
   if ((sources.githubScore ?? 100) < 60) add("project", "high", "Strengthen public technical proof", "The available GitHub evidence covers few target-role signals.", [`${sources.githubScore}% GitHub role coverage`], "Makes technical claims easier to verify.", "Document and pin one relevant repository with setup, architecture, and measurable outcomes.");
   if ((sources.portfolioScore ?? 100) < 60) add("project", "medium", "Publish one role-relevant case study", "The Portfolio does not clearly demonstrate the target role's strongest requirements.", [`${sources.portfolioScore}% Portfolio role coverage`], "Improves recruiter confidence in project depth.", "Show the problem, ownership, decisions, constraints, and verified result.");

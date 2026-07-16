@@ -7,16 +7,23 @@ schemas, prompts, checklists, or architecture documents. Update the canonical fi
 
 | Concern | Canonical source |
 | --- | --- |
+| Stable product principles | [`docs/PRODUCT_PRINCIPLES.md`](../docs/PRODUCT_PRINCIPLES.md) |
 | Product requirements and launch scope | [`docs/PRODUCT_REQUIREMENTS.md`](../docs/PRODUCT_REQUIREMENTS.md) |
+| Active product validation runbook | [`docs/PRODUCT_VALIDATION_PV1.md`](../docs/PRODUCT_VALIDATION_PV1.md) |
+| Product evidence and insight history | [`docs/PRODUCT_INSIGHTS.md`](../docs/PRODUCT_INSIGHTS.md) |
+| Candidate journey and emotion hypotheses | [`docs/USER_JOURNEY_MAP.md`](../docs/USER_JOURNEY_MAP.md) |
+| Connected Career OS product behavior | [`docs/CAREER_OS_BLUEPRINT.md`](../docs/CAREER_OS_BLUEPRINT.md) |
 | Runtime and module architecture | [`docs/ENGINEERING.md`](../docs/ENGINEERING.md) |
 | Deployment, migrations, and incidents | [`docs/OPERATIONS.md`](../docs/OPERATIONS.md) |
 | Production release checklist | [`PRODUCTION_READINESS_AUDIT.md`](../PRODUCTION_READINESS_AUDIT.md) |
 | Canonical Resume JSON | [`src/lib/resume-foundation.ts`](../src/lib/resume-foundation.ts) |
+| Canonical Job Profile | [`src/lib/job-profile.ts`](../src/lib/job-profile.ts) |
 | API response and error contract | [`src/lib/api-contract.ts`](../src/lib/api-contract.ts) |
 | AI routing and provider fallback | [`src/lib/ai-orchestrator.ts`](../src/lib/ai-orchestrator.ts) |
 | Production prompt identities | [`src/lib/ai-prompt-registry.ts`](../src/lib/ai-prompt-registry.ts) |
 | Database bootstrap and history | [`supabase/schema.sql`](../supabase/schema.sql), [`supabase/migrations`](../supabase/migrations) |
 | AI evaluations | [`evals/promptfooconfig.yaml`](../evals/promptfooconfig.yaml) |
+| Loop eligibility, verification, and stop rules | [`.ai/LOOP_ENGINEERING.md`](./LOOP_ENGINEERING.md) |
 | Enforced architecture checks | [`tests/api-contract.ts`](../tests/api-contract.ts), [`tests/resume-json-contract.ts`](../tests/resume-json-contract.ts) |
 
 ## Module boundaries
@@ -45,3 +52,7 @@ schemas, prompts, checklists, or architecture documents. Update the canonical fi
 
 Use Ponytail after understanding the flow to remove unnecessary abstractions, dependencies, and
 duplication. Do not use it as a substitute for repository inspection or architecture validation.
+
+For non-trivial work, apply the eligibility gate in `.ai/LOOP_ENGINEERING.md`. Use a bounded closed
+loop only when the task is repeatable, objectively verifiable, end-to-end actionable, and has clear
+stop conditions. Otherwise use a direct workflow and say why a loop was not appropriate.

@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Info, TriangleAlert } from "lucide-react";
+import { AlertCircle, CheckCircle2, Info, LoaderCircle, TriangleAlert } from "lucide-react";
 import type { HTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
@@ -23,6 +23,53 @@ export function Progress({ value, max = 100, label, className }: {
 
 export function Skeleton({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div className={cn("animate-pulse rounded-lg bg-surface-raised motion-reduce:animate-none", className)} {...props} />;
+}
+
+export function EmptyState({ icon, title, description, action, compact = false, className }: {
+  icon?: ReactNode;
+  title: string;
+  description: string;
+  action?: ReactNode;
+  compact?: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex flex-col items-center justify-center border border-dashed border-ui px-5 text-center", compact ? "min-h-28 py-6" : "min-h-36 py-8", className)}>
+      {icon && <span className="text-subtle" aria-hidden="true">{icon}</span>}
+      <p className={cn("font-medium text-foreground", Boolean(icon) && "mt-3", compact ? "text-xs" : "text-sm")}>{title}</p>
+      <p className="mt-1 max-w-lg text-xs leading-5 text-muted">{description}</p>
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+export function ProcessingState({ title, description, detail, progress, ariaLabel, className }: {
+  title: string;
+  description: string;
+  detail?: string;
+  progress?: number;
+  ariaLabel?: string;
+  className?: string;
+}) {
+  return (
+    <div className={cn("border-y border-info/25 bg-info/5 px-1 py-4", className)} role="status" aria-live="polite" aria-busy="true" aria-label={ariaLabel ?? title}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-medium text-info-light">{title}</p>
+          <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">{description}</p>
+        </div>
+        <LoaderCircle className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-info motion-reduce:animate-none" aria-hidden="true" />
+      </div>
+      {typeof progress === "number" ? (
+        <Progress value={progress} className="mt-3" />
+      ) : (
+        <div className="mt-3 h-1 overflow-hidden rounded-full bg-surface-raised" aria-hidden="true">
+          <span className="ui-indeterminate block h-full w-1/3 rounded-full bg-info" />
+        </div>
+      )}
+      {detail && <p className="mt-2 text-xs text-subtle">{detail}</p>}
+    </div>
+  );
 }
 
 const alertStyles = {

@@ -1,21 +1,20 @@
 import { UserButton } from "@clerk/nextjs";
-import { Logo } from "@/components/logo";
-import { PoweredByDorkLab } from "@/components/powered-by-dorklab";
-import { SidebarNav, type NavItem } from "@/components/sidebar-nav";
-import { DashboardTopbar } from "@/components/dashboard-topbar";
+import { AppShell } from "@/components/app-shell";
+import type { NavItem } from "@/components/sidebar-nav";
 import { isCurrentUserAdmin } from "@/lib/admin";
+import { isUsingMockAi } from "@/lib/ai";
+import { listUserNotifications } from "@/lib/user-notifications";
 import { ensureAppUser } from "@/lib/users";
 
 const baseNav: NavItem[] = [
   { href: "/dashboard", label: "Overview", icon: "overview", section: "workspace" },
   { href: "/dashboard/career", label: "Career", icon: "career", section: "workspace" },
-  { href: "/dashboard/resume", label: "Resume", icon: "resume", section: "profile" },
-  { href: "/dashboard/builder", label: "Builder", icon: "builder", section: "profile" },
-  { href: "/dashboard/checker", label: "Resume Checker", icon: "checker", section: "profile" },
+  { href: "/dashboard/builder", label: "Builder", icon: "builder", section: "profile", keywords: ["create", "edit", "resume"] },
+  { href: "/dashboard/checker", label: "Resume Checker", icon: "checker", section: "profile", keywords: ["analyze", "score", "ats"] },
   { href: "/dashboard/linkedin", label: "LinkedIn", icon: "linkedin", section: "profile" },
   { href: "/dashboard/github", label: "GitHub", icon: "github", section: "profile" },
   { href: "/dashboard/portfolio", label: "Portfolio", icon: "portfolio", section: "profile" },
-  { href: "/dashboard/applications", label: "Applications", icon: "applications", section: "opportunities" },
+  { href: "/dashboard/applications", label: "Applications", icon: "applications", section: "opportunities", keywords: ["create", "jobs", "job description"] },
   { href: "/dashboard/billing", label: "Billing", icon: "billing", section: "account" },
   { href: "/dashboard/settings", label: "Settings", icon: "settings", section: "account" },
 ];
@@ -25,7 +24,7 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const [isAdmin, user] = await Promise.all([isCurrentUserAdmin(), ensureAppUser()]);
+  const [isAdmin, user, usingMockAi] = await Promise.all([isCurrentUserAdmin(), ensureAppUser(), isUsingMockAi()]);
   if (user && user.account_status !== "active") {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
@@ -45,23 +44,19 @@ export default async function DashboardLayout({
         { href: "/dashboard/admin", label: "Admin", icon: "admin", section: "administration" },
       ]
     : baseNav;
+  const notifications = user ? await listUserNotifications(user.id) : [];
 
   return (
-    <div className="flex min-h-dvh bg-background">
-      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-ui bg-background px-3 py-4 md:flex">
-        <div className="border-b border-ui px-2 pb-3">
-          <Logo href="/dashboard" variant="signal" />
-        </div>
-        <SidebarNav items={nav} className="mt-5" />
-        <div className="mt-4 border-t border-ui px-2 pt-4">
-          <PoweredByDorkLab compact />
-        </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <DashboardTopbar items={nav} />
-        <main id="main-content" className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
-      </div>
-    </div>
+    <AppShell
+      items={nav}
+      homeHref="/dashboard"
+      workspaceName="Personal workspace"
+      workspaceOptions={[{ label: "Personal workspace", href: "/dashboard", current: true }]}
+      plan={user?.current_plan ?? "free"}
+      aiMode={usingMockAi ? "development" : "live"}
+      initialNotifications={notifications}
+    >
+      {children}
+    </AppShell>
   );
 }

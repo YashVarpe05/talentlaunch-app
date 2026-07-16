@@ -1,11 +1,12 @@
 import "server-only";
 
+import { isDeepStrictEqual } from "node:util";
 import { DEFAULT_BUILDER_SETTINGS, normalizeBuilderSettings, type ResumeBuilderSettings } from "./resume-templates";
-import { builderDocumentToMarkdown, reconcileBuilderDocument, synchronizeBuilderSections, validateBuilderDocument } from "./resume-builder-document";
+import { applyBuilderIdentitySnapshot, builderDocumentToMarkdown, reconcileBuilderDocument, synchronizeBuilderSections, validateBuilderDocument } from "./resume-builder-document";
 import { analyzeResumeBuilderDocument } from "./resume-builder-analysis";
 import { verifyResumeExports } from "./resume-export-verification";
 import { parseResumeTextDocument } from "./resume-parser";
-import { applyResumeVariantPatch, buildPresentationPatch, buildResumeVariantPatch, buildResumeVariantReadinessReport, compareResumeVariant, previewResumeVariantRebase, readResumeVariantFreshness, readResumeVariantMetrics, rebaseResumeVariant, type ResumeVariantFreshness, type ResumeVariantPatch, type ResumeVariantReadinessReport, type ResumeVariantRebaseChoice } from "./resume-variants";
+import { applyResumeVariantPatch, buildPresentationPatch, buildResumeVariantPatch, buildResumeVariantReadinessReport, compareResumeVariant, previewResumeVariantRebase, readResumeVariantFreshness, readResumeVariantMetrics, rebaseResumeVariant, type ResumeVariantPatch, type ResumeVariantReadinessReport, type ResumeVariantRebaseChoice } from "./resume-variants";
 import { getBaseResumeResource, getResumeVersion, listResumeVersions } from "./resume-repository";
 import { buildCanonicalResumeDocument, resumeDocumentToMarkdown, validateCanonicalResumeDocument, type CanonicalResumeDocument } from "./resume-foundation";
 import { sha256Hex, stableResumeJson } from "./resume-hash";
@@ -14,38 +15,9 @@ import { getSupabaseAdmin } from "./supabase/admin";
 import { getResumeBuilderEvidenceContext, listResumeProfileSuggestions } from "./profile-sync-repository";
 import { getApplication, listApplicationJobDescriptions, type ApplicationJobDescription } from "./applications";
 import { buildApplicationJobTargets, buildPracticeJobTargets } from "./role-discovery";
+import { MAX_RESUME_BUILDER_HIDDEN_SECTIONS, type ResumeBuilderDraft, type ResumeBuilderState, type ResumeVariantSummary, type ResumeVariantType } from "./resume-builder-contract";
 
-export type ResumeVariantType = "master" | "frontend" | "backend" | "ai" | "internship" | "research" | "company" | "role" | "custom";
-export type ResumeBuilderDraft = {
-  id: string;
-  baseResumeId: string;
-  baseVersionId: string;
-  title: string;
-  markdown: string;
-  document: CanonicalResumeDocument;
-  settings: ResumeBuilderSettings;
-  hiddenSections: Record<string, string>;
-  revision: number;
-  activeVariantId: string | null;
-  targetRole: string | null;
-  updatedAt: string;
-};
-export type ResumeVariantSummary = {
-  id: string;
-  name: string;
-  type: ResumeVariantType;
-  targetRole: string | null;
-  company: string | null;
-  baseVersionId: string;
-  applicationId: string | null;
-  status: "draft" | "ready" | "archived";
-  resumeQualityScore: number | null;
-  jobFitScore: number | null;
-  exportCertified: boolean;
-  verified90Plus: boolean;
-  freshness: ResumeVariantFreshness;
-  updatedAt: string;
-};
+export type { ResumeBuilderDraft, ResumeBuilderState, ResumeVariantSummary, ResumeVariantType } from "./resume-builder-contract";
 
 export class ResumeBuilderError extends Error {
   constructor(public readonly code: "BASE_RESUME_REQUIRED" | "STALE_BASE_VERSION" | "DRAFT_INVALID" | "DRAFT_CONFLICT" | "VARIANT_NOT_FOUND" | "VARIANT_CONFLICT" | "VARIANT_STALE" | "VARIANT_REBASE_CONFLICT" | "APPLICATION_NOT_FOUND" | "DEPENDENCY_UNAVAILABLE", message: string, public readonly status: number) {
@@ -60,9 +32,29 @@ function client() {
   return supabase;
 }
 
-function hiddenSections(value: unknown): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string").slice(0, 30));
+const MAX_HIDDEN_SECTION_KEY_CHARS = 180;
+const MAX_HIDDEN_SECTION_BYTES = 120_000;
+
+export function normalizeResumeBuilderHiddenSections(value: unknown): Record<string, string> {
+  if (value == null) return {};
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ResumeBuilderError("DRAFT_INVALID", "Hidden Resume sections must be an object.", 400);
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > MAX_RESUME_BUILDER_HIDDEN_SECTIONS) {
+    throw new ResumeBuilderError("DRAFT_INVALID", `A Resume Draft can hide at most ${MAX_RESUME_BUILDER_HIDDEN_SECTIONS} sections.`, 400);
+  }
+  let totalBytes = 0;
+  for (const [key, section] of entries) {
+    if (!key || key.length > MAX_HIDDEN_SECTION_KEY_CHARS || key.includes("\0") || typeof section !== "string" || !section.trim()) {
+      throw new ResumeBuilderError("DRAFT_INVALID", "Hidden Resume section data is invalid.", 400);
+    }
+    totalBytes += Buffer.byteLength(key) + Buffer.byteLength(section);
+  }
+  if (totalBytes > MAX_HIDDEN_SECTION_BYTES) {
+    throw new ResumeBuilderError("DRAFT_INVALID", "Hidden Resume section data is too large.", 413);
+  }
+  return Object.fromEntries(entries) as Record<string, string>;
 }
 
 function variantType(value: unknown): ResumeVariantType {
@@ -95,6 +87,27 @@ function draftDocument(value: unknown, markdown: string, base: CanonicalResumeDo
 function targetRole(value: unknown): string | null {
   const role = typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 160) : "";
   return role.length >= 2 ? role : null;
+}
+
+const BUILDER_DRAFT_COLUMNS = "id, base_resume_id, base_version_id, title, builder_markdown, document_json, builder_settings, hidden_sections, target_role, revision, active_variant_id, updated_at";
+
+function storedBuilderDraft(row: Record<string, unknown>, baseDocument: CanonicalResumeDocument): ResumeBuilderDraft {
+  const markdown = String(row.builder_markdown);
+  const settings = normalizeBuilderSettings(row.builder_settings);
+  return {
+    id: String(row.id),
+    baseResumeId: String(row.base_resume_id),
+    baseVersionId: String(row.base_version_id),
+    title: String(row.title),
+    markdown,
+    document: draftDocument(row.document_json, markdown, baseDocument, settings),
+    settings,
+    hiddenSections: normalizeResumeBuilderHiddenSections(row.hidden_sections),
+    revision: Number(row.revision),
+    activeVariantId: row.active_variant_id ? String(row.active_variant_id) : null,
+    targetRole: targetRole(row.target_role),
+    updatedAt: String(row.updated_at),
+  };
 }
 
 function companyName(value: unknown): string | null {
@@ -173,7 +186,7 @@ export async function listResumeVariants(userId: string, includeArchived = false
   return rows.map((row) => variantSummary(row, context));
 }
 
-export async function getResumeBuilderState(userId: string) {
+export async function getResumeBuilderState(userId: string): Promise<ResumeBuilderState> {
   const base = await currentBase(userId);
   const supabase = client();
   const [draftResult, variantRows, versions, profileSuggestions, evidenceContext, applications] = await Promise.all([
@@ -190,10 +203,11 @@ export async function getResumeBuilderState(userId: string) {
   }
   const row = draftResult.data;
   const draftSettings = normalizeBuilderSettings(row?.builder_settings);
+  const draftRevision = row ? Number(row.revision) || 0 : 0;
   const variantContext = await freshnessContextForRows(userId, base.version.id, variantRows);
   const currentDraft = row?.status === "active" && row.base_version_id === base.version.id ? {
     id: String(row.id), baseResumeId: String(row.base_resume_id), baseVersionId: String(row.base_version_id), title: String(row.title),
-    markdown: String(row.builder_markdown), document: draftDocument(row.document_json, String(row.builder_markdown), base.version.document, draftSettings), settings: draftSettings, hiddenSections: hiddenSections(row.hidden_sections), revision: Number(row.revision) || 0, activeVariantId: row.active_variant_id ? String(row.active_variant_id) : null, targetRole: targetRole(row.target_role), updatedAt: String(row.updated_at),
+    markdown: String(row.builder_markdown), document: draftDocument(row.document_json, String(row.builder_markdown), base.version.document, draftSettings), settings: draftSettings, hiddenSections: normalizeResumeBuilderHiddenSections(row.hidden_sections), revision: draftRevision, activeVariantId: row.active_variant_id ? String(row.active_variant_id) : null, targetRole: targetRole(row.target_role), updatedAt: String(row.updated_at),
   } satisfies ResumeBuilderDraft : null;
   const currentTargetRole = currentDraft?.targetRole ?? targetRole(base.version.document.basics.headline);
   return {
@@ -213,7 +227,7 @@ export async function getResumeBuilderState(userId: string) {
       ...buildApplicationJobTargets(base.version.document, applications),
       ...buildPracticeJobTargets(base.version.document, currentTargetRole, 10),
     ],
-    revision: currentDraft?.revision ?? 0,
+    revision: draftRevision,
     targetRole: currentTargetRole,
   };
 }
@@ -258,22 +272,21 @@ export async function recordResumeImprovementEvent(input: {
 }
 
 async function saveResumeBuilderDraftForBase(
-  input: { userId: string; baseVersionId: string; title: string; markdown: string; document?: unknown; source?: "document" | "markdown"; expectedRevision?: number | null; activeVariantId?: unknown; targetRole?: unknown; settings: unknown; hiddenSections: unknown },
+  input: { userId: string; baseVersionId: string; title: string; markdown: string; document?: unknown; identitySnapshot?: unknown; source?: "document" | "markdown"; expectedRevision: number; activeVariantId?: unknown; targetRole?: unknown; settings: unknown; hiddenSections: unknown },
   base: Awaited<ReturnType<typeof currentBase>>,
 ): Promise<ResumeBuilderDraft> {
   if (base.version.id !== input.baseVersionId) throw new ResumeBuilderError("STALE_BASE_VERSION", "The Base Resume changed. Reload before saving this draft.", 409);
   const title = input.title.replace(/\s+/g, " ").trim().slice(0, 100) || "Resume Draft";
   const settings = normalizeBuilderSettings(input.settings);
-  const hidden = hiddenSections(input.hiddenSections);
+  const hidden = normalizeResumeBuilderHiddenSections(input.hiddenSections);
   const supabase = client();
-  const currentResult = await supabase.from("resume_builder_drafts").select("id, builder_markdown, document_json, builder_settings, revision, active_variant_id").eq("user_id", input.userId).eq("base_resume_id", base.lineage.id).maybeSingle();
+  const currentResult = await supabase.from("resume_builder_drafts").select(BUILDER_DRAFT_COLUMNS).eq("user_id", input.userId).eq("base_resume_id", base.lineage.id).maybeSingle();
   if (currentResult.error) {
     if (isMissingSchemaError(currentResult.error)) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "Apply pending Resume Builder migrations, including 20260713120708_resume_variant_lifecycle.sql.", 503);
     throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The draft could not be loaded before saving.", 503);
   }
   const current = currentResult.data;
   const currentRevision = Number(current?.revision) || 0;
-  if (input.expectedRevision != null && input.expectedRevision !== currentRevision) throw new ResumeBuilderError("DRAFT_CONFLICT", "This draft changed in another tab. Reload before saving more changes.", 409);
   const previousMarkdown = current?.builder_markdown ? String(current.builder_markdown) : base.markdown;
   const previousSettings = normalizeBuilderSettings(current?.builder_settings ?? settings);
   const previousDocument = draftDocument(current?.document_json, previousMarkdown, base.version.document, previousSettings);
@@ -287,7 +300,7 @@ async function saveResumeBuilderDraftForBase(
   } else {
     markdown = input.markdown.replace(/\r\n/g, "\n").trim();
     if (markdown.length < 50 || markdown.length > 120_000) throw new ResumeBuilderError("DRAFT_INVALID", "The draft must contain 50 to 120,000 characters.", 400);
-    const parsed = builderDocument(markdown, base.version.document, settings);
+    const parsed = applyBuilderIdentitySnapshot(builderDocument(markdown, base.version.document, settings), input.identitySnapshot);
     document = reconcileBuilderDocument(previousDocument, parsed);
     markdown = builderDocumentToMarkdown(document).trim();
   }
@@ -304,26 +317,36 @@ async function saveResumeBuilderDraftForBase(
     if (owned.error) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The active Resume Variant could not be verified.", 503);
     if (!owned.data) throw new ResumeBuilderError("VARIANT_NOT_FOUND", "The active Resume Variant was not found.", 404);
   }
+  const normalizedRole = targetRole(requestedRole);
+  const unchanged = current
+    && String(current.title) === title
+    && String(current.builder_markdown) === markdown
+    && String(current.base_version_id) === base.version.id
+    && targetRole(current.target_role) === normalizedRole
+    && (current.active_variant_id ? String(current.active_variant_id) : null) === (activeVariantId || null)
+    && isDeepStrictEqual(normalizeBuilderSettings(current.builder_settings), settings)
+    && isDeepStrictEqual(normalizeResumeBuilderHiddenSections(current.hidden_sections), hidden)
+    && isDeepStrictEqual(draftDocument(current.document_json, String(current.builder_markdown), base.version.document, settings), document);
+  if (unchanged) return storedBuilderDraft(current, base.version.document);
+  if (input.expectedRevision !== currentRevision) throw new ResumeBuilderError("DRAFT_CONFLICT", "This draft changed in another tab. Review both drafts before continuing.", 409);
   const nextRevision = currentRevision + 1;
   const values = {
     user_id: input.userId, base_resume_id: base.lineage.id, base_version_id: base.version.id, title,
     builder_markdown: markdown, document_json: document, builder_settings: settings, hidden_sections: hidden,
-    target_role: targetRole(requestedRole), active_variant_id: activeVariantId || null, revision: nextRevision, status: "active", updated_at: new Date().toISOString(),
+    target_role: normalizedRole, active_variant_id: activeVariantId || null, revision: nextRevision, status: "active", updated_at: new Date().toISOString(),
   };
-  const columns = "id, base_resume_id, base_version_id, title, builder_markdown, document_json, builder_settings, hidden_sections, target_role, revision, active_variant_id, updated_at";
   const result = current
-    ? await supabase.from("resume_builder_drafts").update(values).eq("id", current.id).eq("user_id", input.userId).eq("revision", currentRevision).select(columns).maybeSingle()
-    : await supabase.from("resume_builder_drafts").insert(values).select(columns).single();
+    ? await supabase.from("resume_builder_drafts").update(values).eq("id", current.id).eq("user_id", input.userId).eq("revision", currentRevision).select(BUILDER_DRAFT_COLUMNS).maybeSingle()
+    : await supabase.from("resume_builder_drafts").insert(values).select(BUILDER_DRAFT_COLUMNS).single();
   if (result.error) {
     if (result.error.code === "23505") throw new ResumeBuilderError("DRAFT_CONFLICT", "This draft changed in another tab. Reload before saving more changes.", 409);
     throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The draft could not be saved.", 503);
   }
   if (!result.data) throw new ResumeBuilderError("DRAFT_CONFLICT", "This draft changed in another tab. Reload before saving more changes.", 409);
-  const data = result.data;
-  return { id: String(data.id), baseResumeId: String(data.base_resume_id), baseVersionId: String(data.base_version_id), title: String(data.title), markdown: String(data.builder_markdown), document: draftDocument(data.document_json, String(data.builder_markdown), base.version.document, settings), settings: normalizeBuilderSettings(data.builder_settings), hiddenSections: hiddenSections(data.hidden_sections), revision: Number(data.revision), activeVariantId: data.active_variant_id ? String(data.active_variant_id) : null, targetRole: targetRole(data.target_role), updatedAt: String(data.updated_at) };
+  return storedBuilderDraft(result.data, base.version.document);
 }
 
-export async function saveResumeBuilderDraft(input: { userId: string; baseVersionId: string; title: string; markdown: string; document?: unknown; source?: "document" | "markdown"; expectedRevision?: number | null; activeVariantId?: unknown; targetRole?: unknown; settings: unknown; hiddenSections: unknown }): Promise<ResumeBuilderDraft> {
+export async function saveResumeBuilderDraft(input: { userId: string; baseVersionId: string; title: string; markdown: string; document?: unknown; identitySnapshot?: unknown; source?: "document" | "markdown"; expectedRevision: number; activeVariantId?: unknown; targetRole?: unknown; settings: unknown; hiddenSections: unknown }): Promise<ResumeBuilderDraft> {
   return saveResumeBuilderDraftForBase(input, await currentBase(input.userId));
 }
 
@@ -355,7 +378,7 @@ export async function getResumeBuilderDraftForPublish(userId: string, draftId: s
     markdown,
     document: draftDocument(data.document_json, markdown, base.version.document, settings),
     settings,
-    hiddenSections: hiddenSections(data.hidden_sections),
+    hiddenSections: normalizeResumeBuilderHiddenSections(data.hidden_sections),
     revision: Number(data.revision),
     activeVariantId: data.active_variant_id ? String(data.active_variant_id) : null,
     targetRole: targetRole(data.target_role),
@@ -363,13 +386,38 @@ export async function getResumeBuilderDraftForPublish(userId: string, draftId: s
   };
 }
 
-export async function discardResumeBuilderDraft(userId: string): Promise<void> {
+export async function discardResumeBuilderDraft(userId: string, expectedRevision: number): Promise<void> {
+  if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
+    throw new ResumeBuilderError("DRAFT_INVALID", "The Resume Draft revision is invalid.", 400);
+  }
   const base = await currentBase(userId);
-  const { error } = await client().from("resume_builder_drafts").delete().eq("user_id", userId).eq("base_resume_id", base.lineage.id);
-  if (error && !isMissingSchemaError(error)) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The draft could not be discarded.", 503);
+  const supabase = client();
+  const current = await supabase.from("resume_builder_drafts")
+    .select("id, revision")
+    .eq("user_id", userId)
+    .eq("base_resume_id", base.lineage.id)
+    .maybeSingle();
+  if (current.error) {
+    if (isMissingSchemaError(current.error)) return;
+    throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The draft could not be loaded before discard.", 503);
+  }
+  if (!current.data) return;
+  const revision = Number(current.data.revision);
+  if (revision !== expectedRevision) {
+    throw new ResumeBuilderError("DRAFT_CONFLICT", "This draft changed in another tab. Review both drafts before discarding.", 409);
+  }
+  const removed = await supabase.from("resume_builder_drafts")
+    .delete()
+    .eq("id", current.data.id)
+    .eq("user_id", userId)
+    .eq("revision", revision)
+    .select("id")
+    .maybeSingle();
+  if (removed.error) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The draft could not be discarded.", 503);
+  if (!removed.data) throw new ResumeBuilderError("DRAFT_CONFLICT", "This draft changed before it could be discarded.", 409);
 }
 
-type ResumeVariantWriteInput = {
+export type ResumeVariantWriteInput = {
   userId: string;
   name: string;
   type: unknown;
@@ -380,6 +428,10 @@ type ResumeVariantWriteInput = {
   jobDescription?: string | null;
   markdown: string;
   settings: unknown;
+  hiddenSections?: unknown;
+  activateDraft?: boolean;
+  expectedDraftRevision?: number;
+  reviewDraft?: boolean;
 };
 
 async function prepareResumeVariant(input: ResumeVariantWriteInput, base: Awaited<ReturnType<typeof currentBase>>) {
@@ -404,6 +456,7 @@ async function prepareResumeVariant(input: ResumeVariantWriteInput, base: Awaite
   }
   if (jobDescription.length > 120_000) throw new ResumeBuilderError("DRAFT_INVALID", "The selected job description is too large.", 413);
   const settings = normalizeBuilderSettings(input.settings);
+  const variantHiddenSections = normalizeResumeBuilderHiddenSections(input.hiddenSections);
   const document = builderDocument(markdown, base.version.document, settings);
   const parserResult = parseResumeTextDocument(markdown, { source: "builder" });
   if (parserResult.validation.status === "failed") {
@@ -440,10 +493,10 @@ async function prepareResumeVariant(input: ResumeVariantWriteInput, base: Awaite
     targetRole: resolvedTargetRole,
     company: resolvedCompany,
     applicationId: input.applicationId ?? null,
-    contentPatch: buildResumeVariantPatch(base.markdown, markdown),
+    contentPatch: buildResumeVariantPatch(base.markdown, markdown, Object.keys(variantHiddenSections).length ? { hiddenSections: variantHiddenSections } : undefined),
     presentationPatch: buildPresentationPatch(settings, DEFAULT_BUILDER_SETTINGS),
     tailoringReport,
-    status: tailoringReport.readiness.status === "ready" ? "ready" as const : "draft" as const,
+    status: input.reviewDraft ? "draft" as const : tailoringReport.readiness.status === "ready" ? "ready" as const : "draft" as const,
     resumeQualityScore: intelligence.overallScore.value,
     jobFitScore: jobMatch?.score ?? null,
     jobFingerprint,
@@ -487,9 +540,34 @@ async function linkVariantToApplication(input: {
   return !linked.error && Boolean(linked.data);
 }
 
-async function activateResumeVariantDraft(userId: string, baseResumeId: string, variantId: string): Promise<void> {
-  const { error } = await client().from("resume_builder_drafts").update({ active_variant_id: variantId }).eq("user_id", userId).eq("base_resume_id", baseResumeId);
-  if (error) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The active Resume Variant could not be saved.", 503);
+async function activateResumeVariantDraft(userId: string, baseResumeId: string, baseVersionId: string, variantId: string, expectedRevision: number | undefined): Promise<void> {
+  if (!Number.isInteger(expectedRevision) || Number(expectedRevision) < 0) {
+    throw new ResumeBuilderError("DRAFT_INVALID", "A current draft revision is required to activate a Resume Variant.", 400);
+  }
+  const supabase = client();
+  const current = await supabase.from("resume_builder_drafts")
+    .select("id, base_version_id, revision, active_variant_id")
+    .eq("user_id", userId)
+    .eq("base_resume_id", baseResumeId)
+    .maybeSingle();
+  if (current.error) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The active Resume Variant could not be checked.", 503);
+  if (!current.data) throw new ResumeBuilderError("DRAFT_CONFLICT", "Save the Resume Draft before activating a variant.", 409);
+  if (String(current.data.base_version_id) !== baseVersionId) {
+    throw new ResumeBuilderError("STALE_BASE_VERSION", "The Base Resume changed. Reload before activating this variant.", 409);
+  }
+  if (String(current.data.active_variant_id ?? "") === variantId) return;
+  const revision = Number(current.data.revision) || 0;
+  if (revision !== expectedRevision) throw new ResumeBuilderError("DRAFT_CONFLICT", "This draft changed in another tab. Reload before activating this variant.", 409);
+  const updated = await supabase.from("resume_builder_drafts")
+    .update({ active_variant_id: variantId, revision: revision + 1, updated_at: new Date().toISOString() })
+    .eq("id", current.data.id)
+    .eq("user_id", userId)
+    .eq("base_version_id", baseVersionId)
+    .eq("revision", revision)
+    .select("id")
+    .maybeSingle();
+  if (updated.error) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The active Resume Variant could not be saved.", 503);
+  if (!updated.data) throw new ResumeBuilderError("DRAFT_CONFLICT", "This draft changed before the variant could be activated.", 409);
 }
 
 const VARIANT_SUMMARY_COLUMNS = "id, name, variant_type, target_role, company, base_version_id, application_id, tailoring_report, status, updated_at";
@@ -519,7 +597,7 @@ export async function createResumeVariant(input: ResumeVariantWriteInput): Promi
     await supabase.from("resume_variants").delete().eq("id", data.id).eq("user_id", input.userId);
     throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The Resume Variant could not be linked to the selected application.", 503);
   }
-  await activateResumeVariantDraft(input.userId, base.lineage.id, String(data.id));
+  if (input.activateDraft === true) await activateResumeVariantDraft(input.userId, base.lineage.id, base.version.id, String(data.id), input.expectedDraftRevision);
   const context: VariantFreshnessContext = {
     currentBaseVersionId: base.version.id,
     applicationFingerprints: prepared.applicationId && prepared.jobFingerprint ? new Map([[prepared.applicationId, prepared.jobFingerprint]]) : new Map(),
@@ -575,7 +653,7 @@ export async function updateResumeVariant(input: ResumeVariantWriteInput & { var
     jobFitScore: prepared.jobFitScore,
   });
   if (!linked) throw new ResumeBuilderError("DEPENDENCY_UNAVAILABLE", "The updated Resume Variant could not be synchronized with its application.", 503);
-  await activateResumeVariantDraft(input.userId, base.lineage.id, input.variantId);
+  if (input.activateDraft === true) await activateResumeVariantDraft(input.userId, base.lineage.id, base.version.id, input.variantId, input.expectedDraftRevision);
   const context: VariantFreshnessContext = {
     currentBaseVersionId: base.version.id,
     applicationFingerprints: applicationId && prepared.jobFingerprint ? new Map([[applicationId, prepared.jobFingerprint]]) : new Map(),
@@ -604,6 +682,7 @@ async function loadResumeVariant(userId: string, variantId: string) {
   const variant = {
     ...variantSummary(data, context), baseResumeId: String(data.base_resume_id), baseVersionNumber: version.versionNumber,
     markdown, document: builderDocument(markdown, version.document, settings), settings,
+    hiddenSections: normalizeResumeBuilderHiddenSections(patch.draftContext?.hiddenSections),
     comparison, tailoringReport: data.tailoring_report ?? null, createdAt: String(data.created_at),
     rebasePreview: previewResumeVariantRebase(baseMarkdown, current.markdown, patch),
   };
@@ -614,7 +693,7 @@ export async function getResumeVariant(userId: string, variantId: string) {
   return (await loadResumeVariant(userId, variantId)).variant;
 }
 
-export async function restoreResumeVariantToDraft(userId: string, variantId: string, options: { rebase?: boolean; resolutions?: Record<string, ResumeVariantRebaseChoice> } = {}): Promise<ResumeBuilderDraft> {
+export async function restoreResumeVariantToDraft(userId: string, variantId: string, options: { rebase?: boolean; resolutions?: Record<string, ResumeVariantRebaseChoice>; expectedRevision: number }): Promise<ResumeBuilderDraft> {
   const { variant, sourceMarkdown, current } = await loadResumeVariant(userId, variantId);
   if (variant.freshness.status !== "current" && !options.rebase) {
     throw new ResumeBuilderError("VARIANT_STALE", "Review and rebase this Resume Variant before editing it against the current profile.", 409);
@@ -623,10 +702,21 @@ export async function restoreResumeVariantToDraft(userId: string, variantId: str
   const rebase = variant.freshness.status === "current" ? null : rebaseResumeVariant({ oldBaseMarkdown: sourceMarkdown, currentBaseMarkdown: current.markdown, patch, resolutions: options.resolutions });
   if (rebase?.unresolved.length) throw new ResumeBuilderError("VARIANT_REBASE_CONFLICT", `Resolve ${rebase.unresolved.length} overlapping Resume change${rebase.unresolved.length === 1 ? "" : "s"} before rebasing.`, 409);
   const merged = rebase?.markdown ?? variant.markdown;
-  return saveResumeBuilderDraftForBase({ userId, baseVersionId: current.version.id, title: `${variant.name} Draft`, markdown: merged, settings: variant.settings, hiddenSections: {}, activeVariantId: variant.id, targetRole: variant.targetRole }, current);
+  return saveResumeBuilderDraftForBase({ userId, baseVersionId: current.version.id, title: `${variant.name} Draft`, markdown: merged, settings: variant.settings, hiddenSections: variant.hiddenSections, activeVariantId: variant.id, targetRole: variant.targetRole, expectedRevision: options.expectedRevision }, current);
 }
 
 export async function archiveResumeVariant(userId: string, variantId: string): Promise<void> {
   const { data, error } = await client().from("resume_variants").update({ status: "archived", updated_at: new Date().toISOString() }).eq("id", variantId).eq("user_id", userId).select("id").maybeSingle();
+  if (error || !data) throw new ResumeBuilderError("VARIANT_NOT_FOUND", "Resume Variant not found.", 404);
+}
+
+export async function markResumeVariantAsDraft(userId: string, variantId: string): Promise<void> {
+  const { data, error } = await client().from("resume_variants")
+    .update({ status: "draft", updated_at: new Date().toISOString() })
+    .eq("id", variantId)
+    .eq("user_id", userId)
+    .neq("status", "archived")
+    .select("id")
+    .maybeSingle();
   if (error || !data) throw new ResumeBuilderError("VARIANT_NOT_FOUND", "Resume Variant not found.", 404);
 }

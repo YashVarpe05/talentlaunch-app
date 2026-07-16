@@ -11,6 +11,7 @@ import type {
   CanonicalResumeSection,
   CanonicalSkill,
 } from "./resume-foundation";
+import { isResumeBuilderIdentitySnapshot, type ResumeBuilderIdentitySnapshot } from "./resume-builder-contract";
 import { normalizeGithubUrl, normalizeLinkedInUrl } from "./resume-links";
 import { isDuplicateResumeIdentitySection } from "./resume-template-model";
 
@@ -23,6 +24,7 @@ const clean = (value: string | null | undefined, max = 2_000) =>
   String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
 const id = () => globalThis.crypto.randomUUID();
+const derivedItemId = (parentId: string, kind: string) => `${parentId}:${kind}`;
 
 function dateDisplay(range: CanonicalExperience["dateRange"]): string {
   if (!range) return "";
@@ -52,7 +54,7 @@ function experienceItems(values: CanonicalExperience[]): CanonicalResumeItem[] {
       entry.location,
       dateDisplay(entry.dateRange),
     ]);
-    const rows = [header ? item(header, "line", 0, entry.id) : null, entry.summary ? item(entry.summary, "line", 1) : null]
+    const rows = [header ? item(header, "line", 0, entry.id) : null, entry.summary ? item(entry.summary, "line", 1, derivedItemId(entry.id, "summary")) : null]
       .filter((entry): entry is CanonicalResumeItem => Boolean(entry));
     return [...rows, ...bullets(entry.bullets, rows.length)];
   });
@@ -67,7 +69,7 @@ function projectItems(values: CanonicalProject[]): CanonicalResumeItem[] {
       dateDisplay(entry.dateRange),
       entry.technologies.length ? entry.technologies.join(", ") : null,
     ]);
-    const rows = [header ? item(header, "line", 0, entry.id) : null, entry.description ? item(entry.description, "line", 1) : null]
+    const rows = [header ? item(header, "line", 0, entry.id) : null, entry.description ? item(entry.description, "line", 1, derivedItemId(entry.id, "description")) : null]
       .filter((entry): entry is CanonicalResumeItem => Boolean(entry));
     return [...rows, ...bullets(entry.bullets, rows.length)];
   });
@@ -84,7 +86,7 @@ function educationItems(values: CanonicalEducation[]): CanonicalResumeItem[] {
       entry.grade,
     ]);
     const details = [...entry.honors, ...entry.coursework].filter(Boolean).join(" | ");
-    const rows = [header ? item(header, "line", 0, entry.id) : null, details ? item(details, "line", 1) : null]
+    const rows = [header ? item(header, "line", 0, entry.id) : null, details ? item(details, "line", 1, derivedItemId(entry.id, "details")) : null]
       .filter((entry): entry is CanonicalResumeItem => Boolean(entry));
     return [...rows, ...bullets(entry.bullets, rows.length)];
   });
@@ -93,7 +95,7 @@ function educationItems(values: CanonicalEducation[]): CanonicalResumeItem[] {
 function namedItems(values: CanonicalNamedEntry[]): CanonicalResumeItem[] {
   return values.flatMap((entry) => {
     const header = line([entry.name ? `**${entry.name}**` : null, entry.issuer, entry.date?.value]);
-    return [header ? item(header, "line", 0, entry.id) : null, entry.description ? item(entry.description, "line", 1) : null]
+    return [header ? item(header, "line", 0, entry.id) : null, entry.description ? item(entry.description, "line", 1, derivedItemId(entry.id, "description")) : null]
       .filter((row): row is CanonicalResumeItem => Boolean(row));
   });
 }
@@ -133,13 +135,13 @@ function section(document: CanonicalResumeDocument, type: CanonicalResumeSection
   const normalized = items.filter((entry) => entry.text).map((entry, position) => ({ ...entry, position }));
   if (!normalized.length) return null;
   const current = document.sections.find((entry) => entry.type === type);
-  return { id: current?.id ?? id(), type, heading: current?.heading || heading, position: current?.position ?? document.sections.length, items: normalized };
+  return { id: current?.id ?? derivedItemId(document.documentId, `section:${type}`), type, heading: current?.heading || heading, position: current?.position ?? document.sections.length, items: normalized };
 }
 
 export function synchronizeBuilderSections(document: CanonicalResumeDocument): CanonicalResumeDocument {
   const managed = [
     section(document, "summary", "Professional Summary", document.summary?.text ? [item(document.summary.text, "line", 0, document.summary.id)] : []),
-    section(document, "skills", "Skills", (document.skills ?? []).length ? [item((document.skills ?? []).map((skill) => skill.displayName).join(", "), "line", 0, document.sections.find((entry) => entry.type === "skills")?.items[0]?.id)] : []),
+    section(document, "skills", "Skills", (document.skills ?? []).length ? [item((document.skills ?? []).map((skill) => skill.displayName).join(", "), "line", 0, document.sections.find((entry) => entry.type === "skills")?.items[0]?.id ?? derivedItemId(document.documentId, "section:skills:item:0"))] : []),
     section(document, "experience", "Experience", experienceItems(document.experience ?? [])),
     section(document, "projects", "Projects", projectItems(document.projects ?? [])),
     section(document, "education", "Education", educationItems(document.education ?? [])),
@@ -210,20 +212,40 @@ function reconcileBullet(previous: CanonicalBullet | undefined, next: CanonicalB
   };
 }
 
-function bestPrevious<T extends { id: string }>(previous: T[], next: T, index: number, key: (entry: T) => string): T | undefined {
-  return previous.find((entry) => entry.id === next.id)
-    ?? previous.find((entry) => key(entry) && key(entry) === key(next))
-    ?? previous[index];
+function bestPrevious<T extends { id: string }>(
+  previous: T[],
+  next: T,
+  index: number,
+  key: (entry: T) => string,
+  used: Set<string>,
+  allowIndexFallback: boolean,
+): T | undefined {
+  const match = previous.find((entry) => !used.has(entry.id) && entry.id === next.id)
+    ?? previous.find((entry) => !used.has(entry.id) && key(entry) && key(entry) === key(next))
+    ?? (allowIndexFallback && previous[index] && !used.has(previous[index].id) ? previous[index] : undefined);
+  if (match) used.add(match.id);
+  return match;
+}
+
+function reconcileBullets(previous: CanonicalBullet[], next: CanonicalBullet[]): CanonicalBullet[] {
+  const used = new Set<string>();
+  const allowIndexFallback = previous.length === next.length;
+  return next.map((bullet, index) => reconcileBullet(
+    bestPrevious(previous, bullet, index, (entry) => clean(entry.text), used, allowIndexFallback),
+    bullet,
+  ));
 }
 
 function reconcileExperience(previous: CanonicalExperience[], next: CanonicalExperience[]): CanonicalExperience[] {
+  const used = new Set<string>();
+  const allowIndexFallback = previous.length === next.length;
   return next.map((entry, index) => {
-    const before = bestPrevious(previous, entry, index, (value) => `${clean(value.role)}|${clean(value.organization)}`);
+    const before = bestPrevious(previous, entry, index, (value) => `${clean(value.role)}|${clean(value.organization)}`, used, allowIndexFallback);
     const unchanged = before && content(before) === content(entry);
     return {
       ...entry,
       id: before?.id || entry.id || id(),
-      bullets: entry.bullets.map((bullet, bulletIndex) => reconcileBullet(before?.bullets[bulletIndex] ?? before?.bullets.find((value) => value.id === bullet.id), bullet)),
+      bullets: reconcileBullets(before?.bullets ?? [], entry.bullets),
       sourceRefs: unchanged ? before.sourceRefs : [],
       links: reconcileLinks(before?.links ?? [], entry.links),
     };
@@ -231,33 +253,43 @@ function reconcileExperience(previous: CanonicalExperience[], next: CanonicalExp
 }
 
 function reconcileEducation(previous: CanonicalEducation[], next: CanonicalEducation[]): CanonicalEducation[] {
+  const used = new Set<string>();
+  const allowIndexFallback = previous.length === next.length;
   return next.map((entry, index) => {
-    const before = bestPrevious(previous, entry, index, (value) => `${clean(value.credential)}|${clean(value.institution)}`);
+    const before = bestPrevious(previous, entry, index, (value) => `${clean(value.credential)}|${clean(value.institution)}`, used, allowIndexFallback);
     const unchanged = before && content(before) === content(entry);
-    return { ...entry, id: before?.id || entry.id || id(), bullets: entry.bullets.map((bullet, bulletIndex) => reconcileBullet(before?.bullets[bulletIndex], bullet)), sourceRefs: unchanged ? before.sourceRefs : [] };
+    return { ...entry, id: before?.id || entry.id || id(), bullets: reconcileBullets(before?.bullets ?? [], entry.bullets), sourceRefs: unchanged ? before.sourceRefs : [] };
   });
 }
 
 function reconcileProjects(previous: CanonicalProject[], next: CanonicalProject[]): CanonicalProject[] {
+  const used = new Set<string>();
+  const allowIndexFallback = previous.length === next.length;
   return next.map((entry, index) => {
-    const before = bestPrevious(previous, entry, index, (value) => clean(value.name));
+    const before = bestPrevious(previous, entry, index, (value) => clean(value.name), used, allowIndexFallback);
     const unchanged = before && content(before) === content(entry);
-    return { ...entry, id: before?.id || entry.id || id(), bullets: entry.bullets.map((bullet, bulletIndex) => reconcileBullet(before?.bullets[bulletIndex], bullet)), links: reconcileLinks(before?.links ?? [], entry.links), sourceRefs: unchanged ? before.sourceRefs : [] };
+    return { ...entry, id: before?.id || entry.id || id(), bullets: reconcileBullets(before?.bullets ?? [], entry.bullets), links: reconcileLinks(before?.links ?? [], entry.links), sourceRefs: unchanged ? before.sourceRefs : [] };
   });
 }
 
 function reconcileNamed(previous: CanonicalNamedEntry[], next: CanonicalNamedEntry[]): CanonicalNamedEntry[] {
+  const used = new Set<string>();
+  const allowIndexFallback = previous.length === next.length;
   return next.map((entry, index) => {
-    const before = bestPrevious(previous, entry, index, (value) => `${clean(value.name)}|${clean(value.issuer)}`);
+    const before = bestPrevious(previous, entry, index, (value) => `${clean(value.name)}|${clean(value.issuer)}`, used, allowIndexFallback);
     return { ...entry, id: before?.id || entry.id || id(), links: reconcileLinks(before?.links ?? [], entry.links), sourceRefs: before && content(before) === content(entry) ? before.sourceRefs : [] };
   });
 }
 
 function reconcileCustom(previous: CanonicalCustomSection[], next: CanonicalCustomSection[]): CanonicalCustomSection[] {
+  const used = new Set<string>();
+  const allowIndexFallback = previous.length === next.length;
   return next.map((entry, index) => {
-    const before = bestPrevious(previous, entry, index, (value) => clean(value.title).toLowerCase());
+    const before = bestPrevious(previous, entry, index, (value) => clean(value.title).toLowerCase(), used, allowIndexFallback);
+    const usedRows = new Set<string>();
+    const allowRowIndexFallback = (before?.items.length ?? 0) === entry.items.length;
     const items = entry.items.map((row, itemIndex) => {
-      const previousRow = before?.items.find((value) => value.id === row.id) ?? before?.items[itemIndex];
+      const previousRow = bestPrevious(before?.items ?? [], row, itemIndex, (value) => clean(value.text), usedRows, allowRowIndexFallback);
       return {
         ...row,
         id: previousRow?.id || row.id || id(),
@@ -277,16 +309,20 @@ function reconcileCustom(previous: CanonicalCustomSection[], next: CanonicalCust
 }
 
 function reconcileSkills(previous: CanonicalSkill[], next: CanonicalSkill[]): CanonicalSkill[] {
+  const used = new Set<string>();
+  const allowIndexFallback = previous.length === next.length;
   return next.map((entry, index) => {
-    const before = bestPrevious(previous, entry, index, (value) => clean(value.canonicalName || value.displayName).toLowerCase());
+    const before = bestPrevious(previous, entry, index, (value) => clean(value.canonicalName || value.displayName).toLowerCase(), used, allowIndexFallback);
     const unchanged = before && clean(before.displayName).toLowerCase() === clean(entry.displayName).toLowerCase();
     return { ...entry, id: before?.id || entry.id || id(), evidenceRefs: unchanged ? before.evidenceRefs : [], sourceRefs: unchanged ? before.sourceRefs : [], verificationStatus: unchanged ? before.verificationStatus : "user_confirmed" };
   });
 }
 
 function reconcileLinks(previous: CanonicalLink[], next: CanonicalLink[]): CanonicalLink[] {
+  const used = new Set<string>();
+  const allowIndexFallback = previous.length === next.length;
   return next.map((entry, index) => {
-    const before = bestPrevious(previous, entry, index, (value) => clean(value.url).toLowerCase());
+    const before = bestPrevious(previous, entry, index, (value) => clean(value.url).toLowerCase(), used, allowIndexFallback);
     const unchanged = before && clean(before.url) === clean(entry.url) && clean(before.label) === clean(entry.label);
     return { ...entry, id: before?.id || entry.id || id(), sourceRefs: unchanged ? before.sourceRefs : [], verificationStatus: unchanged ? before.verificationStatus : "user_confirmed" };
   });
@@ -317,6 +353,68 @@ export function reconcileBuilderDocument(previous: CanonicalResumeDocument, next
     provenance: basicsChanged ? {} : previous.provenance,
   };
   return synchronizeBuilderSections(document);
+}
+
+export function applyBuilderIdentitySnapshot(
+  document: CanonicalResumeDocument,
+  value: unknown,
+): CanonicalResumeDocument {
+  if (!isResumeBuilderIdentitySnapshot(value, document.documentId)) return document;
+  const identity: ResumeBuilderIdentitySnapshot = value;
+  const synchronized = synchronizeBuilderSections(document);
+  const objectIds = new Map<string, string>();
+  const sectionIds = new Map<string, string>();
+
+  synchronized.sections.forEach((section, sectionIndex) => {
+    const hint = identity.sections[sectionIndex];
+    if (!hint || clean(hint.heading, 80).toLowerCase() !== clean(section.heading, 80).toLowerCase()) return;
+    sectionIds.set(section.id, hint.id);
+    section.items.forEach((entry, itemIndex) => {
+      const hintedId = hint.itemIds[itemIndex];
+      if (hintedId) objectIds.set(entry.id, hintedId);
+    });
+  });
+
+  const mapBullet = (entry: CanonicalBullet): CanonicalBullet => ({ ...entry, id: objectIds.get(entry.id) ?? entry.id });
+  const mapExperience = (entry: CanonicalExperience): CanonicalExperience => ({
+    ...entry,
+    id: objectIds.get(entry.id) ?? entry.id,
+    bullets: entry.bullets.map(mapBullet),
+  });
+  const mapEducation = (entry: CanonicalEducation): CanonicalEducation => ({
+    ...entry,
+    id: objectIds.get(entry.id) ?? entry.id,
+    bullets: entry.bullets.map(mapBullet),
+  });
+  const mapProject = (entry: CanonicalProject): CanonicalProject => ({
+    ...entry,
+    id: objectIds.get(entry.id) ?? entry.id,
+    bullets: entry.bullets.map(mapBullet),
+  });
+  const mapNamed = (entry: CanonicalNamedEntry): CanonicalNamedEntry => ({ ...entry, id: objectIds.get(entry.id) ?? entry.id });
+
+  return synchronizeBuilderSections({
+    ...synchronized,
+    summary: synchronized.summary ? { ...synchronized.summary, id: objectIds.get(synchronized.summary.id) ?? synchronized.summary.id } : null,
+    experience: (synchronized.experience ?? []).map(mapExperience),
+    education: (synchronized.education ?? []).map(mapEducation),
+    projects: (synchronized.projects ?? []).map(mapProject),
+    certifications: (synchronized.certifications ?? []).map(mapNamed),
+    awards: (synchronized.awards ?? []).map(mapNamed),
+    publications: (synchronized.publications ?? []).map(mapNamed),
+    languages: (synchronized.languages ?? []).map(mapNamed),
+    volunteering: (synchronized.volunteering ?? []).map(mapExperience),
+    customSections: (synchronized.customSections ?? []).map((entry) => ({
+      ...entry,
+      id: sectionIds.get(entry.id) ?? entry.id,
+      items: entry.items.map((item) => ({ ...item, id: objectIds.get(item.id) ?? item.id })),
+    })),
+    sections: synchronized.sections.map((section) => ({
+      ...section,
+      id: sectionIds.get(section.id) ?? section.id,
+      items: section.items.map((item) => ({ ...item, id: objectIds.get(item.id) ?? item.id })),
+    })),
+  });
 }
 
 function validUrl(value: string, expectedHost?: string): boolean {

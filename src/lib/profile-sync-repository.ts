@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { ProfileSyncSuggestion, SuggestionStatus, UnifiedCareerProfile } from "./profile-sync";
-import type { ResumeBuilderEvidenceClaim, ResumeBuilderEvidenceContext } from "./resume-improvement-plan";
+import { buildResumeBuilderEvidenceContext, type ResumeBuilderEvidenceContext } from "./resume-improvement-plan";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
 
@@ -86,29 +86,7 @@ export async function getResumeBuilderEvidenceContext(userId: string, profileVer
   if (!data) return null;
   const profile = data?.profile_json as UnifiedCareerProfile | undefined;
   if (!profile?.baseResume?.versionId || !profile.evidenceGraph?.claims) return null;
-  return {
-    profileVersionId: String(data.id),
-    resumeVersionId: profile.baseResume.versionId,
-    claims: profile.evidenceGraph.claims.slice(0, 100).map(compactEvidenceClaim),
-  };
-}
-
-function compactEvidenceClaim(claim: UnifiedCareerProfile["evidenceGraph"]["claims"][number]): ResumeBuilderEvidenceClaim {
-  return {
-    id: claim.id,
-    kind: claim.kind,
-    claim: claim.claim.slice(0, 200),
-    status: claim.status,
-    confidence: claim.confidence,
-    explanation: claim.explanation.slice(0, 500),
-    nextAction: claim.nextAction?.slice(0, 500) ?? null,
-    sources: claim.sources.map((source) => ({
-      source: source.source,
-      status: source.status,
-      summary: source.summary.slice(0, 300),
-      evidence: source.evidence.slice(0, 3).map((item) => item.slice(0, 300)),
-    })),
-  };
+  return buildResumeBuilderEvidenceContext(String(data.id), profile);
 }
 
 export async function saveProfileVersion(userId: string, profile: UnifiedCareerProfile): Promise<{ id: string; versionNumber: number; created: boolean }> {

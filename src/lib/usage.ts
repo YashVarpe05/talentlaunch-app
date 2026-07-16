@@ -29,7 +29,10 @@ export type UsageFeature =
   | "recruiter_invite"
   | "recruiter_match"
   | "ai_feedback"
-  | "resume_upload";
+  | "resume_upload"
+  | "job_understand"
+  | "tailoring_review_start"
+  | "tailoring_review_decision";
 
 // Daily caps per plan. Free gets enough to genuinely evaluate the product;
 // paid tiers get generous limits sized for real usage, not scripted abuse.

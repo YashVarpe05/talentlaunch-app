@@ -31,6 +31,11 @@ import {
 } from "@/lib/resume-improvement";
 import type { ResumeBuilderEvidenceContext, ResumeImprovementPlanItem } from "@/lib/resume-improvement-plan";
 import type { CanonicalResumeDocument } from "@/lib/resume-foundation";
+import {
+  TAILORING_REJECTION_REASONS,
+  type TailoringRejectionReason,
+  type TailoringReviewOutcome,
+} from "@/lib/application-tailoring-review-contract";
 
 const KIND_LABELS: Record<ResumeImprovementKind, string> = {
   bullet: "Bullet point",
@@ -71,6 +76,20 @@ const FACT_GUIDANCE: Record<ResumeImprovementFactLabel, string> = {
   Quality: "How was it tested, deployed, measured, or made more reliable?",
 };
 
+const REJECTION_LABELS: Record<TailoringRejectionReason, string> = {
+  not_accurate: "Not accurate",
+  does_not_fit: "Does not fit me",
+  too_long: "Too long",
+  too_formal: "Too formal",
+  other: "Other",
+};
+
+export type ResumeImprovementReviewDecision = {
+  outcome: TailoringReviewOutcome;
+  suggestion: ResumeImprovementSuggestion | null;
+  reasonCode: TailoringRejectionReason | null;
+};
+
 export function ResumeImprovementStudio({
   recommendations,
   selectedRecommendation,
@@ -89,6 +108,7 @@ export function ResumeImprovementStudio({
   onSaveDraft,
   onCreateVersion,
   onDiscard,
+  onReviewDecision,
 }: {
   recommendations: IntelligenceRecommendation[];
   selectedRecommendation: IntelligenceRecommendation | null;
@@ -107,6 +127,7 @@ export function ResumeImprovementStudio({
   onSaveDraft: () => void;
   onCreateVersion: () => void;
   onDiscard: () => void;
+  onReviewDecision?: (decision: ResumeImprovementReviewDecision) => Promise<boolean>;
 }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const recommendation = selectedRecommendation ?? recommendations[0] ?? null;
@@ -116,8 +137,12 @@ export function ResumeImprovementStudio({
   const [confirmedFacts, setConfirmedFacts] = useState<Record<ResumeImprovementFactLabel, string>>(EMPTY_CONFIRMED_FACTS);
   const [suggestion, setSuggestion] = useState<ResumeImprovementSuggestion | null>(null);
   const [selectedContent, setSelectedContent] = useState("");
-  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "accepted" | "rejected" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "deciding" | "accepted" | "rejected" | "error">("idle");
   const [error, setError] = useState("");
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectReason, setRejectReason] = useState<TailoringRejectionReason | null>(null);
+  const [pendingDecision, setPendingDecision] = useState<ResumeImprovementReviewDecision | null>(null);
+  const [decisionOutcome, setDecisionOutcome] = useState<TailoringReviewOutcome | null>(null);
   const cache = useRef(new Map<string, ResumeImprovementSuggestion>());
 
   const target = useMemo(
@@ -142,6 +167,8 @@ export function ResumeImprovementStudio({
     setSelectedContent("");
     setStatus("idle");
     setError("");
+    setPendingDecision(null);
+    setDecisionOutcome(null);
   }
 
   function updateConfirmedFact(label: ResumeImprovementFactLabel, value: string) {
@@ -216,17 +243,58 @@ export function ResumeImprovementStudio({
     }
   }
 
-  function acceptSuggestion() {
+  async function acceptSuggestion() {
     if (!activeSuggestion) return;
-    const result = onAccept(activeSuggestion);
-    setError(result.changed ? "" : result.message);
-    setStatus(result.changed ? "accepted" : "error");
-    if (result.changed) void recordFeedback("accepted", activeSuggestion);
+    const decision = pendingDecision ?? {
+      outcome: suggestion?.suggestedContent.trim() !== activeSuggestion.suggestedContent.trim() ? "edited" : "accepted",
+      suggestion: activeSuggestion,
+      reasonCode: null,
+    } satisfies ResumeImprovementReviewDecision;
+    if (!pendingDecision) {
+      const result = onAccept(activeSuggestion);
+      setError(result.changed ? "" : result.message);
+      if (!result.changed) { setStatus("error"); return; }
+    }
+    if (onReviewDecision) {
+      setStatus("deciding");
+      const recorded = await onReviewDecision(decision);
+      setPendingDecision(recorded ? null : decision);
+      setDecisionOutcome(recorded ? decision.outcome : null);
+      setError(recorded ? "" : "The draft is saved, but the review decision still needs to be recorded. Retry confirmation without applying the text again.");
+      setStatus(recorded ? "accepted" : "error");
+      return;
+    }
+    setStatus("accepted");
+    void recordFeedback("accepted", activeSuggestion);
   }
 
   function rejectSuggestion() {
+    if (onReviewDecision) {
+      setRejecting(true);
+      setRejectReason(null);
+      return;
+    }
     if (activeSuggestion) void recordFeedback("rejected", activeSuggestion);
     setStatus("rejected");
+  }
+
+  async function confirmRejection() {
+    if (!onReviewDecision || !rejectReason) return;
+    setStatus("deciding");
+    setError("");
+    const recorded = await onReviewDecision({ outcome: "rejected", suggestion: activeSuggestion, reasonCode: rejectReason });
+    setDecisionOutcome(recorded ? "rejected" : null);
+    setStatus(recorded ? "rejected" : "error");
+    if (recorded) setRejecting(false);
+  }
+
+  async function skipSuggestion() {
+    if (!onReviewDecision) return;
+    setStatus("deciding");
+    setError("");
+    const recorded = await onReviewDecision({ outcome: "ignored", suggestion: activeSuggestion, reasonCode: null });
+    setDecisionOutcome(recorded ? "ignored" : null);
+    setStatus(recorded ? "rejected" : "error");
   }
 
   async function recordFeedback(outcome: "accepted" | "rejected", value: ResumeImprovementSuggestion) {
@@ -321,7 +389,7 @@ export function ResumeImprovementStudio({
               {activeSuggestion.alternatives.length > 0 && <div className="flex max-w-full gap-2 overflow-x-auto pb-1">{activeSuggestion.alternatives.map((alternative) => <button type="button" key={`${alternative.style}-${alternative.content}`} onClick={() => setSelectedContent(alternative.content)} aria-pressed={selectedContent === alternative.content} className={`shrink-0 rounded-lg border px-3 py-2 text-xs capitalize ${selectedContent === alternative.content ? "border-brand bg-brand/15 text-brand-light" : "border-white/10 text-foreground/55"}`}>{styleLabel(alternative.style)}</button>)}</div>}
               <div className="grid min-w-0 gap-3 lg:grid-cols-2">
                 <section className="min-w-0 rounded-lg border border-rose-400/15 bg-rose-400/[0.035] p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-rose-200/70">Current resume content</p><p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-foreground/65">{activeSuggestion.currentContent || "No section content detected."}</p></section>
-                <section className="min-w-0 rounded-lg border border-emerald-400/15 bg-emerald-400/[0.035] p-3"><label htmlFor="resume-suggestion-edit" className="text-[10px] font-semibold uppercase tracking-wider text-emerald-200/70">Suggested version</label><textarea id="resume-suggestion-edit" aria-describedby="resume-suggestion-edit-help" value={selectedContent} onChange={(event) => editSuggestion(event.target.value)} disabled={status === "accepted"} maxLength={4_000} rows={7} className="mt-2 min-h-32 w-full resize-y rounded-md border border-emerald-300/15 bg-black/15 px-3 py-2 text-xs leading-relaxed text-foreground/78 outline-none focus:border-emerald-300/40 disabled:opacity-60" /><div id="resume-suggestion-edit-help" className="mt-1.5 flex items-start justify-between gap-3 text-[10px] leading-4 text-foreground/38"><span>Edit before applying. New numbers, dates, links, organizations, and skills must be supported.</span><span className="shrink-0 tabular-nums">{selectedContent.length}/4000</span></div></section>
+                <section className="min-w-0 rounded-lg border border-emerald-400/15 bg-emerald-400/[0.035] p-3"><label htmlFor="resume-suggestion-edit" className="text-[10px] font-semibold uppercase tracking-wider text-emerald-200/70">Suggested version</label><textarea id="resume-suggestion-edit" aria-describedby="resume-suggestion-edit-help" value={selectedContent} onChange={(event) => editSuggestion(event.target.value)} disabled={status === "accepted" || Boolean(pendingDecision)} maxLength={4_000} rows={7} className="mt-2 min-h-32 w-full resize-y rounded-md border border-emerald-300/15 bg-black/15 px-3 py-2 text-xs leading-relaxed text-foreground/78 outline-none focus:border-emerald-300/40 disabled:opacity-60" /><div id="resume-suggestion-edit-help" className="mt-1.5 flex items-start justify-between gap-3 text-[10px] leading-4 text-foreground/38"><span>{pendingDecision ? "The text is already in the draft. Retry only records your decision." : "Edit before applying. New numbers, dates, links, organizations, and skills must be supported."}</span><span className="shrink-0 tabular-nums">{selectedContent.length}/4000</span></div></section>
               </div>
               <section className="rounded-lg border border-white/8 bg-black/10 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-foreground/42">Highlighted changes</p><p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed">{diff.map((chunk, index) => <span key={`${chunk.type}-${index}`} className={chunk.type === "add" ? "bg-emerald-400/15 text-emerald-100" : chunk.type === "remove" ? "bg-rose-400/12 text-rose-200 line-through" : "text-foreground/55"}>{chunk.text}</span>)}</p></section>
               {activeSuggestion.suggestedKeywords.length > 0 && <div><p className="text-[10px] font-semibold uppercase tracking-wider text-foreground/42">Supported keyword suggestions</p><div className="mt-2 flex flex-wrap gap-1.5">{activeSuggestion.suggestedKeywords.map((keyword) => <span key={keyword} className="rounded border border-sky-400/20 px-2 py-1 text-xs text-sky-100">{keyword}</span>)}</div></div>}
@@ -334,11 +402,13 @@ export function ResumeImprovementStudio({
                 <Metric label="Confidence" value={`${Math.round(activeSuggestion.confidence.before * 100)}% -> ${Math.round(activeSuggestion.confidence.afterEstimate * 100)}%`} />
               </div>
               {activeSuggestion.needsClarification && <p className="rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs leading-relaxed text-amber-100">{activeSuggestion.clarificationQuestion}</p>}
+              {rejecting && <fieldset className="rounded-lg border border-white/10 bg-black/10 p-3" data-testid="tailoring-rejection-reasons"><legend className="px-1 text-[10px] font-semibold uppercase tracking-wider text-foreground/55">Why does this suggestion not fit?</legend><div className="mt-2 flex flex-wrap gap-2">{TAILORING_REJECTION_REASONS.map((reason) => <button type="button" key={reason} onClick={() => setRejectReason(reason)} aria-pressed={rejectReason === reason} className={`rounded-md border px-2.5 py-1.5 text-xs ${rejectReason === reason ? "border-brand bg-brand/15 text-brand-light" : "border-white/10 text-foreground/55 hover:bg-white/[0.04]"}`}>{REJECTION_LABELS[reason]}</button>)}</div><div className="mt-3 flex justify-end gap-2"><button type="button" onClick={() => setRejecting(false)} className="rounded-md px-3 py-2 text-xs text-foreground/55 hover:bg-white/[0.04]">Cancel</button><button type="button" onClick={() => void confirmRejection()} disabled={!rejectReason || status === "deciding"} className="rounded-md border border-white/10 px-3 py-2 text-xs font-medium text-foreground/75 disabled:opacity-40">Confirm rejection</button></div></fieldset>}
               <div className="flex flex-wrap justify-end gap-2 border-t border-white/8 pt-3">
-                <button type="button" data-testid="improvement-reject" onClick={rejectSuggestion} className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-4 py-2 text-xs text-foreground/65 hover:bg-white/[0.05]"><X className="h-3.5 w-3.5" />Reject</button>
-                <button type="button" data-testid="improvement-accept" onClick={acceptSuggestion} disabled={activeSuggestion.needsClarification || status === "accepted" || status === "rejected" || !activeSuggestion.suggestedContent} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500/90 disabled:opacity-40"><Check className="h-3.5 w-3.5" />{status === "accepted" ? "Applied to Draft" : `Apply to ${location}`}</button>
+                {onReviewDecision && <button type="button" onClick={() => void skipSuggestion()} disabled={status === "deciding" || status === "accepted" || Boolean(pendingDecision)} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs text-foreground/45 hover:bg-white/[0.04] disabled:opacity-40">Skip for now</button>}
+                <button type="button" data-testid="improvement-reject" onClick={rejectSuggestion} disabled={status === "deciding" || status === "accepted" || Boolean(pendingDecision)} className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-4 py-2 text-xs text-foreground/65 hover:bg-white/[0.05] disabled:opacity-40"><X className="h-3.5 w-3.5" />Reject</button>
+                <button type="button" data-testid="improvement-accept" onClick={() => void acceptSuggestion()} disabled={activeSuggestion.needsClarification || status === "accepted" || status === "rejected" || status === "deciding" || !activeSuggestion.suggestedContent} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500/90 disabled:opacity-40"><Check className="h-3.5 w-3.5" />{status === "deciding" ? "Saving decision..." : status === "accepted" ? "Applied to Draft" : pendingDecision ? "Retry confirmation" : selectedContent.trim() !== suggestion?.suggestedContent.trim() ? "Apply my edit" : `Apply to ${location}`}</button>
               </div>
-              {status === "rejected" && <p className="text-right text-xs text-foreground/40">Suggestion rejected. The Resume Draft was not changed.</p>}
+              {status === "rejected" && <p className="text-right text-xs text-foreground/40">{decisionOutcome === "ignored" ? "Skipped for now. The Resume Draft was not changed." : "Suggestion rejected. The Resume Draft was not changed."}</p>}
             </div>
           )}
         </div>

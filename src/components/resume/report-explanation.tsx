@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, type ReactNode } from "react";
-import { CircleHelp } from "lucide-react";
+import { ChevronRight, CircleHelp } from "lucide-react";
 
 type ReportExplanationContent = {
   what: string;
@@ -32,7 +32,7 @@ export function ReportExplanation({ summaryLabel = "Explain this result", ...con
         <span className="inline-flex items-center gap-1.5">
           <CircleHelp className="h-3.5 w-3.5" aria-hidden="true" />
           {summaryLabel}
-          <span className="transition-transform group-open/explanation:rotate-90" aria-hidden="true">›</span>
+          <ChevronRight className="h-3 w-3 transition-transform group-open/explanation:rotate-90" aria-hidden="true" />
         </span>
       </summary>
       <dl className="mt-3 grid gap-x-4 gap-y-3 sm:grid-cols-2">

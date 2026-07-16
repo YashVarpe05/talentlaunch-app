@@ -1,9 +1,9 @@
 # TalentLaunch Product Requirements Document
 
-**Document status:** Active product contract  
-**Version:** 1.0  
-**Last updated:** 2026-07-13  
-**Product stage:** Production hardening and core-funnel optimization  
+**Document status:** Active product contract
+**Version:** 1.0
+**Last updated:** 2026-07-17
+**Product stage:** Product validation and core-funnel optimization
 **Primary owners:** Product, Design, Frontend, Backend, AI, Data, Operations
 
 ## 1. Purpose and source-of-truth rules
@@ -16,6 +16,9 @@ operations.
 This PRD does not replace implementation contracts:
 
 - Runtime architecture and module boundaries: [`ENGINEERING.md`](./ENGINEERING.md)
+- Canonical product principles: [`PRODUCT_PRINCIPLES.md`](./PRODUCT_PRINCIPLES.md)
+- Active product validation: [`PRODUCT_VALIDATION_PV1.md`](./PRODUCT_VALIDATION_PV1.md)
+- Product evidence and insight history: [`PRODUCT_INSIGHTS.md`](./PRODUCT_INSIGHTS.md)
 - Deployment, migrations, providers, and incidents: [`OPERATIONS.md`](./OPERATIONS.md)
 - Frontend visual direction: [`FRONTEND_DESIGN_ROADMAP.md`](./FRONTEND_DESIGN_ROADMAP.md)
 - Canonical Resume JSON: [`resume-foundation.ts`](../src/lib/resume-foundation.ts)
@@ -109,19 +112,9 @@ evidence, job relevance, presentation, and AI suggestions.
 
 ## 5. Product principles
 
-1. **Evidence before fluency.** Supported facts matter more than polished wording.
-2. **One canonical Resume.** The Base Resume and immutable versions are the product foundation.
-3. **User approval before mutation.** AI and sync systems propose; users decide.
-4. **Deterministic before generative.** Parsing, scoring, validation, matching, and verification do
-   not depend on an LLM when a stable algorithm can own the result.
-5. **Explain every conclusion.** Show What, Why, How, Evidence, Confidence, and Expected Impact.
-6. **One primary action per view.** Secondary actions remain available without competing visually.
-7. **No false success.** Development mocks must never appear as production provider success.
-8. **Privacy by comprehension.** Explain what is stored, imported, shared, or sent to AI.
-9. **Assist, do not impersonate.** No unattended job applications, LinkedIn scraping, invented
-   credentials, or automatic professional-profile edits.
-10. **Progress over score addiction.** Prioritize actions and verified improvement, not cosmetic
-    score chasing.
+`docs/PRODUCT_PRINCIPLES.md` is the canonical product-principles contract. Every requirement in this
+PRD must comply with it. A principle changes only through an explicit decision in section 20 backed
+by user or operational evidence.
 
 ## 6. Goals, non-goals, and release boundary
 
@@ -255,7 +248,6 @@ Navigation is grouped by user intent even if the current shell renders one list.
 **Get hired**
 
 - Career
-- Resume Match
 - Applications
 - Career Guidance
 
@@ -274,12 +266,12 @@ compatibility routes must redirect or remain inaccessible from primary navigatio
 | `/dashboard` | Decide where to focus | Open highest-impact action | Loading, no Base Resume, partial profile, ready profile, service error |
 | `/dashboard/checker` | Create/analyze Base Resume | Upload or improve Resume | Drop, validating, parsing, OCR, scoring, report, history, error |
 | `/dashboard/builder` | Edit and publish Resume | Review/publish current draft | Onboarding, draft, conflict, stale variant, saving, export, unavailable DB |
-| `/dashboard/resume` | Match to a role | Create tailored variant | No Base, select JD, match, gaps, paid gate, generated variant |
+| `/dashboard/resume` | Preserve old links | Redirect to Job Tailoring in Applications | Authenticated redirect only |
 | `/dashboard/career` | Review unified evidence | Review next suggestion | Missing source, refreshing, conflicts, approval queue, current profile |
 | `/dashboard/linkedin` | Improve professional profile | Analyze member data | URL/manual/PDF/export input, processing, score, roadmap, history, paid gate |
 | `/dashboard/github` | Verify technical proof | Scan/connect GitHub | Public scan, OAuth disconnected/connected, report, project selection, unlock |
 | `/dashboard/portfolio` | Improve visible proof | Analyze/refresh site | No URL, crawling, partial data, PageSpeed unavailable, report, history |
-| `/dashboard/applications` | Manage job search | Add/update application | Empty, list/board, detail, JD, follow-up, variant, kit, attachment, error |
+| `/dashboard/applications` | Understand a job and manage the search | Review JD understanding or update an application | Empty, text/PDF/DOCX/URL intake, review and confirmation, list/board, detail, JD, follow-up, variant, kit, attachment, error |
 | `/dashboard/guidance` | Book human support | Pay/book consultation | Offer, checkout, paid, scheduling, scheduled, completed, cancelled |
 | `/dashboard/billing` | Understand access | Choose or manage entitlement | Current plan, comparison, checkout, verified, failed, history |
 | `/dashboard/settings` | Manage account/data | Save current section | Profile, preferences, integrations, privacy, session/account, delete |
@@ -411,6 +403,18 @@ for measured expansion.
   Resume lineage and JD.
 - **APP-06 P0:** No automatic job submission or status transition based only on a file download.
 - **APP-07 P1:** Show pipeline, interview, offer, follow-up, and Resume-variant analytics from live data.
+- **APP-08 P0:** Compare normalized Job Profile requirements with Resume and Unified Career Profile
+  evidence while keeping external proof separate from ATS-visible Resume evidence.
+- **APP-09 P0:** Explain every requirement result with visibility, confidence, source evidence, next
+  honest action, and bounded estimated score impact. Never recommend unsupported claims.
+- **APP-10 P0:** Produce a verified, review-only tailoring plan ranked by return on effort. Every item
+  must show what, why, evidence, confidence, impact, time, risk, and a completion test. Unsupported or
+  conflicting claims remain blocked, and generating the plan never changes Resume data.
+- **APP-11 P0:** Review the verified tailoring plan inside the existing Builder against an isolated,
+  application-linked draft variant. Each item must show proposal, evidence, impact, before/after diff,
+  and measured outcome; support accept, edit, reject with reason, and skip; persist idempotent feedback
+  and Application timeline events; re-analyze only after a successful save; resume progress after
+  refresh; and never mutate the Base Resume or present projected score gain as achieved.
 - **GUIDE-01 P0:** Offer INR 500 Career Launch 1:1 for Resume, LinkedIn, GitHub, career direction, and
   a practical learning plan without placement guarantees.
 - **GUIDE-02 P0:** Razorpay payment, booking state, scheduling, mentor assignment, and audit remain linked.
@@ -882,6 +886,8 @@ Promote interview workspace, recruiter sharing, Career Memory, or enterprise org
 - Project payment occurs at selection/push, after the free GitHub report.
 - User and payment data in admin comes from live records, not placeholders.
 - Hidden experimental modules do not receive primary navigation or launch promises.
+- No major candidate feature sprint begins without user evidence that it addresses the highest-value
+  unresolved problem. Security, privacy, reliability, compliance, and incident fixes remain exempt.
 
 ### 20.2 Questions to validate with production evidence
 
@@ -890,6 +896,10 @@ Promote interview workspace, recruiter sharing, Career Memory, or enterprise org
 - Is one-time plan pricing or subscription pricing clearer for the primary early-career segment?
 - Which report action most predicts a published Resume: exact fix, AI rewrite, template change, or
   human guidance?
+- Which candidate-facing terms make Base Resume, Application Resume, evidence, and review state clear
+  without documentation?
+- Does a focused Career Mission view improve job-specific next-action completion without duplicating
+  Applications or Overview?
 - How often do users need three-way rebase, and is section-level resolution sufficiently precise?
 - Does verified GitHub/portfolio evidence improve user trust, application quality, or paid conversion?
 - Which interview, recruiter, memory, or enterprise workflow has enough demand to justify promotion?

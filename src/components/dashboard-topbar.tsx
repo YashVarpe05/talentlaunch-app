@@ -1,25 +1,87 @@
 "use client";
 
+import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
 import { usePathname } from "next/navigation";
+import { Bell, ChevronDown, CircleHelp, Plus, Search, Sparkles } from "lucide-react";
+import { cn } from "@/lib/cn";
 import { Logo } from "./logo";
 import { MobileNav } from "./mobile-nav";
 import { findActiveNavItem, navSectionLabels, type NavItem } from "./sidebar-nav";
 
-export function DashboardTopbar({ items }: { items: NavItem[] }) {
+export type WorkspaceOption = { label: string; href: string; current?: boolean };
+
+export function DashboardTopbar({
+  items,
+  workspaceName,
+  workspaceOptions,
+  plan,
+  aiMode,
+  unreadCount,
+  onOpenCommand,
+  onOpenNotifications,
+  onOpenAi,
+  onOpenWorkspace,
+}: {
+  items: NavItem[];
+  workspaceName: string;
+  workspaceOptions: WorkspaceOption[];
+  plan: string;
+  aiMode: "live" | "development";
+  unreadCount: number;
+  onOpenCommand: (query?: string) => void;
+  onOpenNotifications: () => void;
+  onOpenAi: () => void;
+  onOpenWorkspace: () => void;
+}) {
   const pathname = usePathname();
   const active = findActiveNavItem(pathname, items);
+  const iconButton = "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-transparent text-muted transition-[background-color,border-color,color] duration-150 hover:border-ui hover:bg-surface-hover hover:text-foreground";
 
-  return <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between border-b border-ui bg-background px-3 sm:px-6">
-    <div className="flex min-w-0 items-center gap-2">
-      <div className="md:hidden"><MobileNav items={items} /></div>
-      <div className="md:hidden"><Logo href="/dashboard" variant="signal" /></div>
-      <div className="hidden min-w-0 items-center gap-3 md:flex">
-        <span className="font-mono text-[10px] font-medium uppercase text-subtle">{active ? navSectionLabels[active.section] : "Workspace"}</span>
-        <span className="h-3 w-px bg-ui" aria-hidden="true" />
-        <span className="truncate text-sm font-medium text-foreground">{active?.label ?? "Talent Launch"}</span>
+  return (
+    <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-ui bg-background/92 px-3 backdrop-blur-xl sm:px-5">
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="md:hidden"><MobileNav items={items} onOpenSearch={() => onOpenCommand()} /></div>
+        <div className="md:hidden"><Logo href={items[0]?.href ?? "/dashboard"} variant="signal" /></div>
+        <div className="hidden min-w-0 items-center gap-2 md:flex">
+          {workspaceOptions.length > 1 ? (
+            <button type="button" onClick={onOpenWorkspace} className="flex h-9 max-w-44 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted transition-colors hover:bg-surface-hover hover:text-foreground" aria-label="Switch workspace">
+              <span className="truncate">{workspaceName}</span><ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            </button>
+          ) : <span className="max-w-44 truncate px-2 text-xs font-medium text-muted">{workspaceName}</span>}
+          <span className="h-4 w-px bg-ui" aria-hidden="true" />
+          <div className="flex min-w-0 items-center gap-2" aria-label="Breadcrumb">
+            <span className="hidden font-mono text-[10px] font-medium uppercase text-subtle lg:inline">{active ? navSectionLabels[active.section] : "Workspace"}</span>
+            <span className="hidden text-subtle lg:inline" aria-hidden="true">/</span>
+            <span className="truncate text-sm font-medium text-foreground">{active?.label ?? "Talent Launch"}</span>
+          </div>
+        </div>
       </div>
-    </div>
-    <UserButton />
-  </header>;
+
+      <div className="flex items-center gap-1">
+        <button type="button" onClick={() => onOpenCommand()} className="hidden h-10 w-52 items-center gap-2 rounded-md border border-ui bg-control px-3 text-left text-sm text-subtle transition-[background-color,border-color,color] hover:border-ui-strong hover:bg-surface hover:text-muted lg:flex" aria-label="Search Talent Launch">
+          <Search className="h-4 w-4" aria-hidden="true" /><span className="truncate">Search workspace</span>
+        </button>
+        <button type="button" onClick={() => onOpenCommand()} className={cn(iconButton, "hidden sm:flex lg:hidden")} aria-label="Search Talent Launch" title="Search">
+          <Search className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <button type="button" onClick={() => onOpenCommand("create")} className={cn(iconButton, "hidden sm:flex")} aria-label="Quick create" title="Quick create">
+          <Plus className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <button type="button" onClick={onOpenAi} className={cn(iconButton, "hidden sm:flex")} aria-label={`Open AI workspace, ${aiMode === "live" ? "ready" : "development mode"}`} title="AI workspace">
+          <Sparkles className="h-4 w-4 text-info" aria-hidden="true" />
+          <span className={cn("absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ring-2 ring-background", aiMode === "live" ? "bg-success-light" : "bg-warning-light")} aria-hidden="true" />
+        </button>
+        <button type="button" onClick={onOpenNotifications} className={iconButton} aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`} title="Notifications">
+          <Bell className="h-4 w-4" aria-hidden="true" />
+          {unreadCount > 0 && <span className="absolute right-1 top-1 min-w-4 rounded-full bg-brand px-1 text-center text-[9px] font-semibold leading-4 text-white">{Math.min(unreadCount, 9)}{unreadCount > 9 ? "+" : ""}</span>}
+        </button>
+        <Link href="/dashboard/guidance" className={cn(iconButton, "hidden sm:flex")} aria-label="Help and career guidance" title="Help">
+          <CircleHelp className="h-4 w-4" aria-hidden="true" />
+        </Link>
+        <span className="hidden rounded-md border border-ui px-2 py-1 font-mono text-[9px] font-medium uppercase text-subtle xl:inline">{plan}</span>
+        <div className="ml-1 flex h-10 w-10 items-center justify-center"><UserButton /></div>
+      </div>
+    </header>
+  );
 }

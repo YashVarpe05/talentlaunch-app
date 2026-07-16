@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
@@ -40,10 +40,31 @@ export function Button({
   size,
   className,
   type = "button",
+  pending = false,
+  pendingLabel,
+  children,
+  disabled,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  pending?: boolean;
+  pendingLabel?: ReactNode;
 }) {
-  return <button type={type} className={buttonStyles({ variant, size, className })} {...props} />;
+  return (
+    <button
+      type={type}
+      className={buttonStyles({ variant, size, className })}
+      aria-busy={pending || undefined}
+      disabled={disabled || pending}
+      {...props}
+    >
+      {pending ? (
+        <>
+          <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border border-current/30 border-t-current motion-reduce:animate-none" aria-hidden="true" />
+          {pendingLabel ?? children}
+        </>
+      ) : children}
+    </button>
+  );
 }

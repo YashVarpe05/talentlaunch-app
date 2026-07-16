@@ -5,13 +5,21 @@ import { usePathname } from "next/navigation";
 import { useId } from "react";
 import {
   AppWindow, BriefcaseBusiness, Contact, Code2, CreditCard, FileCheck2, FilePenLine,
-  Globe2, LayoutDashboard, Settings, ShieldCheck, Sparkles, UserRoundSearch,
+  Globe2, LayoutDashboard, Settings, ShieldCheck, Sparkles, UserRoundSearch, UsersRound,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 
-export type NavIcon = "overview" | "career" | "resume" | "builder" | "checker" | "linkedin" | "github" | "portfolio" | "applications" | "billing" | "settings" | "admin";
-export type NavSection = "workspace" | "profile" | "opportunities" | "account" | "administration";
-export type NavItem = { href: string; label: string; icon: NavIcon; section: NavSection };
+export type NavIcon = "overview" | "career" | "resume" | "builder" | "checker" | "linkedin" | "github" | "portfolio" | "applications" | "billing" | "settings" | "admin" | "jobs" | "pipeline";
+export type NavSection = "workspace" | "profile" | "opportunities" | "account" | "administration" | "recruiter";
+export type NavItem = {
+  href: string;
+  label: string;
+  icon: NavIcon;
+  section: NavSection;
+  keywords?: string[];
+  pinned?: boolean;
+  children?: Omit<NavItem, "section">[];
+};
 
 export const navSectionLabels: Record<NavSection, string> = {
   workspace: "Workspace",
@@ -19,9 +27,10 @@ export const navSectionLabels: Record<NavSection, string> = {
   opportunities: "Opportunities",
   account: "Account",
   administration: "Administration",
+  recruiter: "Recruiter workspace",
 };
 
-const sectionOrder: NavSection[] = ["workspace", "profile", "opportunities", "account", "administration"];
+const sectionOrder: NavSection[] = ["workspace", "profile", "opportunities", "recruiter", "account", "administration"];
 
 export const navIcons = {
   overview: LayoutDashboard,
@@ -36,50 +45,97 @@ export const navIcons = {
   billing: CreditCard,
   settings: Settings,
   admin: ShieldCheck,
+  jobs: BriefcaseBusiness,
+  pipeline: UsersRound,
 } satisfies Record<NavIcon, typeof AppWindow>;
 
 export function findActiveNavItem(pathname: string, items: NavItem[]): NavItem | null {
-  return [...items]
+  const candidates = items.flatMap((item) => [item, ...(item.children ?? []).map((child) => ({ ...child, section: item.section }))]);
+  return candidates
+    .filter((item) => !item.href.includes("?"))
     .sort((left, right) => right.href.length - left.href.length)
-    .find((item) => item.href === "/dashboard" ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`)) ?? null;
+    .find((item) => {
+      const href = item.href.split("?")[0];
+      return href === "/dashboard" || href === "/recruiter" ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+    }) ?? null;
 }
 
-export function SidebarNav({ items, onNavigate, className }: { items: NavItem[]; onNavigate?: () => void; className?: string }) {
+export function SidebarNav({ items, onNavigate, className, collapsed = false, compactAtTablet = false, recentItems }: {
+  items: NavItem[];
+  onNavigate?: () => void;
+  className?: string;
+  collapsed?: boolean;
+  compactAtTablet?: boolean;
+  recentItems?: NavItem[];
+}) {
   const pathname = usePathname();
   const sectionId = useId();
   const activeHref = findActiveNavItem(pathname, items)?.href;
 
   return (
     <nav aria-label="Primary navigation" className={cn("min-h-0 flex-1 overflow-y-auto pr-1", className)}>
+      {items.some((item) => item.pinned) && !collapsed ? (
+        <section className={cn("mb-5", compactAtTablet && "md:hidden xl:block")} aria-labelledby={`${sectionId}-pinned`}>
+          <h2 id={`${sectionId}-pinned`} className="px-3 font-mono text-[10px] font-medium uppercase text-subtle">Pinned</h2>
+          <div className="mt-1.5 flex flex-col gap-0.5">
+            {items.filter((item) => item.pinned).map((item) => {
+              const Icon = navIcons[item.icon];
+              return <Link key={`pinned-${item.href}`} href={item.href} onClick={onNavigate} className="group flex min-h-9 items-center gap-2.5 rounded-md px-3 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground"><Icon className="h-3.5 w-3.5 text-subtle group-hover:text-muted" aria-hidden="true" /><span className="truncate">{item.label}</span></Link>;
+            })}
+          </div>
+        </section>
+      ) : null}
+      {recentItems?.length && !collapsed ? (
+        <section className={cn("mb-5", compactAtTablet && "md:hidden xl:block")} aria-labelledby={`${sectionId}-recent`}>
+          <h2 id={`${sectionId}-recent`} className="px-3 font-mono text-[10px] font-medium uppercase text-subtle">Recent</h2>
+          <div className="mt-1.5 flex flex-col gap-0.5">
+            {recentItems.map((item) => {
+              const Icon = navIcons[item.icon];
+              return <Link key={`recent-${item.href}`} href={item.href} onClick={onNavigate} className="group flex min-h-9 items-center gap-2.5 rounded-md px-3 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground"><Icon className="h-3.5 w-3.5 text-subtle group-hover:text-muted" aria-hidden="true" /><span className="truncate">{item.label}</span></Link>;
+            })}
+          </div>
+        </section>
+      ) : null}
       {sectionOrder.map((section) => {
         const sectionItems = items.filter((item) => item.section === section);
         if (!sectionItems.length) return null;
         const headingId = `${sectionId}-${section}`;
         return <section key={section} className="mt-5 first:mt-0" aria-labelledby={headingId}>
-          <h2 id={headingId} className="px-3 font-mono text-[10px] font-medium uppercase text-subtle">
+          <h2 id={headingId} className={cn("px-3 font-mono text-[10px] font-medium uppercase text-subtle", collapsed ? "sr-only" : compactAtTablet ? "sr-only xl:not-sr-only" : "")}>
             {navSectionLabels[section]}
           </h2>
           <div className="mt-1.5 flex flex-col gap-0.5">
             {sectionItems.map((item) => {
               const Icon = navIcons[item.icon];
               const isActive = activeHref === item.href;
-              return <Link
-                key={item.href}
-                href={item.href}
-                onClick={onNavigate}
-                aria-current={isActive ? "page" : undefined}
-                data-active={isActive ? "true" : "false"}
-                className={cn(
-                  "group relative flex min-h-11 items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-[background-color,color,box-shadow] duration-150",
-                  isActive
-                    ? "bg-brand/10 font-medium text-foreground shadow-[inset_0_0_0_1px_rgb(91_155_230/0.12)]"
-                    : "text-muted hover:bg-surface-hover hover:text-foreground",
-                )}
-              >
-                {isActive && <span className="absolute inset-y-3 left-0 w-px rounded-full bg-brand-light" aria-hidden="true" />}
-                <Icon className={cn("h-4 w-4 shrink-0 transition-colors duration-150", isActive ? "text-brand-light" : "text-subtle group-hover:text-muted")} aria-hidden="true" />
-                <span className="truncate">{item.label}</span>
-              </Link>;
+              return <div key={item.href}>
+                <Link
+                  href={item.href}
+                  onClick={onNavigate}
+                  aria-current={isActive ? "page" : undefined}
+                  data-active={isActive ? "true" : "false"}
+                  title={collapsed || compactAtTablet ? item.label : undefined}
+                  className={cn(
+                    "group relative flex min-h-11 items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-[background-color,color,box-shadow] duration-150",
+                    isActive
+                      ? "bg-brand/10 font-medium text-foreground shadow-[inset_0_0_0_1px_rgb(91_155_230/0.12)]"
+                      : "text-muted hover:bg-surface-hover hover:text-foreground",
+                  )}
+                >
+                  {isActive && <span className="absolute inset-y-3 left-0 w-px rounded-full bg-brand-light" aria-hidden="true" />}
+                  <Icon className={cn("h-4 w-4 shrink-0 transition-colors duration-150", isActive ? "text-brand-light" : "text-subtle group-hover:text-muted")} aria-hidden="true" />
+                  <span className={cn("truncate", collapsed ? "sr-only" : compactAtTablet ? "md:sr-only xl:not-sr-only" : "")}>{item.label}</span>
+                </Link>
+                {!collapsed && item.children?.length ? (
+                  <div className={cn("ml-7 mt-0.5 flex flex-col gap-0.5 border-l border-ui pl-2", compactAtTablet && "md:hidden xl:flex")}>
+                    {item.children.map((child) => (
+                      <Link key={child.href} href={child.href} onClick={onNavigate} className="rounded-md px-3 py-2 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground">
+                        {child.label}
+                      </Link>
+                    ))}
+                  </div>
+                ) : null}
+              </div>;
             })}
           </div>
         </section>;

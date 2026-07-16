@@ -194,7 +194,7 @@ export async function getApplication(userId: string, id: string): Promise<Applic
 
 export async function createApplication(
   userId: string,
-  input: { company: string; roleTitle: string; jdText: string; department?: string | null; location?: string | null; employmentType?: string | null; applicationSource?: string | null; priority?: ApplicationPriority; deadline?: string | null; applicationDate?: string | null },
+  input: { company: string; roleTitle: string; jdText: string; department?: string | null; location?: string | null; employmentType?: string | null; applicationSource?: string | null; priority?: ApplicationPriority; deadline?: string | null; applicationDate?: string | null; metadata?: Record<string, unknown> },
 ): Promise<Application | null> {
   const now = new Date().toISOString();
   const supabase = getSupabaseAdmin();
@@ -214,6 +214,7 @@ export async function createApplication(
       location: input.location ?? null,
       employment_type: input.employmentType ?? null,
       application_source: input.applicationSource ?? null,
+      metadata: input.metadata ?? {},
       priority: input.priority ?? "normal",
       deadline: input.deadline ?? null,
       application_date: input.applicationDate ?? null,
@@ -235,6 +236,7 @@ export async function createApplication(
       location: input.location ?? null,
       employment_type: input.employmentType ?? null,
       application_source: input.applicationSource ?? null,
+      metadata: input.metadata ?? {},
       priority: input.priority ?? "normal",
       deadline: input.deadline ?? null,
       application_date: input.applicationDate ?? null,

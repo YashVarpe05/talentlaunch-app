@@ -53,8 +53,15 @@ export type CareerEvidenceInput = {
 };
 
 export function buildCareerEvidenceGraph(input: CareerEvidenceInput): CareerEvidenceGraph {
+  const skills = uniqueSkillNames([
+    ...(input.document.skills ?? []).map((skill) => skill.displayName),
+    ...(input.github?.topLanguages.flatMap((language) => [language.name, language.lang]) ?? []),
+    ...(input.linkedin?.profile.skills ?? []),
+    ...input.generatedProjects.flatMap((project) => project.skills),
+    ...(input.portfolio?.evidence.skills ?? []),
+  ]);
   const claims = [
-    ...(input.document.skills ?? []).map((skill) => skillClaim(skill.displayName, input)),
+    ...skills.map((skill) => skillClaim(skill, input)),
     ...(input.document.experience ?? []).map((experience) => experienceClaim(experience, input)),
     ...(input.document.projects ?? []).map((project) => projectClaim(project, input)),
   ].sort((left, right) => claimRank(right.status) - claimRank(left.status) || right.confidence - left.confidence || left.claim.localeCompare(right.claim));
@@ -167,7 +174,9 @@ function resumeSkillEvidence(skill: string, document: CanonicalResumeDocument): 
     ...(document.experience ?? []).flatMap((item) => item.bullets.filter((bullet) => includesLoose(bullet.text, skill)).map((bullet) => bullet.text)),
     ...(document.projects ?? []).flatMap((item) => [...item.technologies, ...item.bullets.map((bullet) => bullet.text)].filter((value) => includesLoose(value, skill))),
   ];
-  return source("resume", "found", Math.max(1, evidence.length), `${skill} appears in ${Math.max(1, evidence.length)} Resume location${evidence.length === 1 ? "" : "s"}.`, evidence.slice(0, 5));
+  return evidence.length
+    ? source("resume", "found", evidence.length, `${skill} appears in ${evidence.length} Resume location${evidence.length === 1 ? "" : "s"}.`, evidence.slice(0, 5))
+    : source("resume", "not_found", 0, `${skill} was not found in the current Resume.`);
 }
 
 function githubSkillEvidence(skill: string, github: GithubPublicScan | null): ClaimSourceEvidence {
@@ -240,6 +249,15 @@ function includesLoose(container: string, value: string): boolean {
 
 function normalize(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9+#.]+/g, " ").trim();
+}
+
+function uniqueSkillNames(values: string[]): string[] {
+  const unique = new Map<string, string>();
+  for (const value of values) {
+    const key = normalize(value);
+    if (key && key.length <= 80 && !unique.has(key)) unique.set(key, value.trim());
+  }
+  return [...unique.values()];
 }
 
 function evidenceId(value: string): string {

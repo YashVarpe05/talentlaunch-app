@@ -9,6 +9,7 @@ import {
   Contact,
   FileCheck2,
   Target,
+  TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
 import { buttonStyles } from "@/components/ui/button";
@@ -42,31 +43,40 @@ export default async function DashboardOverview() {
   const primaryPriority = priorities[0] ?? null;
   const followUps = priorities.slice(1);
   const activeSources = [state.resume.ready, state.linkedin.ready, state.github.connected].filter(Boolean).length;
+  const unavailableSources = [
+    !state.resume.available,
+    !state.linkedin.available,
+    !state.github.available,
+  ].filter(Boolean).length;
+  const sourceProgressLabel = unavailableSources > 0
+    ? `${activeSources} active, ${unavailableSources} temporarily unavailable`
+    : `${activeSources} of 3 sources active`;
+  const hasUnavailableSignals = unavailableSources > 0 || !state.resume.scoreAvailable;
 
   return (
     <Page>
       <PageHeader
         title={`Welcome${firstName ? `, ${firstName}` : ""}.`}
-        description="See your strongest career evidence and the next improvement most likely to increase recruiter confidence."
+        description="Your strongest evidence and the single action most likely to improve recruiter confidence."
         actions={
-          <span className="rounded-full border border-ui bg-surface-raised px-3 py-1.5 text-xs text-muted">
-            Plan: <span className="font-medium text-brand-light">{planName}</span>
+          <span className="inline-flex min-h-8 items-center gap-2 rounded-md border border-ui bg-surface-raised px-2.5 text-xs" aria-label={`Current plan: ${planName}`}>
+            <span className="text-muted">Plan</span>
+            <span className="font-medium text-brand-light">{planName}</span>
           </span>
         }
       />
 
-      <NextAction priority={primaryPriority} />
+      <NextAction priority={primaryPriority} hasUnavailableSignals={hasUnavailableSignals} />
 
       <section className="mt-10" aria-labelledby="evidence-title">
         <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
           <div>
-            <p className="font-mono text-[10px] font-medium uppercase text-subtle">Source status</p>
-            <h2 id="evidence-title" className="mt-1 text-xl font-semibold text-balance">Career evidence</h2>
+            <h2 id="evidence-title" className="text-xl font-semibold text-balance">Career evidence</h2>
             <p className="mt-1 max-w-2xl text-sm leading-6 text-muted text-pretty">
               Resume and LinkedIn establish your story. GitHub is optional technical proof, not a requirement.
             </p>
           </div>
-          <Progress value={activeSources} max={3} label={`${activeSources} of 3 sources active`} className="w-full max-w-64" />
+          <Progress value={activeSources} max={3} label={sourceProgressLabel} className="w-full sm:max-w-72" />
         </div>
 
         <div className="mt-5 grid divide-y divide-ui border-y border-ui lg:grid-cols-3 lg:divide-x lg:divide-y-0">
@@ -74,6 +84,8 @@ export default async function DashboardOverview() {
             href="/dashboard/checker"
             icon={FileCheck2}
             title="Resume"
+            available={state.resume.available}
+            scoreAvailable={state.resume.scoreAvailable}
             ready={state.resume.ready}
             readyText={`Base Resume v${state.resume.version ?? 1}`}
             pendingText="Foundation needed"
@@ -88,6 +100,8 @@ export default async function DashboardOverview() {
             href="/dashboard/linkedin"
             icon={Contact}
             title="LinkedIn"
+            available={state.linkedin.available}
+            scoreAvailable={state.linkedin.available}
             ready={state.linkedin.ready}
             readyText="Analysis ready"
             pendingText="Not analyzed"
@@ -99,6 +113,8 @@ export default async function DashboardOverview() {
             href="/dashboard/github"
             icon={Code2}
             title="GitHub"
+            available={state.github.available}
+            scoreAvailable={state.github.available}
             ready={state.github.connected}
             readyText="Evidence connected"
             pendingText="Optional source"
@@ -163,40 +179,50 @@ export default async function DashboardOverview() {
   );
 }
 
-function NextAction({ priority }: { priority: CareerPriority | null }) {
-  const complete = priority == null;
-  const Icon = complete ? CheckCircle2 : Target;
-  const title = priority?.title ?? "Your core evidence is ready";
-  const why = priority?.why ?? "Resume, LinkedIn, and GitHub meet the current quality thresholds. Review your unified profile for new conflicts or evidence.";
-  const href = priority?.href ?? "/dashboard/career";
-  const action = priority?.action ?? "Review career profile";
+function NextAction({ priority, hasUnavailableSignals }: { priority: CareerPriority | null; hasUnavailableSignals: boolean }) {
+  const blocked = priority == null && hasUnavailableSignals;
+  const complete = priority == null && !blocked;
+  const Icon = blocked ? TriangleAlert : complete ? CheckCircle2 : Target;
+  const title = blocked ? "Some evidence could not be refreshed" : priority?.title ?? "Your core evidence is ready";
+  const why = blocked
+    ? "Your saved data has not changed. Review the source status below and try again when the unavailable connection recovers."
+    : priority?.why ?? "Resume, LinkedIn, and GitHub meet the current quality thresholds. Review your unified profile for new conflicts or evidence.";
+  const href = blocked ? "/dashboard" : priority?.href ?? "/dashboard/career";
+  const action = blocked ? "Retry dashboard" : priority?.action ?? "Review career profile";
+  const tone = blocked
+    ? "border-warning/30 bg-warning/10 text-warning-light"
+    : complete
+      ? "border-success/30 bg-success/10 text-success-light"
+      : "border-brand/30 bg-brand/10 text-brand-light";
 
   return (
-    <section className="mt-8 grid gap-5 border-y border-ui py-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center" aria-labelledby="next-action-title">
+    <section className="mt-8 grid gap-5 border-y border-ui bg-brand/[0.025] py-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center" aria-labelledby="next-action-title">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className={`inline-flex h-7 w-7 items-center justify-center rounded-md border ${complete ? "border-success/30 bg-success/10 text-success-light" : "border-brand/30 bg-brand/10 text-brand-light"}`}>
+          <span className={`inline-flex h-7 w-7 items-center justify-center rounded-md border ${tone}`}>
             <Icon className="h-4 w-4" aria-hidden="true" />
           </span>
           <p className="font-mono text-[10px] font-medium uppercase text-subtle">Next best action</p>
-          <span className={`text-xs font-medium ${priority?.impact === "High" ? "text-warning-light" : complete ? "text-success-light" : "text-muted"}`}>
-            {priority ? `${priority.impact} impact` : "On track"}
+          <span className={`text-xs font-medium ${blocked || priority?.impact === "High" ? "text-warning-light" : complete ? "text-success-light" : "text-muted"}`}>
+            {blocked ? "Refresh needed" : priority ? `${priority.impact} impact` : "On track"}
           </span>
         </div>
         <h2 id="next-action-title" className="mt-3 text-xl font-semibold text-balance">{title}</h2>
         <p className="mt-1 max-w-3xl text-sm leading-6 text-muted text-pretty">{why}</p>
       </div>
-      <Link href={href} className={buttonStyles({ variant: "primary", size: "lg", className: "group w-fit" })}>
+      <Link href={href} prefetch={!blocked} className={buttonStyles({ variant: blocked ? "secondary" : "primary", size: "lg", className: "group w-fit" })}>
         {action}<ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
       </Link>
     </section>
   );
 }
 
-function ProfileSignal({ href, icon: Icon, title, ready, readyText, pendingText, description, score, detail, destination }: {
+function ProfileSignal({ href, icon: Icon, title, available, scoreAvailable, ready, readyText, pendingText, description, score, detail, destination }: {
   href: string;
   icon: LucideIcon;
   title: string;
+  available: boolean;
+  scoreAvailable: boolean;
   ready: boolean;
   readyText: string;
   pendingText: string;
@@ -205,24 +231,31 @@ function ProfileSignal({ href, icon: Icon, title, ready, readyText, pendingText,
   detail?: string | null;
   destination: string;
 }) {
-  const StatusIcon = ready ? CheckCircle2 : CircleDashed;
+  const StatusIcon = !available ? TriangleAlert : ready ? CheckCircle2 : CircleDashed;
   const scoreStatus = describeScore(score);
+  const statusText = !available ? "Temporarily unavailable" : ready ? readyText : pendingText;
   return (
-    <Link href={href} className="group min-w-0 py-5 transition-colors duration-150 hover:bg-surface/55 focus-visible:bg-surface/55 lg:px-6 lg:first:pl-0 lg:last:pr-0" aria-label={`${destination}. ${ready ? readyText : pendingText}.`}>
+    <Link href={href} className="group min-w-0 py-5 transition-colors duration-150 hover:bg-surface/55 focus-visible:bg-surface/55 motion-reduce:transition-none lg:px-6 lg:first:pl-0 lg:last:pr-0" aria-label={`${destination}. ${statusText}.`}>
       <article>
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <Icon className="h-5 w-5 text-brand-light" aria-hidden="true" />
             <h3 className="font-semibold">{title}</h3>
           </div>
-          <span className={`inline-flex items-center gap-1.5 text-xs ${ready ? "text-success-light" : "text-muted"}`}>
+          <span className={`inline-flex items-center gap-1.5 text-xs ${!available ? "text-warning-light" : ready ? "text-success-light" : "text-muted"}`}>
             <StatusIcon className="h-3.5 w-3.5" aria-hidden="true" />
-            {ready ? readyText : pendingText}
+            {statusText}
           </span>
         </div>
-        <p className="mt-3 min-h-12 text-sm leading-6 text-muted text-pretty">{description}</p>
-        <div className="mt-3 flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle">
-          {score != null ? <span><strong className={`font-semibold tabular-nums ${scoreStatus.className}`}>{score}/100</strong> {scoreStatus.label}</span> : <span>Not scored yet</span>}
+        <p className="mt-3 text-sm leading-6 text-muted text-pretty lg:min-h-12">{description}</p>
+        <div className="mt-3 flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+          {!available
+            ? <span>Source status unavailable</span>
+            : !scoreAvailable
+              ? <span>Score temporarily unavailable</span>
+              : score != null
+                ? <span><strong className={`font-semibold tabular-nums ${scoreStatus.className}`}>{score}/100</strong> {scoreStatus.label}</span>
+                : <span>Not scored yet</span>}
           {detail && <span>{detail}</span>}
         </div>
         <span className="mt-3 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-brand-light transition-colors group-hover:text-foreground">
@@ -260,8 +293,9 @@ function OverviewUnavailable({ firstName, planName }: { firstName: string | null
         title={`Welcome${firstName ? `, ${firstName}` : ""}.`}
         description="Your career evidence and next recommended action will appear here."
         actions={
-          <span className="rounded-full border border-ui bg-surface-raised px-3 py-1.5 text-xs text-muted">
-            Plan: <span className="font-medium text-brand-light">{planName}</span>
+          <span className="inline-flex min-h-8 items-center gap-2 rounded-md border border-ui bg-surface-raised px-2.5 text-xs" aria-label={`Current plan: ${planName}`}>
+            <span className="text-muted">Plan</span>
+            <span className="font-medium text-brand-light">{planName}</span>
           </span>
         }
       />
@@ -299,8 +333,8 @@ function formatDate(value: string): string {
 
 function emptyState(): CareerLaunchState {
   return {
-    resume: { ready: false, version: null, score: null, reportId: null, updatedAt: null },
-    linkedin: { ready: false, score: null },
-    github: { connected: false, score: null },
+    resume: { available: true, scoreAvailable: true, ready: false, version: null, score: null, reportId: null, updatedAt: null },
+    linkedin: { available: true, ready: false, score: null },
+    github: { available: true, connected: false, score: null },
   };
 }

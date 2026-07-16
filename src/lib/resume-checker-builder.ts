@@ -133,6 +133,23 @@ export type ApplyFixResult = {
   after?: string;
 };
 
+export type LocalCheckerFixPreview = {
+  before: string;
+  after: string;
+};
+
+const DETERMINISTIC_CHECK_IDS = new Set([
+  "action_verbs",
+  "bullet_length",
+  "buzzwords",
+  "personal_pronouns",
+  "writing_hygiene",
+]);
+
+export function isDeterministicCheckerFix(checkId?: string): boolean {
+  return Boolean(checkId && DETERMINISTIC_CHECK_IDS.has(checkId));
+}
+
 function findBlockIndex(blocks: Block[], evidence: string): number {
   const target = normalizeResumeLine(evidence);
   if (!target) return -1;
@@ -372,6 +389,14 @@ export function findBlockForEvidence(markdown: string, evidence: string): Block 
   return index >= 0 ? blocks[index] : null;
 }
 
+export function getResumeEvidenceMatches(markdown: string, evidence: string[]): Map<string, string> {
+  const blocks = markdownToBlocks(markdown);
+  return new Map(evidence.flatMap((item) => {
+    const index = findBlockIndex(blocks, item);
+    return index >= 0 ? [[item, blocks[index].text] as const] : [];
+  }));
+}
+
 function applyTypoFixes(text: string): string {
   let next = text;
   for (const [bad, good] of Object.entries(TYPO_FIXES)) {
@@ -414,11 +439,6 @@ function strengthenOpener(text: string): string {
   return `Delivered ${trimmed.replace(/^\s*to\s+/i, "")}`.trim();
 }
 
-function addMetricPlaceholder(text: string): string {
-  if (/\d|%|\$|rs\.?|inr|x\b/i.test(text)) return text;
-  return `${text.replace(/[.;\s]+$/, "")}, improving [metric] by [X%]`;
-}
-
 function shortenBullet(text: string): string {
   const words = text.split(/\s+/).filter(Boolean);
   if (words.length <= 28) return text;
@@ -442,21 +462,21 @@ function createLocalFixText(text: string, checkId?: string): string {
     case "action_verbs":
       next = strengthenOpener(next);
       break;
-    case "quantify_impact":
-      next = addMetricPlaceholder(next);
-      break;
     case "bullet_length":
       next = shortenBullet(next);
       break;
     default:
-      next = applyTypoFixes(applyBuzzwordFixes(removePersonalPronouns(next)));
-      if (next === text.trim() && !/\d|%|\$|rs\.?|inr|x\b/i.test(next)) {
-        next = addMetricPlaceholder(next);
-      }
       break;
   }
 
   return next.replace(/\s+/g, " ").trim();
+}
+
+export function previewLocalCheckerFix(text: string, checkId?: string): LocalCheckerFixPreview | null {
+  if (!isDeterministicCheckerFix(checkId)) return null;
+  const before = text.trim();
+  const after = createLocalFixText(before, checkId);
+  return after && normalizeResumeLine(before) !== normalizeResumeLine(after) ? { before, after } : null;
 }
 
 export function replaceResumeEvidenceText(markdown: string, evidence: string, text: string): ApplyFixResult {
@@ -503,9 +523,19 @@ export function applyLocalCheckerFix(markdown: string, input: ApplyFixInput): Ap
     };
   }
 
+  if (!isDeterministicCheckerFix(input.checkId)) {
+    return {
+      markdown,
+      changed: false,
+      message: "This fix needs a manual or AI rewrite.",
+      blockId: blocks[index].id,
+      before: blocks[index].text,
+    };
+  }
+
   const block = blocks[index];
-  const after = createLocalFixText(block.text, input.checkId);
-  if (!after || normalizeResumeLine(after) === normalizeResumeLine(block.text)) {
+  const preview = previewLocalCheckerFix(block.text, input.checkId);
+  if (!preview) {
     return {
       markdown,
       changed: false,
@@ -515,14 +545,14 @@ export function applyLocalCheckerFix(markdown: string, input: ApplyFixInput): Ap
     };
   }
 
-  const next = blocks.map((item, i) => (i === index ? { ...item, text: after } : item));
+  const next = blocks.map((item, i) => (i === index ? { ...item, text: preview.after } : item));
   return {
     markdown: blocksToMarkdown(next),
     changed: true,
     message: "Updated one matching line.",
     blockId: block.id,
-    before: block.text,
-    after,
+    before: preview.before,
+    after: preview.after,
   };
 }
 

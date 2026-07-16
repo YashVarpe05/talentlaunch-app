@@ -27,6 +27,10 @@ async function POSTHandler(request: Request) {
     if (typeof body.applicationId === "string" && !isResumeUuid(body.applicationId)) {
       return resumeProblem(request, 400, "DOCUMENT_SCHEMA_INVALID", "Invalid application ID.");
     }
+    const activateDraft = body.activateDraft === true;
+    if (activateDraft && (!Number.isInteger(body.expectedDraftRevision) || Number(body.expectedDraftRevision) < 0)) {
+      return resumeProblem(request, 400, "DOCUMENT_SCHEMA_INVALID", "A current non-negative draft revision is required to activate a Resume Variant.");
+    }
     const applicationId = typeof body.applicationId === "string" && isResumeUuid(body.applicationId) ? body.applicationId : null;
     return resumeData(request, await createResumeVariant({
       userId, name: typeof body.name === "string" ? body.name : "", type: body.type,
@@ -36,6 +40,9 @@ async function POSTHandler(request: Request) {
       jobTargetSource: body.jobTargetSource,
       jobDescription: typeof body.jobDescription === "string" ? body.jobDescription : null,
       settings: body.settings,
+      hiddenSections: body.hiddenSections,
+      activateDraft,
+      expectedDraftRevision: typeof body.expectedDraftRevision === "number" ? body.expectedDraftRevision : undefined,
     }), 201);
   } catch (error) { return failure(request, error); }
 }

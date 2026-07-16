@@ -13,6 +13,7 @@ import { analyzeApplication } from "@/lib/application-intelligence-service";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
 import { getAuthUserId } from "@/lib/server-auth";
 import { refreshCareerMemoryInBackground } from "@/lib/career-memory-service";
+import { buildJobProfile, confirmJobProfile, type JobProfileSourceKind } from "@/lib/job-profile";
 
 export const runtime = "nodejs";
 
@@ -57,14 +58,33 @@ async function POSTHandler(req: Request) {
   const priority = ["low", "normal", "high", "urgent"].includes(String(body.priority)) ? String(body.priority) as "low" | "normal" | "high" | "urgent" : "normal";
   const deadline = validDate(body.deadline);
   const applicationDate = validDate(body.applicationDate, true);
+  const applicationSource = optional("applicationSource", 2_048);
+  const metadata = body.confirmJobProfile === true
+    ? { jobProfile: confirmJobProfile(buildJobProfile({
+        jobDescription: jdText,
+        source: jobProfileSource(body, applicationSource),
+        hints: { company, roleTitle, location: optional("location", 160), employmentType: optional("employmentType", 80) },
+      })) }
+    : {};
   const application = await createApplication(userId, {
     company, roleTitle, jdText,
     department: optional("department", 120), location: optional("location", 160), employmentType: optional("employmentType", 80),
-    applicationSource: optional("applicationSource", 160), priority, deadline, applicationDate,
+    applicationSource, priority, deadline, applicationDate, metadata,
   });
   if (!application) return NextResponse.json({ error: "Couldn't save the application." }, { status: 503 });
   after(async () => { await analyzeApplication(userId, application.id).catch(() => undefined); await refreshCareerMemoryInBackground(userId); });
   return NextResponse.json({ application }, { status: 201 });
+}
+
+function jobProfileSource(body: Record<string, unknown>, applicationSource: string | null) {
+  const requested = typeof body.jobProfileSourceKind === "string" ? body.jobProfileSourceKind : "text";
+  const kind: JobProfileSourceKind = ["text", "pdf", "docx", "url"].includes(requested) ? requested as JobProfileSourceKind : "text";
+  const label = typeof body.jobProfileSourceLabel === "string" ? body.jobProfileSourceLabel.replace(/\s+/g, " ").trim().slice(0, 200) : applicationSource ?? "Saved job description";
+  let url: string | null = null;
+  if (kind === "url" && applicationSource) {
+    try { const parsed = new URL(applicationSource); if (parsed.protocol === "https:" && !parsed.username && !parsed.password) url = parsed.toString(); } catch { /* URL was already read during preview; store no invalid URL */ }
+  }
+  return { kind, label: label || "Saved job description", url };
 }
 
 function validDate(value: unknown, dateOnly = false): string | null {

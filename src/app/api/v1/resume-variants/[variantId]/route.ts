@@ -38,6 +38,10 @@ async function PATCHHandler(request: Request, context: Context) {
     const body = await readResumeJson(request, 350_000);
     const limited = await enforceFixedWindowLimit(userId, "resume_variant_update", 20, 600);
     if (limited) return limited;
+    const activateDraft = body.activateDraft === true;
+    if (activateDraft && (!Number.isInteger(body.expectedDraftRevision) || Number(body.expectedDraftRevision) < 0)) {
+      return resumeProblem(request, 400, "DOCUMENT_SCHEMA_INVALID", "A current non-negative draft revision is required to activate a Resume Variant.");
+    }
     return resumeData(request, await updateResumeVariant({
       userId,
       variantId,
@@ -50,6 +54,9 @@ async function PATCHHandler(request: Request, context: Context) {
       jobDescription: typeof body.jobDescription === "string" ? body.jobDescription : null,
       markdown: typeof body.markdown === "string" ? body.markdown : "",
       settings: body.settings,
+      hiddenSections: body.hiddenSections,
+      activateDraft,
+      expectedDraftRevision: typeof body.expectedDraftRevision === "number" ? body.expectedDraftRevision : undefined,
     }));
   } catch (error) { return failure(request, error); }
 }

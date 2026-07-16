@@ -26,6 +26,19 @@ Compatibility routes may call an older domain helper, but database access remain
 Do not remove a compatibility path until production data has been migrated and its callers have
 been measured as unused.
 
+## Frontend experience layer
+
+Authenticated routes inherit `AppShell` and consume TalentLaunch-owned primitives from
+`src/components/ui`. Third-party component APIs do not cross into feature modules. Native HTML and
+CSS are preferred for standard controls and motion; new frontend dependencies require a measured
+interaction need and the decision process in `docs/FRONTEND_EXPERIENCE_PLATFORM.md`.
+
+Dialogs portal to the document body and own focus trapping, scroll locking, Escape handling, and
+focus restoration. Shared confirmation, toast, pending, form-field, empty, and processing states
+must be reused instead of creating route-local versions. Domain-specific evidence, score, diff,
+timeline, and editor components remain local until at least two routes share the same behavior and
+data contract.
+
 ## Authentication and authorization
 
 - `src/proxy.ts` protects dashboard navigation.
@@ -110,6 +123,35 @@ the canonical document; direct canvas edits pass through the parser and ID recon
 server returns the authoritative document and Markdown. The `revision` column provides optimistic
 concurrency, and Builder publication reads the owned persisted draft at that exact revision before
 creating an immutable Resume version. Legacy checker clients may still publish Markdown directly.
+Canonical section, entry, and bullet IDs are projected into Tiptap node attributes. Canvas saves send
+a bounded, validated identity snapshot so the server can restore those IDs before reconciling parsed
+Markdown; generated editor-only IDs are never derived from array indexes. Selection, caret offsets,
+active inspector, and bounded structural history live in the Builder reducer. Tiptap retains text
+history, while section insertion, removal, visibility, and movement restore complete editor snapshots.
+Each structural snapshot records the current Tiptap undo depth, so undo and redo cross text and
+structure boundaries in user-visible order. Authoritative server hydration is excluded from Tiptap
+history, and the selection engine is the sole owner of the active Inspector context.
+Server hydration preserves the live selection and scroll position, and export/semantic preview waits
+for the authoritative draft whenever canvas Markdown has not yet been reconciled.
+Autosave uses one immutable in-flight snapshot and one replaceable pending snapshot. Every snapshot
+includes canonical JSON, Markdown, source, editor identities, presentation, hidden sections, title,
+role, and active variant so content from different generations cannot be mixed. A bounded retry is
+allowed only for network failures, 408, 425, 429, and retryable 5xx responses; identical replayed
+writes return the current server draft without incrementing its revision. Revision conflicts pause
+autosave until the user reviews differences, reloads the latest draft, saves the local work as a
+variant copy, or retries explicitly. Discard and variant restore use the same revision precondition.
+When a new Base Resume version makes the stored draft stale, the API withholds that draft's content
+but still returns its numeric `revision` as an opaque compare-and-swap precondition. This lets the
+client replace or discard the stale row without reading old Resume data. Hidden-section payloads are
+validated as a bounded whole and rejected when malformed or oversized; they are never truncated.
+Application-linked variant restore reads the current Builder revision before posting, so an
+intervening edit produces a conflict instead of being overwritten. Variant creation and update do
+not activate drafts implicitly. Explicit activation requires `expectedDraftRevision`, verifies the
+current Base version, and advances the draft revision with the same compare-and-swap boundary.
+The Builder flushes on reconnect, hidden-tab transitions, and `pagehide` where the browser permits.
+`sessionStorage` contains only allowlisted editing context (opaque IDs, caret offsets, panel modes,
+zoom, and scroll); Resume text, canonical JSON, hidden sections, titles, and job context remain out of
+browser storage. The complete Builder surface is marked private for session-replay tooling.
 The ATS-safe layout action changes only deterministic presentation settings and section order. The
 90+ indicator projects the existing recommendation deltas with an overlap warning; it never changes
 the fixed scoring methodology or invents candidate evidence.
@@ -162,6 +204,46 @@ intelligence methodology.
 Applications own company, role, job description, status, generated kit and interview preparation.
 The checker accepts an application ID only after an ownership-scoped lookup. Tailored drafts and
 variants retain their Base Resume version so comparisons are reproducible.
+
+`src/lib/job-profile.ts` owns the canonical job-only interpretation used before Resume comparison.
+Text, PDF, DOCX, and public HTTPS job pages enter through `/api/job-tailoring/understand`; document
+inputs reuse the secure Resume parser and URL input reuses outbound SSRF protection with bounded
+redirects and response bytes. The user reviews the extracted target, skills, responsibilities, and
+qualifications before confirmation. Confirmed Job Profiles are stored under
+`applications.metadata.jobProfile` with a source fingerprint, so any company, role, location, or JD
+change makes the prior confirmation stale. Application Intelligence consumes this profile and adds
+candidate evidence; it does not create a second job schema. The legacy `/dashboard/resume` page is a
+compatibility redirect into this Applications journey.
+
+`src/lib/resume-job-intelligence.ts` owns the evidence-backed comparison. Resume evidence determines
+the ATS and visible match. The latest Unified Career Profile can add connected proof from GitHub,
+LinkedIn, analyzed Portfolio, and Project Library records, but that proof remains `hidden` until the
+Resume contains a defensible claim. Requirement results always distinguish visible, hidden, weak, and
+missing evidence and include confidence, source references, an honest next action, and bounded
+estimated impact. Application Intelligence snapshots include the profile version and engine version,
+so stale comparisons are recomputed without introducing another requirement or evidence schema.
+
+`src/lib/resume-tailoring-plan.ts` composes the canonical intelligence recommendation and Resume
+improvement-review contracts into the JT-3 plan. It ranks actionable work by expected impact per unit
+of effort, preserves evidence/conflict gates, bounds the overall potential score to the Job Match
+estimate, and verifies every item before presentation. Application Intelligence schema `1.3` stores
+this review-only plan in its existing JSON snapshot. JT-3 never mutates Resume JSON, creates a variant,
+or applies Builder edits; those actions remain explicit later journey steps.
+
+JT-4 reuses the Builder as an AI review workspace. Before any job-specific change is accepted, the
+server creates or resolves an owned sparse `draft` variant linked to the immutable Base version,
+Application, and current job fingerprint. This technical review draft protects both the Base Resume
+and general Builder draft; the later variant sprint owns user-facing naming, promotion, and readiness.
+The Builder accepts only server-resolved Application, snapshot, recommendation, and variant IDs. It
+must reject stale fingerprints, Base versions, plans, and variants before mutation.
+
+The review UI composes `ResumeTailoringPlanItem`, `ResumeImprovementSuggestion`, the existing word diff,
+canonical Builder targeting, AI feedback, Application events, and deterministic re-analysis. It does
+not introduce another recommendation or review schema. Accept/edit is complete only after optimistic
+draft persistence succeeds and the saved draft is analyzed again. Rejected decisions use bounded
+`reason_code` values; skip maps to the existing `ignored` feedback outcome. Application review events
+use idempotency keys. Measured Resume Quality and Job Fit remain separate from projected plan impact,
+and no accepted wording updates Career evidence until the existing Resume lifecycle finalizes it.
 
 ## LinkedIn intelligence
 
@@ -273,6 +355,12 @@ orchestrator provides:
 Agent names such as `resume`, `github` and `career` are routing personas and telemetry dimensions.
 They are not autonomous collaborating processes. Add a coordinated agent runtime only after a
 specific workflow requires multiple independent decisions.
+
+Repeated AI workflows follow [the Loop Engineering policy](../.ai/LOOP_ENGINEERING.md). A workflow
+must prove an objective verifier, bounded cost, idempotent retries, external state, and explicit stop
+conditions before it becomes a runtime loop. Domain loops reuse the shared orchestrator and canonical
+models; they do not introduce a universal second loop engine. User-owned career data remains
+approval-gated, and high-risk mutations stay deterministic and human-controlled.
 
 ## Observability and privacy
 

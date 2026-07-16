@@ -1,5 +1,5 @@
 import type { EvidenceClaimStatus, EvidenceSourceStatus } from "./career-evidence";
-import type { ProfileSource } from "./profile-sync";
+import type { ProfileSource, UnifiedCareerProfile } from "./profile-sync";
 import type { CanonicalResumeDocument } from "./resume-foundation";
 import type { IntelligenceRecommendation } from "./resume-intelligence-types";
 
@@ -40,6 +40,31 @@ export type ResumeImprovementPlan = {
   items: ResumeImprovementPlanItem[];
   summary: Record<ResumeImprovementPlanStatus, number>;
 };
+
+export function buildResumeBuilderEvidenceContext(
+  profileVersionId: string,
+  profile: UnifiedCareerProfile,
+): ResumeBuilderEvidenceContext {
+  return {
+    profileVersionId,
+    resumeVersionId: profile.baseResume.versionId,
+    claims: profile.evidenceGraph.claims.slice(0, 100).map((claim) => ({
+      id: claim.id,
+      kind: claim.kind,
+      claim: claim.claim.slice(0, 200),
+      status: claim.status,
+      confidence: claim.confidence,
+      explanation: claim.explanation.slice(0, 500),
+      nextAction: claim.nextAction?.slice(0, 500) ?? null,
+      sources: claim.sources.map((source) => ({
+        source: source.source,
+        status: source.status,
+        summary: source.summary.slice(0, 300),
+        evidence: source.evidence.slice(0, 3).map((item) => item.slice(0, 300)),
+      })),
+    })),
+  };
+}
 
 export function buildResumeImprovementPlan(input: {
   document: CanonicalResumeDocument;
@@ -93,6 +118,18 @@ function findRecommendationEvidence(
 
   const normalizedValue = normalize(value);
   const quote = normalize(target?.quote ?? "");
+  const factorSkill = recommendation.factorIds
+    .map((factor) => factor.match(/^job_skill_(?:placement|gap|hidden):(.+)$/)?.[1] ?? "")
+    .find(Boolean);
+  if (factorSkill) {
+    const expected = normalize(factorSkill.replaceAll("-", " "));
+    const factorEvidence = claims.filter((claim) => {
+      if (claim.kind !== "skill") return false;
+      const name = normalize(claim.claim);
+      return name === expected || name.includes(expected) || expected.includes(name);
+    });
+    if (factorEvidence.length) return factorEvidence.slice(0, 4);
+  }
   const direct = claims.filter((claim) => {
     if (expectedKind && claim.kind !== expectedKind) return false;
     const name = normalize(claim.claim);

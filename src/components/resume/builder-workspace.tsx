@@ -1,18 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
+import { ConfirmationDialog, Dialog } from "@/components/ui/dialog";
+import { ProcessingState } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/form";
 import {
   AlignCenter,
   AlignLeft,
   AlignRight,
   Archive,
+  ArrowLeft,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   CircleAlert,
   Copy,
   Download,
@@ -30,26 +30,31 @@ import {
   Pencil,
   Plus,
   Printer,
+  Redo2,
   RefreshCw,
   RotateCcw,
   Save,
   ScanSearch,
+  Search,
   Settings2,
   ShieldCheck,
   Sparkles,
   Trash2,
   Undo2,
+  UserRound,
+  WifiOff,
+  X,
 } from "lucide-react";
-import { DocumentEditor, type DocumentFocusRequest, type DocumentPageMetrics, type EditorAiPreset } from "./document-editor";
+import { DocumentEditor, type DocumentEditorChange, type DocumentEditorCommand, type DocumentEditorHistoryState, type DocumentFocusRequest, type DocumentPageMetrics, type EditorAiPreset } from "./document-editor";
 import { ResumeTemplatePreview } from "./resume-template-preview";
-import { ResumeImprovementStudio } from "./resume-improvement-studio";
+import { ResumeImprovementStudio, type ResumeImprovementReviewDecision } from "./resume-improvement-studio";
 import { StructuredContentPanel, type StructuredContentSection } from "./structured-content-panel";
 import { RoleDiscoveryPanel } from "./role-discovery-panel";
 import { ResumeTailoringQueue } from "./resume-tailoring-queue";
 import { DEFAULT_BUILDER_SETTINGS, RESUME_TEMPLATES, getResumeTemplate, normalizeBuilderSettings, type ResumeBuilderSettings } from "@/lib/resume-templates";
 import { builderDocumentToMarkdown } from "@/lib/resume-builder-document";
 import { buildResumeTemplateModel, type ResumeTemplateModel } from "@/lib/resume-template-model";
-import { atsSafeBuilderSettings, estimateScorePath, evaluateAtsFormat, orderResumeSectionsForAts } from "@/lib/resume-builder-quality";
+import { atsSafeBuilderSettings, buildResumeDocumentQualityMarkers, estimateScorePath, evaluateAtsFormat, orderResumeSectionsForAts } from "@/lib/resume-builder-quality";
 import { joinResumeMarkdown, resumeVariantFreshnessMessages, splitResumeMarkdown, type ResumeMarkdownSection, type ResumeVariantFreshness, type ResumeVariantRebaseChoice, type ResumeVariantRebaseConflict } from "@/lib/resume-variants";
 import {
   applyResumeImprovementSuggestion,
@@ -59,48 +64,26 @@ import {
   selectResumeImprovementTarget,
   type ResumeImprovementSuggestion,
 } from "@/lib/resume-improvement";
-import { buildResumeImprovementPlan, type ResumeBuilderEvidenceContext, type ResumeImprovementPlan, type ResumeImprovementPlanItem } from "@/lib/resume-improvement-plan";
+import { buildResumeImprovementPlan, type ResumeImprovementPlan, type ResumeImprovementPlanItem } from "@/lib/resume-improvement-plan";
 import type { IntelligenceRecommendation, ResumeIntelligenceReport } from "@/lib/resume-intelligence-types";
 import type { CanonicalResumeDocument } from "@/lib/resume-foundation";
 import type { ResumeExportVerification, ResumeExportVerificationBundle } from "@/lib/resume-export-verification";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import type { BuilderJobTarget } from "@/lib/role-discovery-contract";
 import type { JobMatchIntelligence } from "@/lib/resume-job-intelligence";
-
-type Variant = {
-  id: string;
-  name: string;
-  type: string;
-  targetRole: string | null;
-  company: string | null;
-  baseVersionId: string;
-  applicationId: string | null;
-  status: string;
-  resumeQualityScore: number | null;
-  jobFitScore: number | null;
-  exportCertified: boolean;
-  verified90Plus: boolean;
-  freshness: ResumeVariantFreshness;
-  updatedAt: string;
-};
-type Version = { id: string; versionNumber: number; creationReason: string; createdAt: string; readyAt: string | null; contentHash: string };
-type BuilderState = {
-  baseResumeId: string;
-  baseVersionId: string;
-  baseVersionNumber: number;
-  baseMarkdown: string;
-  baseDocument: CanonicalResumeDocument;
-  baseContentHash: string;
-  draft: { id: string; title: string; markdown: string; document: CanonicalResumeDocument; settings: ResumeBuilderSettings; hiddenSections: Record<string, string>; revision: number; activeVariantId: string | null; targetRole: string | null; updatedAt: string } | null;
-  staleDraft: boolean;
-  variants: Variant[];
-  versions: Version[];
-  profileSuggestions: { id: string; status: "pending" | "approved" | "rejected"; whatChanged: string; why: string; expectedImprovement: string; confidence: number }[];
-  evidenceContext: ResumeBuilderEvidenceContext | null;
-  jobTargets: BuilderJobTarget[];
-  revision: number;
-  targetRole: string | null;
-};
+import { MAX_RESUME_BUILDER_HIDDEN_SECTIONS, resolveResumeBuilderJourneyRecommendation, type ResumeBuilderDraft, type ResumeBuilderIdentitySection, type ResumeBuilderIdentitySnapshot, type ResumeBuilderJourneyContext, type ResumeBuilderProfileSuggestionSummary, type ResumeBuilderState, type ResumeBuilderVersionSummary as Version, type ResumeVariantSummary as Variant } from "@/lib/resume-builder-contract";
+import { createResumeBuilderEditorState, createResumeBuilderTransaction, resumeBuilderEditorReducer, shouldRedoBuilderStructure, shouldUndoBuilderStructure, type ResumeBuilderCommand, type ResumeBuilderContentReason, type ResumeBuilderInspector, type ResumeBuilderSelection } from "@/lib/resume-builder-state";
+import { createResumeEditorIdentitySnapshot } from "@/lib/resume-editor-doc";
+import {
+  isResumeBuilderDraftDirtyState,
+  parseResumeBuilderRecoveryContext,
+  resumeBuilderRetryDelayMs,
+  shouldRetryResumeBuilderSave,
+  summarizeResumeBuilderConflict,
+  type ResumeBuilderRecoveryContext,
+  type ResumeBuilderSaveState,
+} from "@/lib/resume-builder-autosave";
+import { summarizeTailoringReview, type TailoringReviewDecision, type TailoringReviewProgress } from "@/lib/application-tailoring-review-contract";
 
 type BuilderAnalysis = Pick<ResumeIntelligenceReport, "overallScore" | "categoryScores" | "sectionScores" | "recommendations"> & {
   confidence: number;
@@ -109,8 +92,29 @@ type BuilderAnalysis = Pick<ResumeIntelligenceReport, "overallScore" | "category
   tailoringRecommendations?: IntelligenceRecommendation[];
 };
 
-type ApiEnvelope<T> = { data?: T; detail?: string; error?: string };
-type SavedBuilderDraft = { id: string; title: string; markdown: string; document: CanonicalResumeDocument; settings: ResumeBuilderSettings; hiddenSections: Record<string, string>; revision: number; activeVariantId: string | null; targetRole: string | null; updatedAt: string };
+type ApiEnvelope<T> = { data?: T; detail?: string; error?: string; code?: string; retryable?: boolean; status?: number };
+type DraftSaveSnapshot = {
+  generation: number;
+  fingerprint: string;
+  source: "document" | "markdown";
+  baseVersionId: string;
+  title: string;
+  markdown: string;
+  document: CanonicalResumeDocument;
+  identitySnapshot: ResumeBuilderIdentitySnapshot;
+  expectedRevision: number;
+  activeVariantId: string | null;
+  targetRole: string;
+  settings: ResumeBuilderSettings;
+  hiddenSections: Record<string, string>;
+};
+type BuilderDraftConflict = {
+  local: DraftSaveSnapshot;
+  remoteState: ResumeBuilderState | null;
+  loading: boolean;
+  loadError: string | null;
+};
+type DraftSaveFailure = Error & { code: string; status: number | null; retryable: boolean };
 type AppliedImprovementSnapshot = {
   document: CanonicalResumeDocument;
   markdown: string;
@@ -123,13 +127,50 @@ type AppliedImprovementSnapshot = {
   docxScore: number | null;
 };
 
+type BuilderMarkdownSection = ResumeMarkdownSection & { id: string; itemIds: string[] };
+type HiddenSectionPayload = { version: "1.0"; markdown: string; identity: ResumeBuilderIdentitySection };
+
+function encodeHiddenSection(markdown: string, identity: ResumeBuilderIdentitySection): string {
+  return JSON.stringify({ version: "1.0", markdown, identity } satisfies HiddenSectionPayload);
+}
+
+function decodeHiddenSection(value: string, fallbackId: string): HiddenSectionPayload {
+  try {
+    const parsed = JSON.parse(value) as Partial<HiddenSectionPayload>;
+    if (parsed.version === "1.0" && typeof parsed.markdown === "string" && parsed.identity && typeof parsed.identity.id === "string" && Array.isArray(parsed.identity.itemIds)) {
+      return { version: "1.0", markdown: parsed.markdown, identity: parsed.identity };
+    }
+  } catch {
+    // Older drafts stored the section Markdown directly.
+  }
+  return {
+    version: "1.0",
+    markdown: value,
+    identity: { id: fallbackId, heading: value.match(/^##\s+(.+)$/m)?.[1] ?? "Section", itemIds: [] },
+  };
+}
+
 function scoreLabel(score: number | null): string {
   return score == null ? "score unavailable" : `${Math.round(score)}/100`;
+}
+
+function resumeSectionStatus(section: ResumeMarkdownSection): { label: string; tone: string } {
+  const content = section.markdown
+    .replace(/^##\s+.+$/m, "")
+    .replace(/[#*_`>|-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!content || /^add details here\.?$/i.test(content)) return { label: "Empty", tone: "text-danger-light" };
+  if (content.length < 80) return { label: "Needs detail", tone: "text-warning-light" };
+  return { label: "Ready", tone: "text-success-light" };
 }
 
 function draftFingerprint(input: {
   baseVersionId: string;
   markdown: string;
+  document: CanonicalResumeDocument;
+  identitySnapshot: ResumeBuilderIdentitySnapshot;
+  source: "document" | "markdown";
   settings: ResumeBuilderSettings;
   hiddenSections: Record<string, string>;
   title: string;
@@ -137,6 +178,22 @@ function draftFingerprint(input: {
   activeVariantId: string | null;
 }): string {
   return JSON.stringify(input);
+}
+
+function draftSaveFailure(message: string, code: string, status: number | null, retryable = false): DraftSaveFailure {
+  return Object.assign(new Error(message), { code, status, retryable });
+}
+
+function isDraftSaveFailure(error: unknown): error is DraftSaveFailure {
+  return error instanceof Error && "code" in error && "status" in error && "retryable" in error;
+}
+
+function wait(delayMs: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, delayMs));
+}
+
+function builderRecoveryKey(baseResumeId: string): string {
+  return `talentlaunch.builder.context.${baseResumeId}`;
 }
 
 function jobTargetIdForVariant(variant: Variant | undefined, targets: BuilderJobTarget[]): string | null {
@@ -173,8 +230,8 @@ const AI_PRESETS: EditorAiPreset[] = [
 ];
 
 const INSPECTOR_PANELS = [
+  { id: "document", label: "Document", icon: FileText },
   { id: "review", label: "Review", icon: Gauge },
-  { id: "content", label: "Content", icon: FileText },
   { id: "design", label: "Design", icon: Settings2 },
   { id: "ai", label: "AI", icon: Sparkles },
   { id: "versions", label: "Versions", icon: History },
@@ -183,10 +240,10 @@ const INSPECTOR_PANELS = [
 const MOBILE_SURFACES = [
   { id: "outline", label: "Outline", icon: GripVertical },
   { id: "document", label: "Resume", icon: FileText },
-  { id: "tools", label: "Tools", icon: Settings2 },
+  { id: "tools", label: "Inspector", icon: Settings2 },
 ] as const;
 
-export function BuilderWorkspace({ initialState, canAi, canExport, focusedVariantId = null }: { initialState: BuilderState; canAi: boolean; canExport: boolean; focusedVariantId?: string | null }) {
+export function BuilderWorkspace({ initialState, canAi, canExport, focusedVariantId = null, journeyContext = null }: { initialState: ResumeBuilderState; canAi: boolean; canExport: boolean; focusedVariantId?: string | null; journeyContext?: ResumeBuilderJourneyContext | null }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const initialActiveVariantId = initialState.draft?.activeVariantId ?? null;
   const initialActiveVariant = initialState.variants.find((variant) => variant.id === initialActiveVariantId);
@@ -194,27 +251,40 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   const [baseVersionId, setBaseVersionId] = useState(initialState.baseVersionId);
   const [baseVersionNumber, setBaseVersionNumber] = useState(initialState.baseVersionNumber);
   const [baseMarkdown, setBaseMarkdown] = useState(initialState.baseMarkdown);
-  const [markdown, setMarkdown] = useState(initialState.draft?.markdown ?? initialState.baseMarkdown);
-  const [resumeDocument, setResumeDocument] = useState(initialState.draft?.document ?? initialState.baseDocument);
-  const [settings, setSettings] = useState(() => normalizeBuilderSettings(initialState.draft?.settings ?? DEFAULT_BUILDER_SETTINGS));
-  const [hiddenSections, setHiddenSections] = useState<Record<string, string>>(initialState.draft?.hiddenSections ?? {});
-  const [title, setTitle] = useState(initialState.draft?.title ?? "Master Resume Draft");
+  const [baseDocument, setBaseDocument] = useState(initialState.baseDocument);
+  const [builderState, dispatchBuilder] = useReducer(
+    resumeBuilderEditorReducer,
+    initialState,
+    (state) => {
+      const editorState = createResumeBuilderEditorState(state);
+      return focusedVariantId
+        ? { ...editorState, selection: { ...editorState.selection, activeInspector: "versions" as const } }
+        : editorState;
+    },
+  );
+  const { markdown, document: resumeDocument, settings, hiddenSections, title, targetRole, activeVariantId, contentSource, identitySnapshot, selection, structuralHistory } = builderState;
+  const activePanel = selection.activeInspector;
+  const dispatchTransaction = useCallback((command: ResumeBuilderCommand) => {
+    dispatchBuilder(createResumeBuilderTransaction(command));
+  }, []);
+  const setSettings = useCallback((next: ResumeBuilderSettings) => dispatchTransaction({ type: "UPDATE_SETTINGS", settings: next }), [dispatchTransaction]);
+  const setTitle = useCallback((next: string) => dispatchTransaction({ type: "UPDATE_TITLE", title: next }), [dispatchTransaction]);
+  const setTargetRole = useCallback((next: string) => dispatchTransaction({ type: "UPDATE_TARGET_ROLE", targetRole: next }), [dispatchTransaction]);
+  const setActiveVariantId = useCallback((next: string | null) => dispatchTransaction({ type: "SELECT_VARIANT", variantId: next }), [dispatchTransaction]);
   const [variants, setVariants] = useState(initialState.variants);
   const [versions, setVersions] = useState(initialState.versions);
-  const [activePanel, setActivePanel] = useState<"review" | "content" | "design" | "ai" | "versions">(focusedVariantId ? "versions" : "review");
   const [contentSection, setContentSection] = useState<StructuredContentSection>("basics");
   const [versionView, setVersionView] = useState<"variants" | "history">("variants");
   const [editorRevision, setEditorRevision] = useState(0);
   const [draftRevision, setDraftRevision] = useState(initialState.revision);
   const [draftId, setDraftId] = useState(initialState.draft?.id ?? null);
-  const [saveState, setSaveState] = useState<"saved" | "saving" | "unsaved" | "error">("saved");
+  const [saveState, setSaveState] = useState<ResumeBuilderSaveState>("saved");
   const [message, setMessage] = useState(initialState.staleDraft ? "A draft from an older Base Resume was not reopened." : "");
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [addSection, setAddSection] = useState("Summary");
   const [draggedSection, setDraggedSection] = useState<string | null>(null);
   const [aiPreset, setAiPreset] = useState<EditorAiPreset>(AI_PRESETS[1]);
   const [zoom, setZoom] = useState<"fit" | "100">("fit");
-  const [canvasView, setCanvasView] = useState<"preview" | "edit">("preview");
+  const [canvasView, setCanvasView] = useState<"preview" | "edit">("edit");
   const [variantName, setVariantName] = useState("Role-specific Resume");
   const [variantType, setVariantType] = useState("custom");
   const [variantDetail, setVariantDetail] = useState<Record<string, unknown> | null>(null);
@@ -228,42 +298,114 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   const [exportVerification, setExportVerification] = useState<{ fingerprint: string; data: ResumeExportVerificationBundle } | null>(null);
   const [exportVerificationState, setExportVerificationState] = useState<"idle" | "verifying" | "ready" | "error">("idle");
   const [selectedRecommendation, setSelectedRecommendation] = useState<IntelligenceRecommendation | null>(null);
+  const [journeyDismissed, setJourneyDismissed] = useState(false);
+  const [tailoringDecisions, setTailoringDecisions] = useState<TailoringReviewDecision[]>(journeyContext?.tailoring?.decisions ?? []);
+  const [activeTailoringRecommendationId, setActiveTailoringRecommendationId] = useState(journeyContext?.tailoring ? journeyContext.recommendation.recommendationId : null);
   const [lastAppliedImprovement, setLastAppliedImprovement] = useState<AppliedImprovementSnapshot | null>(null);
   const [focusRequest, setFocusRequest] = useState<DocumentFocusRequest | null>(null);
-  const [targetRole, setTargetRole] = useState(initialState.targetRole ?? initialState.baseDocument.basics.headline ?? "");
-  const [activeVariantId, setActiveVariantId] = useState<string | null>(initialActiveVariantId);
   const [activeJobTargetId, setActiveJobTargetId] = useState<string | null>(initialJobTargetId);
   const [lastSavedAt, setLastSavedAt] = useState(initialState.draft?.updatedAt ?? null);
-  const [contentSource, setContentSource] = useState<"document" | "markdown">("document");
+  const [editorCommand, setEditorCommand] = useState<DocumentEditorCommand | null>(null);
+  const [editorHistory, setEditorHistory] = useState<DocumentEditorHistoryState>({ canUndo: false, canRedo: false, undoDepth: 0, redoDepth: 0 });
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [isOnline, setIsOnline] = useState(true);
+  const [draftConflict, setDraftConflict] = useState<BuilderDraftConflict | null>(null);
+  const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
+  const [conflictAction, setConflictAction] = useState<"reload" | "copy" | "retry" | null>(null);
   const [confirmAction, setConfirmAction] = useState<{ title: string; description: string; label: string; run: () => void } | null>(null);
   const [textAction, setTextAction] = useState<{ title: string; label: string; value: string; apply: (value: string) => void } | null>(null);
-  const saveQueue = useRef<Promise<void>>(Promise.resolve());
-  const latestSave = useRef(draftFingerprint({ baseVersionId, markdown, settings, hiddenSections, title, targetRole, activeVariantId }));
+  const pendingSaveRef = useRef<DraftSaveSnapshot | null>(null);
+  const activeSaveRef = useRef<Promise<void> | null>(null);
+  const autosavePausedRef = useRef(false);
+  const isOnlineRef = useRef(true);
+  const builderStateRef = useRef(builderState);
+  const baseVersionIdRef = useRef(baseVersionId);
+  const savedJustNowTimerRef = useRef(0);
+  const recoveryFrameRef = useRef(0);
+  const recoveryRestoreFrameRef = useRef(0);
+  const recoveryRestoredRef = useRef(false);
+  const canvasScrollRef = useRef({ top: 0, left: 0 });
+  const latestSave = useRef(draftFingerprint({ baseVersionId, markdown, document: resumeDocument, identitySnapshot, source: contentSource, settings, hiddenSections, title, targetRole, activeVariantId }));
+  const observedFingerprintRef = useRef(latestSave.current);
+  const currentGenerationRef = useRef(0);
+  const acknowledgedGenerationRef = useRef(0);
   const draftRevisionRef = useRef(draftRevision);
   const draftIdRef = useRef(draftId);
   const resumeDocumentRef = useRef(resumeDocument);
-  const contentSourceRef = useRef<"document" | "markdown">("document");
+  const identitySnapshotRef = useRef(identitySnapshot);
   const saveStateRef = useRef(saveState);
+  const updateSaveState = useCallback((next: ResumeBuilderSaveState) => {
+    saveStateRef.current = next;
+    setSaveState(next);
+  }, []);
   const autoVerifyAfterAnalysisRef = useRef<"accepted_change" | "undo" | null>(null);
   const settingsRef = useRef(settings);
   const targetRoleRef = useRef(targetRole);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const queueDraftSaveRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const focusedVariantHandledRef = useRef(false);
-  const workingFingerprint = useMemo(() => draftFingerprint({ baseVersionId, markdown, settings, hiddenSections, title, targetRole, activeVariantId }), [activeVariantId, baseVersionId, hiddenSections, markdown, settings, targetRole, title]);
+  const journeyHandledRef = useRef(false);
+  const recoveryContextRef = useRef<Omit<ResumeBuilderRecoveryContext, "version" | "documentId" | "savedAt">>({
+    selection,
+    mobileSurface,
+    contentSection,
+    versionView,
+    canvasView,
+    zoom,
+    canvasScrollTop: 0,
+    canvasScrollLeft: 0,
+  });
+  const workingFingerprint = useMemo(() => draftFingerprint({ baseVersionId, markdown, document: resumeDocument, identitySnapshot, source: contentSource, settings, hiddenSections, title, targetRole, activeVariantId }), [activeVariantId, baseVersionId, contentSource, hiddenSections, identitySnapshot, markdown, resumeDocument, settings, targetRole, title]);
   const workingFingerprintRef = useRef(workingFingerprint);
   const sections = useMemo(() => splitResumeMarkdown(markdown).sections, [markdown]);
+  const editorSections = useMemo<BuilderMarkdownSection[]>(() => sections.map((section, index) => ({
+    ...section,
+    id: identitySnapshot.sections[index]?.id ?? `section:${section.key}`,
+    itemIds: identitySnapshot.sections[index]?.itemIds ?? [],
+  })), [identitySnapshot.sections, sections]);
+  const visibleSections = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return editorSections;
+    return editorSections.filter((section) => section.markdown.toLowerCase().includes(query));
+  }, [editorSections, searchQuery]);
+  const selectedSection = useMemo(() => editorSections.find((section) => section.id === selection.sectionId) ?? null, [editorSections, selection.sectionId]);
   const wordCount = useMemo(() => markdown.replace(/[#*_`>|-]/g, " ").trim().split(/\s+/).filter(Boolean).length, [markdown]);
-  const hasDraftChanges = saveState !== "saved";
+  const hasDraftChanges = isResumeBuilderDraftDirtyState(saveState);
   const allRecommendations = useMemo(() => analysis
     ? [...analysis.recommendations, ...(analysis.tailoringRecommendations ?? [])]
     : [], [analysis]);
+  const tailoringProgress = useMemo(() => journeyContext?.tailoring
+    ? summarizeTailoringReview(journeyContext.tailoring.plan, tailoringDecisions)
+    : null, [journeyContext, tailoringDecisions]);
+  const activeTailoringItem = useMemo(() => {
+    if (!journeyContext?.tailoring || !tailoringProgress) return null;
+    const decided = new Set(tailoringDecisions.map((decision) => decision.recommendationId));
+    const requested = journeyContext.tailoring.plan.items.find((item) => item.recommendation.recommendationId === activeTailoringRecommendationId);
+    return requested && !decided.has(requested.recommendation.recommendationId) ? requested : tailoringProgress.nextItem;
+  }, [activeTailoringRecommendationId, journeyContext, tailoringDecisions, tailoringProgress]);
+  const activeJourneyContext = useMemo(() => journeyContext && activeTailoringItem
+    ? { ...journeyContext, recommendation: activeTailoringItem.recommendation }
+    : journeyContext, [activeTailoringItem, journeyContext]);
+  const journeyVersionMismatch = Boolean(activeJourneyContext?.baseVersionId && activeJourneyContext.baseVersionId !== baseVersionId);
+  const journeyRecommendation = useMemo(
+    () => activeJourneyContext && !journeyVersionMismatch && (!tailoringProgress || tailoringProgress.remaining > 0)
+      ? resolveResumeBuilderJourneyRecommendation(activeJourneyContext, allRecommendations)
+      : null,
+    [activeJourneyContext, allRecommendations, journeyVersionMismatch, tailoringProgress],
+  );
   const improvementPlan = useMemo(() => analysis ? buildResumeImprovementPlan({
     document: resumeDocument,
     recommendations: allRecommendations,
     evidenceContext: initialState.evidenceContext?.resumeVersionId === baseVersionId ? initialState.evidenceContext : null,
   }) : null, [allRecommendations, analysis, baseVersionId, initialState.evidenceContext, resumeDocument]);
+  const documentQualityMarkers = useMemo(() => buildResumeDocumentQualityMarkers(analysis), [analysis]);
   const activeJobTarget = useMemo(() => initialState.jobTargets.find((target) => target.id === activeJobTargetId) ?? null, [activeJobTargetId, initialState.jobTargets]);
   const jobDescription = activeJobTarget?.jobDescription ?? "";
+  const hasPendingDraftWork = useCallback(() => workingFingerprintRef.current !== latestSave.current
+    || Boolean(pendingSaveRef.current)
+    || Boolean(activeSaveRef.current), []);
+  const hasPendingChanges = hasPendingDraftWork();
 
   useEffect(() => {
     if (!focusedVariantId || focusedVariantHandledRef.current) return;
@@ -279,18 +421,171 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   }, [authenticatedFetch, focusedVariantId]);
 
   useEffect(() => {
-    saveStateRef.current = saveState;
-  }, [saveState]);
+    if (!activeJourneyContext?.targetRole || targetRole.trim()) return;
+    setTargetRole(activeJourneyContext.targetRole);
+  }, [activeJourneyContext, setTargetRole, targetRole]);
+
+  useEffect(() => {
+    journeyHandledRef.current = false;
+  }, [activeJourneyContext?.recommendation.recommendationId]);
+
+  useEffect(() => {
+    if (journeyDismissed || journeyHandledRef.current || journeyVersionMismatch || !journeyRecommendation) return;
+    const target = selectResumeImprovementTarget(markdown, journeyRecommendation, improvementKindForRecommendation(journeyRecommendation), resumeDocument);
+    const focus = buildResumeImprovementFocusTarget(resumeDocument, target);
+    const frame = window.requestAnimationFrame(() => {
+      journeyHandledRef.current = true;
+      if (focus) setFocusRequest((current) => ({ id: (current?.id ?? 0) + 1, ...focus }));
+      setSelectedRecommendation(journeyRecommendation);
+      setCanvasView("edit");
+      setMobileSurface("document");
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [journeyDismissed, journeyRecommendation, journeyVersionMismatch, markdown, resumeDocument]);
+
+  useEffect(() => {
+    const updateConnection = () => {
+      const online = window.navigator.onLine;
+      const wasOnline = isOnlineRef.current;
+      isOnlineRef.current = online;
+      setIsOnline(online);
+      if (!online) {
+        if (saveStateRef.current !== "conflict") updateSaveState("offline");
+        return;
+      }
+      const dirty = hasPendingDraftWork();
+      if (!wasOnline && dirty && !autosavePausedRef.current) {
+        updateSaveState("sync_pending");
+        void queueDraftSaveRef.current().catch(() => undefined);
+      } else if (!dirty && saveStateRef.current === "offline") {
+        updateSaveState("saved");
+      }
+    };
+    updateConnection();
+    window.addEventListener("online", updateConnection);
+    window.addEventListener("offline", updateConnection);
+    return () => {
+      window.removeEventListener("online", updateConnection);
+      window.removeEventListener("offline", updateConnection);
+    };
+  }, [hasPendingDraftWork, updateSaveState]);
+
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
+
+  useEffect(() => {
+    const handleBuilderShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        setSearchOpen(true);
+      } else if (event.key === "Escape" && searchOpen) {
+        setSearchOpen(false);
+        setSearchQuery("");
+      }
+    };
+    window.addEventListener("keydown", handleBuilderShortcut);
+    return () => window.removeEventListener("keydown", handleBuilderShortcut);
+  }, [searchOpen]);
 
   useEffect(() => {
     workingFingerprintRef.current = workingFingerprint;
+    builderStateRef.current = builderState;
+    baseVersionIdRef.current = baseVersionId;
     settingsRef.current = settings;
     targetRoleRef.current = targetRole;
-  }, [settings, targetRole, workingFingerprint]);
+    identitySnapshotRef.current = identitySnapshot;
+    resumeDocumentRef.current = resumeDocument;
+  }, [baseVersionId, builderState, identitySnapshot, resumeDocument, settings, targetRole, workingFingerprint]);
+
+  const writeRecoveryContext = useCallback(() => {
+    try {
+      const context: ResumeBuilderRecoveryContext = {
+        version: "1.0",
+        documentId: resumeDocument.documentId,
+        ...recoveryContextRef.current,
+        savedAt: new Date().toISOString(),
+      };
+      window.sessionStorage.setItem(builderRecoveryKey(initialState.baseResumeId), JSON.stringify(context));
+    } catch {
+      // Storage may be unavailable in private browsing or a locked-down browser.
+    }
+  }, [initialState.baseResumeId, resumeDocument.documentId]);
+
+  const scheduleRecoveryContextSave = useCallback(() => {
+    window.cancelAnimationFrame(recoveryFrameRef.current);
+    recoveryFrameRef.current = window.requestAnimationFrame(writeRecoveryContext);
+  }, [writeRecoveryContext]);
+
+  useEffect(() => {
+    if (recoveryRestoredRef.current) return;
+    recoveryRestoredRef.current = true;
+    let recovered: ResumeBuilderRecoveryContext | null = null;
+    try {
+      const key = builderRecoveryKey(initialState.baseResumeId);
+      recovered = parseResumeBuilderRecoveryContext(window.sessionStorage.getItem(key), resumeDocument.documentId);
+      if (!recovered) window.sessionStorage.removeItem(key);
+    } catch {
+      return;
+    }
+    if (!recovered) return;
+    const context = recovered;
+    recoveryContextRef.current = {
+      selection: context.selection,
+      mobileSurface: context.mobileSurface,
+      contentSection: context.contentSection,
+      versionView: context.versionView,
+      canvasView: context.canvasView,
+      zoom: context.zoom,
+      canvasScrollTop: context.canvasScrollTop,
+      canvasScrollLeft: context.canvasScrollLeft,
+    };
+    canvasScrollRef.current = { top: context.canvasScrollTop, left: context.canvasScrollLeft };
+    recoveryRestoreFrameRef.current = window.requestAnimationFrame(() => {
+      dispatchTransaction({ type: "UPDATE_SELECTION", selection: context.selection });
+      setMobileSurface(context.mobileSurface);
+      setContentSection(context.contentSection);
+      setVersionView(context.versionView);
+      setCanvasView(context.canvasView);
+      setZoom(context.zoom);
+      setEditorRevision((value) => value + 1);
+      recoveryRestoreFrameRef.current = window.requestAnimationFrame(() => {
+        const canvas = document.querySelector<HTMLElement>('[data-testid="builder-resume-canvas"]');
+        if (!canvas) return;
+        canvas.scrollTop = context.canvasScrollTop;
+        canvas.scrollLeft = context.canvasScrollLeft;
+      });
+    });
+    return () => window.cancelAnimationFrame(recoveryRestoreFrameRef.current);
+  }, [dispatchTransaction, initialState.baseResumeId, resumeDocument.documentId]);
+
+  useEffect(() => {
+    recoveryContextRef.current = {
+      selection,
+      mobileSurface,
+      contentSection,
+      versionView,
+      canvasView,
+      zoom,
+      canvasScrollTop: canvasScrollRef.current.top,
+      canvasScrollLeft: canvasScrollRef.current.left,
+    };
+    if (recoveryRestoredRef.current) scheduleRecoveryContextSave();
+  }, [canvasView, contentSection, mobileSurface, scheduleRecoveryContextSave, selection, versionView, zoom]);
+
+  const handleCanvasScroll = useCallback((event: React.UIEvent<HTMLElement>) => {
+    canvasScrollRef.current = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
+    recoveryContextRef.current = {
+      ...recoveryContextRef.current,
+      canvasScrollTop: event.currentTarget.scrollTop,
+      canvasScrollLeft: event.currentTarget.scrollLeft,
+    };
+    scheduleRecoveryContextSave();
+  }, [scheduleRecoveryContextSave]);
 
   useEffect(() => {
     function warnBeforeUnsavedExit(event: BeforeUnloadEvent) {
-      if (saveStateRef.current === "saved") return;
+      if (workingFingerprintRef.current === latestSave.current && !pendingSaveRef.current && !activeSaveRef.current) return;
       event.preventDefault();
       event.returnValue = "";
     }
@@ -298,51 +593,301 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     return () => window.removeEventListener("beforeunload", warnBeforeUnsavedExit);
   }, []);
 
-  const persistDraft = useCallback(async (source: "document" | "markdown") => {
-    const requestFingerprint = draftFingerprint({ baseVersionId, markdown, settings, hiddenSections, title, targetRole, activeVariantId });
-    const response = await authenticatedFetch("/api/v1/resume-builder", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ baseVersionId, title, markdown, document: resumeDocument, source, expectedRevision: draftRevisionRef.current, activeVariantId, targetRole, settings, hiddenSections }),
-    });
-    const payload = await response.json().catch(() => ({})) as ApiEnvelope<SavedBuilderDraft>;
-    if (!response.ok) throw new Error(payload.detail ?? payload.error ?? "Save failed.");
-    if (!payload.data) throw new Error("The draft save returned no canonical document.");
-    draftRevisionRef.current = payload.data.revision;
-    setDraftRevision(payload.data.revision);
-    draftIdRef.current = payload.data.id;
-    setDraftId(payload.data.id);
-    setLastSavedAt(payload.data.updatedAt);
-    if (workingFingerprintRef.current === requestFingerprint) {
-      const authoritativeMarkdown = payload.data.markdown.trim();
-      setMarkdown(authoritativeMarkdown);
-      if (authoritativeMarkdown !== markdown) setEditorRevision((value) => value + 1);
-      setResumeDocument(payload.data.document);
-      resumeDocumentRef.current = payload.data.document;
-      setActiveVariantId(payload.data.activeVariantId);
-      latestSave.current = draftFingerprint({ baseVersionId, markdown: authoritativeMarkdown, settings, hiddenSections, title, targetRole, activeVariantId: payload.data.activeVariantId });
-      workingFingerprintRef.current = latestSave.current;
-    } else {
-      latestSave.current = requestFingerprint;
-    }
-  }, [activeVariantId, authenticatedFetch, baseVersionId, hiddenSections, markdown, resumeDocument, settings, targetRole, title]);
+  useEffect(() => () => {
+    window.clearTimeout(savedJustNowTimerRef.current);
+    window.cancelAnimationFrame(recoveryFrameRef.current);
+    window.cancelAnimationFrame(recoveryRestoreFrameRef.current);
+  }, []);
 
-  const queueDraftSave = useCallback(() => {
-    const source = contentSourceRef.current;
-    const queued = saveQueue.current.then(() => persistDraft(source), () => persistDraft(source));
-    saveQueue.current = queued.then(() => undefined, () => undefined);
-    return queued;
-  }, [persistDraft]);
+  const createSaveSnapshot = useCallback((): DraftSaveSnapshot => {
+    const state = builderStateRef.current;
+    const fingerprint = draftFingerprint({
+      baseVersionId: baseVersionIdRef.current,
+      markdown: state.markdown,
+      document: state.document,
+      identitySnapshot: state.identitySnapshot,
+      source: state.contentSource,
+      settings: state.settings,
+      hiddenSections: state.hiddenSections,
+      title: state.title,
+      targetRole: state.targetRole,
+      activeVariantId: state.activeVariantId,
+    });
+    if (observedFingerprintRef.current !== fingerprint) {
+      observedFingerprintRef.current = fingerprint;
+      currentGenerationRef.current += 1;
+    }
+    return {
+      generation: currentGenerationRef.current,
+      fingerprint,
+      source: state.contentSource,
+      baseVersionId: baseVersionIdRef.current,
+      title: state.title,
+      markdown: state.markdown,
+      document: state.document,
+      identitySnapshot: state.identitySnapshot,
+      expectedRevision: draftRevisionRef.current,
+      activeVariantId: state.activeVariantId,
+      targetRole: state.targetRole,
+      settings: state.settings,
+      hiddenSections: state.hiddenSections,
+    };
+  }, []);
+
+  const fetchLatestBuilderState = useCallback(async (): Promise<ResumeBuilderState> => {
+    const response = await authenticatedFetch("/api/v1/resume-builder");
+    const payload = await response.json().catch(() => ({})) as ApiEnvelope<ResumeBuilderState>;
+    if (!response.ok || !payload.data) throw new Error(payload.detail ?? payload.error ?? "The latest draft could not be loaded.");
+    return payload.data;
+  }, [authenticatedFetch]);
+
+  const presentDraftConflict = useCallback(async (notice: string) => {
+    const local = createSaveSnapshot();
+    pendingSaveRef.current = local;
+    autosavePausedRef.current = true;
+    updateSaveState("conflict");
+    setMessage(notice);
+    setDraftConflict({ local, remoteState: null, loading: true, loadError: null });
+    setConflictDialogOpen(true);
+    try {
+      const remoteState = await fetchLatestBuilderState();
+      setDraftConflict((current) => current
+        ? { ...current, remoteState, loading: false, loadError: null }
+        : { local: createSaveSnapshot(), remoteState, loading: false, loadError: null });
+    } catch (error) {
+      const loadError = error instanceof Error ? error.message : "The latest server draft could not be loaded.";
+      setDraftConflict((current) => current
+        ? { ...current, loading: false, loadError }
+        : { local: createSaveSnapshot(), remoteState: null, loading: false, loadError });
+    }
+  }, [createSaveSnapshot, fetchLatestBuilderState, updateSaveState]);
+
+  const markSavedJustNow = useCallback(() => {
+    window.clearTimeout(savedJustNowTimerRef.current);
+    updateSaveState("saved_just_now");
+    savedJustNowTimerRef.current = window.setTimeout(() => {
+      if (workingFingerprintRef.current === latestSave.current && !pendingSaveRef.current && !activeSaveRef.current && isOnlineRef.current && !autosavePausedRef.current) {
+        updateSaveState("saved");
+      }
+    }, 4_000);
+  }, [updateSaveState]);
+
+  const persistDraft = useCallback(async (snapshot: DraftSaveSnapshot) => {
+    dispatchTransaction({ type: "AUTOSAVE_STARTED" });
+    const request = { ...snapshot, expectedRevision: draftRevisionRef.current };
+    const body = JSON.stringify({
+      baseVersionId: request.baseVersionId,
+      title: request.title,
+      markdown: request.markdown,
+      document: request.document,
+      identitySnapshot: request.identitySnapshot,
+      source: request.source,
+      expectedRevision: request.expectedRevision,
+      activeVariantId: request.activeVariantId,
+      targetRole: request.targetRole,
+      settings: request.settings,
+      hiddenSections: request.hiddenSections,
+    });
+    const keepalive = new TextEncoder().encode(body).byteLength <= 60_000;
+    let saved: ResumeBuilderDraft | null = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (!isOnlineRef.current) throw draftSaveFailure("Your changes are waiting for a connection.", "OFFLINE", null, true);
+      let response: Response;
+      try {
+        response = await authenticatedFetch("/api/v1/resume-builder", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body,
+          keepalive,
+        });
+      } catch (error) {
+        if (!isOnlineRef.current) throw draftSaveFailure("Your changes are waiting for a connection.", "OFFLINE", null, true);
+        if (attempt < 2) {
+          await wait(resumeBuilderRetryDelayMs(attempt));
+          continue;
+        }
+        throw draftSaveFailure(error instanceof Error ? error.message : "The draft could not reach the server.", "NETWORK_ERROR", null, true);
+      }
+      const payload = await response.json().catch(() => ({})) as ApiEnvelope<ResumeBuilderDraft>;
+      if (response.ok && payload.data) {
+        saved = payload.data;
+        break;
+      }
+      const failure = draftSaveFailure(payload.detail ?? payload.error ?? "The draft could not be saved.", payload.code ?? "SAVE_FAILED", response.status, payload.retryable === true);
+      if (response.status === 409) {
+        dispatchTransaction({ type: "CONFLICT_DETECTED" });
+        throw failure;
+      }
+      if (attempt < 2 && shouldRetryResumeBuilderSave(response.status, payload.retryable)) {
+        await wait(resumeBuilderRetryDelayMs(attempt, response.headers.get("Retry-After")));
+        continue;
+      }
+      throw failure;
+    }
+    if (!saved) throw draftSaveFailure("The draft save returned no canonical document.", "SAVE_FAILED", null, true);
+
+    draftRevisionRef.current = saved.revision;
+    setDraftRevision(saved.revision);
+    draftIdRef.current = saved.id;
+    setDraftId(saved.id);
+    setLastSavedAt(saved.updatedAt);
+    acknowledgedGenerationRef.current = Math.max(acknowledgedGenerationRef.current, snapshot.generation);
+    if (currentGenerationRef.current === snapshot.generation && workingFingerprintRef.current === snapshot.fingerprint) {
+      const authoritativeMarkdown = saved.markdown.trim();
+      const authoritativeIdentity = createResumeEditorIdentitySnapshot(authoritativeMarkdown, saved.document, snapshot.identitySnapshot).identity;
+      const authoritativeFingerprint = draftFingerprint({
+        baseVersionId: saved.baseVersionId,
+        markdown: authoritativeMarkdown,
+        document: saved.document,
+        identitySnapshot: authoritativeIdentity,
+        source: "document",
+        settings: saved.settings,
+        hiddenSections: saved.hiddenSections,
+        title: saved.title,
+        targetRole: saved.targetRole ?? "",
+        activeVariantId: saved.activeVariantId,
+      });
+      identitySnapshotRef.current = authoritativeIdentity;
+      resumeDocumentRef.current = saved.document;
+      latestSave.current = authoritativeFingerprint;
+      observedFingerprintRef.current = authoritativeFingerprint;
+      workingFingerprintRef.current = authoritativeFingerprint;
+      builderStateRef.current = {
+        ...builderStateRef.current,
+        markdown: authoritativeMarkdown,
+        document: saved.document,
+        contentSource: "document",
+        settings: saved.settings,
+        hiddenSections: saved.hiddenSections,
+        title: saved.title,
+        targetRole: saved.targetRole ?? "",
+        activeVariantId: saved.activeVariantId,
+        identitySnapshot: authoritativeIdentity,
+      };
+      settingsRef.current = saved.settings;
+      targetRoleRef.current = saved.targetRole ?? "";
+      if (authoritativeFingerprint !== snapshot.fingerprint) setEditorRevision((value) => value + 1);
+      dispatchTransaction({
+        type: "HYDRATE_DRAFT",
+        reason: "save",
+        draft: {
+          markdown: authoritativeMarkdown,
+          document: saved.document,
+          contentSource: "document",
+          settings: saved.settings,
+          hiddenSections: saved.hiddenSections,
+          title: saved.title,
+          targetRole: saved.targetRole ?? "",
+          activeVariantId: saved.activeVariantId,
+          identitySnapshot: authoritativeIdentity,
+        },
+      });
+    } else {
+      latestSave.current = snapshot.fingerprint;
+    }
+    dispatchTransaction({ type: "AUTOSAVE_COMPLETED" });
+  }, [authenticatedFetch, dispatchTransaction]);
+
+  const queueDraftSave = useCallback(async () => {
+    const latest = createSaveSnapshot();
+    if (latest.fingerprint !== latestSave.current) pendingSaveRef.current = latest;
+    if (autosavePausedRef.current) throw draftSaveFailure("Resolve the draft conflict before saving again.", "DRAFT_CONFLICT", 409);
+    if (!isOnlineRef.current) {
+      updateSaveState("offline");
+      throw draftSaveFailure("Your changes are waiting for a connection.", "OFFLINE", null, true);
+    }
+    if (!pendingSaveRef.current && latest.fingerprint === latestSave.current) {
+      acknowledgedGenerationRef.current = currentGenerationRef.current;
+      if (saveStateRef.current !== "saved" && saveStateRef.current !== "saved_just_now") updateSaveState("saved");
+      return;
+    }
+    if (activeSaveRef.current) {
+      await activeSaveRef.current;
+      return;
+    }
+
+    const runner = (async () => {
+      while (pendingSaveRef.current && isOnlineRef.current && !autosavePausedRef.current) {
+        const snapshot = pendingSaveRef.current;
+        pendingSaveRef.current = null;
+        if (snapshot.fingerprint === latestSave.current) {
+          acknowledgedGenerationRef.current = Math.max(acknowledgedGenerationRef.current, snapshot.generation);
+          continue;
+        }
+        updateSaveState("saving");
+        try {
+          await persistDraft(snapshot);
+        } catch (error) {
+          const retained = createSaveSnapshot();
+          pendingSaveRef.current = retained;
+          if (isDraftSaveFailure(error) && error.status === 409) {
+            await presentDraftConflict("This draft changed in another tab. Review both versions before continuing.");
+          } else if (!isOnlineRef.current || (isDraftSaveFailure(error) && error.code === "OFFLINE")) {
+            updateSaveState("offline");
+            setMessage("Editing continues locally in this tab. Your latest changes will sync when the connection returns.");
+          } else {
+            updateSaveState("save_failed");
+            setMessage(error instanceof Error ? error.message : "Autosave failed. Your changes remain in this tab.");
+          }
+          throw error;
+        }
+      }
+      if (workingFingerprintRef.current === latestSave.current
+        && acknowledgedGenerationRef.current === currentGenerationRef.current
+        && !pendingSaveRef.current) markSavedJustNow();
+      else if (!autosavePausedRef.current) updateSaveState(isOnlineRef.current ? "sync_pending" : "offline");
+    })();
+    activeSaveRef.current = runner;
+    try {
+      await runner;
+    } finally {
+      activeSaveRef.current = null;
+    }
+  }, [createSaveSnapshot, markSavedJustNow, persistDraft, presentDraftConflict, updateSaveState]);
+
+  const flushDraftSave = useCallback(async () => {
+    for (let cycle = 0; cycle < 12; cycle += 1) {
+      await queueDraftSave();
+      const latest = createSaveSnapshot();
+      const clean = latest.fingerprint === latestSave.current
+        && !pendingSaveRef.current
+        && !activeSaveRef.current
+        && acknowledgedGenerationRef.current === currentGenerationRef.current;
+      if (clean) return;
+      pendingSaveRef.current = latest;
+    }
+    throw draftSaveFailure("The draft kept changing while it was being saved. Pause editing and retry.", "SAVE_DID_NOT_SETTLE", null);
+  }, [createSaveSnapshot, queueDraftSave]);
 
   useEffect(() => {
-    queueDraftSaveRef.current = queueDraftSave;
-  }, [queueDraftSave]);
+    queueDraftSaveRef.current = flushDraftSave;
+  }, [flushDraftSave]);
+
+  useEffect(() => {
+    const persistAndFlush = () => {
+      writeRecoveryContext();
+      const dirty = workingFingerprintRef.current !== latestSave.current
+        || Boolean(pendingSaveRef.current)
+        || Boolean(activeSaveRef.current);
+      if (!dirty || !isOnlineRef.current || autosavePausedRef.current) return;
+      void queueDraftSaveRef.current().catch(() => undefined);
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") persistAndFlush();
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", persistAndFlush);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", persistAndFlush);
+    };
+  }, [writeRecoveryContext]);
 
   const verifyCurrentExport = useCallback(async (source: "manual" | "accepted_change" | "undo" = "manual") => {
     setExportVerificationState("verifying");
     if (source === "manual") setMessage("");
     try {
-      if (saveStateRef.current !== "saved") await queueDraftSaveRef.current();
+      if (hasPendingDraftWork()) await queueDraftSaveRef.current();
       const fingerprint = workingFingerprintRef.current;
       const response = await authenticatedFetch("/api/v1/resume-builder", {
         method: "POST",
@@ -367,25 +912,32 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
           ? "The suggestion was undone and re-analyzed, but export verification could not complete. Run Verify exports when ready."
           : error instanceof Error ? error.message : "Export verification failed.");
     }
-  }, [authenticatedFetch]);
+  }, [authenticatedFetch, hasPendingDraftWork]);
 
   useEffect(() => {
-    const fingerprint = draftFingerprint({ baseVersionId, markdown, settings, hiddenSections, title, targetRole, activeVariantId });
-    if (fingerprint === latestSave.current) return;
-    setSaveState("unsaved");
-    const timer = window.setTimeout(async () => {
-      setSaveState("saving");
-      try {
-        await queueDraftSave();
-        setSaveState("saved");
-        setMessage("");
-      } catch (error) {
-        setSaveState("error");
-        setMessage(error instanceof Error ? error.message : "Autosave failed.");
-      }
+    const snapshot = createSaveSnapshot();
+    if (snapshot.fingerprint === latestSave.current) {
+      if (!activeSaveRef.current) pendingSaveRef.current = null;
+      acknowledgedGenerationRef.current = currentGenerationRef.current;
+      if (isOnlineRef.current && !autosavePausedRef.current) updateSaveState("saved");
+      return;
+    }
+    pendingSaveRef.current = snapshot;
+    if (autosavePausedRef.current) {
+      setDraftConflict((current) => current ? { ...current, local: snapshot } : current);
+      updateSaveState("conflict");
+      return;
+    }
+    if (!isOnlineRef.current) {
+      updateSaveState("offline");
+      return;
+    }
+    updateSaveState(activeSaveRef.current ? "sync_pending" : "unsaved");
+    const timer = window.setTimeout(() => {
+      void queueDraftSave().catch(() => undefined);
     }, 1_200);
     return () => window.clearTimeout(timer);
-  }, [activeVariantId, baseVersionId, hiddenSections, markdown, queueDraftSave, settings, targetRole, title]);
+  }, [createSaveSnapshot, queueDraftSave, updateSaveState, workingFingerprint]);
 
   useEffect(() => {
     if (markdown.trim().length < 50) return;
@@ -433,33 +985,44 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     };
   }, [authenticatedFetch, jobDescription, markdown, targetRole, verifyCurrentExport]);
 
-  function replaceMarkdown(next: string, note?: string) {
+  function replaceMarkdown(next: string, note?: string, reason: ResumeBuilderContentReason = "structured_edit", sectionId?: string) {
     autoVerifyAfterAnalysisRef.current = null;
     setLastAppliedImprovement(null);
-    contentSourceRef.current = "markdown";
-    setContentSource("markdown");
-    setMarkdown(next);
+    const nextIdentity = createResumeEditorIdentitySnapshot(next, resumeDocumentRef.current, identitySnapshotRef.current).identity;
+    identitySnapshotRef.current = nextIdentity;
+    dispatchTransaction({ type: "UPDATE_MARKDOWN", markdown: next, reason, identitySnapshot: nextIdentity, sectionId, textUndoDepth: editorHistory.undoDepth });
     setEditorRevision((value) => value + 1);
     if (note) setMessage(note);
   }
 
-  function replaceDocument(next: CanonicalResumeDocument) {
+  function replaceDocument(next: CanonicalResumeDocument, reason: ResumeBuilderContentReason = "structured_edit") {
     autoVerifyAfterAnalysisRef.current = null;
     setLastAppliedImprovement(null);
-    contentSourceRef.current = "document";
-    setContentSource("document");
-    setResumeDocument(next);
     resumeDocumentRef.current = next;
-    setMarkdown(builderDocumentToMarkdown(next).trim());
+    const nextMarkdown = builderDocumentToMarkdown(next).trim();
+    const nextIdentity = createResumeEditorIdentitySnapshot(nextMarkdown, next, identitySnapshotRef.current).identity;
+    identitySnapshotRef.current = nextIdentity;
+    dispatchTransaction({ type: "REPLACE_DOCUMENT", document: next, markdown: nextMarkdown, reason, identitySnapshot: nextIdentity, textUndoDepth: editorHistory.undoDepth });
     setEditorRevision((value) => value + 1);
   }
 
-  function handleCanvasChange(next: string) {
+  function handleCanvasChange(next: string, change?: DocumentEditorChange) {
     autoVerifyAfterAnalysisRef.current = null;
     setLastAppliedImprovement(null);
-    contentSourceRef.current = "markdown";
-    setContentSource("markdown");
-    setMarkdown(next);
+    if (change?.identitySnapshot) identitySnapshotRef.current = change.identitySnapshot;
+    dispatchTransaction({ type: "UPDATE_MARKDOWN", markdown: next, reason: "typing", identitySnapshot: change?.identitySnapshot, selection: change?.selection });
+  }
+
+  function handleCanvasSelection(next: ResumeBuilderSelection) {
+    dispatchTransaction({ type: "UPDATE_SELECTION", selection: { ...next, activeInspector: activePanel } });
+  }
+
+  function handleCanvasHover(blockId: string | null) {
+    dispatchTransaction({ type: "UPDATE_HOVER", blockId });
+  }
+
+  function handleCanvasFocus(blockId: string | null) {
+    dispatchTransaction({ type: "UPDATE_FOCUS", blockId });
   }
 
   function locateRecommendation(recommendation: IntelligenceRecommendation) {
@@ -493,7 +1056,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     const canonical = documentMatchesDraft ? applyResumeImprovementSuggestionToDocument(resumeDocumentRef.current, suggestion) : null;
     if (canonical?.changed) {
       setExportVerificationState("idle");
-      replaceDocument(canonical.document);
+      replaceDocument(canonical.document, "suggestion");
       autoVerifyAfterAnalysisRef.current = "accepted_change";
       setLastAppliedImprovement({ ...snapshot, source: "document" });
       setMessage(canonical.message);
@@ -513,7 +1076,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     const result = applyResumeImprovementSuggestion(markdown, suggestion);
     if (result.changed) {
       setExportVerificationState("idle");
-      replaceMarkdown(result.markdown, "AI suggestion applied to the matched Resume line. The canonical target will be reconciled on save.");
+      replaceMarkdown(result.markdown, "AI suggestion applied to the matched Resume line. The canonical target will be reconciled on save.", "suggestion");
       autoVerifyAfterAnalysisRef.current = "accepted_change";
       setLastAppliedImprovement({ ...snapshot, source: "markdown" });
       setFocusRequest((current) => ({ id: (current?.id ?? 0) + 1, text: suggestion.suggestedContent }));
@@ -523,19 +1086,66 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     return result;
   }
 
+  async function recordTailoringDecision(decision: ResumeImprovementReviewDecision): Promise<boolean> {
+    const tailoring = activeJourneyContext?.tailoring;
+    const recommendation = activeTailoringItem?.recommendation;
+    if (!tailoring || !recommendation || activeVariantId !== tailoring.variantId) {
+      setMessage("The application review context changed. Reopen the tailoring plan before deciding.");
+      return false;
+    }
+    try {
+      if (decision.outcome === "accepted" || decision.outcome === "edited") {
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+        await queueDraftSaveRef.current();
+      }
+      const response = await authenticatedFetch(`/api/applications/${tailoring.applicationId}/tailoring-review/decision`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          variantId: tailoring.variantId,
+          planFingerprint: tailoring.planFingerprint,
+          recommendationId: recommendation.recommendationId,
+          suggestionId: decision.suggestion?.id ?? null,
+          outcome: decision.outcome,
+          reasonCode: decision.reasonCode,
+          expectedDraftRevision: draftRevisionRef.current,
+        }),
+      });
+      const payload = await response.json().catch(() => ({})) as ApiEnvelope<TailoringReviewDecision>;
+      if (!response.ok || !payload.data) throw new Error(payload.detail ?? payload.error ?? "The tailoring decision could not be saved.");
+      const nextDecisions = [...tailoringDecisions.filter((item) => item.recommendationId !== payload.data?.recommendationId), payload.data];
+      const nextProgress = summarizeTailoringReview(tailoring.plan, nextDecisions);
+      setTailoringDecisions(nextDecisions);
+      setActiveTailoringRecommendationId(nextProgress.nextItem?.recommendation.recommendationId ?? null);
+      journeyHandledRef.current = false;
+      setSelectedRecommendation(null);
+      if (payload.data.jobFitScore != null) {
+        setLastAppliedImprovement((current) => current ? { ...current, scoreAfter: payload.data?.jobFitScore ?? null } : current);
+      }
+      const outcomeLabel = decision.outcome === "accepted" ? "accepted" : decision.outcome === "edited" ? "edited and accepted" : decision.outcome === "rejected" ? "rejected" : "skipped";
+      setMessage(nextProgress.remaining
+        ? `${recommendation.title} ${outcomeLabel}. Next: ${nextProgress.nextItem?.recommendation.title ?? "review the remaining plan"}.`
+        : `Tailoring review complete. ${nextProgress.accepted} change${nextProgress.accepted === 1 ? "" : "s"} accepted; the Base Resume was not changed.`);
+      return true;
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The tailoring decision could not be saved.");
+      return false;
+    }
+  }
+
   function undoLastImprovement() {
     const snapshot = lastAppliedImprovement;
     if (!snapshot) return;
     setExportVerificationState("idle");
-    if (snapshot.source === "document") replaceDocument(snapshot.document);
-    else replaceMarkdown(snapshot.markdown);
+    if (snapshot.source === "document") replaceDocument(snapshot.document, "undo");
+    else replaceMarkdown(snapshot.markdown, undefined, "undo");
     autoVerifyAfterAnalysisRef.current = "undo";
     setSelectedRecommendation(null);
     setMessage(`Undid ${snapshot.recommendationTitle}. Re-analyzing the restored draft.`);
   }
 
-  function updateSections(next: ResumeMarkdownSection[], note: string) {
-    replaceMarkdown(joinResumeMarkdown({ header: splitResumeMarkdown(markdown).header, sections: next }), note);
+  function updateSections(next: ResumeMarkdownSection[], note: string, reason: ResumeBuilderContentReason = "section_reordered", sectionId?: string) {
+    replaceMarkdown(joinResumeMarkdown({ header: splitResumeMarkdown(markdown).header, sections: next }), note, reason, sectionId);
   }
 
   function moveSection(key: string, direction: -1 | 1) {
@@ -544,39 +1154,59 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     if (index < 0 || target < 0 || target >= sections.length) return;
     const next = [...sections];
     [next[index], next[target]] = [next[target], next[index]];
-    updateSections(next, "Section order updated.");
+    updateSections(next, "Section order updated.", "section_reordered", editorSections[index]?.id);
   }
 
-  function hideSection(section: ResumeMarkdownSection) {
-    setHiddenSections((current) => ({ ...current, [section.key]: section.markdown }));
-    updateSections(sections.filter((item) => item.key !== section.key), `${section.heading} hidden.`);
+  function hideSection(section: BuilderMarkdownSection) {
+    if (Object.keys(hiddenSections).length >= MAX_RESUME_BUILDER_HIDDEN_SECTIONS) {
+      setMessage(`Restore or remove a hidden section before hiding another. A draft can keep up to ${MAX_RESUME_BUILDER_HIDDEN_SECTIONS} hidden sections.`);
+      return;
+    }
+    const nextMarkdown = joinResumeMarkdown({ header: splitResumeMarkdown(markdown).header, sections: sections.filter((item) => item.key !== section.key) });
+    const sectionIdentity = identitySnapshotRef.current.sections.find((entry) => entry.id === section.id)
+      ?? { id: section.id, heading: section.heading, itemIds: section.itemIds };
+    const identityWithoutSection = {
+      ...identitySnapshotRef.current,
+      sections: identitySnapshotRef.current.sections.filter((entry) => entry.id !== section.id),
+    };
+    const nextIdentity = createResumeEditorIdentitySnapshot(nextMarkdown, resumeDocumentRef.current, identityWithoutSection).identity;
+    identitySnapshotRef.current = nextIdentity;
+    dispatchTransaction({ type: "HIDE_SECTION", key: section.id, sectionId: section.id, sectionMarkdown: encodeHiddenSection(section.markdown, sectionIdentity), markdown: nextMarkdown, identitySnapshot: nextIdentity, textUndoDepth: editorHistory.undoDepth });
+    setEditorRevision((value) => value + 1);
+    setMessage(`${section.heading} hidden.`);
   }
 
   function showSection(key: string) {
     const stored = hiddenSections[key];
     if (!stored) return;
-    const restored = splitResumeMarkdown(`# Resume\n\n${stored}`).sections[0];
+    const payload = decodeHiddenSection(stored, key);
+    const restored = splitResumeMarkdown(`# Resume\n\n${payload.markdown}`).sections[0];
     if (!restored) return;
-    setHiddenSections((current) => Object.fromEntries(Object.entries(current).filter(([item]) => item !== key)));
-    updateSections([...sections, { ...restored, key }], `${restored.heading} restored.`);
+    const nextMarkdown = joinResumeMarkdown({ header: splitResumeMarkdown(markdown).header, sections: [...sections, { ...restored, key }] });
+    const priorWithRestored = { ...identitySnapshotRef.current, sections: [...identitySnapshotRef.current.sections, payload.identity] };
+    const nextIdentity = createResumeEditorIdentitySnapshot(nextMarkdown, resumeDocumentRef.current, priorWithRestored).identity;
+    identitySnapshotRef.current = nextIdentity;
+    dispatchTransaction({ type: "RESTORE_SECTION", key, sectionId: payload.identity.id, markdown: nextMarkdown, identitySnapshot: nextIdentity, textUndoDepth: editorHistory.undoDepth });
+    setEditorRevision((value) => value + 1);
+    setMessage(`${restored.heading} restored.`);
   }
 
-  function duplicateSection(section: ResumeMarkdownSection) {
+  function duplicateSection(section: BuilderMarkdownSection) {
     const heading = `${section.heading} Copy`;
     const markdownCopy = section.markdown.replace(/^##\s+.+$/m, `## ${heading}`);
     const parsed = splitResumeMarkdown(`# Resume\n\n${markdownCopy}`).sections[0];
-    if (parsed) updateSections([...sections, parsed], `${section.heading} duplicated.`);
+    if (parsed) updateSections([...sections, parsed], `${section.heading} duplicated.`, "section_duplicated");
   }
 
-  function renameSection(section: ResumeMarkdownSection) {
+  function renameSection(section: BuilderMarkdownSection) {
     setTextAction({ title: "Rename section", label: "Section name", value: section.heading, apply: (value) => {
       const heading = value.replace(/\s+/g, " ").trim().slice(0, 80);
-      if (heading) updateSections(sections.map((item) => item.key === section.key ? { ...item, heading, markdown: item.markdown.replace(/^##\s+.+$/m, `## ${heading}`) } : item), "Section renamed.");
+      if (heading) updateSections(sections.map((item) => item.key === section.key ? { ...item, heading, markdown: item.markdown.replace(/^##\s+.+$/m, `## ${heading}`) } : item), "Section renamed.", "section_renamed");
     } });
   }
 
-  function openContentSection(heading: string) {
-    const normalized = heading.toLowerCase();
+  function openContentSection(section: BuilderMarkdownSection) {
+    const normalized = section.heading.toLowerCase();
     const next: StructuredContentSection = /summary|objective|profile/.test(normalized) ? "summary"
       : /volunteer/.test(normalized) ? "credentials"
       : /experience|employment|work/.test(normalized) ? "experience"
@@ -585,13 +1215,55 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
       : /skill|technology|competenc/.test(normalized) ? "skills"
       : /certif|award|publication|language|leadership|research|additional/.test(normalized) ? "credentials"
       : "credentials";
+    dispatchTransaction({ type: "UPDATE_SELECTION", selection: { ...selection, sectionId: section.id, blockId: section.id, anchorBlockId: section.id, headBlockId: section.id, selectedIds: [section.id], activeInspector: "content" } });
+    setCanvasView("edit");
+    setFocusRequest((current) => ({ id: (current?.id ?? 0) + 1, text: section.heading }));
     setContentSection(next);
-    setActivePanel("content");
     setMobileSurface("tools");
   }
 
-  function removeSection(section: ResumeMarkdownSection) {
-    setConfirmAction({ title: `Remove ${section.heading}`, description: "Remove this section from the working draft? Hidden sections are safer when you may want the content later.", label: "Remove section", run: () => updateSections(sections.filter((item) => item.key !== section.key), `${section.heading} deleted.`) });
+  function openDocumentInspector() {
+    dispatchTransaction({ type: "UPDATE_SELECTION", selection: { ...selection, sectionId: null, blockId: null, anchorBlockId: null, headBlockId: null, selectedIds: [], activeInspector: "document" } });
+    setMobileSurface("tools");
+  }
+
+  function openInspectorPanel(panel: Exclude<ResumeBuilderInspector, "content">) {
+    const nextSelection = panel === "ai"
+      ? { ...selection, activeInspector: panel }
+      : { ...selection, sectionId: null, blockId: null, anchorBlockId: null, headBlockId: null, selectedIds: [], activeInspector: panel };
+    dispatchTransaction({ type: "UPDATE_SELECTION", selection: nextSelection });
+  }
+
+  function runEditorCommand(type: DocumentEditorCommand["type"]) {
+    setCanvasView("edit");
+    setMobileSurface("document");
+    if (type === "undo" && shouldUndoBuilderStructure(structuralHistory, editorHistory.undoDepth)) {
+      dispatchTransaction({ type: "UNDO_STRUCTURAL" });
+      setEditorRevision((value) => value + 1);
+      return;
+    }
+    if (type === "redo" && shouldRedoBuilderStructure(structuralHistory, editorHistory.redoDepth)) {
+      dispatchTransaction({ type: "REDO_STRUCTURAL" });
+      setEditorRevision((value) => value + 1);
+      return;
+    }
+    setEditorCommand((current) => ({ id: (current?.id ?? 0) + 1, type }));
+  }
+
+  function selectFirstSearchResult() {
+    const first = visibleSections[0];
+    if (!first) return;
+    openContentSection(first);
+    setSearchOpen(false);
+  }
+
+  function removeSection(section: BuilderMarkdownSection) {
+    setConfirmAction({ title: `Remove ${section.heading}`, description: "Remove this section from the working draft? Hidden sections are safer when you may want the content later.", label: "Remove section", run: () => {
+      updateSections(sections.filter((item) => item.key !== section.key), `${section.heading} deleted.`, "section_removed");
+      if (selection.sectionId === section.id) {
+        dispatchTransaction({ type: "UPDATE_SELECTION", selection: { ...selection, sectionId: null, blockId: null, anchorBlockId: null, headBlockId: null, selectedIds: [], activeInspector: "document" } });
+      }
+    } });
   }
 
   function addSectionHeading(value: string) {
@@ -600,7 +1272,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     const existing = new Set(sections.map((section) => section.heading.toLowerCase()));
     if (existing.has(heading.toLowerCase())) { setMessage(`${heading} already exists.`); return; }
     const parsed = splitResumeMarkdown(`# Resume\n\n## ${heading}\n\nAdd details here.`).sections[0];
-    if (parsed) updateSections([...sections, parsed], `${heading} added.`);
+    if (parsed) updateSections([...sections, parsed], `${heading} added.`, "section_added");
   }
 
   function addNewSection() {
@@ -611,16 +1283,193 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     addSectionHeading(addSection);
   }
 
+  async function settleActiveSave() {
+    const active = activeSaveRef.current;
+    if (!active) return;
+    try { await active; } catch { /* The recovery action handles the retained snapshot. */ }
+  }
+
+  function adoptRemoteBuilderState(remote: ResumeBuilderState) {
+    if (remote.baseVersionId !== baseVersionIdRef.current) {
+      window.location.reload();
+      return;
+    }
+    const authoritative = remote.draft;
+    const nextDocument = authoritative?.document ?? remote.baseDocument;
+    const nextMarkdown = (authoritative?.markdown ?? remote.baseMarkdown).trim();
+    const nextSettings = normalizeBuilderSettings(authoritative?.settings ?? DEFAULT_BUILDER_SETTINGS);
+    const nextHiddenSections = authoritative?.hiddenSections ?? {};
+    const nextTitle = authoritative?.title ?? "Master Resume Draft";
+    const nextTargetRole = authoritative?.targetRole ?? remote.targetRole ?? nextDocument.basics.headline ?? "";
+    const nextActiveVariantId = authoritative?.activeVariantId ?? null;
+    const nextIdentity = createResumeEditorIdentitySnapshot(nextMarkdown, nextDocument, identitySnapshotRef.current).identity;
+    const nextFingerprint = draftFingerprint({
+      baseVersionId: remote.baseVersionId,
+      markdown: nextMarkdown,
+      document: nextDocument,
+      identitySnapshot: nextIdentity,
+      source: "document",
+      settings: nextSettings,
+      hiddenSections: nextHiddenSections,
+      title: nextTitle,
+      targetRole: nextTargetRole,
+      activeVariantId: nextActiveVariantId,
+    });
+
+    pendingSaveRef.current = null;
+    autosavePausedRef.current = false;
+    currentGenerationRef.current += 1;
+    acknowledgedGenerationRef.current = currentGenerationRef.current;
+    latestSave.current = nextFingerprint;
+    observedFingerprintRef.current = nextFingerprint;
+    workingFingerprintRef.current = nextFingerprint;
+    draftRevisionRef.current = authoritative?.revision ?? 0;
+    draftIdRef.current = authoritative?.id ?? null;
+    resumeDocumentRef.current = nextDocument;
+    identitySnapshotRef.current = nextIdentity;
+    builderStateRef.current = {
+      ...builderStateRef.current,
+      markdown: nextMarkdown,
+      document: nextDocument,
+      contentSource: "document",
+      settings: nextSettings,
+      hiddenSections: nextHiddenSections,
+      title: nextTitle,
+      targetRole: nextTargetRole,
+      activeVariantId: nextActiveVariantId,
+      identitySnapshot: nextIdentity,
+    };
+    dispatchTransaction({
+      type: "HYDRATE_DRAFT",
+      reason: "save",
+      draft: {
+        markdown: nextMarkdown,
+        document: nextDocument,
+        contentSource: "document",
+        settings: nextSettings,
+        hiddenSections: nextHiddenSections,
+        title: nextTitle,
+        targetRole: nextTargetRole,
+        activeVariantId: nextActiveVariantId,
+        identitySnapshot: nextIdentity,
+      },
+    });
+    setBaseVersionId(remote.baseVersionId);
+    setBaseVersionNumber(remote.baseVersionNumber);
+    setBaseMarkdown(remote.baseMarkdown);
+    setBaseDocument(remote.baseDocument);
+    setVariants(remote.variants);
+    setVersions(remote.versions);
+    setDraftRevision(authoritative?.revision ?? 0);
+    setDraftId(authoritative?.id ?? null);
+    setLastSavedAt(authoritative?.updatedAt ?? null);
+    setEditorRevision((value) => value + 1);
+    setDraftConflict(null);
+    setConflictDialogOpen(false);
+    updateSaveState("saved");
+  }
+
+  async function reloadLatestDraft() {
+    setConflictAction("reload");
+    try {
+      await settleActiveSave();
+      const remote = await fetchLatestBuilderState();
+      adoptRemoteBuilderState(remote);
+      if (remote.baseVersionId === baseVersionIdRef.current) setMessage("Loaded the latest saved draft from the server.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The latest draft could not be loaded.");
+      setConflictDialogOpen(true);
+    } finally {
+      setConflictAction(null);
+    }
+  }
+
+  async function saveConflictAsCopy() {
+    if (!isOnlineRef.current) {
+      updateSaveState("offline");
+      setMessage("Reconnect before saving this draft as a copy.");
+      return;
+    }
+    setConflictAction("copy");
+    try {
+      await settleActiveSave();
+      const local = createSaveSnapshot();
+      const copyName = `${local.title.replace(/\s+Draft$/i, "").trim() || "Resume"} Recovery Copy`.slice(0, 100);
+      const response = await authenticatedFetch("/api/v1/resume-variants", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: copyName,
+          type: "custom",
+          targetRole: local.targetRole || null,
+          markdown: local.markdown,
+          settings: local.settings,
+          hiddenSections: local.hiddenSections,
+          activateDraft: false,
+        }),
+      });
+      const payload = await response.json().catch(() => ({})) as ApiEnvelope<Variant>;
+      if (!response.ok || !payload.data) throw new Error(payload.detail ?? payload.error ?? "Your draft copy could not be saved.");
+      setVariants((current) => current.some((variant) => variant.id === payload.data!.id) ? current : [payload.data!, ...current]);
+      try {
+        const remote = await fetchLatestBuilderState();
+        adoptRemoteBuilderState(remote);
+        setMessage(`${payload.data.name} was saved in Versions. The latest server draft is now open.`);
+      } catch (refreshError) {
+        const detail = refreshError instanceof Error ? refreshError.message : "The latest server draft could not be loaded.";
+        setMessage(`${payload.data.name} was saved in Versions. ${detail} Reload the latest draft when you are ready.`);
+        setConflictDialogOpen(true);
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Your draft copy could not be saved.");
+      setConflictDialogOpen(true);
+    } finally {
+      setConflictAction(null);
+    }
+  }
+
+  async function retryConflictSave() {
+    if (!isOnlineRef.current) {
+      updateSaveState("offline");
+      setMessage("Reconnect before retrying this save.");
+      return;
+    }
+    setConflictAction("retry");
+    try {
+      await settleActiveSave();
+      const remote = draftConflict?.remoteState ?? await fetchLatestBuilderState();
+      if (remote.baseVersionId !== baseVersionIdRef.current) {
+        throw new Error("The Base Resume changed. Save your work as a copy or reload the latest version.");
+      }
+      const remoteRevision = remote.draft?.revision ?? 0;
+      draftRevisionRef.current = remoteRevision;
+      setDraftRevision(remoteRevision);
+      autosavePausedRef.current = false;
+      pendingSaveRef.current = createSaveSnapshot();
+      updateSaveState("sync_pending");
+      await flushDraftSave();
+      setDraftConflict(null);
+      setConflictDialogOpen(false);
+      setMessage("Your draft is synchronized.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The draft still conflicts with the server copy.");
+      setConflictDialogOpen(true);
+    } finally {
+      setConflictAction(null);
+    }
+  }
+
   const saveNow = useCallback(async () => {
     setBusy(true);
-    setSaveState("saving");
     try {
-      await queueDraftSave();
-      setSaveState("saved");
+      await flushDraftSave();
       setMessage("Draft saved.");
-    } catch (error) { setSaveState("error"); setMessage(error instanceof Error ? error.message : "Save failed."); }
+    } catch (error) {
+      if (saveStateRef.current !== "conflict" && saveStateRef.current !== "offline") updateSaveState("save_failed");
+      setMessage(error instanceof Error ? error.message : "Save failed.");
+    }
     finally { setBusy(false); }
-  }, [queueDraftSave]);
+  }, [flushDraftSave, updateSaveState]);
 
   useEffect(() => {
     function handleKeyboardSave(event: KeyboardEvent) {
@@ -638,16 +1487,44 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   }
 
   async function executeDiscardDraft() {
+    if (!isOnlineRef.current) {
+      updateSaveState("offline");
+      setMessage("Reconnect before discarding the working draft.");
+      return;
+    }
     setBusy(true);
     try {
-      const response = await authenticatedFetch("/api/v1/resume-builder", { method: "DELETE" });
+      await settleActiveSave();
+      const expectedRevision = draftRevisionRef.current;
+      const response = await authenticatedFetch(`/api/v1/resume-builder?expectedRevision=${expectedRevision}`, { method: "DELETE" });
       const payload = await response.json().catch(() => ({})) as ApiEnvelope<unknown>;
-      if (!response.ok) throw new Error(payload.detail ?? payload.error ?? "Draft could not be discarded.");
-      setMarkdown(baseMarkdown); setResumeDocument(initialState.baseDocument); resumeDocumentRef.current = initialState.baseDocument; setSettings(DEFAULT_BUILDER_SETTINGS); setHiddenSections({}); setEditorRevision((value) => value + 1);
+      if (!response.ok) {
+        if (response.status === 409) {
+          await presentDraftConflict("The draft changed before it could be discarded. Review both versions before continuing.");
+          return;
+        }
+        throw new Error(payload.detail ?? payload.error ?? "Draft could not be discarded.");
+      }
+      const baseTargetRole = baseDocument.basics.headline ?? initialState.targetRole ?? "";
+      const baseIdentity = createResumeEditorIdentitySnapshot(baseMarkdown, baseDocument).identity;
+      const baseTitle = "Master Resume Draft";
+      const baseFingerprint = draftFingerprint({ baseVersionId, markdown: baseMarkdown, document: baseDocument, identitySnapshot: baseIdentity, source: "document", settings: DEFAULT_BUILDER_SETTINGS, hiddenSections: {}, title: baseTitle, targetRole: baseTargetRole, activeVariantId: null });
+      pendingSaveRef.current = null;
+      autosavePausedRef.current = false;
+      currentGenerationRef.current += 1;
+      acknowledgedGenerationRef.current = currentGenerationRef.current;
+      latestSave.current = baseFingerprint;
+      observedFingerprintRef.current = baseFingerprint;
+      workingFingerprintRef.current = baseFingerprint;
+      builderStateRef.current = { ...builderStateRef.current, markdown: baseMarkdown, document: baseDocument, contentSource: "document", settings: DEFAULT_BUILDER_SETTINGS, hiddenSections: {}, title: baseTitle, targetRole: baseTargetRole, activeVariantId: null, identitySnapshot: baseIdentity };
+      dispatchTransaction({ type: "HYDRATE_DRAFT", reason: "save", draft: { markdown: baseMarkdown, document: baseDocument, contentSource: "document", settings: DEFAULT_BUILDER_SETTINGS, hiddenSections: {}, title: baseTitle, targetRole: baseTargetRole, activeVariantId: null, identitySnapshot: baseIdentity } });
+      resumeDocumentRef.current = baseDocument;
+      identitySnapshotRef.current = baseIdentity;
+      setEditorRevision((value) => value + 1);
       draftRevisionRef.current = 0; setDraftRevision(0); draftIdRef.current = null; setDraftId(null); setLastSavedAt(null);
-      setActiveVariantId(null);
-      latestSave.current = draftFingerprint({ baseVersionId, markdown: baseMarkdown, settings: DEFAULT_BUILDER_SETTINGS, hiddenSections: {}, title, targetRole, activeVariantId: null });
-      setSaveState("saved"); setMessage("Draft discarded. You are back on the current Base Resume.");
+      setDraftConflict(null);
+      setConflictDialogOpen(false);
+      updateSaveState("saved"); setMessage("Draft discarded. You are back on the current Base Resume.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Draft could not be discarded.");
     } finally {
@@ -658,11 +1535,12 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   async function publishVersion() {
     setBusy(true); setMessage("");
     try {
-      if (saveState !== "saved" || !draftIdRef.current) await queueDraftSave();
-      const response = await authenticatedFetch("/api/resume/check/create-version", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ builderDraftId: draftIdRef.current, builderRevision: draftRevisionRef.current, builderMarkdown: markdown, builderDocument: resumeDocumentRef.current, targetRole: targetRole || null }) });
+      if (hasPendingDraftWork() || !draftIdRef.current) await flushDraftSave();
+      const savedState = builderStateRef.current;
+      const response = await authenticatedFetch("/api/resume/check/create-version", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ builderDraftId: draftIdRef.current, builderRevision: draftRevisionRef.current, builderMarkdown: savedState.markdown, builderDocument: savedState.document, targetRole: savedState.targetRole || null }) });
       const payload = await response.json() as ApiEnvelope<{ versionId: string; versionNumber: number; createdAt: string }>;
       if (!response.ok || !payload.data) throw new Error(payload.detail ?? "Version creation failed.");
-      setBaseVersionId(payload.data.versionId); setBaseVersionNumber(payload.data.versionNumber); setBaseMarkdown(markdown);
+      setBaseVersionId(payload.data.versionId); setBaseVersionNumber(payload.data.versionNumber); setBaseMarkdown(savedState.markdown); setBaseDocument(savedState.document);
       setVersions((current) => [{ id: payload.data!.versionId, versionNumber: payload.data!.versionNumber, creationReason: "builder_publish", createdAt: payload.data!.createdAt, readyAt: payload.data!.createdAt, contentHash: "" }, ...current]);
       setMessage(`Base Resume Version ${payload.data.versionNumber} created.`);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Version creation failed."); }
@@ -670,21 +1548,25 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   }
 
   async function createVariant() {
+    if (!isOnlineRef.current) { updateSaveState("offline"); setMessage("Reconnect before saving a Resume variant."); return; }
     setCreatingVariant(true);
     setBusy(true); setMessage("");
     try {
       const activeVariant = variants.find((variant) => variant.id === activeVariantId);
+      const currentDraft = builderStateRef.current;
       const response = await authenticatedFetch(activeVariant ? `/api/v1/resume-variants/${activeVariant.id}` : "/api/v1/resume-variants", { method: activeVariant ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
         expectedUpdatedAt: activeVariant?.updatedAt,
         name: variantName,
         type: variantType,
-        targetRole: targetRole || null,
+        targetRole: currentDraft.targetRole || null,
         company: activeJobTarget?.company ?? null,
         applicationId: activeJobTarget?.applicationId ?? null,
         jobTargetSource: activeJobTarget?.source ?? "manual",
         jobDescription: activeJobTarget?.jobDescription ?? null,
-        markdown,
-        settings,
+        markdown: currentDraft.markdown,
+        settings: currentDraft.settings,
+        hiddenSections: currentDraft.hiddenSections,
+        activateDraft: false,
       }) });
       const payload = await response.json() as ApiEnvelope<Variant>;
       if (!response.ok || !payload.data) throw new Error(payload.detail ?? `Variant ${activeVariant ? "update" : "creation"} failed.`);
@@ -711,24 +1593,48 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   }
 
   async function restoreVariant(id: string, rebase = false, resolutions: Record<string, ResumeVariantRebaseChoice> = {}) {
+    if (!isOnlineRef.current) { updateSaveState("offline"); setMessage("Reconnect before opening a Resume variant."); return; }
     try {
+      if (hasPendingDraftWork()) await flushDraftSave();
+      const restoreGeneration = currentGenerationRef.current;
+      const restoreFingerprint = workingFingerprintRef.current;
       const response = await authenticatedFetch(`/api/v1/resume-variants/${id}/restore`, {
         method: "POST",
-        ...(rebase ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rebase: true, resolutions }) } : {}),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rebase, resolutions, expectedRevision: draftRevisionRef.current }),
       });
-      const payload = await response.json().catch(() => ({})) as ApiEnvelope<SavedBuilderDraft>;
-      if (!response.ok || !payload.data) { setMessage(payload.detail ?? payload.error ?? "Variant restore failed."); return; }
+      const payload = await response.json().catch(() => ({})) as ApiEnvelope<ResumeBuilderDraft>;
+      if (!response.ok || !payload.data) {
+        if (response.status === 409) {
+          await presentDraftConflict("The draft changed before this variant could open. Review both versions before continuing.");
+        }
+        setMessage(payload.detail ?? payload.error ?? "Variant restore failed.");
+        return;
+      }
+      if (currentGenerationRef.current !== restoreGeneration || workingFingerprintRef.current !== restoreFingerprint) {
+        await presentDraftConflict("You edited the Resume while the variant was opening. Review your edits against the opened variant before continuing.");
+        return;
+      }
       const restored = payload.data;
       const variant = variants.find((item) => item.id === id);
-      contentSourceRef.current = "markdown";
-      setMarkdown(restored.markdown);
-      setResumeDocument(restored.document);
+      const restoredIdentity = createResumeEditorIdentitySnapshot(restored.markdown, restored.document, identitySnapshotRef.current).identity;
+      identitySnapshotRef.current = restoredIdentity;
+      dispatchTransaction({
+        type: "HYDRATE_DRAFT",
+        reason: "variant_restore",
+        draft: {
+          markdown: restored.markdown,
+          document: restored.document,
+          contentSource: "markdown",
+          settings: normalizeBuilderSettings(restored.settings),
+          hiddenSections: restored.hiddenSections,
+          title: restored.title,
+          targetRole: restored.targetRole ?? "",
+          activeVariantId: restored.activeVariantId,
+          identitySnapshot: restoredIdentity,
+        },
+      });
       resumeDocumentRef.current = restored.document;
-      setSettings(normalizeBuilderSettings(restored.settings));
-      setHiddenSections(restored.hiddenSections);
-      setTitle(restored.title);
-      setTargetRole(restored.targetRole ?? "");
-      setActiveVariantId(restored.activeVariantId);
       setActiveJobTargetId(jobTargetIdForVariant(variant, initialState.jobTargets));
       setVariantName(variant?.name ?? restored.title.replace(/ Draft$/, ""));
       setVariantType(variant?.type ?? "custom");
@@ -738,10 +1644,19 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
       setDraftId(restored.id);
       setLastSavedAt(restored.updatedAt);
       setEditorRevision((value) => value + 1);
-      const fingerprint = draftFingerprint({ baseVersionId, markdown: restored.markdown, settings: normalizeBuilderSettings(restored.settings), hiddenSections: restored.hiddenSections, title: restored.title, targetRole: restored.targetRole ?? "", activeVariantId: restored.activeVariantId });
+      const normalizedSettings = normalizeBuilderSettings(restored.settings);
+      const fingerprint = draftFingerprint({ baseVersionId: restored.baseVersionId, markdown: restored.markdown, document: restored.document, identitySnapshot: restoredIdentity, source: "markdown", settings: normalizedSettings, hiddenSections: restored.hiddenSections, title: restored.title, targetRole: restored.targetRole ?? "", activeVariantId: restored.activeVariantId });
+      pendingSaveRef.current = null;
+      autosavePausedRef.current = false;
+      currentGenerationRef.current += 1;
+      acknowledgedGenerationRef.current = currentGenerationRef.current;
       latestSave.current = fingerprint;
+      observedFingerprintRef.current = fingerprint;
       workingFingerprintRef.current = fingerprint;
-      setSaveState("saved");
+      builderStateRef.current = { ...builderStateRef.current, markdown: restored.markdown, document: restored.document, contentSource: "markdown", settings: normalizedSettings, hiddenSections: restored.hiddenSections, title: restored.title, targetRole: restored.targetRole ?? "", activeVariantId: restored.activeVariantId, identitySnapshot: restoredIdentity };
+      setDraftConflict(null);
+      setConflictDialogOpen(false);
+      updateSaveState("saved");
       setVariantDetail(null);
       setMessage(`${variant?.name ?? "Variant"} ${rebase ? "rebased into the current Base Resume" : "opened"} as the active working draft. Verify it before export.`);
     } catch (error) {
@@ -790,7 +1705,10 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     if (!canExport) { setMessage("Resume export is available on a configured paid plan."); return; }
     setBusy(true);
     try {
-      const response = await authenticatedFetch(`/api/resume/export?format=${format}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ markdown, document: resumeDocument, filename: title || "resume", options: settings }) });
+      if (hasPendingDraftWork()) await queueDraftSaveRef.current();
+      const exportDocument = resumeDocumentRef.current;
+      const exportMarkdown = builderDocumentToMarkdown(exportDocument).trim();
+      const response = await authenticatedFetch(`/api/resume/export?format=${format}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ markdown: exportMarkdown, document: exportDocument, filename: title || "resume", options: settings }) });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({})) as ApiEnvelope<unknown>;
         throw new Error(payload.detail ?? payload.error ?? "Export failed.");
@@ -821,19 +1739,31 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   function applyTemplate(templateId: ResumeBuilderSettings["templateId"]) {
     const preset = getResumeTemplate(templateId);
     setSettings(normalizeBuilderSettings({ ...preset, accentColor: preset.accent }));
-    setCanvasView("preview");
+    void changeCanvasView("preview");
   }
 
-  function printResume() {
+  async function changeCanvasView(view: "preview" | "edit") {
+    if (view === "preview" && hasPendingDraftWork()) {
+      try {
+        await queueDraftSaveRef.current();
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "Save the current edit before opening preview.");
+        return;
+      }
+    }
+    setCanvasView(view);
+  }
+
+  async function printResume() {
     if (!canExport) return;
-    setCanvasView("preview");
+    await changeCanvasView("preview");
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.print()));
   }
 
   function applyAtsSafeLayout() {
     setSettings(atsSafeBuilderSettings());
     const ordered = orderResumeSectionsForAts(markdown);
-    if (ordered !== markdown) replaceMarkdown(ordered, "ATS-safe layout and section order applied. Review the live score after analysis updates.");
+    if (ordered !== markdown) replaceMarkdown(ordered, "ATS-safe layout and section order applied. Review the live score after analysis updates.", "ats_layout");
     else setMessage("ATS-safe formatting applied. Review the live score after analysis updates.");
   }
 
@@ -846,82 +1776,169 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     setMessage(`Using ${target.roleTitle} at ${target.company} for fit analysis and suggestions.`);
   }
 
+  function focusJourneyRecommendation() {
+    if (journeyRecommendation) {
+      locateRecommendation(journeyRecommendation);
+      return;
+    }
+    openInspectorPanel("review");
+    setMobileSurface("tools");
+  }
+
+  function reviewJourneyRecommendation() {
+    if (journeyRecommendation) {
+      reviewRecommendation(journeyRecommendation);
+      return;
+    }
+    openInspectorPanel("review");
+    setMobileSurface("tools");
+  }
+
+  const journeyApplied = Boolean(
+    journeyRecommendation
+    && lastAppliedImprovement?.recommendationTitle === journeyRecommendation.title,
+  );
+  const journeyComplete = Boolean(tailoringProgress && tailoringProgress.total > 0 && tailoringProgress.remaining === 0);
+  const journeyBackHref = activeJourneyContext?.source === "job_tailoring" ? "/dashboard/applications" : "/dashboard/checker";
+  const journeyBackLabel = activeJourneyContext?.source === "job_tailoring" ? "Back to Applications" : "Back to Resume Check";
+
   return (
-    <div className="min-w-0" data-testid="standalone-resume-builder">
-      <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center justify-between gap-3 border-y border-ui bg-background/95 px-4 py-3 backdrop-blur sm:mx-0 sm:px-0" aria-label="Resume builder actions">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <input aria-label="Draft title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={100} className="h-9 min-w-36 max-w-64 flex-1 border-b border-ui bg-transparent px-1 text-sm font-medium outline-none focus:border-brand" />
-          <span className="hidden shrink-0 text-xs text-muted sm:inline">Base v{baseVersionNumber}</span>
-          <SaveStatus state={saveState} revision={draftRevision} savedAt={lastSavedAt} />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={printResume} disabled={!canExport} className="icon-command" title={canExport ? "Print preview" : "Upgrade to enable printing"} aria-label="Print preview"><Printer className="h-4 w-4" /></button>
-          <button type="button" onClick={discardDraft} className="icon-command" title="Discard draft" aria-label="Discard draft"><Undo2 className="h-4 w-4" /></button>
-          <button type="button" onClick={() => exportResume("pdf")} disabled={busy || !canExport} className="inline-flex h-9 items-center gap-2 rounded-lg border border-ui px-3 text-xs font-medium transition-colors hover:bg-surface-hover" title={canExport ? "Download PDF" : "Upgrade to enable downloads"}><Download className="h-4 w-4" /><span className="hidden sm:inline">PDF</span></button>
-          <button type="button" onClick={saveNow} disabled={busy} className="inline-flex h-9 items-center gap-2 rounded-lg border border-ui px-3 text-xs font-medium transition-colors hover:bg-surface-hover"><Save className="h-4 w-4" /><span className="hidden sm:inline">Save</span></button>
-          <button type="button" onClick={publishVersion} disabled={busy} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-xs font-medium text-white transition-colors hover:bg-brand-strong"><FileClock className="h-4 w-4" /><span className="hidden sm:inline">Create version</span><span className="sm:hidden">Version</span></button>
-        </div>
-      </div>
-      {(message || lastAppliedImprovement) && <div className={`mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs ${saveState === "error" ? "border-danger/30 bg-danger/10 text-danger-light" : "border-ui bg-surface text-muted"}`}>
-        <div className="min-w-0">
-          {message && <p role={saveState === "error" ? "alert" : "status"} aria-atomic="true">{message}</p>}
-          {lastAppliedImprovement && <p className="mt-1 text-[10px] text-subtle">
-            Measured {lastAppliedImprovement.scoreScope === "job_fit" ? "job fit" : "resume quality"}: {lastAppliedImprovement.scoreBefore == null ? "--" : Math.round(lastAppliedImprovement.scoreBefore)}
-            {lastAppliedImprovement.scoreAfter == null ? " -> analyzing" : ` -> ${Math.round(lastAppliedImprovement.scoreAfter)}`}
-            {lastAppliedImprovement.pdfScore == null ? "" : ` | Export quality: PDF ${Math.round(lastAppliedImprovement.pdfScore)}`}
-            {lastAppliedImprovement.docxScore == null ? "" : `, DOCX ${Math.round(lastAppliedImprovement.docxScore)}`}
-          </p>}
-        </div>
-        {lastAppliedImprovement && <button type="button" onClick={undoLastImprovement} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-ui px-2.5 font-medium text-foreground hover:bg-surface-hover"><Undo2 className="h-3.5 w-3.5" />Undo last fix</button>}
-      </div>}
-
-      <nav className="mt-4 grid grid-cols-3 border-y border-ui xl:hidden" aria-label="Builder workspace views">
-        {MOBILE_SURFACES.map(({ id, label, icon: Icon }) => (
-          <button key={id} type="button" onClick={() => setMobileSurface(id)} aria-pressed={mobileSurface === id} className={`flex h-11 items-center justify-center gap-2 border-b-2 text-xs font-medium transition-colors ${mobileSurface === id ? "border-brand text-brand-light" : "border-transparent text-muted hover:text-foreground"}`}>
-            <Icon className="h-4 w-4" aria-hidden="true" />{label}
-          </button>
-        ))}
-      </nav>
-
-      <div className="mt-4 grid min-w-0 gap-4 xl:grid-cols-[250px_minmax(520px,1fr)_310px]">
-        <aside className={`${mobileSurface === "outline" ? "block" : "hidden"} min-w-0 xl:block xl:max-h-[calc(100vh-150px)] xl:overflow-y-auto xl:border-r xl:border-ui xl:pr-4`} aria-label="Resume outline">
-          <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Outline</h2><span className="text-[10px] text-foreground/35">{sections.length} sections</span></div>
-          <div className="mt-3 space-y-1">
-            {sections.map((section, index) => <div key={section.key} draggable onDragStart={() => setDraggedSection(section.key)} onDragOver={(event) => event.preventDefault()} onDrop={() => { if (!draggedSection || draggedSection === section.key) return; const source = sections.findIndex((item) => item.key === draggedSection); const target = sections.findIndex((item) => item.key === section.key); const next = [...sections]; const [moved] = next.splice(source, 1); next.splice(target, 0, moved); updateSections(next, "Section order updated."); setDraggedSection(null); }} className="rounded-md border border-white/10 bg-white/[0.02] p-2">
-              <div className="flex items-center gap-1"><GripVertical className="h-3.5 w-3.5 cursor-grab text-foreground/30" /><button type="button" onClick={() => setCollapsed((current) => { const next = new Set(current); if (next.has(section.key)) next.delete(section.key); else next.add(section.key); return next; })} className="icon-command h-7 w-7" aria-label={`${collapsed.has(section.key) ? "Expand" : "Collapse"} ${section.heading}`}>{collapsed.has(section.key) ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}</button><button type="button" onClick={() => openContentSection(section.heading)} className="min-w-0 flex-1 truncate text-left text-xs font-medium">{section.heading}</button><button type="button" onClick={() => renameSection(section)} className="icon-command h-7 w-7" aria-label={`Rename ${section.heading}`}><Pencil className="h-3.5 w-3.5" /></button><span className="text-[9px] text-foreground/30">{index + 1}</span></div>
-              {!collapsed.has(section.key) && <><p className="mt-1 line-clamp-2 pl-9 text-[10px] leading-4 text-foreground/35">{section.markdown.replace(/^##\s+.+/m, "").replace(/[#*_`-]/g, " ").replace(/\s+/g, " ").trim() || "Empty section"}</p><div className="mt-2 flex justify-end gap-1"><button type="button" onClick={() => moveSection(section.key, -1)} disabled={index === 0} className="icon-command h-7 w-7" aria-label={`Move ${section.heading} up`}><MoveUp className="h-3.5 w-3.5" /></button><button type="button" onClick={() => moveSection(section.key, 1)} disabled={index === sections.length - 1} className="icon-command h-7 w-7" aria-label={`Move ${section.heading} down`}><MoveDown className="h-3.5 w-3.5" /></button><button type="button" onClick={() => duplicateSection(section)} className="icon-command h-7 w-7" aria-label={`Duplicate ${section.heading}`}><Copy className="h-3.5 w-3.5" /></button><button type="button" onClick={() => hideSection(section)} className="icon-command h-7 w-7" aria-label={`Hide ${section.heading}`}><EyeOff className="h-3.5 w-3.5" /></button><button type="button" onClick={() => removeSection(section)} className="icon-command h-7 w-7 text-rose-300" aria-label={`Delete ${section.heading}`}><Trash2 className="h-3.5 w-3.5" /></button></div></>}
-            </div>)}
+    <div className="min-w-0" data-testid="standalone-resume-builder" data-private data-resume-editor>
+      <section className="builder-shell" aria-label="Resume Builder workspace">
+        <header className="builder-command-bar" aria-label="Resume Builder command bar">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <Link href={journeyContext ? journeyBackHref : "/dashboard/applications"} className="icon-command builder-command-icon" title={journeyContext ? journeyBackLabel : "Back to Applications"} aria-label={journeyContext ? journeyBackLabel : "Back to Applications"}><ArrowLeft className="h-4 w-4" /></Link>
+            <span className="builder-command-divider" aria-hidden="true" />
+            <input aria-label="Resume name" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={100} className="builder-title-input" />
+            <SaveStatus state={saveState} isOnline={isOnline} hasPendingChanges={hasPendingChanges} revision={draftRevision} savedAt={lastSavedAt} onReviewConflict={() => setConflictDialogOpen(true)} />
           </div>
-          <div className="mt-3 flex gap-2"><select value={addSection} onChange={(event) => setAddSection(event.target.value)} className="h-9 min-w-0 flex-1 rounded-md border border-white/10 bg-background px-2 text-xs">{SECTION_TYPES.map((section) => <option key={section}>{section}</option>)}</select><button type="button" onClick={addNewSection} className="icon-command" aria-label="Add section"><Plus className="h-4 w-4" /></button></div>
-          {Object.keys(hiddenSections).length > 0 && <div className="mt-5 border-t border-white/10 pt-4"><h3 className="text-xs font-medium text-foreground/50">Hidden</h3>{Object.entries(hiddenSections).map(([key, content]) => <button type="button" key={key} onClick={() => showSection(key)} className="mt-2 flex w-full items-center justify-between rounded-md border border-white/10 px-2 py-2 text-left text-xs"><span className="truncate">{content.match(/^##\s+(.+)$/m)?.[1] ?? key}</span><Plus className="h-3.5 w-3.5" /></button>)}</div>}
-        </aside>
 
-        <main className={`${mobileSurface === "document" ? "block" : "hidden"} min-w-0 xl:block`} aria-label="Resume canvas"><div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap items-center gap-2"><div className="flex items-center gap-1 rounded-lg border border-ui bg-control p-1" aria-label="Canvas mode"><button type="button" onClick={() => setCanvasView("preview")} aria-pressed={canvasView === "preview"} className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs ${canvasView === "preview" ? "bg-surface-raised text-foreground" : "text-muted"}`}><Eye className="h-3.5 w-3.5" />Preview</button><button type="button" onClick={() => setCanvasView("edit")} aria-pressed={canvasView === "edit"} className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs ${canvasView === "edit" ? "bg-surface-raised text-foreground" : "text-muted"}`}><PenLine className="h-3.5 w-3.5" />Edit</button></div><div className="flex items-center gap-1 rounded-lg border border-ui bg-control p-1"><button type="button" onClick={() => setZoom("fit")} aria-pressed={zoom === "fit"} className={`rounded-md px-3 py-1.5 text-xs ${zoom === "fit" ? "bg-surface-raised text-foreground" : "text-muted"}`}>Fit</button><button type="button" onClick={() => setZoom("100")} aria-pressed={zoom === "100"} className={`rounded-md px-3 py-1.5 text-xs ${zoom === "100" ? "bg-surface-raised text-foreground" : "text-muted"}`}>100%</button></div></div><div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-muted"><span>{wordCount.toLocaleString()} words</span><span>{sections.length} sections</span><PageFitStatus metrics={pageMetrics} /><span>{canvasView === "edit" ? "Editing" : getResumeTemplate(settings.templateId).label}</span></div></div><div className="relative" onCopy={(event) => { if (!canExport) event.preventDefault(); }}>{canvasView === "edit" ? <DocumentEditor markdown={markdown} onChange={handleCanvasChange} jdText={jobDescription} targetRole={targetRole} canAi={canAi} onError={setMessage} revision={editorRevision} density={settings.density} font={settings.font} fontSize={settings.fontSize} contactAlignment={settings.contactAlignment} bulletStyle={settings.bulletStyle} margin={settings.margin} lineHeight={settings.lineHeight} headingCase={settings.headingCase} headingStyle={settings.headingStyle} rulePosition={settings.rulePosition} canvasZoom={zoom} accentColor={settings.accentColor} aiPreset={aiPreset} onPageMetrics={setPageMetrics} focusRequest={focusRequest} /> : <ResumeTemplatePreview document={resumeDocument} settings={settings} canvasZoom={zoom} onPageMetrics={setPageMetrics} />}{!canExport && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"><span className="rotate-[-24deg] select-none whitespace-nowrap text-4xl font-semibold text-black/10 sm:text-6xl">TALENT LAUNCH PREVIEW</span></div>}</div></main>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button type="button" onClick={() => runEditorCommand("undo")} disabled={(!editorHistory.canUndo && structuralHistory.past.length === 0) || canvasView !== "edit"} className="icon-command builder-command-icon" title="Undo" aria-label="Undo"><Undo2 className="h-4 w-4" /></button>
+            <button type="button" onClick={() => runEditorCommand("redo")} disabled={(!editorHistory.canRedo && structuralHistory.future.length === 0) || canvasView !== "edit"} className="icon-command builder-command-icon" title="Redo" aria-label="Redo"><Redo2 className="h-4 w-4" /></button>
+            <div className="builder-search" data-open={searchOpen}>
+              {searchOpen && <input ref={searchInputRef} type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") selectFirstSearchResult(); }} aria-label="Search resume sections" placeholder="Search resume" className="builder-search-input" />}
+              <button type="button" onClick={() => { if (searchOpen) { setSearchOpen(false); setSearchQuery(""); } else setSearchOpen(true); }} className="icon-command builder-command-icon" title="Search resume (Ctrl+F)" aria-label={searchOpen ? "Close resume search" : "Search resume"}>{searchOpen ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}</button>
+            </div>
+            <button type="button" onClick={() => exportResume("pdf")} disabled={busy || !canExport} className="builder-command-action" title={canExport ? "Export PDF" : "Upgrade to enable export"}><Download className="h-4 w-4" /><span>Export</span></button>
+            <button type="button" onClick={publishVersion} disabled={busy} className="builder-command-action" title="Create Resume version"><FileClock className="h-4 w-4" /><span>Version</span></button>
+            <Link href="/dashboard/settings" className="icon-command builder-command-icon" title="Profile settings" aria-label="Profile settings"><UserRound className="h-4 w-4" /></Link>
+          </div>
+        </header>
 
-        <aside className={`${mobileSurface === "tools" ? "block" : "hidden"} min-w-0 xl:block xl:max-h-[calc(100vh-150px)] xl:overflow-y-auto xl:border-l xl:border-ui xl:pl-4`} aria-label="Resume tools">
-          <div className="grid grid-cols-5 border-b border-ui" aria-label="Resume tool panels">{INSPECTOR_PANELS.map(({ id, label, icon: Icon }) => <button type="button" key={id} onClick={() => setActivePanel(id)} aria-label={label} aria-pressed={activePanel === id} className={`flex h-12 min-w-0 flex-col items-center justify-center gap-1 border-b-2 text-[10px] font-medium transition-colors ${activePanel === id ? "border-brand text-brand-light" : "border-transparent text-muted hover:text-foreground"}`}><Icon className="h-4 w-4" aria-hidden="true" /><span>{label}</span></button>)}</div>
-          {activePanel === "review" && <BuilderReviewPanel analysis={markdown.trim().length >= 50 ? analysis : null} improvementPlan={improvementPlan} state={markdown.trim().length >= 50 ? analysisState : "waiting"} error={analysisError} targetRole={targetRole} jobTargets={initialState.jobTargets} activeJobTargetId={activeJobTargetId} markdown={markdown} settings={settings} pages={pageMetrics?.pages ?? null} exportVerification={exportVerification} exportVerificationState={exportVerificationState} currentFingerprint={workingFingerprint} creatingVariant={creatingVariant} onTargetRole={setTargetRole} onUseJobTarget={useJobTarget} onClearJobTarget={() => { setActiveJobTargetId(null); setActiveVariantId(null); setMessage("Job description context cleared. Target-role guidance remains active."); }} onApplyAtsLayout={applyAtsSafeLayout} onVerifyExport={() => { void verifyCurrentExport(); }} onCreateVariant={() => { void createVariant(); }} onLocate={locateRecommendation} onReview={reviewRecommendation} />}
-          {activePanel === "content" && <StructuredContentPanel key={contentSection} document={resumeDocument} syncing={contentSource === "markdown" && saveState !== "saved"} selectedSection={contentSection} onChange={replaceDocument} />}
-          {activePanel === "design" && <DesignPanel document={resumeDocument} settings={settings} setSettings={setSettings} onTemplate={applyTemplate} />}
-          {activePanel === "ai" && <div className="py-4"><h2 className="text-sm font-semibold">AI actions</h2><div className="mt-3 grid gap-2">{AI_PRESETS.map((preset) => <button type="button" key={preset.label} onClick={() => setAiPreset(preset)} aria-pressed={aiPreset.label === preset.label} className={`rounded-md border px-3 py-2 text-left text-xs ${aiPreset.label === preset.label ? "border-brand bg-brand/10 text-brand-light" : "border-white/10 text-foreground/55"}`}>{preset.label}</button>)}</div>{!canAi && <Link href="/dashboard/billing" className="mt-4 block text-xs text-brand-light">Enable AI optimization</Link>}<div className="mt-5 border-t border-white/10 pt-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-medium">Profile sync suggestions</h3><Link href="/dashboard/career" className="text-[10px] text-brand-light">Review</Link></div><div className="mt-2 divide-y divide-white/10">{initialState.profileSuggestions.slice(0, 6).map((suggestion) => <div key={suggestion.id} className="py-3"><div className="flex items-center gap-2"><span className={`h-1.5 w-1.5 rounded-full ${suggestion.status === "approved" ? "bg-emerald-400" : "bg-amber-300"}`} /><p className="text-xs font-medium">{suggestion.whatChanged}</p></div><p className="mt-1 text-[10px] leading-4 text-foreground/45">{suggestion.why}</p><p className="mt-1 text-[10px] text-foreground/35">{Math.round(suggestion.confidence * 100)}% confidence | {suggestion.status}</p></div>)}{!initialState.profileSuggestions.length && <p className="py-3 text-[10px] text-foreground/35">No current Resume merge suggestions.</p>}</div></div></div>}
-          {activePanel === "versions" && <BuilderVersionsPanel versionView={versionView} onVersionView={setVersionView} variantName={variantName} onVariantName={setVariantName} variantType={variantType} onVariantType={setVariantType} variants={variants} versions={versions} baseVersionId={baseVersionId} activeVariantId={activeVariantId} busy={busy} creatingVariant={creatingVariant} activeJobTarget={activeJobTarget} variantDetail={variantDetail} canExport={canExport} onCreate={() => { void createVariant(); }} onInspect={(id) => { void inspectVariant(id); }} onRestore={(id, rebase, resolutions) => { void restoreVariant(id, rebase, resolutions); }} onExport={(id, format) => { void exportVariant(id, format); }} onArchive={archiveVariant} onRestoreVersion={restoreVersion} onCloseDetail={() => setVariantDetail(null)} />}
-        </aside>
-      </div>
+        {activeJourneyContext && !journeyDismissed && (
+          <BuilderJourneyBanner
+            context={activeJourneyContext}
+            recommendation={journeyRecommendation}
+            state={journeyComplete ? "complete" : journeyVersionMismatch || ((analysisState === "ready" || analysisState === "error") && !journeyRecommendation) ? "stale" : journeyApplied ? "applied" : journeyRecommendation ? "ready" : "matching"}
+            measuredBeforeScore={journeyApplied ? lastAppliedImprovement?.scoreBefore ?? null : null}
+            measuredScore={journeyApplied ? lastAppliedImprovement?.scoreAfter ?? null : null}
+            currentMeasuredScore={analysis?.jobMatch?.score ?? null}
+            progress={tailoringProgress}
+            onFocus={focusJourneyRecommendation}
+            onReview={reviewJourneyRecommendation}
+            onDismiss={() => setJourneyDismissed(true)}
+          />
+        )}
+
+        {(message || lastAppliedImprovement) && <div className={`builder-notice ${saveState === "save_failed" || saveState === "conflict" ? "builder-notice-error" : ""}`}>
+          <div className="min-w-0">
+            {message && <p role={saveState === "save_failed" || saveState === "conflict" ? "alert" : "status"} aria-atomic="true">{message}</p>}
+            {lastAppliedImprovement && <p className="mt-1 text-[10px] text-muted">
+              Measured {lastAppliedImprovement.scoreScope === "job_fit" ? "job fit" : "resume quality"}: {lastAppliedImprovement.scoreBefore == null ? "--" : Math.round(lastAppliedImprovement.scoreBefore)}
+              {lastAppliedImprovement.scoreAfter == null ? " -> analyzing" : ` -> ${Math.round(lastAppliedImprovement.scoreAfter)}`}
+              {lastAppliedImprovement.pdfScore == null ? "" : ` | Export quality: PDF ${Math.round(lastAppliedImprovement.pdfScore)}`}
+              {lastAppliedImprovement.docxScore == null ? "" : `, DOCX ${Math.round(lastAppliedImprovement.docxScore)}`}
+            </p>}
+          </div>
+          {lastAppliedImprovement && <button type="button" onClick={undoLastImprovement} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-ui px-2.5 font-medium text-foreground hover:bg-surface-hover"><Undo2 className="h-3.5 w-3.5" />Undo last fix</button>}
+        </div>}
+
+        <nav className="builder-mobile-tabs" aria-label="Builder workspace views">
+          {MOBILE_SURFACES.map(({ id, label, icon: Icon }) => (
+            <button key={id} type="button" onClick={() => setMobileSurface(id)} aria-pressed={mobileSurface === id}>
+              <Icon className="h-4 w-4" aria-hidden="true" />{label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="builder-workspace-grid" data-mobile-surface={mobileSurface}>
+          {mobileSurface !== "document" && <button type="button" className="builder-drawer-scrim" onClick={() => setMobileSurface("document")} aria-label="Close Builder panel" />}
+
+          <aside className="builder-outline-region" data-open={mobileSurface === "outline"} aria-label="Resume outline">
+            <div className="builder-panel-heading">
+              <div><h2>Outline</h2><p>{sections.length} sections</p></div>
+              <button type="button" onClick={openDocumentInspector} className="icon-command h-8 w-8" aria-label="Open document settings" title="Document settings"><Settings2 className="h-3.5 w-3.5" /></button>
+            </div>
+            <div className="builder-outline-list" role="list" aria-label="Resume sections">
+              {visibleSections.map((section) => {
+                const status = resumeSectionStatus(section);
+                const selected = selection.sectionId === section.id;
+                return <div key={section.id} role="listitem" draggable onDragStart={() => setDraggedSection(section.id)} onDragEnd={() => setDraggedSection(null)} onDragOver={(event) => event.preventDefault()} onDrop={() => { if (!draggedSection || draggedSection === section.id) return; const source = editorSections.findIndex((item) => item.id === draggedSection); const target = editorSections.findIndex((item) => item.id === section.id); const next = [...editorSections]; const [moved] = next.splice(source, 1); next.splice(target, 0, moved); updateSections(next, "Section order updated.", "section_reordered", moved.id); setDraggedSection(null); }} className="builder-outline-item" data-selected={selected} data-hovered={selection.hoveredBlockId === section.id}>
+                  <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-subtle" aria-hidden="true" />
+                  <button type="button" onClick={() => openContentSection(section)} onKeyDown={(event) => { if (!event.altKey) return; if (event.key === "ArrowUp") { event.preventDefault(); moveSection(section.key, -1); } else if (event.key === "ArrowDown") { event.preventDefault(); moveSection(section.key, 1); } }} className="min-w-0 flex-1 text-left" aria-current={selected ? "true" : undefined} aria-label={`${section.heading}, ${status.label}. Alt plus arrow keys reorder.`}>
+                    <span className="block truncate text-xs font-medium">{section.heading}</span>
+                    <span className={`mt-0.5 flex items-center gap-1.5 text-[10px] ${status.tone}`}><span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />{status.label}</span>
+                  </button>
+                  <button type="button" onClick={() => hideSection(section)} className="icon-command h-8 w-8 shrink-0 border-transparent" aria-label={`Hide ${section.heading}`} title="Hide section"><Eye className="h-3.5 w-3.5" /></button>
+                </div>;
+              })}
+              {visibleSections.length === 0 && <p className="px-3 py-8 text-center text-xs leading-5 text-muted">No sections match “{searchQuery}”.</p>}
+            </div>
+            <div className="builder-outline-footer">
+              <select value={addSection} onChange={(event) => setAddSection(event.target.value)} aria-label="Section type to add" className="property-input">{SECTION_TYPES.map((section) => <option key={section}>{section}</option>)}</select>
+              <button type="button" onClick={addNewSection} className="icon-command shrink-0" aria-label="Add section" title="Add section"><Plus className="h-4 w-4" /></button>
+            </div>
+            {Object.keys(hiddenSections).length > 0 && <div className="border-t border-ui px-3 py-3"><h3 className="text-[10px] font-medium text-muted">Hidden sections</h3>{Object.entries(hiddenSections).map(([key, content]) => { const hidden = decodeHiddenSection(content, key); return <button type="button" key={key} onClick={() => showSection(key)} className="mt-1.5 flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-muted hover:bg-surface-hover hover:text-foreground"><EyeOff className="h-3.5 w-3.5" /><span className="truncate">{hidden.identity.heading}</span></button>; })}</div>}
+          </aside>
+
+          <main className="builder-canvas-region" data-open={mobileSurface === "document"} aria-label="Resume canvas" data-testid="builder-resume-canvas" onScroll={handleCanvasScroll}>
+            <div className="builder-canvas-surface" onCopy={(event) => { if (!canExport) event.preventDefault(); }}>
+              {canvasView === "edit"
+                ? <DocumentEditor markdown={markdown} document={resumeDocument} identitySnapshot={identitySnapshot} selection={selection} onChange={handleCanvasChange} onSelectionChange={handleCanvasSelection} onHoverChange={handleCanvasHover} onFocusChange={handleCanvasFocus} jdText={jobDescription} targetRole={targetRole} canAi={canAi} onError={setMessage} revision={editorRevision} density={settings.density} font={settings.font} fontSize={settings.fontSize} contactAlignment={settings.contactAlignment} bulletStyle={settings.bulletStyle} margin={settings.margin} lineHeight={settings.lineHeight} headingCase={settings.headingCase} headingStyle={settings.headingStyle} rulePosition={settings.rulePosition} canvasZoom={zoom} accentColor={settings.accentColor} aiPreset={aiPreset} aiActions={AI_PRESETS} onAiPresetChange={setAiPreset} qualityMarkers={documentQualityMarkers} qualityState={analysisState} onQualityMarkerActivate={(recommendationId) => { const recommendation = allRecommendations.find((item) => item.recommendationId === recommendationId); if (recommendation) reviewRecommendation(recommendation); }} onPageMetrics={setPageMetrics} focusRequest={focusRequest} commandRequest={editorCommand} onHistoryStateChange={setEditorHistory} />
+                : <ResumeTemplatePreview document={resumeDocument} settings={settings} canvasZoom={zoom} onPageMetrics={setPageMetrics} />}
+              {!canExport && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"><span className="rotate-[-24deg] select-none whitespace-nowrap text-4xl font-semibold text-black/10 sm:text-6xl">TALENT LAUNCH PREVIEW</span></div>}
+            </div>
+          </main>
+
+          <aside className="builder-inspector-region" data-open={mobileSurface === "tools"} aria-label="Resume inspector" data-testid="builder-contextual-inspector">
+            <div className="builder-panel-heading">
+              <div className="min-w-0"><p>Inspector</p><h2 className="truncate">{(activePanel === "content" || activePanel === "ai") && selectedSection ? selectedSection.heading : INSPECTOR_PANELS.find((panel) => panel.id === activePanel)?.label ?? "Document"}</h2></div>
+              <button type="button" onClick={() => setMobileSurface("document")} className="icon-command builder-panel-close h-8 w-8" aria-label="Close inspector"><X className="h-3.5 w-3.5" /></button>
+            </div>
+            <div className="builder-inspector-tabs" aria-label="Inspector modes">
+              {INSPECTOR_PANELS.map(({ id, label, icon: Icon }) => <button type="button" key={id} onClick={() => openInspectorPanel(id)} aria-label={label} aria-pressed={activePanel === id}><Icon className="h-4 w-4" aria-hidden="true" /><span>{label}</span></button>)}
+            </div>
+            <div className="builder-inspector-scroll">
+              {activePanel === "document" && <BuilderDocumentInspector canvasView={canvasView} zoom={zoom} templateLabel={getResumeTemplate(settings.templateId).label} wordCount={wordCount} sectionCount={sections.length} metrics={pageMetrics} canPrint={canExport} onCanvasView={(view) => { void changeCanvasView(view); }} onZoom={setZoom} onPrint={() => { void printResume(); }} />}
+              {activePanel === "review" && <BuilderReviewPanel analysis={markdown.trim().length >= 50 ? analysis : null} improvementPlan={improvementPlan} state={markdown.trim().length >= 50 ? analysisState : "waiting"} error={analysisError} targetRole={targetRole} jobTargets={initialState.jobTargets} activeJobTargetId={activeJobTargetId} markdown={markdown} settings={settings} pages={pageMetrics?.pages ?? null} exportVerification={exportVerification} exportVerificationState={exportVerificationState} currentFingerprint={workingFingerprint} creatingVariant={creatingVariant} onTargetRole={setTargetRole} onUseJobTarget={useJobTarget} onClearJobTarget={() => { setActiveJobTargetId(null); setActiveVariantId(null); setMessage("Job description context cleared. Target-role guidance remains active."); }} onApplyAtsLayout={applyAtsSafeLayout} onVerifyExport={() => { void verifyCurrentExport(); }} onCreateVariant={() => { void createVariant(); }} onLocate={locateRecommendation} onReview={reviewRecommendation} />}
+              {activePanel === "content" && selectedSection && <><BuilderSectionActions section={selectedSection} index={editorSections.findIndex((section) => section.id === selectedSection.id)} count={editorSections.length} onDocument={openDocumentInspector} onMove={moveSection} onRename={renameSection} onDuplicate={duplicateSection} onHide={hideSection} onRemove={removeSection} /><StructuredContentPanel key={contentSection} document={resumeDocument} syncing={contentSource === "markdown" && isResumeBuilderDraftDirtyState(saveState)} selectedSection={contentSection} onChange={replaceDocument} /></>}
+              {activePanel === "design" && <DesignPanel document={resumeDocument} settings={settings} setSettings={setSettings} onTemplate={applyTemplate} />}
+              {activePanel === "ai" && <BuilderAiWorkspace canAi={canAi} aiPreset={aiPreset} onPreset={setAiPreset} selection={selection} selectedSection={selectedSection} analysis={markdown.trim().length >= 50 ? analysis : null} analysisState={markdown.trim().length >= 50 ? analysisState : "waiting"} improvementPlan={improvementPlan} profileSuggestions={initialState.profileSuggestions} onImprove={() => runEditorCommand("improve")} onLocate={locateRecommendation} onReview={reviewRecommendation} />}
+              {activePanel === "versions" && <BuilderVersionsPanel versionView={versionView} onVersionView={setVersionView} variantName={variantName} onVariantName={setVariantName} variantType={variantType} onVariantType={setVariantType} variants={variants} versions={versions} baseVersionId={baseVersionId} activeVariantId={activeVariantId} busy={busy} creatingVariant={creatingVariant} activeJobTarget={activeJobTarget} variantDetail={variantDetail} canExport={canExport} onCreate={() => { void createVariant(); }} onInspect={(id) => { void inspectVariant(id); }} onRestore={(id, rebase, resolutions) => { void restoreVariant(id, rebase, resolutions); }} onExport={(id, format) => { void exportVariant(id, format); }} onArchive={archiveVariant} onRestoreVersion={restoreVersion} onCloseDetail={() => setVariantDetail(null)} />}
+            </div>
+          </aside>
+        </div>
+
+        <BuilderStatusBar isOnline={isOnline} hasPendingChanges={hasPendingChanges} saveState={saveState} baseVersionNumber={baseVersionNumber} wordCount={wordCount} sectionCount={sections.length} metrics={pageMetrics} qualityScore={analysis?.overallScore.value ?? null} onReviewConflict={() => setConflictDialogOpen(true)} />
+      </section>
 
       {selectedRecommendation && analysis && (
         <div className="mt-6 scroll-mt-24">
           <ResumeImprovementStudio
             key={selectedRecommendation.recommendationId}
-            recommendations={allRecommendations}
+            recommendations={activeTailoringItem && journeyRecommendation ? [journeyRecommendation] : allRecommendations}
             selectedRecommendation={selectedRecommendation}
             markdown={markdown}
             document={resumeDocument}
             targetRole={targetRole}
             jobDescription={jobDescription}
-            planItem={improvementPlan?.items.find((item) => item.recommendationId === selectedRecommendation.recommendationId) ?? null}
+            planItem={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId
+              ? activeTailoringItem.review
+              : improvementPlan?.items.find((item) => item.recommendationId === selectedRecommendation.recommendationId) ?? null}
             evidenceContext={initialState.evidenceContext?.resumeVersionId === baseVersionId ? initialState.evidenceContext : null}
             resumeVersionId={baseVersionId}
-            saving={saveState === "saving"}
+            saving={saveState === "saving" || saveState === "sync_pending"}
             versioning={busy}
             hasDraftChanges={hasDraftChanges}
             onSelectRecommendation={(recommendation) => { setSelectedRecommendation(recommendation); locateRecommendation(recommendation); }}
@@ -929,15 +1946,342 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
             onSaveDraft={() => { void saveNow(); }}
             onCreateVersion={() => { void publishVersion(); }}
             onDiscard={() => { void discardDraft(); }}
+            onReviewDecision={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId ? recordTailoringDecision : undefined}
           />
         </div>
       )}
 
       <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-white/10 pt-4"><span className="mr-2 text-xs text-foreground/40">Export</span>{(["pdf", "docx", "md", "json", "txt"] as const).map((format) => <button type="button" key={format} onClick={() => exportResume(format)} disabled={busy || !canExport} className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 px-3 text-xs uppercase"><Download className="h-3.5 w-3.5" />{format}</button>)}{!canExport && <Link href="/dashboard/billing" className="ml-auto text-xs text-brand-light">Unlock downloads</Link>}</div>
-      <Dialog open={Boolean(confirmAction)} onClose={() => setConfirmAction(null)} title={confirmAction?.title ?? "Confirm action"} description={confirmAction?.description} footer={<><Button variant="ghost" onClick={() => setConfirmAction(null)}>Cancel</Button><Button variant="danger" onClick={() => { const action = confirmAction; setConfirmAction(null); action?.run(); }}>{confirmAction?.label ?? "Confirm"}</Button></>}><p className="text-sm leading-6 text-muted">This action affects only the working draft unless the dialog says a new Base Resume version will be created.</p></Dialog>
-      <Dialog open={Boolean(textAction)} onClose={() => setTextAction(null)} title={textAction?.title ?? "Edit value"} footer={<><Button variant="ghost" onClick={() => setTextAction(null)}>Cancel</Button><Button variant="primary" onClick={() => { const action = textAction; if (!action?.value.trim()) return; setTextAction(null); action.apply(action.value); }}>Save</Button></>}><label><span className="mb-1.5 block text-xs font-medium text-muted">{textAction?.label}</span><Input autoFocus value={textAction?.value ?? ""} maxLength={80} onChange={(event) => setTextAction((current) => current ? { ...current, value: event.target.value } : null)} /></label></Dialog>
+      <BuilderConflictDialog
+        open={conflictDialogOpen && Boolean(draftConflict)}
+        conflict={draftConflict}
+        action={conflictAction}
+        onClose={() => { if (!conflictAction) setConflictDialogOpen(false); }}
+        onReload={() => { void reloadLatestDraft(); }}
+        onSaveCopy={() => { void saveConflictAsCopy(); }}
+        onRetry={() => { void retryConflictSave(); }}
+      />
+      <ConfirmationDialog
+        open={Boolean(confirmAction)}
+        privacy="resume-editor"
+        onClose={() => setConfirmAction(null)}
+        onConfirm={() => { const action = confirmAction; setConfirmAction(null); action?.run(); }}
+        title={confirmAction?.title ?? "Confirm action"}
+        description={confirmAction?.description}
+        confirmLabel={confirmAction?.label ?? "Confirm"}
+      >
+        <p className="text-sm leading-6 text-muted">This action affects only the working draft unless the dialog says a new Base Resume version will be created.</p>
+      </ConfirmationDialog>
+      <Dialog open={Boolean(textAction)} onClose={() => setTextAction(null)} title={textAction?.title ?? "Edit value"} privacy="resume-editor" footer={<><Button variant="ghost" onClick={() => setTextAction(null)}>Cancel</Button><Button variant="primary" onClick={() => { const action = textAction; if (!action?.value.trim()) return; setTextAction(null); action.apply(action.value); }}>Save</Button></>}><label><span className="mb-1.5 block text-xs font-medium text-muted">{textAction?.label}</span><Input autoFocus value={textAction?.value ?? ""} maxLength={80} onChange={(event) => setTextAction((current) => current ? { ...current, value: event.target.value } : null)} /></label></Dialog>
     </div>
   );
+}
+
+function BuilderJourneyBanner({ context, recommendation, state, measuredBeforeScore, measuredScore, currentMeasuredScore, progress, onFocus, onReview, onDismiss }: {
+  context: ResumeBuilderJourneyContext;
+  recommendation: IntelligenceRecommendation | null;
+  state: "matching" | "ready" | "applied" | "stale" | "complete";
+  measuredBeforeScore: number | null;
+  measuredScore: number | null;
+  currentMeasuredScore: number | null;
+  progress: TailoringReviewProgress | null;
+  onFocus: () => void;
+  onReview: () => void;
+  onDismiss: () => void;
+}) {
+  const source = context.recommendation;
+  const active = recommendation ?? source;
+  const tailoring = context.tailoring;
+  const baseline = state === "applied" && measuredBeforeScore != null ? measuredBeforeScore : context.scoreBefore;
+  const scoreBefore = baseline == null ? null : Math.round(baseline);
+  const scoreAfter = measuredScore == null ? null : Math.round(measuredScore);
+  const status = state === "matching"
+    ? tailoring ? "Matching plan to application draft" : "Matching report to draft"
+    : state === "stale"
+      ? tailoring ? "Tailoring context changed" : "Report context changed"
+      : state === "complete"
+        ? "All plan items reviewed"
+      : state === "applied" && scoreAfter == null
+        ? "Measuring accepted change"
+        : state === "applied"
+          ? "Change measured"
+          : "Exact section ready";
+  const currentPlanItem = tailoring?.plan.items.find((item) => item.recommendation.recommendationId === active.recommendationId) ?? null;
+  const progressPercent = progress?.total ? Math.round((progress.reviewed / progress.total) * 100) : 0;
+  const measuredCurrent = currentMeasuredScore == null ? scoreAfter : Math.round(currentMeasuredScore);
+  const nextLabel = currentPlanItem
+    ? `Review change: +${currentPlanItem.recommendation.expectedMechanicalDelta.min}-${currentPlanItem.recommendation.expectedMechanicalDelta.max} Job Fit, ${currentPlanItem.time.label.toLowerCase()}`
+    : "Review change";
+
+  return (
+    <section className={`border-b px-3 py-3 transition-colors duration-200 motion-reduce:transition-none sm:px-4 ${state === "complete" ? "border-success/25 bg-success/[0.055]" : "border-brand/20 bg-brand/[0.055]"}`} data-testid="builder-journey" data-state={state} aria-labelledby="builder-journey-title">
+      {progress && <div className="mb-3 grid gap-2 border-b border-brand/15 pb-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" data-testid="tailoring-review-progress">
+        <div>
+          <div className="flex items-center justify-between gap-3 text-[10px]"><span className="font-medium text-foreground">Career progress: {progress.reviewed} of {progress.total} decisions</span><span className="text-muted">{progress.remaining ? `${progress.remaining} remaining` : "Review complete"}</span></div>
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-control" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.reviewed} aria-label="Tailoring recommendations reviewed"><span className="block h-full rounded-full bg-brand transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${progressPercent}%` }} /></div>
+        </div>
+        <div className="flex gap-4 text-[10px] text-muted"><span><strong className="block text-xs text-success-light">{progress.accepted}</strong>Accepted</span><span><strong className="block text-xs text-foreground">{progress.remainingMinutes} min</strong>Work remaining</span><span aria-live="polite"><strong key={measuredCurrent ?? "unknown"} className="journey-score-pop block text-xs text-foreground">{measuredCurrent == null ? "--" : `${measuredCurrent}%`}</strong>Measured Job Fit</span></div>
+      </div>}
+      <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase ${state === "complete" ? "text-success-light" : "text-brand-light"}`}>{state === "complete" ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> : <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}{tailoring ? "AI Review Workspace" : "From Resume Check"}</span>
+            <span className="text-[10px] text-muted" role="status" aria-live="polite">{status}</span>
+            {tailoring ? <span className="truncate text-[10px] text-subtle">{tailoring.roleTitle} at {tailoring.company}</span> : context.targetRole && <span className="truncate text-[10px] text-subtle">Target: {context.targetRole}</span>}
+          </div>
+          <h2 id="builder-journey-title" className="mt-1 text-sm font-semibold text-foreground">{state === "complete" ? "Application draft review complete" : state === "stale" ? "Review the latest Builder guidance" : active.title}</h2>
+          <p className="mt-1 max-w-4xl text-xs leading-5 text-muted">
+            {state === "complete"
+              ? `${progress?.reviewed ?? 0} recommendations reviewed and ${progress?.accepted ?? 0} accepted. The application draft is saved; your Base Resume remains unchanged.`
+              : state === "stale"
+              ? "The Base Resume or recommendation changed after this report, so Talent Launch will not edit a possibly incorrect line. Open the current review queue instead."
+              : active.action}
+          </p>
+          {state !== "stale" && state !== "complete" && active.evidenceTarget?.quote && <p className="mt-1 truncate text-[10px] text-subtle">Evidence: {active.evidenceTarget.quote}</p>}
+        </div>
+
+        <div className="flex min-w-0 flex-wrap items-center gap-2 xl:justify-end">
+          {state !== "complete" && <div className="flex items-center gap-3 border-r border-ui pr-3 text-[10px] text-muted">
+            <span><strong className="block text-xs text-foreground">{scoreBefore ?? "--"}</strong>Report score</span>
+            <span><strong className="block text-xs text-success-light">{state === "applied" && scoreAfter != null ? `${scoreBefore ?? "--"} to ${scoreAfter}` : `+${active.expectedMechanicalDelta.min}-${active.expectedMechanicalDelta.max}`}</strong>{state === "applied" && scoreAfter != null ? "Measured" : "Estimated gain"}</span>
+            <span><strong className="block text-xs text-foreground">{Math.round(active.confidence * 100)}%</strong>Confidence</span>
+          </div>}
+          {state === "complete" ? (
+            <Link href="/dashboard/applications" className="builder-command-action bg-success text-white hover:bg-success/90 hover:text-white"><CheckCircle2 className="h-3.5 w-3.5" />Back to application</Link>
+          ) : state === "stale" ? (
+            <button type="button" onClick={onReview} className="builder-command-action bg-brand text-white hover:bg-brand-strong hover:text-white">Open current review</button>
+          ) : (
+            <>
+              <button type="button" onClick={onFocus} disabled={state === "matching"} className="builder-command-action"><ScanSearch className="h-3.5 w-3.5" />Focus in Resume</button>
+              <button type="button" onClick={onReview} disabled={state === "matching"} className="builder-command-action bg-brand text-white hover:bg-brand-strong hover:text-white" data-testid="builder-journey-review">{tailoring ? nextLabel : "Review change"}</button>
+            </>
+          )}
+          <button type="button" onClick={onDismiss} className="icon-command h-8 w-8" aria-label="Dismiss review guidance" title="Dismiss guidance"><X className="h-3.5 w-3.5" /></button>
+        </div>
+      </div>
+      {state !== "complete" && <p className="mt-2 text-[10px] text-subtle">AI proposes. You decide. Nothing changes until you review and accept the suggestion.</p>}
+    </section>
+  );
+}
+
+function BuilderAiWorkspace({ canAi, aiPreset, onPreset, selection, selectedSection, analysis, analysisState, improvementPlan, profileSuggestions, onImprove, onLocate, onReview }: {
+  canAi: boolean;
+  aiPreset: EditorAiPreset;
+  onPreset: (preset: EditorAiPreset) => void;
+  selection: ResumeBuilderSelection;
+  selectedSection: BuilderMarkdownSection | null;
+  analysis: BuilderAnalysis | null;
+  analysisState: "waiting" | "analyzing" | "ready" | "error";
+  improvementPlan: ResumeImprovementPlan | null;
+  profileSuggestions: ResumeBuilderProfileSuggestionSummary[];
+  onImprove: () => void;
+  onLocate: (recommendation: IntelligenceRecommendation) => void;
+  onReview: (recommendation: IntelligenceRecommendation) => void;
+}) {
+  const recommendations = analysis ? [...analysis.recommendations, ...(analysis.tailoringRecommendations ?? [])] : [];
+  const recommendationById = new Map(recommendations.map((recommendation) => [recommendation.recommendationId, recommendation]));
+  const planned = (improvementPlan?.items ?? [])
+    .map((item) => ({ item, recommendation: recommendationById.get(item.recommendationId) }))
+    .filter((entry): entry is { item: ResumeImprovementPlanItem; recommendation: IntelligenceRecommendation } => Boolean(entry.recommendation));
+  const sectionText = selectedSection?.markdown.toLowerCase() ?? "";
+  const contextual = sectionText
+    ? planned.find(({ recommendation }) => {
+        const quote = recommendation.evidenceTarget?.quote?.trim().toLowerCase() ?? "";
+        return quote.length >= 8 && sectionText.includes(quote);
+      }) ?? null
+    : null;
+  const next = contextual ?? planned[0] ?? null;
+  const hasLineSelection = Boolean(selection.blockId);
+  const scope = contextual && selectedSection ? selectedSection.heading : hasLineSelection ? "Selected line" : "Resume-wide";
+  const actionHint = !canAi
+    ? "AI optimization is not enabled for this account."
+    : hasLineSelection
+      ? "A before-and-after preview opens in the document. Nothing is applied automatically."
+      : "Place the cursor in a Resume line, then return here to preview a rewrite.";
+
+  return (
+    <section className="py-4" data-testid="builder-ai-workspace" aria-label="Contextual AI workspace">
+      <div className="flex items-start gap-3 border-b border-ui pb-4">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-info/25 bg-info/10 text-info-light"><Sparkles className="h-4 w-4" aria-hidden="true" /></span>
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold">AI workspace</h2>
+          <p className="mt-1 text-[11px] leading-4 text-muted">Focused on {scope}. Suggestions stay reviewable and evidence-grounded.</p>
+        </div>
+      </div>
+
+      {analysisState === "analyzing" && <div role="status" aria-live="polite" className="mt-4 flex items-center gap-2 text-[11px] text-info-light"><LoaderCircle className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />Rechecking the current draft and ranking the next action.</div>}
+      {analysisState === "error" && <p role="status" className="mt-4 text-[11px] leading-4 text-warning-light">The latest analysis could not finish. Existing recommendations remain available.</p>}
+
+      <div className="mt-4">
+        <label htmlFor="builder-ai-action" className="text-xs font-medium">Writing action</label>
+        <select id="builder-ai-action" value={aiPreset.label} onChange={(event) => { const preset = AI_PRESETS.find((item) => item.label === event.target.value); if (preset) onPreset(preset); }} className="property-input mt-2 w-full">
+          {AI_PRESETS.map((preset) => <option key={preset.label} value={preset.label}>{preset.label}</option>)}
+        </select>
+        <button type="button" onClick={onImprove} disabled={!canAi || !hasLineSelection} aria-describedby="builder-ai-action-help" className="mt-2 inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-brand px-3 text-xs font-semibold text-white transition-[background-color,transform] duration-150 ease-out hover:bg-brand-strong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100"><Sparkles className="h-3.5 w-3.5" aria-hidden="true" />Preview on selected line</button>
+        <p id="builder-ai-action-help" className="mt-2 text-[11px] leading-4 text-muted">{actionHint}</p>
+        {!canAi && <Link href="/dashboard/billing" className="mt-2 inline-flex text-xs font-medium text-brand-light hover:underline">Enable AI optimization</Link>}
+      </div>
+
+      <div className="mt-5 border-t border-ui pt-4">
+        <div className="flex items-center justify-between gap-3">
+          <div><h3 className="text-xs font-semibold">Best next improvement</h3><p className="mt-0.5 text-[11px] text-muted">{contextual ? `Matched to ${selectedSection?.heading}.` : "Highest-value open recommendation."}</p></div>
+          {next && <span className={`text-[10px] font-semibold ${queueTone(next.item.status)}`}>{queueLabel(next.item.status)}</span>}
+        </div>
+        {next ? <article className="mt-3 divide-y divide-ui rounded-md border border-ui bg-control px-3" data-testid="builder-ai-recommendation">
+          <AiRecommendationField label="What to change" value={next.recommendation.action} />
+          <AiRecommendationField label="Why it matters" value={next.recommendation.expectedUserValue} />
+          <AiRecommendationField label="Evidence" value={next.recommendation.evidenceTarget?.quote ?? next.item.evidence[0]?.explanation ?? "No exact line is attached; review the Resume-wide recommendation before changing content."} />
+          <div className="grid grid-cols-2 gap-3 py-3">
+            <div><p className="text-[10px] font-medium text-muted">Expected improvement</p><p className="mt-1 text-xs font-semibold text-foreground">+{next.recommendation.expectedMechanicalDelta.min}-{next.recommendation.expectedMechanicalDelta.max} points</p></div>
+            <div><p className="text-[10px] font-medium text-muted">Confidence</p><p className="mt-1 text-xs font-semibold text-foreground">{Math.round(next.recommendation.confidence * 100)}%</p></div>
+          </div>
+          <div className="flex justify-end gap-2 py-3">
+            {next.recommendation.evidenceTarget?.quote && <button type="button" onClick={() => onLocate(next.recommendation)} className="h-8 rounded-md border border-ui px-3 text-[11px] font-medium text-muted hover:bg-surface-hover hover:text-foreground">Locate</button>}
+            <button type="button" onClick={() => onReview(next.recommendation)} className="h-8 rounded-md bg-brand px-3 text-[11px] font-semibold text-white hover:bg-brand-strong">Review fix</button>
+          </div>
+        </article> : <p className={`mt-3 rounded-md border border-ui px-3 py-4 text-[11px] leading-4 ${analysisState === "ready" ? "text-success-light" : "text-muted"}`}>{analysisState === "ready" ? "No priority improvement is available for the current draft." : "Recommendations will appear after the current draft analysis finishes."}</p>}
+      </div>
+
+      <div className="mt-5 border-t border-ui pt-4">
+        <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Profile evidence</h3><Link href="/dashboard/career" className="text-[11px] font-medium text-brand-light hover:underline">Review all</Link></div>
+        <div className="mt-2 divide-y divide-ui">
+          {profileSuggestions.slice(0, 3).map((suggestion) => <div key={suggestion.id} className="py-3"><div className="flex items-start gap-2"><span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${suggestion.status === "approved" ? "bg-success" : "bg-warning"}`} aria-hidden="true" /><div className="min-w-0"><p className="text-xs font-medium leading-5">{suggestion.whatChanged}</p><p className="mt-0.5 text-[11px] leading-4 text-muted">{suggestion.why}</p><p className="mt-1 text-[10px] text-subtle">{Math.round(suggestion.confidence * 100)}% confidence / {suggestion.status}</p></div></div></div>)}
+          {!profileSuggestions.length && <p className="py-3 text-[11px] leading-4 text-muted">No profile evidence suggestions are waiting for review.</p>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function AiRecommendationField({ label, value }: { label: string; value: string }) {
+  return <div className="py-3"><p className="text-[10px] font-medium text-muted">{label}</p><p className="mt-1 text-[11px] leading-4 text-foreground/75">{value}</p></div>;
+}
+
+function BuilderDocumentInspector({ canvasView, zoom, templateLabel, wordCount, sectionCount, metrics, canPrint, onCanvasView, onZoom, onPrint }: {
+  canvasView: "preview" | "edit";
+  zoom: "fit" | "100";
+  templateLabel: string;
+  wordCount: number;
+  sectionCount: number;
+  metrics: DocumentPageMetrics | null;
+  canPrint: boolean;
+  onCanvasView: (view: "preview" | "edit") => void;
+  onZoom: (zoom: "fit" | "100") => void;
+  onPrint: () => void;
+}) {
+  return <div className="py-4" data-testid="builder-document-inspector">
+    <div><h2 className="text-sm font-semibold">Document</h2><p className="mt-1 text-[11px] leading-4 text-muted">Control how the Resume canvas is displayed. Content stays unchanged.</p></div>
+    <div className="mt-5 space-y-4">
+      <fieldset><legend className="mb-2 text-[10px] font-medium text-muted">Canvas mode</legend><div className="builder-segmented-control"><button type="button" onClick={() => onCanvasView("edit")} aria-pressed={canvasView === "edit"}><PenLine className="h-3.5 w-3.5" />Edit</button><button type="button" onClick={() => onCanvasView("preview")} aria-pressed={canvasView === "preview"}><Eye className="h-3.5 w-3.5" />Preview</button></div></fieldset>
+      <fieldset><legend className="mb-2 text-[10px] font-medium text-muted">Zoom</legend><div className="builder-segmented-control"><button type="button" onClick={() => onZoom("fit")} aria-pressed={zoom === "fit"}>Fit width</button><button type="button" onClick={() => onZoom("100")} aria-pressed={zoom === "100"}>100%</button></div></fieldset>
+    </div>
+    <dl className="mt-5 divide-y divide-ui border-y border-ui text-xs">
+      <div className="flex items-center justify-between gap-4 py-3"><dt className="text-muted">Template</dt><dd className="truncate font-medium">{templateLabel}</dd></div>
+      <div className="flex items-center justify-between gap-4 py-3"><dt className="text-muted">Content</dt><dd className="font-medium">{wordCount.toLocaleString()} words</dd></div>
+      <div className="flex items-center justify-between gap-4 py-3"><dt className="text-muted">Structure</dt><dd className="font-medium">{sectionCount} sections</dd></div>
+      <div className="flex items-center justify-between gap-4 py-3"><dt className="text-muted">Page fit</dt><dd className="text-right font-medium"><PageFitStatus metrics={metrics} /></dd></div>
+    </dl>
+    <button type="button" onClick={onPrint} disabled={!canPrint} className="mt-4 inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-ui text-xs font-medium text-muted hover:bg-surface-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"><Printer className="h-3.5 w-3.5" />Print preview</button>
+  </div>;
+}
+
+function BuilderSectionActions({ section, index, count, onDocument, onMove, onRename, onDuplicate, onHide, onRemove }: {
+  section: BuilderMarkdownSection;
+  index: number;
+  count: number;
+  onDocument: () => void;
+  onMove: (key: string, direction: -1 | 1) => void;
+  onRename: (section: BuilderMarkdownSection) => void;
+  onDuplicate: (section: BuilderMarkdownSection) => void;
+  onHide: (section: BuilderMarkdownSection) => void;
+  onRemove: (section: BuilderMarkdownSection) => void;
+}) {
+  return <div className="border-b border-ui pb-3 pt-3" data-testid="builder-section-actions">
+    <button type="button" onClick={onDocument} className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted hover:text-foreground"><ArrowLeft className="h-3.5 w-3.5" />Document</button>
+    <div className="mt-3 flex items-center gap-1.5" role="toolbar" aria-label={`${section.heading} section actions`}>
+      <button type="button" onClick={() => onMove(section.key, -1)} disabled={index <= 0} className="icon-command h-8 w-8" aria-label={`Move ${section.heading} up`} title="Move up"><MoveUp className="h-3.5 w-3.5" /></button>
+      <button type="button" onClick={() => onMove(section.key, 1)} disabled={index >= count - 1} className="icon-command h-8 w-8" aria-label={`Move ${section.heading} down`} title="Move down"><MoveDown className="h-3.5 w-3.5" /></button>
+      <button type="button" onClick={() => onRename(section)} className="icon-command h-8 w-8" aria-label={`Rename ${section.heading}`} title="Rename"><Pencil className="h-3.5 w-3.5" /></button>
+      <button type="button" onClick={() => onDuplicate(section)} className="icon-command h-8 w-8" aria-label={`Duplicate ${section.heading}`} title="Duplicate"><Copy className="h-3.5 w-3.5" /></button>
+      <button type="button" onClick={() => onHide(section)} className="icon-command h-8 w-8" aria-label={`Hide ${section.heading}`} title="Hide"><EyeOff className="h-3.5 w-3.5" /></button>
+      <button type="button" onClick={() => onRemove(section)} className="icon-command ml-auto h-8 w-8 text-danger-light" aria-label={`Delete ${section.heading}`} title="Delete"><Trash2 className="h-3.5 w-3.5" /></button>
+    </div>
+  </div>;
+}
+
+function BuilderStatusBar({ isOnline, hasPendingChanges, saveState, baseVersionNumber, wordCount, sectionCount, metrics, qualityScore, onReviewConflict }: {
+  isOnline: boolean;
+  hasPendingChanges: boolean;
+  saveState: ResumeBuilderSaveState;
+  baseVersionNumber: number;
+  wordCount: number;
+  sectionCount: number;
+  metrics: DocumentPageMetrics | null;
+  qualityScore: number | null;
+  onReviewConflict: () => void;
+}) {
+  const effectiveState = !isOnline && saveState !== "conflict" ? "offline" : saveState;
+  const offlineDetail = hasPendingChanges ? "Offline, changes pending" : "Saved, offline";
+  return <footer className="builder-status-bar" aria-label="Builder status">
+    <SaveStateIndicator state={effectiveState} detail={effectiveState === "offline" ? offlineDetail : undefined} onReviewConflict={onReviewConflict} alwaysShowLabel />
+    <span className="hidden text-muted sm:inline">Base v{baseVersionNumber}</span>
+    <span className="hidden text-muted md:inline">{wordCount.toLocaleString()} words</span>
+    <span className="hidden text-muted md:inline">{sectionCount} sections</span>
+    <span className="text-muted">{metrics ? `${metrics.pages} ${metrics.pages === 1 ? "page" : "pages"}` : "Measuring"}</span>
+    <span className="ml-auto flex items-center gap-1.5 text-muted"><span className={`h-1.5 w-1.5 rounded-full ${qualityScore == null ? "bg-subtle" : qualityScore >= 80 ? "bg-success" : qualityScore >= 60 ? "bg-warning" : "bg-danger"}`} aria-hidden="true" />{qualityScore == null ? "Quality pending" : `Quality ${Math.round(qualityScore)}`}</span>
+  </footer>;
+}
+
+function BuilderConflictDialog({ open, conflict, action, onClose, onReload, onSaveCopy, onRetry }: {
+  open: boolean;
+  conflict: BuilderDraftConflict | null;
+  action: "reload" | "copy" | "retry" | null;
+  onClose: () => void;
+  onReload: () => void;
+  onSaveCopy: () => void;
+  onRetry: () => void;
+}) {
+  const remoteDraft = conflict?.remoteState?.draft ?? null;
+  const remoteMarkdown = remoteDraft?.markdown ?? conflict?.remoteState?.baseMarkdown ?? "";
+  const summary = conflict && remoteMarkdown ? summarizeResumeBuilderConflict(conflict.local.markdown, remoteMarkdown) : null;
+  const baseChanged = Boolean(conflict?.remoteState && conflict.remoteState.baseVersionId !== conflict.local.baseVersionId);
+  const busy = action !== null;
+  const preview = (value: string) => value.trim().slice(0, 1_500) || "No content";
+  const differenceLabels = summary ? [
+    ...summary.changedSections.map((section) => `${section} changed`),
+    ...summary.onlyLocalSections.map((section) => `${section} only in your draft`),
+    ...summary.onlyRemoteSections.map((section) => `${section} only on the server`),
+    ...(summary.headerChanged ? ["Contact header changed"] : []),
+  ] : [];
+
+  return <Dialog
+    open={open}
+    privacy="resume-editor"
+    onClose={onClose}
+    title="Review draft conflict"
+    description="Your local edits and the latest server draft are different. Nothing will be overwritten automatically."
+    size="lg"
+    footer={<div className="flex w-full flex-wrap justify-end gap-2"><Button variant="ghost" onClick={onClose} disabled={busy}>Close</Button><Button variant="secondary" onClick={onSaveCopy} pending={action === "copy"} pendingLabel="Saving copy" disabled={busy && action !== "copy"}><Copy className="h-4 w-4" />Save my work as copy</Button><Button variant="danger" onClick={onReload} pending={action === "reload"} pendingLabel="Loading latest" disabled={busy && action !== "reload"}><RotateCcw className="h-4 w-4" />Reload latest</Button><Button variant="primary" onClick={onRetry} pending={action === "retry"} pendingLabel="Retrying" disabled={baseChanged || (busy && action !== "retry")}><RefreshCw className="h-4 w-4" />Retry save</Button></div>}
+  >
+    {!conflict || conflict.loading ? <div className="flex min-h-32 items-center justify-center"><LoaderCircle className="h-5 w-5 animate-spin text-brand motion-reduce:animate-none" aria-hidden="true" /><span className="ml-2 text-sm text-muted">Loading the latest server draft</span></div> : <div className="space-y-4">
+      {conflict.loadError && <p role="alert" className="rounded-md border border-danger/30 bg-danger/8 px-3 py-2 text-sm text-danger-light">{conflict.loadError}</p>}
+      {baseChanged && <p role="alert" className="rounded-md border border-warning/30 bg-warning/8 px-3 py-2 text-sm text-warning-light">The Base Resume changed. Save your work as a copy or reload the latest version before continuing.</p>}
+      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-ui bg-ui text-sm sm:grid-cols-4">
+        <div className="bg-surface-raised p-3"><dt className="text-xs text-muted">Your draft</dt><dd className="mt-1 font-medium">{summary?.localWordCount ?? 0} words</dd></div>
+        <div className="bg-surface-raised p-3"><dt className="text-xs text-muted">Server copy</dt><dd className="mt-1 font-medium">{summary?.remoteWordCount ?? 0} words</dd></div>
+        <div className="bg-surface-raised p-3"><dt className="text-xs text-muted">Local revision</dt><dd className="mt-1 font-medium">r{conflict.local.expectedRevision}</dd></div>
+        <div className="bg-surface-raised p-3"><dt className="text-xs text-muted">Server revision</dt><dd className="mt-1 font-medium">{remoteDraft ? `r${remoteDraft.revision}` : "Base"}</dd></div>
+      </dl>
+      <div>
+        <h3 className="text-xs font-medium text-muted">Differences</h3>
+        {differenceLabels.length ? <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Changed resume areas">{differenceLabels.map((label) => <li key={label} className="rounded border border-ui bg-control px-2 py-1 text-xs text-foreground">{label}</li>)}</ul> : <p className="mt-2 text-sm text-muted">The server changed outside the visible Resume text or the latest copy is unavailable.</p>}
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <section aria-label="Your local draft preview"><h3 className="mb-2 text-xs font-medium text-muted">Your local draft</h3><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border border-ui bg-control p-3 font-sans text-xs leading-5 text-foreground">{preview(conflict.local.markdown)}</pre></section>
+        <section aria-label="Latest server draft preview"><h3 className="mb-2 text-xs font-medium text-muted">{remoteDraft ? "Latest server draft" : "Current Base Resume"}</h3><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border border-ui bg-control p-3 font-sans text-xs leading-5 text-foreground">{preview(remoteMarkdown)}</pre></section>
+      </div>
+    </div>}
+  </Dialog>;
 }
 
 function BuilderReviewPanel({ analysis, improvementPlan, state, error, targetRole, jobTargets, activeJobTargetId, markdown, settings, pages, exportVerification, exportVerificationState, currentFingerprint, creatingVariant, onTargetRole, onUseJobTarget, onClearJobTarget, onApplyAtsLayout, onVerifyExport, onCreateVariant, onLocate, onReview }: {
@@ -966,7 +2310,7 @@ function BuilderReviewPanel({ analysis, improvementPlan, state, error, targetRol
 }) {
   const roleTargets = <RoleDiscoveryPanel targets={jobTargets} activeTargetId={activeJobTargetId} liveMatch={analysis?.jobMatch ?? null} onUse={onUseJobTarget} onClear={onClearJobTarget} />;
   if (!analysis && state !== "error") {
-    return <>{roleTargets}<div className="py-5" aria-live="polite"><div className="flex items-center gap-2 text-sm font-medium"><LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" />Analyzing the current draft</div><div className="mt-4 space-y-2" aria-hidden="true"><span className="block h-2 w-full animate-pulse rounded bg-white/8" /><span className="block h-2 w-4/5 animate-pulse rounded bg-white/8" /><span className="block h-16 w-full animate-pulse rounded-md bg-white/[0.04]" /></div></div></>;
+    return <>{roleTargets}<ProcessingState className="my-5" title="Analyzing the current draft" description="Checking ATS structure, evidence, readability, and the next reviewable improvements." detail="You can keep editing while the analysis catches up." /></>;
   }
   if (!analysis) return <>{roleTargets}<div className="py-5"><p className="text-sm font-medium text-danger-light">Analysis unavailable</p><p className="mt-2 text-xs leading-5 text-muted">{error || "Keep editing and Talent Launch will retry after the next change."}</p></div></>;
 
@@ -1104,17 +2448,42 @@ function queueTone(status: ResumeImprovementPlanItem["status"]): string {
   return status === "ready" ? "text-success-light" : status === "needs_user_fact" ? "text-warning-light" : status === "conflict" ? "text-danger-light" : "text-muted";
 }
 
-function SaveStatus({ state, revision, savedAt }: { state: "saved" | "saving" | "unsaved" | "error"; revision: number; savedAt: string | null }) {
+function saveStateVisual(state: ResumeBuilderSaveState) {
+  if (state === "saved") return { label: "Saved", Icon: CheckCircle2, tone: "text-success-light", spinning: false };
+  if (state === "saved_just_now") return { label: "Saved just now", Icon: CheckCircle2, tone: "text-success-light", spinning: false };
+  if (state === "saving") return { label: "Saving", Icon: LoaderCircle, tone: "text-muted", spinning: true };
+  if (state === "sync_pending") return { label: "Sync pending", Icon: RefreshCw, tone: "text-warning-light", spinning: true };
+  if (state === "offline") return { label: "Offline", Icon: WifiOff, tone: "text-warning-light", spinning: false };
+  if (state === "conflict") return { label: "Conflict", Icon: CircleAlert, tone: "text-danger-light", spinning: false };
+  if (state === "save_failed") return { label: "Save failed", Icon: CircleAlert, tone: "text-danger-light", spinning: false };
+  return { label: "Unsaved changes", Icon: Save, tone: "text-warning-light", spinning: false };
+}
+
+function SaveStateIndicator({ state, detail, onReviewConflict, alwaysShowLabel = false, announce = false }: {
+  state: ResumeBuilderSaveState;
+  detail?: string;
+  onReviewConflict?: () => void;
+  alwaysShowLabel?: boolean;
+  announce?: boolean;
+}) {
+  const visual = saveStateVisual(state);
+  const label = detail ?? visual.label;
+  const content = <><visual.Icon className={`h-3.5 w-3.5 ${visual.spinning ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden="true" /><span className={alwaysShowLabel ? "" : "hidden md:inline"} aria-hidden="true">{visual.label}</span></>;
+  const className = `flex shrink-0 items-center gap-1.5 text-xs ${visual.tone}`;
+  if (state === "conflict" && onReviewConflict) {
+    return <><button type="button" onClick={onReviewConflict} aria-label={`${label}. Review differences.`} title={`${label}. Review differences.`} data-save-state={state} data-builder-status={state} className={`${className} rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55`}>{content}</button>{announce && <span role="status" aria-live="assertive" className="sr-only">{visual.label}. Review the local and server drafts.</span>}</>;
+  }
+  return <span role={announce ? "status" : undefined} aria-live={announce ? "polite" : undefined} aria-atomic={announce ? "true" : undefined} aria-label={label} title={label} data-save-state={state} data-builder-status={state} className={className}>{content}</span>;
+}
+
+function SaveStatus({ state, isOnline, hasPendingChanges, revision, savedAt, onReviewConflict }: { state: ResumeBuilderSaveState; isOnline: boolean; hasPendingChanges: boolean; revision: number; savedAt: string | null; onReviewConflict: () => void }) {
   const savedTime = savedAt ? new Date(savedAt).toISOString().slice(11, 16) : null;
-  const label = state === "saved" ? "Saved" : state === "saving" ? "Saving" : state === "unsaved" ? "Unsaved changes" : "Save failed";
-  const Icon = state === "saved" ? CheckCircle2 : state === "saving" ? LoaderCircle : state === "error" ? CircleAlert : Save;
-  const detail = savedTime ? `${label} / draft r${revision} / ${savedTime} UTC` : label;
-  return (
-    <span role="status" aria-live="polite" aria-label={detail} title={detail} data-save-state={state} className={`flex shrink-0 items-center gap-1.5 text-xs ${state === "saved" ? "text-success-light" : state === "error" ? "text-danger-light" : "text-muted"}`}>
-      <Icon className={`h-3.5 w-3.5 ${state === "saving" ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden="true" />
-      <span className="hidden md:inline" aria-hidden="true">{label}</span>
-    </span>
-  );
+  const effectiveState = !isOnline && state !== "conflict" ? "offline" : state;
+  const label = effectiveState === "offline"
+    ? hasPendingChanges ? "Offline, changes pending" : "Saved, offline"
+    : saveStateVisual(effectiveState).label;
+  const detail = savedTime && effectiveState !== "offline" ? `${label} / draft r${revision} / ${savedTime} UTC` : label;
+  return <SaveStateIndicator state={effectiveState} detail={detail} onReviewConflict={onReviewConflict} announce />;
 }
 
 function PageFitStatus({ metrics }: { metrics: DocumentPageMetrics | null }) {

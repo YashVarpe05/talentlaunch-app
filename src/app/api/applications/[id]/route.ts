@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { after } from "next/server";
 import {
   deleteApplication,
+  getApplication,
   isApplicationStatus,
   moveApplicationToStage,
   updateApplication,
@@ -11,6 +12,7 @@ import {
 import { analyzeApplication } from "@/lib/application-intelligence-service";
 import { getAuthUserId } from "@/lib/server-auth";
 import { refreshCareerMemoryInBackground } from "@/lib/career-memory-service";
+import { buildJobProfile, confirmJobProfile, readJobProfileConfirmation } from "@/lib/job-profile";
 
 export const runtime = "nodejs";
 
@@ -50,7 +52,7 @@ async function PATCHHandler(req: Request, ctx: Ctx) {
   }
   const textFields = [
     ["company", "company", 200], ["roleTitle", "role_title", 200], ["department", "department", 120], ["location", "location", 160], ["employmentType", "employment_type", 80],
-    ["recruiterName", "recruiter_name", 160], ["recruiterPhone", "recruiter_phone", 40], ["recruiterUrl", "recruiter_url", 500], ["applicationSource", "application_source", 160],
+    ["recruiterName", "recruiter_name", 160], ["recruiterPhone", "recruiter_phone", 40], ["recruiterUrl", "recruiter_url", 500], ["applicationSource", "application_source", 2_048],
   ] as const;
   for (const [source, target, max] of textFields) if (body[source] !== undefined) {
     if (body[source] !== null && typeof body[source] !== "string") return NextResponse.json({ error: `${source} must be a string or null.` }, { status: 422 });
@@ -92,6 +94,30 @@ async function PATCHHandler(req: Request, ctx: Ctx) {
     const value = body[source] === null || body[source] === "" ? null : typeof body[source] === "string" && Number.isFinite(Date.parse(body[source])) ? new Date(body[source]).toISOString() : undefined;
     if (value === undefined) return NextResponse.json({ error: `${source} is invalid.` }, { status: 422 });
     (patch as Record<string, unknown>)[target] = value && dateOnly ? value.slice(0, 10) : value;
+  }
+  if (body.confirmJobProfile === true) {
+    const current = await getApplication(userId, id);
+    if (!current) return NextResponse.json({ error: "Application not found." }, { status: 404 });
+    const company = patch.company ?? current.company;
+    const roleTitle = patch.role_title ?? current.role_title;
+    const jobDescription = patch.jd_text ?? current.jd_text;
+    const location = patch.location !== undefined ? patch.location : current.location;
+    const employmentType = patch.employment_type !== undefined ? patch.employment_type : current.employment_type;
+    const applicationSource = patch.application_source !== undefined ? patch.application_source : current.application_source;
+    const previousSource = readJobProfileConfirmation(current.metadata)?.profile.source;
+    const source = previousSource ?? {
+      kind: applicationSource?.startsWith("https://") ? "url" as const : applicationSource?.toLowerCase().endsWith(".pdf") ? "pdf" as const : applicationSource?.toLowerCase().endsWith(".docx") ? "docx" as const : "text" as const,
+      label: applicationSource || "Saved job description",
+      url: applicationSource?.startsWith("https://") ? applicationSource : null,
+    };
+    patch.metadata = {
+      ...current.metadata,
+      jobProfile: confirmJobProfile(buildJobProfile({
+        jobDescription,
+        source,
+        hints: { company, roleTitle, location, employmentType },
+      })),
+    };
   }
   if (Object.keys(patch).length === 0) {
     return NextResponse.json({ error: "Nothing to update." }, { status: 400 });

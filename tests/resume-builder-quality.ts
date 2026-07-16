@@ -3,10 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   atsSafeBuilderSettings,
+  buildResumeDocumentQualityMarkers,
   estimateScorePath,
   evaluateAtsFormat,
+  nextResumeQualityBlockId,
   orderResumeSectionsForAts,
 } from "../src/lib/resume-builder-quality";
+import type { ResumeIntelligenceReport } from "../src/lib/resume-intelligence-types";
 import {
   RESUME_TEMPLATES,
   getResumePrintLayout,
@@ -81,6 +84,58 @@ assert.deepEqual(estimateScorePath(92, [], 90), { gap: 0, projectedScore: 92, ta
 assert.deepEqual(estimateScorePath(78, [{ expectedMechanicalDelta: { max: 4 } }, { expectedMechanicalDelta: { max: 9 } }]), { gap: 12, projectedScore: 91, targetReached: false });
 assert.deepEqual(estimateScorePath(null, []), { gap: null, projectedScore: null, targetReached: false });
 
+const qualityMarkers = buildResumeDocumentQualityMarkers({
+  sectionScores: [{ sectionId: "section-experience", sectionType: "experience", heading: "Experience", score: 54, confidence: 0.88, itemCount: 2, issueCount: 1, evidenceRefs: [] }],
+  recommendations: [{
+    recommendationId: "recommendation-impact",
+    version: "1",
+    priority: 10,
+    severity: "high",
+    title: "Add a truthful outcome",
+    action: "State who benefited or what changed; do not invent a metric.",
+    categoryId: "impact_evidence",
+    factorIds: ["impact.outcomes"],
+    evidenceTarget: { canonicalPath: "/experience/0/bullets/0", itemId: "bullet-1", sourceLineIds: [], quote: "Built a dashboard." },
+    expectedMechanicalDelta: { min: 2, max: 5 },
+    expectedUserValue: "Recruiters can understand the contribution.",
+    confidence: 0.91,
+    effort: "5_to_20_min",
+    difficulty: "evidence_gathering",
+    truthConstraints: ["Do not invent evidence."],
+    resolutionTest: "The line includes a supported outcome.",
+  }],
+} satisfies Pick<ResumeIntelligenceReport, "sectionScores" | "recommendations">);
+assert.deepEqual(qualityMarkers.find((marker) => marker.blockId === "section-experience"), {
+  blockId: "section-experience",
+  recommendationId: null,
+  tone: "issue",
+  severity: null,
+  categoryId: "section_quality",
+  label: "Experience: 54/100",
+  message: "1 open issue in this section.",
+  expectedUserValue: null,
+  evidence: null,
+  confidence: 0.88,
+  scoreImpact: null,
+});
+assert.deepEqual(qualityMarkers.find((marker) => marker.blockId === "bullet-1"), {
+  blockId: "bullet-1",
+  recommendationId: "recommendation-impact",
+  tone: "issue",
+  severity: "high",
+  categoryId: "impact_evidence",
+  label: "Add a truthful outcome",
+  message: "State who benefited or what changed; do not invent a metric.",
+  expectedUserValue: "Recruiters can understand the contribution.",
+  evidence: "Built a dashboard.",
+  confidence: 0.91,
+  scoreImpact: { min: 2, max: 5 },
+});
+assert.equal(qualityMarkers.some((marker) => marker.blockId === "Built a dashboard."), false, "quality markers must use stable IDs instead of matching mutable text");
+assert.equal(nextResumeQualityBlockId(["intro", "bullet-1", "middle", "section-experience"], qualityMarkers, "intro", 1), "bullet-1");
+assert.equal(nextResumeQualityBlockId(["intro", "bullet-1", "middle", "section-experience"], qualityMarkers, "bullet-1", 1), "section-experience");
+assert.equal(nextResumeQualityBlockId(["intro", "bullet-1", "middle", "section-experience"], qualityMarkers, "bullet-1", -1), "section-experience", "quality navigation must wrap in document order");
+
 const linkDocument = buildCanonicalResumeDocument(`# Yash Varpe\nyash@example.com | linkedin.com/in/yash | github.com/yash\n\n## Skills\nTypeScript\n\n## Projects\n**Example** | github.com/yash/example\n- Built an example.`).document;
 const linkModel = buildResumeTemplateModel(linkDocument);
 assert.ok(linkModel.contact.some((value) => value.includes("linkedin.com/in/yash")));
@@ -96,8 +151,8 @@ assert.match(css, /\.resume-tiptap h2 \{[\s\S]*font-size: 14px/);
 assert.match(css, /\.resume-tiptap h1 \+ p \+ p/);
 assert.match(css, /padding: var\(--resume-padding-v/);
 assert.match(workspace, /aspect-\[210\/297\]/);
-assert.match(workspace, /function printResume\(\)[\s\S]*setCanvasView\("preview"\)[\s\S]*window\.print/);
-assert.match(workspace, /function applyTemplate[\s\S]*setCanvasView\("preview"\)/);
+assert.match(workspace, /async function printResume\(\)[\s\S]*changeCanvasView\("preview"\)[\s\S]*window\.print/);
+assert.match(workspace, /function applyTemplate[\s\S]*changeCanvasView\("preview"\)/);
 assert.match(workspace, /90\+ quality target/);
 assert.match(workspace, /Apply safe layout/);
 assert.match(workspace, /Impacts can overlap/);
@@ -112,5 +167,10 @@ const improvementStudio = fs.readFileSync(path.join(root, "src/components/resume
 assert.match(improvementStudio, /Evidence interview/);
 assert.match(improvementStudio, /changing recommendations clears them/);
 assert.match(workspace, /key=\{selectedRecommendation\.recommendationId\}/, "recommendation-specific state must reset through a keyed studio session");
+assert.match(editor, /BubbleMenu/, "selected Resume text needs a document-local action surface");
+assert.match(editor, /Review AI rewrite/, "inline AI must stop at a reviewable before-and-after state");
+assert.match(editor, /node\?\.attrs\.resumeId !== pendingLine\.blockId/, "inline acceptance must reject stale block positions");
+assert.doesNotMatch(editor, /\.run\(\);\s*onChange\(tiptapDocToMarkdown\(editor\.getJSON\(\)\)\)/, "Tiptap acceptance must emit one canonical change event");
+assert.match(css, /data-quality-map="on"/, "the canvas needs deterministic quality markers");
 
 console.log("Resume Builder quality tests passed");
