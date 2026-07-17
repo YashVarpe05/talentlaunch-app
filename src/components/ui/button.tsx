@@ -5,10 +5,10 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 const variants: Record<ButtonVariant, string> = {
-  primary: "border-transparent bg-brand text-white shadow-[0_1px_2px_rgb(0_0_0/0.2)] hover:bg-brand-strong",
-  secondary: "border-ui bg-surface-raised text-foreground hover:border-ui-strong hover:bg-surface-hover",
+  primary: "border-brand/80 bg-brand text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_rgb(0_0_0/0.28)] hover:border-brand-light/55 hover:bg-brand-strong",
+  secondary: "border-ui bg-surface-raised text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.035)] hover:border-ui-strong hover:bg-surface-hover",
   ghost: "border-transparent bg-transparent text-muted hover:bg-surface-hover hover:text-foreground",
-  danger: "border-danger/35 bg-danger/10 text-danger-light hover:bg-danger/18",
+  danger: "border-danger/35 bg-danger/10 text-danger-light hover:border-danger/50 hover:bg-danger/18",
 };
 
 const sizes: Record<ButtonSize, string> = {
@@ -28,7 +28,7 @@ export function buttonStyles({
   className?: string;
 } = {}): string {
   return cn(
-    "inline-flex shrink-0 items-center justify-center rounded-lg border font-medium transition-[background-color,border-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-45",
+    "inline-flex shrink-0 items-center justify-center rounded-lg border font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-out active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:translate-y-0 disabled:opacity-45 motion-reduce:transform-none motion-reduce:transition-none [&_svg]:shrink-0",
     variants[variant],
     sizes[size],
     className,

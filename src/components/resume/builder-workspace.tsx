@@ -1806,14 +1806,14 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     <div className="min-w-0" data-testid="standalone-resume-builder" data-private data-resume-editor>
       <section className="builder-shell" aria-label="Resume Builder workspace">
         <header className="builder-command-bar" aria-label="Resume Builder command bar">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <div className="builder-command-identity flex min-w-0 flex-1 items-center gap-1.5">
             <Link href={journeyContext ? journeyBackHref : "/dashboard/applications"} className="icon-command builder-command-icon" title={journeyContext ? journeyBackLabel : "Back to Applications"} aria-label={journeyContext ? journeyBackLabel : "Back to Applications"}><ArrowLeft className="h-4 w-4" /></Link>
             <span className="builder-command-divider" aria-hidden="true" />
             <input aria-label="Resume name" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={100} className="builder-title-input" />
             <SaveStatus state={saveState} isOnline={isOnline} hasPendingChanges={hasPendingChanges} revision={draftRevision} savedAt={lastSavedAt} onReviewConflict={() => setConflictDialogOpen(true)} />
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="builder-command-actions flex shrink-0 items-center gap-1.5">
             <button type="button" onClick={() => runEditorCommand("undo")} disabled={(!editorHistory.canUndo && structuralHistory.past.length === 0) || canvasView !== "edit"} className="icon-command builder-command-icon" title="Undo" aria-label="Undo"><Undo2 className="h-4 w-4" /></button>
             <button type="button" onClick={() => runEditorCommand("redo")} disabled={(!editorHistory.canRedo && structuralHistory.future.length === 0) || canvasView !== "edit"} className="icon-command builder-command-icon" title="Redo" aria-label="Redo"><Redo2 className="h-4 w-4" /></button>
             <div className="builder-search" data-open={searchOpen}>
@@ -1844,7 +1844,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
         {(message || lastAppliedImprovement) && <div className={`builder-notice ${saveState === "save_failed" || saveState === "conflict" ? "builder-notice-error" : ""}`}>
           <div className="min-w-0">
             {message && <p role={saveState === "save_failed" || saveState === "conflict" ? "alert" : "status"} aria-atomic="true">{message}</p>}
-            {lastAppliedImprovement && <p className="mt-1 text-[10px] text-muted">
+            {lastAppliedImprovement && <p className="mt-1 text-[11px] text-muted">
               Measured {lastAppliedImprovement.scoreScope === "job_fit" ? "job fit" : "resume quality"}: {lastAppliedImprovement.scoreBefore == null ? "--" : Math.round(lastAppliedImprovement.scoreBefore)}
               {lastAppliedImprovement.scoreAfter == null ? " -> analyzing" : ` -> ${Math.round(lastAppliedImprovement.scoreAfter)}`}
               {lastAppliedImprovement.pdfScore == null ? "" : ` | Export quality: PDF ${Math.round(lastAppliedImprovement.pdfScore)}`}
@@ -1878,7 +1878,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
                   <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-subtle" aria-hidden="true" />
                   <button type="button" onClick={() => openContentSection(section)} onKeyDown={(event) => { if (!event.altKey) return; if (event.key === "ArrowUp") { event.preventDefault(); moveSection(section.key, -1); } else if (event.key === "ArrowDown") { event.preventDefault(); moveSection(section.key, 1); } }} className="min-w-0 flex-1 text-left" aria-current={selected ? "true" : undefined} aria-label={`${section.heading}, ${status.label}. Alt plus arrow keys reorder.`}>
                     <span className="block truncate text-xs font-medium">{section.heading}</span>
-                    <span className={`mt-0.5 flex items-center gap-1.5 text-[10px] ${status.tone}`}><span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />{status.label}</span>
+                    <span className={`mt-0.5 flex items-center gap-1.5 text-[11px] ${status.tone}`}><span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />{status.label}</span>
                   </button>
                   <button type="button" onClick={() => hideSection(section)} className="icon-command h-8 w-8 shrink-0 border-transparent" aria-label={`Hide ${section.heading}`} title="Hide section"><Eye className="h-3.5 w-3.5" /></button>
                 </div>;
@@ -1889,7 +1889,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
               <select value={addSection} onChange={(event) => setAddSection(event.target.value)} aria-label="Section type to add" className="property-input">{SECTION_TYPES.map((section) => <option key={section}>{section}</option>)}</select>
               <button type="button" onClick={addNewSection} className="icon-command shrink-0" aria-label="Add section" title="Add section"><Plus className="h-4 w-4" /></button>
             </div>
-            {Object.keys(hiddenSections).length > 0 && <div className="border-t border-ui px-3 py-3"><h3 className="text-[10px] font-medium text-muted">Hidden sections</h3>{Object.entries(hiddenSections).map(([key, content]) => { const hidden = decodeHiddenSection(content, key); return <button type="button" key={key} onClick={() => showSection(key)} className="mt-1.5 flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-muted hover:bg-surface-hover hover:text-foreground"><EyeOff className="h-3.5 w-3.5" /><span className="truncate">{hidden.identity.heading}</span></button>; })}</div>}
+            {Object.keys(hiddenSections).length > 0 && <div className="border-t border-ui px-3 py-3"><h3 className="text-[11px] font-medium text-muted">Hidden sections</h3>{Object.entries(hiddenSections).map(([key, content]) => { const hidden = decodeHiddenSection(content, key); return <button type="button" key={key} onClick={() => showSection(key)} className="mt-1.5 flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-muted hover:bg-surface-hover hover:text-foreground"><EyeOff className="h-3.5 w-3.5" /><span className="truncate">{hidden.identity.heading}</span></button>; })}</div>}
           </aside>
 
           <main className="builder-canvas-region" data-open={mobileSurface === "document"} aria-label="Resume canvas" data-testid="builder-resume-canvas" onScroll={handleCanvasScroll}>
@@ -1938,6 +1938,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
               : improvementPlan?.items.find((item) => item.recommendationId === selectedRecommendation.recommendationId) ?? null}
             evidenceContext={initialState.evidenceContext?.resumeVersionId === baseVersionId ? initialState.evidenceContext : null}
             resumeVersionId={baseVersionId}
+            saveMode={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId ? "external" : "automatic"}
             saving={saveState === "saving" || saveState === "sync_pending"}
             versioning={busy}
             hasDraftChanges={hasDraftChanges}
@@ -1951,7 +1952,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
         </div>
       )}
 
-      <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-white/10 pt-4"><span className="mr-2 text-xs text-foreground/40">Export</span>{(["pdf", "docx", "md", "json", "txt"] as const).map((format) => <button type="button" key={format} onClick={() => exportResume(format)} disabled={busy || !canExport} className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 px-3 text-xs uppercase"><Download className="h-3.5 w-3.5" />{format}</button>)}{!canExport && <Link href="/dashboard/billing" className="ml-auto text-xs text-brand-light">Unlock downloads</Link>}</div>
+      <div className="builder-export-bar"><span className="builder-export-label">Export</span>{(["pdf", "docx", "md", "json", "txt"] as const).map((format) => <button type="button" key={format} onClick={() => exportResume(format)} disabled={busy || !canExport} className="builder-export-action"><Download className="h-3.5 w-3.5" />{format}</button>)}{!canExport && <Link href="/dashboard/billing" className="builder-export-upgrade">Unlock downloads</Link>}</div>
       <BuilderConflictDialog
         open={conflictDialogOpen && Boolean(draftConflict)}
         conflict={draftConflict}

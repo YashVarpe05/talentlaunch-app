@@ -80,7 +80,7 @@ export function SidebarNav({ items, onNavigate, className, collapsed = false, co
           <div className="mt-1.5 flex flex-col gap-0.5">
             {items.filter((item) => item.pinned).map((item) => {
               const Icon = navIcons[item.icon];
-              return <Link key={`pinned-${item.href}`} href={item.href} onClick={onNavigate} className="group flex min-h-9 items-center gap-2.5 rounded-md px-3 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground"><Icon className="h-3.5 w-3.5 text-subtle group-hover:text-muted" aria-hidden="true" /><span className="truncate">{item.label}</span></Link>;
+              return <Link key={`pinned-${item.href}`} href={item.href} onClick={onNavigate} className="group flex min-h-9 items-center gap-2.5 rounded-md border border-transparent px-3 text-xs text-muted transition-[background-color,border-color,color] hover:border-ui hover:bg-surface-hover hover:text-foreground"><Icon className="h-3.5 w-3.5 text-subtle group-hover:text-muted" aria-hidden="true" /><span className="truncate">{item.label}</span></Link>;
             })}
           </div>
         </section>
@@ -91,7 +91,7 @@ export function SidebarNav({ items, onNavigate, className, collapsed = false, co
           <div className="mt-1.5 flex flex-col gap-0.5">
             {recentItems.map((item) => {
               const Icon = navIcons[item.icon];
-              return <Link key={`recent-${item.href}`} href={item.href} onClick={onNavigate} className="group flex min-h-9 items-center gap-2.5 rounded-md px-3 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground"><Icon className="h-3.5 w-3.5 text-subtle group-hover:text-muted" aria-hidden="true" /><span className="truncate">{item.label}</span></Link>;
+              return <Link key={`recent-${item.href}`} href={item.href} onClick={onNavigate} className="group flex min-h-9 items-center gap-2.5 rounded-md border border-transparent px-3 text-xs text-muted transition-[background-color,border-color,color] hover:border-ui hover:bg-surface-hover hover:text-foreground"><Icon className="h-3.5 w-3.5 text-subtle group-hover:text-muted" aria-hidden="true" /><span className="truncate">{item.label}</span></Link>;
             })}
           </div>
         </section>
@@ -116,13 +116,13 @@ export function SidebarNav({ items, onNavigate, className, collapsed = false, co
                   data-active={isActive ? "true" : "false"}
                   title={collapsed || compactAtTablet ? item.label : undefined}
                   className={cn(
-                    "group relative flex min-h-11 items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-[background-color,color,box-shadow] duration-150",
+                    "group relative flex min-h-11 items-center gap-2.5 rounded-md border border-transparent px-3 py-2 text-sm transition-[background-color,border-color,color,box-shadow] duration-150",
                     isActive
-                      ? "bg-brand/10 font-medium text-foreground shadow-[inset_0_0_0_1px_rgb(91_155_230/0.12)]"
-                      : "text-muted hover:bg-surface-hover hover:text-foreground",
+                      ? "border-brand/15 bg-brand/10 font-medium text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.025)]"
+                      : "text-muted hover:border-ui hover:bg-surface-hover hover:text-foreground",
                   )}
                 >
-                  {isActive && <span className="absolute inset-y-3 left-0 w-px rounded-full bg-brand-light" aria-hidden="true" />}
+                  {isActive && <span className="absolute inset-y-3 left-0 w-0.5 rounded-full bg-brand-light" aria-hidden="true" />}
                   <Icon className={cn("h-4 w-4 shrink-0 transition-colors duration-150", isActive ? "text-brand-light" : "text-subtle group-hover:text-muted")} aria-hidden="true" />
                   <span className={cn("truncate", collapsed ? "sr-only" : compactAtTablet ? "md:sr-only xl:not-sr-only" : "")}>{item.label}</span>
                 </Link>

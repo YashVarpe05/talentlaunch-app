@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signInAsMockUser } from "./helpers";
+import { gotoWithDevRetry, signInAsMockUser } from "./helpers";
 
 test.setTimeout(240_000);
 
@@ -36,8 +36,8 @@ test("authenticated product routes render without runtime or server failures", a
   });
 
   for (const [route, heading] of ROUTES) {
-    await page.goto(route, { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    await gotoWithDevRetry(page, route);
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible({ timeout: 30_000 });
     await page.waitForLoadState("load");
     await expect(page.locator("main")).not.toContainText("Internal Server Error");
   }
@@ -51,7 +51,7 @@ test("primary workspaces do not overflow on mobile", async ({ page, context }) =
   await page.setViewportSize({ width: 390, height: 844 });
 
   for (const route of ["/dashboard", "/dashboard/checker", "/dashboard/resume", "/dashboard/builder", "/dashboard/portfolio", "/dashboard/applications", "/dashboard/billing", "/dashboard/admin"]) {
-    await page.goto(route, { waitUntil: "domcontentloaded" });
+    await gotoWithDevRetry(page, route);
     await expect(page.locator("main")).toBeVisible();
     const overflow = await page.evaluate(() => ({
       overflowing: document.documentElement.scrollWidth > window.innerWidth + 2,

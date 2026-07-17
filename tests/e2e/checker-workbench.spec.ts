@@ -276,6 +276,8 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
 
   const studio = page.getByTestId("resume-improvement-studio");
   await expect(studio).toBeVisible();
+  await expect(studio.getByTestId("improvement-diff-viewer")).toBeVisible({ timeout: 30_000 });
+  await studio.getByText("Add supporting details (optional)").click();
   await studio.getByRole("textbox", { name: "Outcome" }).fill("Reduced report load time by 34%.");
   await studio.getByRole("textbox", { name: "Scope" }).fill("Served 1,200 candidates during the private beta.");
   const recommendationSelect = studio.locator("select").first();
@@ -291,7 +293,7 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   expect(canAccept).toBe(true);
   await studio.getByTestId("improvement-accept").click();
   await expect(studio.getByTestId("improvement-accept")).toContainText("Applied to Draft");
-  await expect(page.getByText(/AI suggestion accepted into the Resume Draft/)).toBeVisible();
+  await expect(studio.getByTestId("improvement-applied")).toContainText("session draft");
 
   await expect(page.getByTestId("checker-save-draft")).toBeDisabled();
   await expect(page.getByTestId("checker-start-interview")).toBeDisabled();
@@ -346,7 +348,7 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
     };
   });
   expect(mobileFixLayout.builderTop).toBeGreaterThan(mobileFixLayout.diagnosticTop);
-  expect(mobileFixLayout.scoreRailDisplay).not.toBe("none");
+  expect(mobileFixLayout.scoreRailDisplay).toBe("none");
 
   const closeInspector = page.getByRole("button", { name: "Close resume inspector" });
   if (!(await closeInspector.isVisible())) {

@@ -4,6 +4,8 @@
 **Scope:** Resume Check -> Job Understanding -> Evidence Match -> Tailoring Plan -> Builder Review
 **Feature policy:** No new candidate feature work until the PV-1 exit review
 **Human gate:** Real-user sessions must be run by the product team; automated tests cannot replace them
+**Operational kit:** Use `docs/pv1/README.md` for consent preparation, moderation, observation, and
+Council review templates. The rules in this runbook remain canonical when a template differs.
 
 ## 1. Purpose
 
@@ -41,9 +43,11 @@ the terms, notices the next action, trusts the evidence, or knows which artifact
 
 - **Track A - Product Validation:** Run PV-1 unchanged, record behavior, and fix only accepted blocker
   or high-severity insights between rounds.
-- **Track B - Design Lab:** Create disposable prototypes for typography, motion, loading, navigation,
-  AI states, and visual explanation. Lab work never merges into candidate routes without an accepted
-  insight, a measured hypothesis, and normal engineering review.
+- **Track B - Design Lab:** Frozen after the completed DL-1 through DL-4 foundation studies. Preserve
+  those artifacts as unvalidated hypotheses; do not create or iterate concepts during PV-1 unless
+  Product Council reopens a bounded study in response to accepted evidence. Lab work never merges
+  into candidate routes without an accepted insight, a measured hypothesis, and normal engineering
+  review.
 - **Track C - Research Lab:** Produce short weekly briefs on AI interaction, recruiter behavior, ATS,
   hiring trends, accessibility, and relevant tools. Every brief ends with either a testable assumption
   or "no product action"; research does not authorize implementation.

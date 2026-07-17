@@ -161,6 +161,11 @@ An assumption is not an insight. Record the result as an insight only after evid
 | Requirements, metrics, and locked decisions | `docs/PRODUCT_REQUIREMENTS.md` |
 | Career OS behavior | `docs/CAREER_OS_BLUEPRINT.md` |
 | Active validation protocol and launch gates | `docs/PRODUCT_VALIDATION_PV1.md` |
+| Non-production design exploration rules | `docs/DESIGN_LAB.md` |
+| Completed Resume Report foundation study (unvalidated) | `docs/design-lab/DL-1_RESUME_REPORT.md` |
+| Completed Resume Builder foundation study (unvalidated) | `docs/design-lab/DL-2_RESUME_BUILDER.md` |
+| Completed interaction language foundation study (unvalidated) | `docs/design-lab/DL-3_INTERACTION_LANGUAGE.md` |
+| Completed interaction behavior and motion foundation study (unvalidated) | `docs/design-lab/DL-4_INTERACTION_BEHAVIOR_MOTION.md` |
 | Candidate journey and emotion hypotheses | `docs/USER_JOURNEY_MAP.md` |
 | Product observations, insights, and outcomes | This document |
 | Runtime architecture | `docs/ENGINEERING.md` |

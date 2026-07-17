@@ -132,17 +132,17 @@ function AppShellFrame({ children, items, homeHref, workspaceName, workspaceOpti
   return (
     <AppShellContext.Provider value={actions}>
       <div ref={rootRef} className="flex min-h-dvh overflow-x-clip bg-background" data-theme="talentlaunch-dark" data-shell-ready="false">
-        <aside className={cn("sticky top-0 hidden h-dvh w-[72px] shrink-0 flex-col border-r border-ui bg-background px-3 py-4 transition-[width] duration-200 md:flex xl:w-64", collapsed && "xl:w-[72px]")}>
-          <div className="flex min-h-12 items-center border-b border-ui px-2 pb-3">
+        <aside className={cn("sticky top-0 hidden h-dvh w-[72px] shrink-0 flex-col border-r border-ui bg-surface/55 px-3 py-4 transition-[width] duration-200 md:flex xl:w-64", collapsed && "xl:w-[72px]")}>
+          <div className="flex min-h-12 items-center border-b border-ui px-2 pb-4">
             <div className={cn("hidden xl:block", collapsed && "xl:hidden")}><Logo href={homeHref} variant="signal" /></div>
             <Link href={homeHref} className={cn("mx-auto flex h-10 w-10 items-center justify-center", collapsed ? "xl:flex" : "xl:hidden")} aria-label="Talent Launch home">
               <span className="h-2.5 w-2.5 rounded-full bg-brand shadow-[0_0_14px_rgb(91_155_230/0.7)]" aria-hidden="true" />
             </Link>
           </div>
-          <SidebarNav items={items} recentItems={recentItems} collapsed={collapsed} compactAtTablet className="mt-5" />
-          <div className="mt-4 border-t border-ui pt-4">
+          <SidebarNav items={items} recentItems={recentItems} collapsed={collapsed} compactAtTablet className="mt-4" />
+          <div className="mt-4 border-t border-ui pt-3">
             <div className={cn("hidden px-2 xl:block", collapsed && "xl:hidden")}><PoweredByDorkLab compact /></div>
-            <button type="button" onClick={setSidebarCollapsed} className="mx-auto hidden h-10 w-10 items-center justify-center rounded-md text-subtle transition-colors hover:bg-surface-hover hover:text-foreground xl:flex" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
+            <button type="button" onClick={setSidebarCollapsed} className="mx-auto hidden h-10 w-10 items-center justify-center rounded-md border border-transparent text-subtle transition-[background-color,border-color,color] hover:border-ui hover:bg-surface-hover hover:text-foreground xl:flex" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
               {collapsed ? <PanelLeftOpen className="h-4 w-4" aria-hidden="true" /> : <PanelLeftClose className="h-4 w-4" aria-hidden="true" />}
             </button>
           </div>
@@ -150,12 +150,12 @@ function AppShellFrame({ children, items, homeHref, workspaceName, workspaceOpti
 
         <div className="flex min-w-0 flex-1 flex-col">
           <DashboardTopbar items={items} workspaceName={workspaceName} workspaceOptions={workspaceOptions} plan={plan} aiMode={aiMode} unreadCount={unreadCount} onOpenCommand={openCommand} onOpenNotifications={() => setOverlay("notifications")} onOpenAi={openAi} onOpenWorkspace={() => setOverlay("workspace")} />
-          <main id="main-content" className="min-w-0 flex-1 p-4 pb-20 sm:p-6 lg:p-8">
+          <main id="main-content" className="min-w-0 flex-1 px-4 pb-20 pt-5 sm:px-6 sm:pt-7 lg:px-8 lg:pt-8 xl:px-10">
             <div key={pathname} className="shell-page-enter">{children}</div>
           </main>
         </div>
 
-        <button type="button" onClick={openAi} className="fixed bottom-5 right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full border border-brand/35 bg-brand text-white shadow-[0_16px_36px_rgb(0_0_0/0.4)] transition-[transform,background-color] duration-150 active:scale-95 md:hidden" aria-label="Open AI workspace">
+        <button type="button" onClick={openAi} className="fixed bottom-5 right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full border border-brand-light/35 bg-brand text-white shadow-[0_16px_36px_rgb(0_0_0/0.4),inset_0_1px_0_rgb(255_255_255/0.2)] transition-[transform,background-color] duration-150 active:scale-95 motion-reduce:transform-none md:hidden" aria-label="Open AI workspace">
           <Sparkles className="h-5 w-5" aria-hidden="true" />
         </button>
 

@@ -816,28 +816,80 @@ Every route phase follows this sequence:
 
 ## Definition of Done for One Screen
 
-A route is complete only when all of the following pass:
+A future route change is complete only when evidence has reopened engineering and every applicable
+check below passes. This is the canonical design-review gate; feature briefs must not create a
+competing checklist.
 
-- The route review identifies its inherited waitlist brand signals and any documented
-  operational adaptations.
-- No third-party product colors, typography, branded copy, or copied layout is introduced.
-- All colors, fonts, radii, shadows, gradients, glass, and motion use approved TalentLaunch
+### Evidence and product intent
+
+- [ ] The change cites an accepted `PI-*` insight or an allowed security, privacy, reliability,
+  legal, or production-incident exception.
+- [ ] The affected Product Principle, KPI, bounded scope, and Round 2 validation method are named.
+- [ ] The screen answers `Where am I?`, `How am I doing?`, and `What should I do next?`.
+- [ ] One primary action is visually dominant, with no more than three primary decisions above the
+  fold.
+- [ ] Advanced controls and supporting evidence use progressive disclosure without hiding blockers.
+- [ ] A new participant can state the screen's purpose and next action within five seconds during
+  validation.
+
+### Brand, hierarchy, and typography
+
+- [ ] The route review identifies inherited waitlist brand signals and documented operational
+  adaptations.
+- [ ] No third-party product colors, typography, branded copy, or copied layout is introduced.
+- [ ] Colors, fonts, radii, shadows, gradients, glass, icons, and motion use approved TalentLaunch
   tokens and context rules.
-- One clear page title, purpose, current state, and primary action.
-- Desktop screenshots at 1440x900 and 1280x800.
-- Tablet screenshots at 1024x768 and 768x1024.
-- Mobile screenshots at 390x844, 360x800, and 320px width.
-- No horizontal page overflow or incoherent overlap.
-- Keyboard-only happy path and recovery path.
-- Visible focus and no obscured focus behind sticky regions.
-- 200% zoom and long-content checks.
-- Reduced-motion behavior.
-- Loading, empty, partial-data, error, success, disabled, and permission states.
-- Screen-reader names for all controls and status announcements.
-- No meaningful text below 11px or below required contrast.
-- No duplicated business logic or source of truth introduced by UI extraction.
-- Focused Playwright assertions and screenshots.
-- Relevant lint, TypeScript, and unit tests passing.
+- [ ] Page title, section headings, body text, captions, and metadata have distinct, consistent
+  hierarchy.
+- [ ] Body text remains readable, captions remain secondary, and meaningful text is never below
+  11px or required contrast.
+
+### Behavior and AI trust
+
+- [ ] Loading, empty, partial-data, error, recovery, success, disabled, offline, and permission
+  states are present where applicable.
+- [ ] Empty states explain why the space is empty, the useful next action, and its benefit.
+- [ ] Errors identify what failed, what remains safe, and a specific recovery action.
+- [ ] Success states identify what is ready and move the candidate toward the next useful action.
+- [ ] Motion follows DL-4 timing and significance rules, communicates state rather than decoration,
+  and never carries meaning alone.
+- [ ] Progress reflects real stages or an honest indeterminate state; no fabricated percentage,
+  completion claim, evidence, or score is shown.
+- [ ] AI recommendations show the proposal before supporting explanation, evidence before
+  confidence, expected impact, and the affected artifact.
+- [ ] Meaningful AI changes require preview and explicit accept, edit, or reject control.
+- [ ] Candidate-facing AI language is objective and professional; it does not impersonate a person
+  or use unsupported first-person claims.
+
+### Accessibility and responsive behavior
+
+- [ ] The happy path and recovery path are complete with keyboard only.
+- [ ] Focus is visible, restored after transient UI, and never obscured by sticky regions.
+- [ ] Controls and live status have accurate screen-reader names, relationships, and announcements.
+- [ ] Contrast meets WCAG AA, information is not color-only, and touch targets are at least 44px
+  where the layout permits interaction.
+- [ ] Reduced motion removes non-essential transform and layout animation without removing state
+  feedback.
+- [ ] The screen passes 200% zoom, 400% text reflow, long-content, and mobile keyboard checks.
+- [ ] Desktop screenshots exist at 1440x900 and 1280x800.
+- [ ] Tablet screenshots exist at 1024x768 and 768x1024.
+- [ ] Mobile screenshots exist at 390x844, 360x800, and 320px width.
+- [ ] There is no horizontal page overflow, incoherent overlap, clipped copy, or unreachable action.
+
+### Performance and engineering quality
+
+- [ ] Optional heavy UI is lazy-loaded, existing dependencies are reused, and no library is added
+  for behavior that the platform or current stack already provides.
+- [ ] Stable dimensions prevent layout shift during loading, scoring, editing, and status changes.
+- [ ] Animations use transform and opacity where possible and do not block input or repeated work.
+- [ ] React ownership prevents duplicate requests, unnecessary broad re-renders, and parallel sources
+  of truth.
+- [ ] No duplicated business logic, Resume schema, API contract, permission model, or design token is
+  introduced by UI extraction.
+- [ ] Focused Playwright assertions cover the primary task, recovery, keyboard behavior, and visual
+  states.
+- [ ] Relevant lint, TypeScript, unit tests, accessibility checks, and production build pass.
+- [ ] The implemented change is revalidated against its named KPI before the insight is closed.
 
 ## Dependency Decisions
 

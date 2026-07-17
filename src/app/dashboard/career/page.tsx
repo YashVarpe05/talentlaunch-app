@@ -1,6 +1,9 @@
 import Link from "next/link";
-import { Target } from "lucide-react";
+import { ShieldCheck, Target } from "lucide-react";
 import { CareerDashboard } from "@/components/career/career-dashboard";
+import { buttonStyles } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/feedback";
+import { Page, PageHeader } from "@/components/ui/page";
 import { CareerIntelligenceError, getCareerIntelligence } from "@/lib/career-service";
 import { getAuthUserId } from "@/lib/server-auth";
 import { getProfileSyncState } from "@/lib/profile-sync-service";
@@ -28,21 +31,52 @@ export default async function CareerPage() {
   if (!result) {
     const needsResume = loadError instanceof CareerIntelligenceError && loadError.code === "BASE_RESUME_REQUIRED";
     return (
-      <div className="mx-auto max-w-2xl py-16 text-center">
-        <Target className="mx-auto h-9 w-9 text-brand-light" />
-        <h1 className="mt-4 text-2xl font-semibold">{needsResume ? "Start with your Base Resume" : "Career Intelligence is unavailable"}</h1>
-        <p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-foreground/55">{needsResume ? "Upload and analyze your resume first. Talent Launch will use that verified structure as the foundation for your career profile." : "The career data store could not be reached. Apply the latest migration and try again."}</p>
-        <Link href={needsResume ? "/dashboard/checker" : "/dashboard"} className="mt-6 inline-flex h-10 items-center justify-center rounded-md bg-brand px-4 text-sm font-medium text-white">{needsResume ? "Open Resume Checker" : "Back to dashboard"}</Link>
-      </div>
+      <Page size="narrow" className="pb-12">
+        <PageHeader
+          title={needsResume ? "Start with your Base Resume" : "Career Intelligence is unavailable"}
+          description={needsResume
+            ? "Talent Launch needs one verified Resume foundation before it can compare career evidence and role readiness."
+            : "Your saved career data could not be reached. No profile information was changed."}
+        />
+        <EmptyState
+          className="mt-8"
+          icon={needsResume ? <Target className="h-5 w-5 text-brand-light" /> : <ShieldCheck className="h-5 w-5 text-warning" />}
+          title={needsResume ? "Build your evidence foundation" : "Your profile is still protected"}
+          description={needsResume
+            ? "Upload and analyze a Resume once. The verified structure becomes the source for readiness, skill evidence, and future recommendations."
+            : "Return to the dashboard for now. Career Intelligence can be retried after the data service is available."}
+          action={(
+            <Link
+              href={needsResume ? "/dashboard/checker" : "/dashboard"}
+              className={buttonStyles({ variant: needsResume ? "primary" : "secondary", size: "lg" })}
+            >
+              {needsResume ? "Open Resume Checker" : "Back to dashboard"}
+            </Link>
+          )}
+        />
+      </Page>
     );
   }
   return (
-    <div className="mx-auto w-full max-w-[1600px]">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div><h1 className="text-2xl font-semibold tracking-tight">Career Intelligence</h1><p className="mt-1 text-sm text-foreground/55">Your current evidence, role gaps, and next best work in one living profile.</p></div>
-        <span className="rounded border border-white/10 px-2.5 py-1 text-xs text-foreground/45">Evidence-grounded</span>
+    <Page className="pb-12">
+      <PageHeader
+        title="Career Intelligence"
+        description="See what your current evidence supports, which role gaps matter most, and the next work worth doing."
+        actions={(
+          <span className="inline-flex min-h-9 items-center gap-2 rounded-md border border-success/20 bg-success/8 px-3 text-xs font-medium text-success-light">
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            Evidence-grounded
+          </span>
+        )}
+      />
+      <div className="mt-7">
+        <CareerDashboard
+          initialReport={result.report}
+          initialPersisted={result.persisted}
+          initialProfileSync={profileSync}
+          profileSyncError={profileSyncError}
+        />
       </div>
-      <div className="mt-7"><CareerDashboard initialReport={result.report} initialPersisted={result.persisted} initialProfileSync={profileSync} profileSyncError={profileSyncError} /></div>
-    </div>
+    </Page>
   );
 }

@@ -2,10 +2,11 @@ import { AlertCircle, CheckCircle2, Info, LoaderCircle, TriangleAlert } from "lu
 import type { HTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
-export function Progress({ value, max = 100, label, className }: {
+export function Progress({ value, max = 100, label, ariaLabel, className }: {
   value: number;
   max?: number;
   label?: string;
+  ariaLabel?: string;
   className?: string;
 }) {
   const safeMax = Math.max(max, 1);
@@ -14,7 +15,7 @@ export function Progress({ value, max = 100, label, className }: {
   return (
     <div className={className}>
       {label && <div className="mb-1.5 flex justify-between text-xs text-muted"><span>{label}</span><span className="tabular-nums">{Math.round(percent)}%</span></div>}
-      <div className="h-1.5 overflow-hidden rounded-full bg-surface-raised" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={safeMax} aria-valuenow={current}>
+      <div className="h-1.5 overflow-hidden rounded-full bg-surface-raised" role="progressbar" aria-label={ariaLabel ?? label} aria-valuemin={0} aria-valuemax={safeMax} aria-valuenow={current}>
         <div className="h-full rounded-full bg-brand transition-[width] duration-500 ease-out motion-reduce:transition-none" style={{ width: `${percent}%` }} />
       </div>
     </div>
@@ -22,7 +23,7 @@ export function Progress({ value, max = 100, label, className }: {
 }
 
 export function Skeleton({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("animate-pulse rounded-lg bg-surface-raised motion-reduce:animate-none", className)} {...props} />;
+  return <div className={cn("ui-skeleton rounded-lg motion-reduce:animate-none motion-reduce:after:hidden", className)} {...props} />;
 }
 
 export function EmptyState({ icon, title, description, action, compact = false, className }: {
@@ -34,8 +35,8 @@ export function EmptyState({ icon, title, description, action, compact = false, 
   className?: string;
 }) {
   return (
-    <div className={cn("flex flex-col items-center justify-center border border-dashed border-ui px-5 text-center", compact ? "min-h-28 py-6" : "min-h-36 py-8", className)}>
-      {icon && <span className="text-subtle" aria-hidden="true">{icon}</span>}
+    <div className={cn("flex flex-col items-center justify-center rounded-lg border border-dashed border-ui bg-surface/45 px-5 text-center", compact ? "min-h-28 py-6" : "min-h-40 py-10", className)}>
+      {icon && <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-ui bg-surface-raised text-subtle" aria-hidden="true">{icon}</span>}
       <p className={cn("font-medium text-foreground", Boolean(icon) && "mt-3", compact ? "text-xs" : "text-sm")}>{title}</p>
       <p className="mt-1 max-w-lg text-xs leading-5 text-muted">{description}</p>
       {action && <div className="mt-4">{action}</div>}
@@ -52,7 +53,8 @@ export function ProcessingState({ title, description, detail, progress, ariaLabe
   className?: string;
 }) {
   return (
-    <div className={cn("border-y border-info/25 bg-info/5 px-1 py-4", className)} role="status" aria-live="polite" aria-busy="true" aria-label={ariaLabel ?? title}>
+    <div className={cn("relative overflow-hidden border-y border-info/25 bg-info/5 px-4 py-4", className)} role="status" aria-live="polite" aria-busy="true" aria-label={ariaLabel ?? title}>
+      <span className="absolute inset-y-0 left-0 w-px bg-info/70" aria-hidden="true" />
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm font-medium text-info-light">{title}</p>

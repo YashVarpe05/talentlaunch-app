@@ -243,7 +243,8 @@ test("application intelligence explains requirement evidence and remains usable 
   await expect(page.getByRole("link", { name: "Review tailoring plan" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open Resume Builder" })).toHaveCount(0);
 
+  const reviewNavigation = page.waitForURL(/tailoringReview=opened/, { waitUntil: "commit", timeout: 30_000 });
   await tailoringPlan.getByRole("button", { name: "Review changes" }).click();
-  await expect(page).toHaveURL(/tailoringReview=opened/);
+  await reviewNavigation;
   expect(reviewStartPayload).toEqual({ recommendationId: "tailoring:surface:docker" });
 });

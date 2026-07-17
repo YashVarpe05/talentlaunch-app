@@ -51,7 +51,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
               key={toast.id}
               role={toast.tone === "danger" ? "alert" : "status"}
-              className="shell-toast pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-lg border border-ui-strong bg-surface-elevated p-3.5 shadow-dialog"
+              className="shell-toast pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-lg border border-ui-strong bg-surface-elevated p-4 shadow-dialog"
               onMouseEnter={() => pause(toast.id)}
               onMouseLeave={() => scheduleDismiss(toast.id)}
               onFocusCapture={() => pause(toast.id)}

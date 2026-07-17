@@ -473,8 +473,8 @@ export function CheckerFlow({
   const isUpdatingBaseResume = Boolean(savedBaseResume);
 
   return (
-    <div className="checker-journey-landing space-y-10">
-      <form onSubmit={onSubmit} className="border-y border-ui py-8 sm:py-10">
+    <div className="checker-journey-landing space-y-8">
+      <form onSubmit={onSubmit} className="overflow-hidden rounded-lg border border-ui bg-surface/35 p-5 sm:p-6 lg:p-8">
         <div className="grid gap-8 xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)] xl:gap-10">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -852,7 +852,7 @@ async function downloadBlob(res: Response, filename: string) {
 function CheckerAnalysisState({ file, targetRole, updatingBaseResume }: { file: File; targetRole: string; updatingBaseResume: boolean }) {
   return (
     <section
-      className="checker-analysis-experience overflow-hidden border-y border-ui py-8 sm:py-10"
+      className="checker-analysis-experience overflow-hidden rounded-lg border border-ui bg-surface/35 p-5 sm:p-8 lg:p-10"
       data-testid="checker-analysis-state"
       role="status"
       aria-live="polite"
@@ -943,7 +943,7 @@ function ResumeReportReveal({ report, primaryAction, builderHref, onReview, onOp
   }, []);
 
   return (
-    <section ref={revealRef} tabIndex={-1} className="checker-report-reveal overflow-hidden rounded-lg border border-ui bg-surface-elevated outline-none" data-testid="checker-report-reveal" aria-labelledby="checker-report-reveal-title">
+    <section ref={revealRef} tabIndex={-1} className="checker-report-reveal overflow-hidden rounded-lg border border-ui bg-surface outline-none focus-visible:ring-2 focus-visible:ring-brand/45" data-testid="checker-report-reveal" aria-labelledby="checker-report-reveal-title">
       <div className="grid min-w-0 xl:grid-cols-[320px_minmax(0,1fr)]">
         <div className="checker-report-score flex min-w-0 flex-col items-center justify-center border-b border-ui p-6 text-center xl:border-b-0 xl:border-r xl:p-8">
           <p className="text-xs font-medium uppercase text-brand-light">Resume Quality</p>
@@ -957,16 +957,16 @@ function ResumeReportReveal({ report, primaryAction, builderHref, onReview, onOp
           <h2 id="checker-report-reveal-title" className="mt-3 max-w-3xl text-2xl font-semibold text-balance sm:text-3xl">Your Resume has a {resumeScoreLabel(report.overallScore).toLowerCase()}.</h2>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">{report.summary.headline}</p>
 
-          <dl className="mt-6 grid grid-cols-3 divide-x divide-ui border-y border-ui py-4">
-            <div className="min-w-0 pr-3"><dt className="text-[10px] uppercase text-subtle">Open issues</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{issueCount}</dd></div>
-            <div className="min-w-0 px-3"><dt className="text-[10px] uppercase text-subtle">Potential gain</dt><dd className="mt-1 text-xl font-semibold tabular-nums text-success-light">{report.summary.estimatedImpactPoints > 0 ? `+${report.summary.estimatedImpactPoints}` : "None"}</dd></div>
-            <div className="min-w-0 pl-3"><dt className="text-[10px] uppercase text-subtle">Evidence coverage</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{coverage == null ? "N/A" : `${coverage}%`}</dd></div>
+          <dl className="mt-6 grid grid-cols-3 overflow-hidden rounded-lg border border-ui bg-surface-elevated/55">
+            <div className="min-w-0 p-3 sm:p-4"><dt className="text-[10px] uppercase text-subtle">Open issues</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{issueCount}</dd></div>
+            <div className="min-w-0 border-x border-ui p-3 sm:p-4"><dt className="text-[10px] uppercase text-subtle">Potential gain</dt><dd className="mt-1 text-xl font-semibold tabular-nums text-success-light">{report.summary.estimatedImpactPoints > 0 ? `+${report.summary.estimatedImpactPoints}` : "None"}</dd></div>
+            <div className="min-w-0 p-3 sm:p-4"><dt className="text-[10px] uppercase text-subtle">Evidence coverage</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{coverage == null ? "N/A" : `${coverage}%`}</dd></div>
           </dl>
 
           <div className="mt-6">
             <div className="flex items-center justify-between gap-3"><h3 className="text-sm font-semibold">Highest-value improvements</h3><span className="text-xs text-muted">Prioritized by evidence and impact</span></div>
             {improvements.length ? (
-              <ol className="mt-2 divide-y divide-ui border-y border-ui">
+              <ol className="mt-3 divide-y divide-ui overflow-hidden rounded-lg border border-ui bg-surface-elevated/35 px-3 sm:px-4">
                 {improvements.map((item, index) => (
                   <li key={item.id} className="grid gap-2 py-3 sm:grid-cols-[28px_minmax(0,1fr)_auto] sm:items-start">
                     <span className="flex h-6 w-6 items-center justify-center rounded-md border border-ui bg-surface-raised text-xs font-semibold text-muted">{index + 1}</span>
@@ -1714,7 +1714,7 @@ function Report({
   }
 
   return (
-    <div className="min-w-0 space-y-4 overflow-x-clip" data-testid="checker-workbench" aria-busy={reanalyzing || exportingReport || resumeExporting}>
+    <div className="min-w-0 space-y-6 overflow-x-clip" data-testid="checker-workbench" aria-busy={reanalyzing || exportingReport || resumeExporting}>
       <ResumeReportReveal
         report={report}
         primaryAction={primaryAction}
@@ -1723,7 +1723,7 @@ function Report({
         onOpenEditor={() => document.getElementById("resume-builder")?.scrollIntoView({ behavior: "smooth", block: "start" })}
       />
 
-      <div className="flex flex-col gap-4 border-y border-ui py-4 min-[1800px]:flex-row min-[1800px]:items-center min-[1800px]:justify-between">
+      <div className="flex flex-col gap-4 rounded-lg border border-ui bg-surface/40 p-4 min-[1800px]:flex-row min-[1800px]:items-center min-[1800px]:justify-between sm:p-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-base font-semibold tracking-tight">Resume report</h2>
@@ -1748,11 +1748,11 @@ function Report({
               </span>
             )}
           </div>
-          <p className="mt-1 text-xs text-foreground/45">
+          <p className="mt-1.5 text-xs leading-5 text-muted">
             {report.summary.headline} / {active.length} active report sections / Base Resume version {baseResume?.version ?? 1}
           </p>
           {githubScan && (
-            <p className="mt-1 text-xs text-emerald-200/75">
+            <p className="mt-1 text-xs text-success-light">
               {githubScan.personalizedSummary}
             </p>
           )}
@@ -1836,14 +1836,14 @@ function Report({
         </div>
       </div>
 
-      <nav data-testid="checker-report-navigation" aria-label="Resume report navigation" className="sticky top-[72px] z-20 flex max-w-full gap-1 overflow-x-auto rounded-lg border border-ui bg-background/95 p-1 shadow-sm [scrollbar-width:thin] supports-[backdrop-filter]:backdrop-blur">
+      <nav data-testid="checker-report-navigation" aria-label="Resume report navigation" className="sticky top-[72px] z-20 flex max-w-full gap-1 overflow-x-auto rounded-lg border border-ui bg-background/95 p-1.5 shadow-sm [scrollbar-width:thin] supports-[backdrop-filter]:backdrop-blur">
         {[
           ["#report-overview", "Report details"],
           ["#report-diagnostics", "Fix and edit"],
           ["#report-improvements", "Improve Resume"],
           ...(canUseInterview ? [["#report-interview", "Interview"]] : []),
         ].map(([href, label]) => (
-          <a key={href} href={href} className="inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 text-xs font-medium text-foreground/52 outline-none transition-colors hover:bg-white/[0.05] hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-brand/65">
+          <a key={href} href={href} className="inline-flex min-h-9 shrink-0 items-center rounded-md px-3 text-xs font-medium text-muted outline-none transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand/65">
             {label}
           </a>
         ))}
@@ -1926,15 +1926,15 @@ function Report({
       />
 
       <section id="report-diagnostics" aria-labelledby="fix-edit-title" className="min-w-0 scroll-mt-20">
-        <div className="mb-3 flex items-center justify-between gap-3 border-b border-ui pb-3">
-          <h2 id="fix-edit-title" className="text-sm font-semibold">Fix and edit</h2>
+        <div className="mb-4 flex items-end justify-between gap-3 border-b border-ui pb-3">
+          <div><p className="text-[10px] font-medium uppercase text-brand-light">Review workspace</p><h2 id="fix-edit-title" className="mt-1 text-lg font-semibold">Fix and edit</h2></div>
           <span className="text-xs text-muted">
             {report.summary.failedChecks + report.summary.warningChecks} open improvement{report.summary.failedChecks + report.summary.warningChecks === 1 ? "" : "s"}
           </span>
         </div>
         <div
           data-testid="checker-fix-workspace"
-          className="grid min-w-0 gap-3 xl:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] 2xl:grid-cols-[220px_360px_minmax(0,1fr)]"
+          className="grid min-w-0 gap-4 xl:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] 2xl:grid-cols-[220px_360px_minmax(0,1fr)]"
         >
           <ReportScoreRail report={report} />
           <DiagnosticPanel
@@ -2000,6 +2000,7 @@ function Report({
             markdown={builderMarkdown}
             targetRole={displayRole}
             jobDescription={jobDescription}
+            saveMode={reportId && historyAvailable ? "automatic" : "unavailable"}
             saving={saving}
             versioning={versioning}
             hasDraftChanges={builderMarkdown.trim() !== draftBaseline.trim()}
@@ -2317,12 +2318,12 @@ function DiagnosticPanel({
   const openCount = report.summary.failedChecks + report.summary.warningChecks;
 
   return (
-    <section data-testid="checker-diagnostic-panel" aria-label="Detailed resume checks" className="min-h-0 min-w-0 self-start overflow-hidden rounded-lg border border-white/10 bg-[#0f1720]/95 xl:sticky xl:top-20 xl:max-h-[calc(100vh-96px)]">
-      <div className="border-b border-white/10 p-4">
+    <section data-testid="checker-diagnostic-panel" aria-label="Detailed resume checks" className="min-h-0 min-w-0 self-start overflow-hidden rounded-lg border border-ui bg-surface xl:sticky xl:top-20 xl:max-h-[calc(100vh-96px)]">
+      <div className="border-b border-ui bg-surface-elevated/45 p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h3 className="text-sm font-semibold">Diagnostic report</h3>
-            <p className="mt-1 text-xs leading-5 text-foreground/45">
+            <p className="mt-1 text-xs leading-5 text-muted">
               {openCount === 0
                 ? "No open issues. Review passed checks or re-analyze after editing."
                 : `${report.summary.failedChecks} required ${report.summary.failedChecks === 1 ? "fix" : "fixes"} and ${report.summary.warningChecks} ${report.summary.warningChecks === 1 ? "warning" : "warnings"}.`}
@@ -2340,7 +2341,7 @@ function DiagnosticPanel({
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
               {safeFixCount > 0 ? `Apply ${safeFixCount} local ${safeFixCount === 1 ? "fix" : "fixes"}` : "No local fixes"}
             </button>
-            <p className="mt-1.5 text-right text-[10px] leading-4 text-foreground/35">Rule-based only. No facts added.</p>
+            <p className="mt-1.5 text-right text-[10px] leading-4 text-subtle">Rule-based only. No facts added.</p>
           </div>
         </div>
         <ReportFilterBar value={severityFilter} counts={counts} onChange={onSeverityChange} />
@@ -2350,11 +2351,11 @@ function DiagnosticPanel({
           <CategorySection key={cat.id} cat={cat} onApplyFix={onApplyFix} onAiRewrite={onAiRewrite} evidenceMatches={evidenceMatches} />
         ))}
         {categories.length === 0 && (
-          <div className="m-4 rounded-lg border border-dashed border-white/12 bg-white/[0.02] p-5 text-center">
-            <Filter className="mx-auto h-5 w-5 text-foreground/30" aria-hidden="true" />
-            <p className="mt-2 text-sm font-medium text-foreground/70">No checks match this filter</p>
-            <p className="mt-1 text-xs text-foreground/42">The report still contains checks in other status groups.</p>
-            <button type="button" onClick={() => onSeverityChange("all")} className="mt-3 min-h-9 rounded-lg border border-white/12 px-3 text-xs font-medium text-foreground/65 transition-colors hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/65">Show all checks</button>
+          <div className="m-4 rounded-lg border border-dashed border-ui bg-surface-elevated/40 p-5 text-center">
+            <Filter className="mx-auto h-5 w-5 text-subtle" aria-hidden="true" />
+            <p className="mt-2 text-sm font-medium text-foreground">No checks match this filter</p>
+            <p className="mt-1 text-xs text-muted">The report still contains checks in other status groups.</p>
+            <button type="button" onClick={() => onSeverityChange("all")} className="mt-3 min-h-9 rounded-md border border-ui px-3 text-xs font-medium text-muted transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/65">Show all checks</button>
           </div>
         )}
       </div>
@@ -2366,7 +2367,7 @@ function ReportScoreRail({ report }: { report: ResumeReport }) {
   const active = report.categories.filter((c) => c.checks.length > 0);
   const issueCount = report.summary.failedChecks + report.summary.warningChecks;
   return (
-    <aside data-testid="checker-score-rail" className="min-w-0 self-start overflow-hidden rounded-lg border border-white/10 bg-[#0f1720]/95 p-3 xl:hidden 2xl:block 2xl:sticky 2xl:top-20">
+    <aside data-testid="checker-score-rail" className="hidden min-w-0 self-start overflow-hidden rounded-lg border border-ui bg-surface p-3 2xl:sticky 2xl:top-20 2xl:block">
       <div className="rounded-xl border border-white/8 bg-black/10 p-3 text-center">
         <p className="text-xs uppercase tracking-wider text-sky-200/70">Resume Quality</p>
         <div className="mt-2 flex justify-center">
@@ -2455,7 +2456,7 @@ function ReportPriorityAction({
     <section
       aria-labelledby="checker-priority-title"
       data-testid="checker-priority-action"
-      className="min-w-0 overflow-hidden rounded-lg border border-brand/25 bg-brand/[0.065]"
+      className="min-w-0 overflow-hidden rounded-lg border border-brand/25 bg-brand/[0.055]"
     >
       <div className="grid min-w-0 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-center">
         <div className="min-w-0">
@@ -2553,7 +2554,7 @@ function ReportFilterBar({
     ["info", "Info"],
   ];
   return (
-    <div className="mt-4 border-t border-white/8 pt-3">
+    <div className="mt-4 border-t border-ui pt-3">
       <div role="group" aria-label="Filter diagnostic checks by status" className="flex flex-wrap gap-1.5">
         {options.map(([id, label]) => (
           <button
@@ -2566,7 +2567,7 @@ function ReportFilterBar({
             className={`inline-flex min-h-10 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/65 ${
               value === id
                 ? "border-brand/45 bg-brand/15 text-brand-light"
-                : "border-white/10 bg-black/10 text-foreground/55 hover:border-white/20 hover:text-foreground/80"
+                : "border-ui bg-surface-raised text-muted hover:border-ui-strong hover:bg-surface-hover hover:text-foreground"
             }`}
           >
             <span>{label}</span>
@@ -2582,12 +2583,12 @@ function StatusBadge({ status, compact = false }: { status: CheckResult["status"
   const label = status === "pass" ? "Pass" : status === "warning" ? "Warn" : status === "fail" ? "Fix" : "Info";
   const cls =
     status === "pass"
-      ? "border-emerald-400/25 bg-emerald-400/[0.08] text-emerald-300"
+      ? "border-success/25 bg-success/8 text-success-light"
       : status === "warning"
-        ? "border-amber-400/25 bg-amber-400/[0.08] text-amber-300"
+        ? "border-warning/25 bg-warning/8 text-warning-light"
         : status === "fail"
-          ? "border-rose-400/25 bg-rose-400/[0.08] text-rose-300"
-          : "border-white/10 bg-white/[0.04] text-foreground/50";
+          ? "border-danger/25 bg-danger/8 text-danger-light"
+          : "border-ui bg-surface-raised text-muted";
   return (
     <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${cls}`}>
       {compact ? label.slice(0, 1) : label}
@@ -2607,19 +2608,19 @@ function CategorySection({
   evidenceMatches: ReadonlyMap<string, string>;
 }) {
   return (
-    <section id={`cat-${cat.id}`} className="scroll-mt-20 border-b border-white/10 last:border-b-0">
-      <div className="flex flex-col gap-2 border-b border-white/5 bg-white/[0.018] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div><h3 className="text-xs font-semibold uppercase tracking-wider text-foreground/75">{cat.name}</h3><p className="mt-1 text-[11px] leading-4 text-foreground/35">{cat.rationale ?? `${cat.checks.length} evidence checks`} - {cat.confidence ?? "medium"} confidence</p></div>
+    <section id={`cat-${cat.id}`} className="scroll-mt-20 border-b border-ui last:border-b-0">
+      <div className="flex flex-col gap-2 border-b border-ui bg-surface-elevated/55 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div><h3 className="text-xs font-semibold uppercase text-foreground">{cat.name}</h3><p className="mt-1 text-[11px] leading-4 text-subtle">{cat.rationale ?? `${cat.checks.length} evidence checks`} - {cat.confidence ?? "medium"} confidence</p></div>
         <div className="flex items-center gap-3">
           {cat.issues > 0 && (
-            <span className="text-xs text-foreground/40">
+            <span className="text-xs text-muted">
               {cat.issues} issue{cat.issues === 1 ? "" : "s"}
             </span>
           )}
           <span className={`text-sm font-semibold tabular-nums ${scoreTone(cat.score)}`}>{cat.score}%</span>
         </div>
       </div>
-      <div className="divide-y divide-white/5">
+      <div className="divide-y divide-ui">
         {cat.checks.map((check) => (
           <CheckCard key={check.id} check={check} onApplyFix={onApplyFix} onAiRewrite={onAiRewrite} evidenceMatches={evidenceMatches} />
         ))}
@@ -2651,7 +2652,7 @@ function CheckCard({
     <article
       id={checkElementId(check.id)}
       tabIndex={-1}
-      className="scroll-mt-24 px-4 py-4 outline-none transition-colors hover:bg-white/[0.018] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/65 sm:px-5"
+      className="scroll-mt-24 px-4 py-4 outline-none transition-colors hover:bg-surface-elevated/35 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/65 sm:px-5"
     >
       <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)} className="flex w-full items-start gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-brand/65">
         <span className={`mt-0.5 text-base ${icon.cls}`} aria-hidden="true">{icon.glyph}</span>
@@ -2666,9 +2667,9 @@ function CheckCard({
             )}
             <span title="Confidence describes evidence reliability, not the quality score itself." className="rounded-full border border-white/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-foreground/45">{check.confidence ?? (check.engine === "rule" ? "high" : "medium")} confidence</span>
           </span>
-          <span className="mt-0.5 block text-sm text-foreground/55">{check.summary}</span>
+          <span className="mt-1 block text-sm leading-5 text-muted">{check.summary}</span>
         </span>
-        <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-foreground/35 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+        <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-subtle transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
 
       {open && (

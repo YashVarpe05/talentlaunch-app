@@ -10,11 +10,11 @@ import { normalizeApplicationResumeArtifact } from "@/lib/application-resume-art
 import { readResumeVariantMetrics, resumeVariantFreshnessMessages } from "@/lib/resume-variants";
 import type { ResumeVariantSummary } from "@/lib/resume-builder-repository";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
-import { Activity, BellRing, Building2, CalendarClock, ChartNoAxesCombined, CircleCheck, Download, FileCheck2, Gauge, LoaderCircle, Plus, RefreshCw, Search, Sparkles } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Activity, ArrowLeft, ArrowRight, BellRing, BriefcaseBusiness, Building2, CalendarClock, ChartNoAxesCombined, CircleCheck, Download, Eye, EyeOff, FileCheck2, Gauge, LoaderCircle, Plus, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
+import { Button, buttonStyles } from "@/components/ui/button";
+import { StatCard } from "@/components/ui/card";
 import { FormField as Field, Input, Label, Select } from "@/components/ui/form";
-import { ProcessingState, Progress } from "@/components/ui/feedback";
+import { Alert, EmptyState, ProcessingState, Progress } from "@/components/ui/feedback";
 import { ConfirmationDialog } from "@/components/ui/dialog";
 import { JobIntakeForm } from "@/components/applications/job-intake-form";
 import { JobEvidenceMatch } from "@/components/applications/job-evidence-match";
@@ -106,56 +106,85 @@ export function ApplicationBoard({
   return (
     <div className="space-y-6">
       {error && (
-        <p className="rounded-lg border border-red-400/20 bg-red-400/[0.06] px-3 py-2 text-xs text-red-300/90">
-          {error}
-        </p>
+        <Alert tone="danger" title="The application could not be updated">{error}</Alert>
       )}
 
       <ApplicationSummary analytics={deriveAnalytics(apps, followUps, initialAnalytics)} />
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row">
-          <div className="relative max-w-md flex-1"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-subtle" /><Input aria-label="Search applications" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search company, role, or location" className="pl-9" /></div>
-          <Select aria-label="Filter by priority" value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)} className="sm:w-40"><option value="all">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></Select>
-        </div>
-        <Button variant="secondary" size="sm" onClick={() => setAddingStage((value) => !value)}><Plus className="h-4 w-4" />Custom stage</Button>
-      </div>
+      {apps.length > 0 && (
+        <section className="rounded-lg border border-ui bg-surface/70 p-3 sm:p-4" aria-labelledby="application-pipeline-controls">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0">
+              <h2 id="application-pipeline-controls" className="text-sm font-medium text-foreground">Application pipeline</h2>
+              <p className="mt-1 text-xs text-subtle" aria-live="polite">
+                Showing {filteredApps.length} of {apps.length} tracked {apps.length === 1 ? "application" : "applications"}
+              </p>
+            </div>
+            <div className="flex min-w-0 flex-col gap-2 sm:flex-row lg:min-w-[34rem]">
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-subtle" aria-hidden="true" />
+                <Input aria-label="Search applications" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search company, role, or location" className="pl-9" />
+              </div>
+              <Select aria-label="Filter by priority" value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)} className="sm:w-40"><option value="all">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></Select>
+              <Button variant="secondary" size="sm" className="h-10" onClick={() => setAddingStage((value) => !value)}><Plus className="h-4 w-4" aria-hidden="true" />Custom stage</Button>
+            </div>
+          </div>
+        </section>
+      )}
       {addingStage && <AddStageForm onCreated={(stage) => { setStages((current) => [...current, stage].sort((a, b) => a.position - b.position)); setAddingStage(false); }} onError={setError} />}
 
-      <div className="overflow-x-auto pb-2" aria-label="Application pipeline"><div className="grid min-w-max auto-cols-[260px] grid-flow-col gap-3">
-        {pipelineStages.map((col) => {
-          const items = filteredApps.filter((app) => (app.stage_key || legacyStage(app.status)) === col.key);
-          return (
-            <div key={col.key} className="rounded-lg border border-ui bg-surface/40 p-3">
-              <div className="flex items-baseline justify-between px-1">
-                <span className="text-xs font-semibold uppercase tracking-wider text-foreground/50">
-                  {col.label}
-                </span>
-                <span className="font-mono text-[10px] text-foreground/35">{items.length}</span>
-              </div>
-              <div className="mt-2 space-y-2">
-                {items.map((app) => (
-                  <ApplicationCard
-                    key={app.id}
-                    app={app}
-                    stage={col}
-                    selected={selectedId === app.id}
-                    onSelect={() => setSelectedId(selectedId === app.id ? null : app.id)}
-                    onMove={(dir) => {
-                      const i = pipelineStages.findIndex((stage) => stage.key === col.key);
-                      const next = pipelineStages[i + dir];
-                      if (next) moveTo(app, next);
-                    }}
-                  />
-                ))}
-                {items.length === 0 && (
-                  <p className="px-1 py-3 text-center text-[11px] text-foreground/25">No applications</p>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div></div>
+      {apps.length === 0 && !adding ? (
+        <EmptyState
+          icon={<BriefcaseBusiness className="h-5 w-5" />}
+          title="Track your first opportunity"
+          description="Save a job description to organize the application, compare your evidence, and prepare role-specific materials in one place."
+          action={<Button variant="primary" onClick={() => { setError(""); setAdding(true); }} aria-label="+ Track a job"><Plus className="h-4 w-4" aria-hidden="true" />Track a job</Button>}
+        />
+      ) : filteredApps.length === 0 && !adding ? (
+        <EmptyState
+          icon={<Search className="h-5 w-5" />}
+          title="No applications match these filters"
+          description="Try a different company, role, location, or priority. Your saved applications are unchanged."
+          action={<Button variant="secondary" size="sm" onClick={() => { setQuery(""); setPriorityFilter("all"); }}>Clear filters</Button>}
+        />
+      ) : apps.length > 0 ? (
+        <div className="pb-2 sm:overflow-x-auto" aria-label="Application pipeline">
+          <div className="grid gap-3 sm:min-w-max sm:auto-cols-[280px] sm:grid-flow-col">
+            {pipelineStages.map((col) => {
+              const items = filteredApps.filter((app) => (app.stage_key || legacyStage(app.status)) === col.key);
+              const stageTone = col.category === "won" ? "border-success/25 bg-success/5" : col.category === "lost" ? "border-danger/25 bg-danger/5" : col.category === "archived" ? "border-ui bg-surface/35" : "border-ui bg-surface/55";
+              return (
+                <section key={col.key} className={`${items.length === 0 ? "hidden sm:flex" : "flex"} min-w-0 flex-col rounded-lg border p-3 sm:w-[280px] ${stageTone}`} aria-labelledby={`application-stage-${col.key}`}>
+                  <div className="flex items-center justify-between gap-3 border-b border-ui/80 px-1 pb-3">
+                    <div className="min-w-0">
+                      <h3 id={`application-stage-${col.key}`} className="truncate text-xs font-semibold text-foreground">{col.label}</h3>
+                      <p className="mt-0.5 text-[11px] text-subtle">{stageDescription(col)}</p>
+                    </div>
+                    <span className="flex h-6 min-w-6 items-center justify-center rounded-md border border-ui bg-surface-raised px-1.5 text-[11px] font-medium tabular-nums text-muted">{items.length}</span>
+                  </div>
+                  <div className="mt-3 space-y-2 sm:max-h-[34rem] sm:overflow-y-auto sm:pr-1">
+                    {items.map((app) => (
+                      <ApplicationCard
+                        key={app.id}
+                        app={app}
+                        stage={col}
+                        selected={selectedId === app.id}
+                        onSelect={() => setSelectedId(selectedId === app.id ? null : app.id)}
+                        onMove={(dir) => {
+                          const i = pipelineStages.findIndex((stage) => stage.key === col.key);
+                          const next = pipelineStages[i + dir];
+                          if (next) moveTo(app, next);
+                        }}
+                      />
+                    ))}
+                    {items.length === 0 && <p className="px-1 py-5 text-center text-xs text-subtle">No applications in this stage</p>}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {/* Add */}
       {adding ? (
@@ -168,17 +197,9 @@ export function ApplicationBoard({
           }}
           onError={setError}
         />
-      ) : (
-        <button
-          onClick={() => {
-            setError("");
-            setAdding(true);
-          }}
-          className="rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
-        >
-          + Track a job
-        </button>
-      )}
+      ) : apps.length > 0 ? (
+        <Button variant="primary" onClick={() => { setError(""); setAdding(true); }} aria-label="+ Track a job"><Plus className="h-4 w-4" aria-hidden="true" />Track a job</Button>
+      ) : null}
 
       {/* Detail + kit */}
       {selected && (
@@ -209,7 +230,14 @@ function ApplicationSummary({ analytics }: { analytics: ApplicationAnalytics }) 
     ["Interview rate", `${analytics.interviewRate}%`, `${analytics.interviews} reached`, ChartNoAxesCombined], ["Offer rate", `${analytics.offerRate}%`, `${analytics.offers} offers`, CircleCheck],
     ["Average match", `${analytics.averageMatchScore}%`, "application evidence", Gauge], ["Follow-ups", analytics.followUpsDue, "due now", BellRing],
   ] as const;
-  return <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6" aria-label="Application analytics">{values.map(([label, value, detail, Icon]) => <Card key={label} className="p-4"><div className="flex items-center justify-between"><span className="text-xs text-muted">{label}</span><Icon className="h-4 w-4 text-brand-light" /></div><p className="mt-3 text-2xl font-semibold tabular-nums">{value}</p><p className="mt-1 text-[11px] text-subtle">{detail}</p></Card>)}</section>;
+  return <section className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6" aria-label="Application analytics">{values.map(([label, value, detail, Icon]) => <StatCard key={label} label={label} value={value} detail={detail} icon={<Icon className="h-4 w-4" />} />)}</section>;
+}
+
+function stageDescription(stage: ApplicationStage) {
+  if (stage.category === "won") return "Successful outcome";
+  if (stage.category === "lost") return "Closed opportunity";
+  if (stage.category === "archived") return "Stored for reference";
+  return stage.key === "wishlist" ? "Roles to review" : "Active progress";
 }
 
 function AddStageForm({ onCreated, onError }: { onCreated: (stage: ApplicationStage) => void; onError: (message: string) => void }) {
@@ -222,13 +250,13 @@ function AddStageForm({ onCreated, onError }: { onCreated: (stage: ApplicationSt
 function ApplicationIntelligencePanel({ app, busy, error, onAnalyze }: { app: Application; busy: boolean; error: string; onAnalyze: () => void }) {
   const intelligence = app.intelligence;
   if (!intelligence) return (
-    <section className="border-y border-ui py-5" aria-labelledby="application-intelligence">
+    <section className="border-y border-ui py-6" aria-labelledby="application-intelligence">
       <JobJourneyProgress current={2} className="mb-5" />
       {busy ? (
         <ProcessingState title="Matching your career evidence" description="Comparing the confirmed Job Profile with the Base Resume and connected GitHub, LinkedIn, project, and portfolio evidence." detail="Visible Resume proof and connected-but-hidden proof are scored separately." />
       ) : (
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div><p className="text-[10px] font-semibold uppercase tracking-wider text-brand-light">Job Tailoring / Step 2</p><h3 id="application-intelligence" className="mt-1 text-base font-semibold">See how your evidence fits this role</h3><p className="mt-1 max-w-2xl text-xs leading-5 text-subtle">Compare the selected Resume with the confirmed job requirements and connected career proof.</p>{error && <p className="mt-2 text-xs text-danger-light" role="alert">{error}</p>}</div>
+          <div><p className="text-[10px] font-semibold uppercase tracking-wider text-brand-light">Job Tailoring / Step 2</p><h3 id="application-intelligence" className="mt-1.5 text-lg font-semibold leading-7">See how your evidence fits this role</h3><p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Compare the selected Resume with the confirmed job requirements and connected career proof.</p>{error && <p className="mt-2 text-xs text-danger-light" role="alert">{error}</p>}</div>
           <Button variant="primary" size="sm" onClick={onAnalyze}><Sparkles className="h-4 w-4" />Analyze application</Button>
         </div>
       )}
@@ -238,8 +266,8 @@ function ApplicationIntelligencePanel({ app, busy, error, onAnalyze }: { app: Ap
   return (
     <section aria-labelledby="application-intelligence" aria-busy={busy}>
       <JobJourneyProgress current={3} className="mb-5" />
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><p className="text-[10px] font-semibold uppercase tracking-wider text-brand-light">Job Tailoring / Evidence analyzed</p><h3 id="application-intelligence" className="mt-1 text-base font-semibold">{app.role_title} at {app.company}</h3><p className="mt-1 text-xs text-subtle">Evidence readiness, not a hiring prediction. Analysis confidence {intelligence.confidence}%.</p></div>
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-ui pb-5">
+        <div className="min-w-0"><p className="text-[10px] font-semibold uppercase tracking-wider text-brand-light">Job Tailoring / Evidence analyzed</p><h3 id="application-intelligence" className="mt-1.5 text-lg font-semibold leading-7">{app.role_title} at {app.company}</h3><p className="mt-2 text-sm leading-6 text-muted">Evidence readiness, not a hiring prediction. Analysis confidence {intelligence.confidence}%.</p></div>
         <Button variant="secondary" size="sm" onClick={onAnalyze} disabled={busy}><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin motion-reduce:animate-none" : ""}`} />{busy ? "Refreshing" : "Refresh analysis"}</Button>
       </div>
       {busy && <ProcessingState className="mt-4" title="Refreshing the match" description="Rechecking the current Resume and connected evidence against the confirmed Job Profile." />}
@@ -255,18 +283,18 @@ function ApplicationIntelligencePanel({ app, busy, error, onAnalyze }: { app: Ap
 
 function SavedJobProfileSummary({ profile, confirmed }: { profile: NormalizedJobProfile; confirmed: boolean }) {
   return (
-    <div className="mt-4 border-y border-ui py-4">
+    <div className="mt-6 border-y border-ui py-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-medium">What TalentLaunch understood</p>
-          <p className="mt-1 text-[11px] text-subtle">{profile.target.roleTitle ?? "Role not detected"} at {profile.target.company ?? "company not detected"}</p>
+          <p className="text-sm font-medium">What TalentLaunch understood</p>
+          <p className="mt-1.5 text-xs text-subtle">{profile.target.roleTitle ?? "Role not detected"} at {profile.target.company ?? "company not detected"}</p>
         </div>
-        <span className={`rounded border px-2 py-1 text-[10px] font-medium ${confirmed ? "border-success/30 bg-success/10 text-success-light" : "border-warning/30 bg-warning/10 text-warning-light"}`}>
+        <span className={`rounded-md border px-2 py-1 text-[10px] font-medium ${confirmed ? "border-success/30 bg-success/10 text-success-light" : "border-warning/30 bg-warning/10 text-warning-light"}`}>
           {confirmed ? "Confirmed" : "Needs confirmation"}
         </span>
       </div>
       <div className="mt-3 flex flex-wrap gap-1.5">
-        {profile.skills.slice(0, 12).map((skill) => <span key={skill.name} title={skill.evidence} className="rounded border border-ui px-2 py-1 text-[10px] text-muted">{skill.name} · {skill.priority}</span>)}
+        {profile.skills.slice(0, 12).map((skill) => <span key={skill.name} title={skill.evidence} className={`rounded-md border px-2 py-1 text-[10px] font-medium ${skill.priority === "required" ? "border-danger/25 bg-danger/8 text-danger-light" : skill.priority === "preferred" ? "border-warning/25 bg-warning/8 text-warning-light" : "border-ui bg-surface-raised text-muted"}`}>{skill.name} · {skill.priority}</span>)}
         {!profile.skills.length && <span className="text-[11px] text-subtle">No known skill signals detected.</span>}
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -313,18 +341,18 @@ function ApplicationEventForm({ applicationId, onCreated }: { applicationId: str
   const labels: Record<string, string> = { application_viewed: "Application viewed", assessment: "Assessment", interview_scheduled: "Interview scheduled", interview_completed: "Interview completed", offer_received: "Offer received", accepted: "Offer accepted", rejected: "Application rejected", follow_up: "Follow-up sent", note: "Note", document_requested: "Document requested" };
   async function save() { setBusy(true); const response = await authenticatedFetch(`/api/applications/${applicationId}/events`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type, title: labels[type], summary, occurredAt: occurredAt || undefined }) }); const payload = await response.json(); if (response.ok) { onCreated(payload.event); setOpen(false); setSummary(""); setOccurredAt(""); } setBusy(false); }
   if (!open) return <Button variant="ghost" size="sm" onClick={() => setOpen(true)}><Plus className="h-4 w-4" />Record</Button>;
-  return <div className="flex flex-wrap items-center justify-end gap-2"><Select aria-label="Event type" value={type} onChange={(event) => setType(event.target.value)} className="w-40">{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select><Input aria-label="Event notes" value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="Optional notes" className="w-44" /><Input aria-label="Event date" type="datetime-local" value={occurredAt} onChange={(event) => setOccurredAt(event.target.value)} className="w-44" /><Button variant="primary" size="sm" onClick={save} disabled={busy}>{busy ? "Saving" : "Save"}</Button><Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Cancel</Button></div>;
+  return <div className="mt-3 grid w-full gap-2 sm:grid-cols-2"><Select aria-label="Event type" value={type} onChange={(event) => setType(event.target.value)}>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select><Input aria-label="Event notes" value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="Optional notes" /><Input aria-label="Event date" type="datetime-local" value={occurredAt} onChange={(event) => setOccurredAt(event.target.value)} /><div className="flex items-center justify-end gap-2"><Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Cancel</Button><Button variant="primary" size="sm" onClick={save} disabled={busy}>{busy ? "Saving" : "Save event"}</Button></div></div>;
 }
 
 function FollowUpRow({ item, onDone }: { item: ApplicationFollowUp; onDone: (id: string) => void }) {
   const { authenticatedFetch } = useAuthenticatedFetch(); const [busy, setBusy] = useState(false);
   async function complete() { setBusy(true); const response = await authenticatedFetch(`/api/applications/follow-ups/${item.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "completed" }) }); if (response.ok) onDone(item.id); else setBusy(false); }
-  return <div className="flex items-start justify-between gap-3 py-3"><div><p className="text-xs font-medium">{item.title}</p><p className="mt-1 text-[11px] text-subtle">{new Date(item.dueAt).toLocaleString()} - {item.reason}</p></div><Button variant="ghost" size="icon" title="Mark complete" aria-label={`Complete ${item.title}`} onClick={complete} disabled={busy}><CircleCheck className="h-4 w-4" /></Button></div>;
+  return <div className="flex items-start justify-between gap-3 py-3"><div className="min-w-0"><p className="text-xs font-medium leading-5 text-foreground">{item.title}</p><p className="mt-1 text-[11px] leading-4 text-muted">{item.reason}</p><p className="mt-1.5 text-[10px] text-subtle">Due {new Date(item.dueAt).toLocaleString()}</p></div><Button variant="ghost" size="icon" title="Mark complete" aria-label={`Complete ${item.title}`} onClick={complete} disabled={busy}><CircleCheck className="h-4 w-4" /></Button></div>;
 }
 
 function FollowUpQueue({ followUps, applications, onDone }: { followUps: ApplicationFollowUp[]; applications: Application[]; onDone: (id: string) => void }) {
   if (!followUps.length) return null;
-  return <section aria-labelledby="follow-up-queue"><div className="flex items-center gap-2"><CalendarClock className="h-4 w-4 text-brand-light" /><h2 id="follow-up-queue" className="text-sm font-medium">Follow-up queue</h2></div><div className="mt-3 divide-y divide-ui border-y border-ui">{followUps.slice(0, 12).map((item) => <div key={item.id}><p className="pt-3 text-[10px] uppercase text-subtle">{applications.find((app) => app.id === item.applicationId)?.company ?? "Application"}</p><FollowUpRow item={item} onDone={onDone} /></div>)}</div></section>;
+  return <section className="rounded-lg border border-ui bg-surface/55 p-4 sm:p-5" aria-labelledby="follow-up-queue"><div className="flex items-start gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light" aria-hidden="true"><CalendarClock className="h-4 w-4" /></span><div><h2 id="follow-up-queue" className="text-sm font-medium">Follow-up queue</h2><p className="mt-1 text-xs text-subtle">Time-sensitive actions across tracked opportunities.</p></div></div><div className="mt-4 divide-y divide-ui border-y border-ui">{followUps.slice(0, 12).map((item) => <div key={item.id}><p className="pt-3 text-[10px] font-medium text-subtle">{applications.find((app) => app.id === item.applicationId)?.company ?? "Application"}</p><FollowUpRow item={item} onDone={onDone} /></div>)}</div></section>;
 }
 
 function legacyStage(status: Application["status"]): string { return status === "saved" ? "wishlist" : status === "interviewing" ? "technical_interview" : status; }
@@ -354,43 +382,53 @@ function ApplicationCard({
   const last = stage.category === "archived" || stage.key === "rejected";
   return (
     <div
-      className={`rounded-xl border p-3 transition-colors ${
-        selected ? "border-brand/60 bg-brand/10" : "border-white/10 bg-white/[0.03] hover:border-white/20"
+      className={`rounded-lg border p-3 transition-[background-color,border-color] duration-150 motion-reduce:transition-none ${
+        selected ? "border-brand/60 bg-brand/10" : "border-ui bg-surface-raised/65 hover:border-ui-strong hover:bg-surface-hover"
       }`}
     >
-      <button onClick={onSelect} className="block w-full text-left">
-        <p className="truncate text-sm font-medium text-foreground/90">{app.company}</p>
-        <p className="mt-0.5 truncate text-xs text-foreground/50">{app.role_title}</p>
-        <div className="mt-2 flex items-center justify-between gap-2"><span className={`text-[10px] uppercase ${app.priority === "urgent" ? "text-danger-light" : app.priority === "high" ? "text-warning-light" : "text-subtle"}`}>{app.priority}</span>{app.match_score != null && <span className="text-[10px] tabular-nums text-brand-light">{app.match_score}% match</span>}</div>
+      <button onClick={onSelect} aria-pressed={selected} className="block w-full rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface">
+        <p className="truncate text-sm font-medium text-foreground" title={app.company}>{app.company}</p>
+        <p className="mt-1 truncate text-xs text-muted" title={app.role_title}>{app.role_title}</p>
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium capitalize ${app.priority === "urgent" ? "border-danger/30 bg-danger/10 text-danger-light" : app.priority === "high" ? "border-warning/30 bg-warning/10 text-warning-light" : "border-ui bg-surface text-subtle"}`}>{app.priority}</span>
+          {app.match_score != null && <span className="text-[11px] font-medium tabular-nums text-brand-light">{app.match_score}% match</span>}
+        </div>
+        {app.match_score != null && <Progress value={app.match_score} className="mt-2" />}
       </button>
-      <div className="mt-2 flex items-center justify-between">
+      <div className="mt-3 flex items-center justify-between border-t border-ui/75 pt-2.5">
         <div className="flex gap-1">
-          <button
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={() => onMove(-1)}
             disabled={first}
             title="Move back"
-            className="rounded-md border border-white/10 px-1.5 py-0.5 text-xs text-foreground/50 hover:border-white/25 disabled:opacity-25"
+            aria-label={`Move ${app.company} back`}
+            className="h-8 w-8"
           >
-            ←
-          </button>
-          <button
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={() => onMove(1)}
             disabled={last}
             title="Move forward"
-            className="rounded-md border border-white/10 px-1.5 py-0.5 text-xs text-foreground/50 hover:border-white/25 disabled:opacity-25"
+            aria-label={`Move ${app.company} forward`}
+            className="h-8 w-8"
           >
-            →
-          </button>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Button>
         </div>
         <div className="flex gap-1">
           {app.kit && (
-            <span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2 py-0.5 text-[10px] text-emerald-300/90">
-              kit ✓
+            <span className="rounded-md border border-success/25 bg-success/10 px-2 py-0.5 text-[10px] font-medium text-success-light">
+              Kit ready
             </span>
           )}
           {app.interview_prep && (
-            <span className="rounded-full border border-sky-400/25 bg-sky-400/10 px-2 py-0.5 text-[10px] text-sky-300/90">
-              prep ✓
+            <span className="rounded-md border border-info/25 bg-info/10 px-2 py-0.5 text-[10px] font-medium text-info-light">
+              Prep ready
             </span>
           )}
         </div>
@@ -594,35 +632,29 @@ function ApplicationDetail({
   }
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-foreground/95">
+    <div className="rounded-lg border border-ui bg-surface p-4 shadow-card sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-ui pb-5">
+        <div className="min-w-0">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-light">Selected application</p>
+          <h2 className="mt-1.5 break-words text-xl font-semibold leading-7 text-foreground">
             {app.company} — {app.role_title}
           </h2>
-          <p className="mt-0.5 text-xs text-foreground/40">
+          <p className="mt-1.5 text-xs text-subtle">
             Added {new Date(app.created_at).toLocaleDateString()}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
           <Link
             href={`/dashboard/checker?applicationId=${encodeURIComponent(app.id)}`}
-            className="rounded-full border border-brand/25 bg-brand/10 px-4 py-1.5 text-xs text-brand-light hover:border-brand/45"
+            className={buttonStyles({ variant: "secondary", size: "sm", className: "flex-1 sm:flex-none" })}
           >
             Use in Resume Checker
           </Link>
-          <button
-            onClick={() => setShowJd((s) => !s)}
-            className="rounded-full border border-white/10 px-4 py-1.5 text-xs text-foreground/60 hover:border-white/25"
-          >
+          <Button variant="ghost" size="sm" onClick={() => setShowJd((s) => !s)} aria-expanded={showJd} aria-controls="selected-job-description">
+            {showJd ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
             {showJd ? "Hide JD" : "View JD"}
-          </button>
-          <button
-            onClick={onDelete}
-            className="rounded-full border border-red-400/20 px-4 py-1.5 text-xs text-red-300/80 hover:border-red-400/40"
-          >
-            Delete
-          </button>
+          </Button>
+          <Button variant="danger" size="sm" onClick={onDelete}><Trash2 className="h-4 w-4" aria-hidden="true" />Delete</Button>
         </div>
       </div>
 
@@ -635,12 +667,49 @@ function ApplicationDetail({
       <CompanyIntelligence company={app.company} applications={companyApplications} profile={companyProfile} onUpdated={onCompanyUpdated} />
 
       {showJd && (
-        <pre className="mt-4 max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border border-white/10 bg-black/20 p-4 text-xs leading-relaxed text-foreground/60">
-          {app.jd_text}
-        </pre>
+        <section id="selected-job-description" className="mt-6 border-y border-ui py-5" aria-labelledby="selected-job-description-heading">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div><h3 id="selected-job-description-heading" className="text-sm font-medium">Job description</h3><p className="mt-1 text-xs text-subtle">The confirmed source used for this application analysis.</p></div>
+            <span className="text-[10px] font-medium uppercase tracking-wider text-subtle">Source text</span>
+          </div>
+          <pre className="mt-4 max-h-[32rem] overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-ui bg-control p-4 font-sans text-sm leading-6 text-muted sm:p-5">{app.jd_text}</pre>
+        </section>
       )}
 
-      <div className="mt-6 grid gap-6 border-t border-ui pt-6 lg:grid-cols-2"><div><h3 className="text-sm font-medium">Upcoming actions</h3><div className="mt-2 divide-y divide-ui">{followUps.map((item) => <FollowUpRow key={item.id} item={item} onDone={onFollowUp} />)}{!followUps.length && <p className="py-4 text-xs text-subtle">No pending follow-ups.</p>}</div></div><div><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">Application timeline</h3><ApplicationEventForm applicationId={app.id} onCreated={(event) => setEvents((current) => [event, ...current])} /></div><div className="mt-2 max-h-56 divide-y divide-ui overflow-auto">{events.map((event) => <div key={event.id} className="py-3"><p className="text-xs font-medium">{event.title}</p><p className="mt-1 text-[11px] text-subtle">{new Date(event.occurredAt).toLocaleString()}{event.summary ? ` - ${event.summary}` : ""}</p></div>)}{!events.length && <p className="py-4 text-xs text-subtle">No timeline events yet.</p>}</div></div></div>
+      <div className="mt-6 grid gap-6 border-t border-ui pt-6 lg:grid-cols-2">
+        <section aria-labelledby="application-upcoming-actions">
+          <div>
+            <h3 id="application-upcoming-actions" className="text-sm font-medium">Upcoming actions</h3>
+            <p className="mt-1 text-xs text-subtle">Follow-ups and deadlines attached to this opportunity.</p>
+          </div>
+          {followUps.length > 0 ? (
+            <div className="mt-3 divide-y divide-ui border-y border-ui">{followUps.map((item) => <FollowUpRow key={item.id} item={item} onDone={onFollowUp} />)}</div>
+          ) : (
+            <EmptyState compact className="mt-3" icon={<CalendarClock className="h-4 w-4" />} title="No pending follow-ups" description="New reminders will appear here when this application needs attention." />
+          )}
+        </section>
+        <section aria-labelledby="application-timeline-heading">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 id="application-timeline-heading" className="text-sm font-medium">Application timeline</h3>
+              <p className="mt-1 text-xs text-subtle">A chronological record of important application activity.</p>
+            </div>
+            <ApplicationEventForm applicationId={app.id} onCreated={(event) => setEvents((current) => [event, ...current])} />
+          </div>
+          {events.length > 0 ? (
+            <div className="mt-3 max-h-72 divide-y divide-ui overflow-y-auto border-y border-ui pr-1">
+              {events.map((event) => (
+                <article key={event.id} className="flex gap-3 py-3">
+                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light" aria-hidden="true"><Activity className="h-3.5 w-3.5" /></span>
+                  <div className="min-w-0"><p className="text-xs font-medium leading-5 text-foreground">{event.title}</p>{event.summary && <p className="mt-0.5 break-words text-[11px] leading-4 text-muted">{event.summary}</p>}<time className="mt-1.5 block text-[10px] text-subtle" dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString()}</time></div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <EmptyState compact className="mt-3" icon={<Activity className="h-4 w-4" />} title="No timeline events yet" description="Record an interview, assessment, note, or follow-up to build the history." />
+          )}
+        </section>
+      </div>
 
       <div className="mt-6">
         {app.kit ? (

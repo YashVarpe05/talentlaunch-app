@@ -36,16 +36,16 @@ export function DashboardTopbar({
 }) {
   const pathname = usePathname();
   const active = findActiveNavItem(pathname, items);
-  const iconButton = "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-transparent text-muted transition-[background-color,border-color,color] duration-150 hover:border-ui hover:bg-surface-hover hover:text-foreground";
+  const iconButton = "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-transparent text-muted transition-[background-color,border-color,color] duration-150 hover:border-ui hover:bg-surface-hover hover:text-foreground active:bg-surface-raised";
 
   return (
-    <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-ui bg-background/92 px-3 backdrop-blur-xl sm:px-5">
+    <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-ui bg-background/88 px-3 shadow-[0_1px_0_rgb(255_255_255/0.015)] backdrop-blur-xl sm:px-5 lg:px-6">
       <div className="flex min-w-0 items-center gap-2">
         <div className="md:hidden"><MobileNav items={items} onOpenSearch={() => onOpenCommand()} /></div>
         <div className="md:hidden"><Logo href={items[0]?.href ?? "/dashboard"} variant="signal" /></div>
         <div className="hidden min-w-0 items-center gap-2 md:flex">
           {workspaceOptions.length > 1 ? (
-            <button type="button" onClick={onOpenWorkspace} className="flex h-9 max-w-44 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted transition-colors hover:bg-surface-hover hover:text-foreground" aria-label="Switch workspace">
+            <button type="button" onClick={onOpenWorkspace} className="flex h-9 max-w-44 items-center gap-1.5 rounded-md border border-transparent px-2 text-xs font-medium text-muted transition-[background-color,border-color,color] hover:border-ui hover:bg-surface-hover hover:text-foreground" aria-label="Switch workspace">
               <span className="truncate">{workspaceName}</span><ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </button>
           ) : <span className="max-w-44 truncate px-2 text-xs font-medium text-muted">{workspaceName}</span>}
@@ -59,10 +59,10 @@ export function DashboardTopbar({
       </div>
 
       <div className="flex items-center gap-1">
-        <button type="button" onClick={() => onOpenCommand()} className="hidden h-10 w-52 items-center gap-2 rounded-md border border-ui bg-control px-3 text-left text-sm text-subtle transition-[background-color,border-color,color] hover:border-ui-strong hover:bg-surface hover:text-muted lg:flex" aria-label="Search Talent Launch">
-          <Search className="h-4 w-4" aria-hidden="true" /><span className="truncate">Search workspace</span>
+        <button type="button" onClick={() => onOpenCommand()} className="hidden h-10 w-60 items-center gap-2 rounded-md border border-ui bg-control px-3 text-left text-sm text-subtle shadow-[inset_0_1px_0_rgb(255_255_255/0.02)] transition-[background-color,border-color,color,box-shadow] hover:border-ui-strong hover:bg-surface hover:text-muted xl:flex" aria-label="Search Talent Launch">
+          <Search className="h-4 w-4" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">Search workspace</span><kbd className="rounded border border-ui bg-surface-raised px-1.5 py-0.5 font-mono text-[9px] text-subtle">Ctrl K</kbd>
         </button>
-        <button type="button" onClick={() => onOpenCommand()} className={cn(iconButton, "hidden sm:flex lg:hidden")} aria-label="Search Talent Launch" title="Search">
+        <button type="button" onClick={() => onOpenCommand()} className={cn(iconButton, "hidden sm:flex xl:hidden")} aria-label="Search Talent Launch" title="Search">
           <Search className="h-4 w-4" aria-hidden="true" />
         </button>
         <button type="button" onClick={() => onOpenCommand("create")} className={cn(iconButton, "hidden sm:flex")} aria-label="Quick create" title="Quick create">
@@ -79,7 +79,7 @@ export function DashboardTopbar({
         <Link href="/dashboard/guidance" className={cn(iconButton, "hidden sm:flex")} aria-label="Help and career guidance" title="Help">
           <CircleHelp className="h-4 w-4" aria-hidden="true" />
         </Link>
-        <span className="hidden rounded-md border border-ui px-2 py-1 font-mono text-[9px] font-medium uppercase text-subtle xl:inline">{plan}</span>
+        <span className="hidden rounded-md border border-ui bg-surface/50 px-2 py-1 font-mono text-[9px] font-medium uppercase text-subtle 2xl:inline">{plan}</span>
         <div className="ml-1 flex h-10 w-10 items-center justify-center"><UserButton /></div>
       </div>
     </header>

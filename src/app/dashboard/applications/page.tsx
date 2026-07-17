@@ -4,6 +4,8 @@ import { isUsingMockAi } from "@/lib/ai";
 import { getApplicationWorkspace, usingDevApplicationStore } from "@/lib/applications";
 import { listResumeVariants } from "@/lib/resume-builder-repository";
 import { ApplicationBoard } from "@/components/applications/application-board";
+import { Alert } from "@/components/ui/feedback";
+import { Page, PageHeader } from "@/components/ui/page";
 
 export const metadata = {
   title: "Applications",
@@ -25,33 +27,35 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
   const usingMockAi = await isUsingMockAi();
 
   return (
-    <div className="mx-auto max-w-6xl">
-      <div className="flex items-center gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">Applications</h1>
-        <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-foreground/40">
-          Tracker free · Kits paid
-        </span>
-      </div>
-      <p className="mt-1 text-sm text-foreground/55">
-        Track every application, and generate a per-JD Application Kit — tailored resume, cover letter
-        and form answers. You stay in control: review, copy, paste. No auto-apply bots.
-      </p>
+    <Page className="pb-12">
+      <PageHeader
+        title="Applications"
+        description="Track each opportunity from saved role to outcome, then prepare job-specific evidence and application materials without giving up control."
+        actions={(
+          <span className="rounded-md border border-ui bg-surface-raised px-2.5 py-1.5 text-[11px] font-medium text-muted">
+            Tracker free / Kits paid
+          </span>
+        )}
+      />
 
-      {usingDevApplicationStore() && (
-        <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
-          Dev mode — Supabase isn&apos;t configured, so tracked jobs live in memory and reset on server
-          restart.
-        </p>
-      )}
-      {usingMockAi && (
-        <p className="mt-2 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
-          Dev mode — kits use the built-in mock engine. Configure an enabled provider and model in Admin → AI for generated kits.
-        </p>
+      {(usingDevApplicationStore() || usingMockAi) && (
+        <div className="mt-6 space-y-2">
+          {usingDevApplicationStore() && (
+            <Alert tone="warning" title="Temporary application storage">
+              Supabase is not configured. Tracked jobs live in memory and reset when the development server restarts.
+            </Alert>
+          )}
+          {usingMockAi && (
+            <Alert tone="warning" title="Mock AI is active">
+              Application kits use the built-in mock engine. Configure an enabled provider and model in Admin / AI for generated kits.
+            </Alert>
+          )}
+        </div>
       )}
 
-      <div className="mt-8">
+      <div className="mt-7">
         <ApplicationBoard initialApplications={workspace.applications} initialStages={workspace.stages} initialFollowUps={workspace.followUps} initialCompanies={workspace.companies} initialAnalytics={workspace.analytics} initialResumeVariants={resumeVariants} initialAdding={params.start === "job"} canKit={canKit} canExport={canExport} />
       </div>
-    </div>
+    </Page>
   );
 }

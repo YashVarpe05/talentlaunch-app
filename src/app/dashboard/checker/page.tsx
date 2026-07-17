@@ -38,12 +38,12 @@ export default async function CheckerPage({
       }
     : null;
   return (
-    <Page size="full" className="min-w-0 overflow-x-clip">
+    <Page size="full" className="min-w-0 overflow-x-clip pb-12">
       <PageHeader
         title="Resume Checker"
         description="Create or update your Base Resume, understand its ATS and recruiter signals, and apply evidence-backed improvements."
         actions={
-          <span className="rounded-md border border-ui bg-surface-raised px-3 py-1.5 text-xs font-medium text-muted">
+          <span className="inline-flex min-h-9 items-center rounded-md border border-brand/20 bg-brand/8 px-3 text-xs font-medium text-brand-light">
             Free analysis
           </span>
         }

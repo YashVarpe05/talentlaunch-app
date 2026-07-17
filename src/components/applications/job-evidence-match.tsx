@@ -1,4 +1,4 @@
-import { Boxes, CircleDashed, Code2, Contact, FileText, Globe2, Eye, EyeOff } from "lucide-react";
+import { Boxes, ChevronDown, CircleDashed, Code2, Contact, FileText, Globe2, Eye, EyeOff } from "lucide-react";
 import type {
   JobEvidenceStrength,
   JobMatchIntelligence,
@@ -22,6 +22,12 @@ const statusStyles: Record<JobEvidenceStrength, string> = {
   supported: "border-info/30 bg-info/10 text-info-light",
   weak: "border-warning/30 bg-warning/10 text-warning-light",
   missing: "border-danger/30 bg-danger/10 text-danger-light",
+};
+
+const priorityStyles: Record<JobRequirementMatch["priority"], string> = {
+  required: "border-danger/25 bg-danger/8 text-danger-light",
+  preferred: "border-warning/25 bg-warning/8 text-warning-light",
+  optional: "border-ui bg-surface-raised text-muted",
 };
 
 const evidenceSources = [
@@ -51,19 +57,19 @@ export function JobEvidenceMatch({ jobMatch }: { jobMatch: JobMatchIntelligence 
   }));
 
   return (
-    <section className="mt-5 border-y border-ui py-5" aria-labelledby="job-evidence-heading" data-testid="job-evidence-match">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div>
+    <section className="mt-7 border-y border-ui py-6" aria-labelledby="job-evidence-heading" data-testid="job-evidence-match">
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-light">Evidence-backed job fit</p>
-          <h4 id="job-evidence-heading" className="mt-1 text-base font-semibold">Career readiness for this role</h4>
-          <p className="mt-1 max-w-2xl text-xs leading-5 text-subtle">
+          <h4 id="job-evidence-heading" className="mt-1.5 text-lg font-semibold leading-7">Career readiness for this role</h4>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             Resume match stays ATS-safe. Connected evidence can verify a claim, but it is marked hidden until the Resume shows it.
           </p>
         </div>
-        <div className="min-w-64 border-l border-ui pl-4">
+        <div className="w-full border-t border-ui pt-4 lg:min-w-72 lg:max-w-80 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
           <div className="flex items-end justify-between gap-4">
-            <div><p className="text-[10px] uppercase tracking-wider text-subtle">Current match</p><p className="mt-1 text-2xl font-semibold tabular-nums">{jobMatch.improvement.currentScore}%</p></div>
-            <div className="text-right"><p className="text-[10px] uppercase tracking-wider text-subtle">Potential</p><p className="mt-1 text-2xl font-semibold tabular-nums text-success-light">{jobMatch.improvement.potentialScore}%</p></div>
+            <div><p className="text-[10px] font-medium uppercase tracking-wider text-subtle">Current match</p><p className="mt-1 text-3xl font-semibold tabular-nums">{jobMatch.improvement.currentScore}%</p></div>
+            <div className="text-right"><p className="text-[10px] font-medium uppercase tracking-wider text-subtle">Potential</p><p className="mt-1 text-3xl font-semibold tabular-nums text-success-light">{jobMatch.improvement.potentialScore}%</p></div>
           </div>
           <div className="relative mt-2 h-2 overflow-hidden rounded-full bg-surface-raised" aria-label={`Current match ${jobMatch.improvement.currentScore}%, potential ${jobMatch.improvement.potentialScore}%`}>
             <span className="absolute inset-y-0 left-0 rounded-full bg-success/30" style={{ width: `${jobMatch.improvement.potentialScore}%` }} aria-hidden="true" />
@@ -73,7 +79,7 @@ export function JobEvidenceMatch({ jobMatch }: { jobMatch: JobMatchIntelligence 
         </div>
       </div>
 
-      <div className="mt-5 grid gap-x-5 gap-y-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mt-6 grid gap-x-6 gap-y-5 border-y border-ui py-5 sm:grid-cols-2 xl:grid-cols-4">
         {readinessLabels.map(([key, label]) => (
           <div key={key}>
             <div className="flex items-center justify-between gap-3 text-[11px]">
@@ -85,14 +91,14 @@ export function JobEvidenceMatch({ jobMatch }: { jobMatch: JobMatchIntelligence 
         ))}
       </div>
 
-      <div className="mt-5 border-y border-ui py-4" aria-labelledby="job-evidence-sources">
+      <div className="mt-6" aria-labelledby="job-evidence-sources">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div><p id="job-evidence-sources" className="text-xs font-medium">Cross-platform evidence</p><p className="mt-1 text-[11px] leading-4 text-subtle">Proof used to evaluate this role. Connected proof stays hidden until it is visible in the Resume.</p></div>
           <p className="text-[10px] text-muted"><span className="font-semibold text-foreground">{coveredRequirements}</span> of {jobMatch.requirements.length} requirements have supporting evidence</p>
         </div>
-        <div className="mt-3 grid grid-cols-2 divide-x divide-y divide-ui border border-ui sm:grid-cols-5 sm:divide-y-0">
+        <div className="mt-4 grid grid-cols-2 divide-x divide-y divide-ui overflow-hidden rounded-lg border border-ui sm:grid-cols-5 sm:divide-y-0">
           {sourceCoverage.map(({ source, label, Icon, count }) => (
-            <div key={source} className="min-w-0 px-3 py-3">
+            <div key={source} className="min-w-0 bg-surface-elevated/30 px-3 py-3.5">
               <div className="flex items-center gap-2"><Icon className={`h-3.5 w-3.5 ${count ? "text-success-light" : "text-subtle"}`} aria-hidden="true" /><span className="text-[11px] font-medium">{label}</span></div>
               <p className={`mt-1 pl-5 text-[10px] ${count ? "text-muted" : "text-subtle"}`}>{count ? `${count} ${count === 1 ? "signal" : "signals"} used` : "No signal used"}</p>
             </div>
@@ -107,16 +113,16 @@ export function JobEvidenceMatch({ jobMatch }: { jobMatch: JobMatchIntelligence 
         </div>
       )}
 
-      <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-        <div>
-          <p className="text-xs font-medium">Keyword visibility</p>
-          <p className="mt-1 text-[11px] leading-4 text-subtle">Where the role&apos;s skill signals currently appear.</p>
+      <div className="mt-7 grid gap-6 lg:grid-cols-[minmax(240px,0.72fr)_minmax(0,1.7fr)] lg:items-start">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">Keyword visibility</p>
+          <p className="mt-1 text-xs leading-5 text-subtle">Where the role&apos;s skill signals currently appear.</p>
           <div className="mt-3 divide-y divide-ui border-y border-ui">
             {keywordGroups.map(([label, values, tone]) => (
               <details key={label} className="group py-2.5">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60">
-                  <span className={tone}>{label}</span>
-                  <span className="tabular-nums text-subtle">{values.length}</span>
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-md px-1 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60">
+                  <span className={`font-medium ${tone}`}>{label}</span>
+                  <span className="rounded-md bg-surface-raised px-2 py-0.5 tabular-nums text-subtle">{values.length}</span>
                 </summary>
                 <p className="mt-2 text-[11px] leading-5 text-muted">{values.join(", ") || `No ${label.toLowerCase()} keywords.`}</p>
               </details>
@@ -124,9 +130,11 @@ export function JobEvidenceMatch({ jobMatch }: { jobMatch: JobMatchIntelligence 
           </div>
         </div>
 
-        <div>
-          <p className="text-xs font-medium">Requirement evidence</p>
-          <p className="mt-1 text-[11px] leading-4 text-subtle">Open a requirement to see the proof and the safest next action.</p>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div><p className="text-sm font-medium">Role requirements vs your evidence</p><p className="mt-1 text-xs leading-5 text-subtle">Required signals appear first. Open any row to inspect the proof and safest next action.</p></div>
+            <span className="text-[10px] font-medium uppercase tracking-wider text-subtle">Role asks / You prove</span>
+          </div>
           <div className="mt-3 divide-y divide-ui border-y border-ui">
             {requirements.map((requirement) => <RequirementRow key={requirement.id} requirement={requirement} />)}
             {requirements.length === 0 && <p className="py-4 text-xs text-subtle">No structured requirements were detected in this job description.</p>}
@@ -135,9 +143,9 @@ export function JobEvidenceMatch({ jobMatch }: { jobMatch: JobMatchIntelligence 
       </div>
 
       {jobMatch.improvement.actions.length > 0 && (
-        <div className="mt-5 border-l-2 border-brand/50 pl-4">
-          <p className="text-xs font-medium">Highest-value next steps</p>
-          <ol className="mt-2 space-y-1.5 text-[11px] leading-5 text-muted">
+        <div className="mt-7 border-l-2 border-brand/50 bg-brand/5 px-4 py-3">
+          <p className="text-sm font-medium">Highest-value next steps</p>
+          <ol className="mt-2 space-y-2 text-xs leading-5 text-muted">
             {jobMatch.improvement.actions.map((action, index) => <li key={action}><span className="mr-2 text-brand-light">{index + 1}.</span>{action}</li>)}
           </ol>
         </div>
@@ -149,22 +157,26 @@ export function JobEvidenceMatch({ jobMatch }: { jobMatch: JobMatchIntelligence 
 function RequirementRow({ requirement }: { requirement: JobRequirementMatch }) {
   const Icon = requirement.visibility === "visible" ? Eye : requirement.visibility === "hidden" ? EyeOff : CircleDashed;
   return (
-    <details className="group py-3" data-testid="job-requirement-row">
-      <summary className="grid cursor-pointer list-none gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+    <details className="group" data-testid="job-requirement-row">
+      <summary className="grid cursor-pointer list-none gap-3 rounded-md px-1 py-3.5 transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
         <span className="flex min-w-0 items-start gap-2.5">
           <Icon className="mt-0.5 h-4 w-4 shrink-0 text-subtle" aria-hidden="true" />
           <span className="min-w-0">
-            <span className="block text-xs font-medium leading-5">{requirement.requirement}</span>
-            <span className="mt-0.5 block text-[10px] uppercase tracking-wider text-subtle">{requirement.kind} · {requirement.priority}</span>
+            <span className="block text-sm font-medium leading-5">{requirement.requirement}</span>
+            <span className="mt-1 flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] uppercase tracking-wider text-subtle">{requirement.kind}</span>
+              <span className={`rounded-md border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${priorityStyles[requirement.priority]}`}>{requirement.priority}</span>
+            </span>
           </span>
         </span>
-        <span className="flex items-center gap-2 pl-6 sm:pl-0">
-          <span className={`rounded border px-2 py-1 text-[10px] font-medium ${statusStyles[requirement.status]}`}>{statusLabel(requirement)}</span>
+        <span className="flex flex-wrap items-center gap-2 pl-6 sm:flex-nowrap sm:pl-0">
+          <span className={`rounded-md border px-2 py-1 text-[10px] font-medium ${statusStyles[requirement.status]}`}>{statusLabel(requirement)}</span>
           <span className="w-10 text-right text-[10px] tabular-nums text-subtle">{requirement.confidence}%</span>
           {requirement.potentialScoreImpact > 0 && <span className="text-[10px] font-medium tabular-nums text-success-light">+{requirement.potentialScoreImpact}</span>}
+          <ChevronDown className="h-4 w-4 text-subtle transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
         </span>
       </summary>
-      <div className="ml-6 mt-3 grid gap-3 border-l border-ui pl-4 text-[11px] leading-5 sm:grid-cols-2">
+      <div className="mb-3 ml-6 grid gap-4 border-l-2 border-ui bg-surface-elevated/25 px-4 py-4 text-xs leading-5 sm:grid-cols-2">
         <div>
           <p className="font-medium text-foreground">Why this result</p>
           <p className="mt-1 text-muted">{requirement.why}</p>

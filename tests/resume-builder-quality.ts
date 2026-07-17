@@ -166,6 +166,13 @@ assert.match(workspace, /builderDocumentToMarkdown\(resumeDocumentRef\.current\)
 const improvementStudio = fs.readFileSync(path.join(root, "src/components/resume/resume-improvement-studio.tsx"), "utf8");
 assert.match(improvementStudio, /Evidence interview/);
 assert.match(improvementStudio, /changing recommendations clears them/);
+assert.match(improvementStudio, /IntersectionObserver/, "the Studio should prepare its first suggestion only when it enters view");
+assert.match(improvementStudio, /automaticGenerationAttempted/, "automatic generation must be bounded to one attempt per recommendation session");
+assert.match(improvementStudio, /automaticSaveRequested/, "an approved suggestion should request one draft save without creating a version");
+assert.match(improvementStudio, /saveMode !== "automatic"/, "only an automatic host may request a Studio draft save");
+assert.match(workspace, /saveMode=\{activeTailoringItem[\s\S]*\? "external" : "automatic"\}/, "tailoring review decisions must own their existing save transaction");
+assert.match(improvementStudio, /generationRevision/, "stale AI responses must not replace suggestions after the user changes evidence or controls");
+assert.doesNotMatch(improvementStudio, />Save Draft</, "manual save should not compete with the primary review action inside the Studio");
 assert.match(workspace, /key=\{selectedRecommendation\.recommendationId\}/, "recommendation-specific state must reset through a keyed studio session");
 assert.match(editor, /BubbleMenu/, "selected Resume text needs a document-local action surface");
 assert.match(editor, /Review AI rewrite/, "inline AI must stop at a reviewable before-and-after state");

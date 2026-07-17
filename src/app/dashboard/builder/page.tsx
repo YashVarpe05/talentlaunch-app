@@ -49,7 +49,7 @@ export default async function BuilderPage({ searchParams }: { searchParams: Prom
       return <BuilderOnboarding defaultName={user?.name ?? ""} defaultEmail={user?.email ?? ""} initialSourceContext={sourceContext} />;
     }
     const detail = loadError instanceof ResumeBuilderError ? loadError.message : "Resume Builder storage is temporarily unavailable.";
-    return <div className="mx-auto max-w-2xl py-16 text-center"><FileEdit className="mx-auto h-9 w-9 text-brand-light" /><h1 className="mt-4 text-2xl font-semibold">Resume Builder is unavailable</h1><p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-foreground/55">{detail}</p><Link href="/dashboard" className="mt-6 inline-flex h-10 items-center rounded-md bg-brand px-4 text-sm font-medium text-white">Back to dashboard</Link></div>;
+    return <div className="mx-auto max-w-2xl rounded-lg border border-ui bg-surface px-6 py-14 text-center shadow-card sm:px-10"><span className="mx-auto flex h-11 w-11 items-center justify-center rounded-md border border-brand/20 bg-brand/10 text-brand-light"><FileEdit className="h-5 w-5" /></span><h1 className="mt-5 text-2xl font-semibold">Resume Builder is unavailable</h1><p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-muted">{detail}</p><Link href="/dashboard" className="mt-6 inline-flex h-10 items-center rounded-md bg-brand px-4 text-sm font-medium text-white transition-colors hover:bg-brand-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background">Back to dashboard</Link></div>;
   }
 
   let journeyContext: ResumeBuilderJourneyContext | null = null;

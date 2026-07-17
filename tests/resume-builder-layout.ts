@@ -72,8 +72,12 @@ for (const selector of [
   assert.match(styles, new RegExp(selector.replace(".", "\\.")), `missing Builder style ${selector}`);
 }
 
-assert.match(styles, /@container builder-shell \(max-width: 1199px\)/, "tablet drawers must be container-responsive");
+assert.match(styles, /@container builder-shell \(max-width: 1019px\)/, "tablet drawers must be container-responsive");
 assert.match(styles, /@container builder-shell \(max-width: 699px\)/, "mobile tabs must be container-responsive");
+assert.match(styles, /grid-template-columns: minmax\(188px, 204px\) minmax\(540px, 1fr\) minmax\(276px, 304px\)/, "desktop layout must keep the Resume canvas dominant while preserving both rails");
+assert.match(styles, /\.resume-format-actions[\s\S]*overflow-x: auto/, "mobile formatting controls must remain reachable without making the document toolbar taller");
+assert.match(styles, /\.builder-panel-heading \.builder-panel-close,[\s\S]*display: none/, "drawer controls must stay hidden in the desktop workspace");
+assert.match(workspace, /builder-export-bar/, "Builder exports must use the shared workspace visual rhythm");
 assert.match(styles, /prefers-reduced-motion: reduce/, "the application must preserve reduced-motion behavior");
 assert.match(styles, /data-editor-active="true"/, "the selected Resume block needs a visible active state");
 assert.match(page, /<h1 className="sr-only">Resume Builder<\/h1>/, "the route needs one accessible page heading");

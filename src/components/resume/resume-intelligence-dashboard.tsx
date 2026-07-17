@@ -53,17 +53,17 @@ function roundedScore(value: number | null | undefined): number | null {
 }
 
 function scoreColor(value: number | null): string {
-  if (value == null) return "text-foreground/45";
-  if (value >= 80) return "text-emerald-300";
-  if (value >= 55) return "text-amber-300";
-  return "text-rose-300";
+  if (value == null) return "text-subtle";
+  if (value >= 80) return "text-success-light";
+  if (value >= 55) return "text-warning-light";
+  return "text-danger-light";
 }
 
 function scoreBarColor(value: number | null): string {
-  if (value == null) return "bg-white/15";
-  if (value >= 80) return "bg-emerald-400";
-  if (value >= 55) return "bg-amber-400";
-  return "bg-rose-400";
+  if (value == null) return "bg-ui-strong";
+  if (value >= 80) return "bg-success";
+  if (value >= 55) return "bg-warning";
+  return "bg-danger";
 }
 
 function healthLabel(score: number | null, issues: number): string {
@@ -82,17 +82,17 @@ function dateLabel(value: string): string {
 
 function MetricCard({ icon, label, value, detail, tone, onClick, explanation }: { icon: ReactNode; label: string; value: string; detail: string; tone: "emerald" | "sky" | "amber" | "rose"; onClick: () => void; explanation: ReportExplanationProps }) {
   const tones = {
-    emerald: "border-emerald-400/20 bg-emerald-400/[0.055] text-emerald-200",
-    sky: "border-sky-400/20 bg-sky-400/[0.055] text-sky-200",
-    amber: "border-amber-400/20 bg-amber-400/[0.055] text-amber-200",
-    rose: "border-rose-400/20 bg-rose-400/[0.055] text-rose-200",
+    emerald: "border-success/25 bg-success/5 text-success-light",
+    sky: "border-info/25 bg-info/5 text-info-light",
+    amber: "border-warning/25 bg-warning/5 text-warning-light",
+    rose: "border-danger/25 bg-danger/5 text-danger-light",
   } as const;
   return (
     <article className={`report-card min-w-0 overflow-hidden rounded-lg border ${tones[tone]}`}>
-      <button type="button" onClick={onClick} className="w-full p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/70">
-        <p className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider opacity-80">{icon}{label}</p>
-        <p className="mt-2 text-2xl font-semibold tabular-nums text-white">{value}</p>
-        <p className="mt-1 text-xs leading-relaxed text-foreground/52">{detail}</p>
+      <button type="button" onClick={onClick} className="min-h-32 w-full p-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/70">
+        <p className="flex items-center gap-2 text-[10px] font-semibold uppercase">{icon}{label}</p>
+        <p className="mt-3 text-2xl font-semibold tabular-nums text-foreground">{value}</p>
+        <p className="mt-1.5 text-xs leading-5 text-muted">{detail}</p>
       </button>
       <ReportExplanation {...explanation} />
     </article>
@@ -102,43 +102,43 @@ function MetricCard({ icon, label, value, detail, tone, onClick, explanation }: 
 function ScoreBar({ label, score, detail, onClick }: { label: string; score: number | null; detail?: string; onClick?: () => void }) {
   const Wrapper = onClick ? "button" : "div";
   return (
-    <Wrapper type={onClick ? "button" : undefined} onClick={onClick} className={`w-full border-b border-white/6 py-2.5 text-left outline-none last:border-0 ${onClick ? "transition-colors hover:bg-white/[0.025] focus-visible:bg-white/[0.04]" : ""}`}>
+    <Wrapper type={onClick ? "button" : undefined} onClick={onClick} className={`w-full border-b border-ui py-3 text-left outline-none last:border-0 ${onClick ? "transition-colors hover:bg-surface-hover/55 focus-visible:bg-surface-hover/55" : ""}`}>
       <div className="flex min-w-0 items-center justify-between gap-3 text-xs">
-        <span className="min-w-0 truncate font-medium text-foreground/72" title={label}>{label}</span>
+        <span className="min-w-0 truncate font-medium text-foreground" title={label}>{label}</span>
         <span className={`shrink-0 font-semibold tabular-nums ${scoreColor(score)}`}>{score == null ? "N/A" : score}</span>
       </div>
-      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label={`${label} score`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={score ?? undefined} aria-valuetext={score == null ? "Score unavailable" : `${score} out of 100`}>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-raised" role="progressbar" aria-label={`${label} score`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={score ?? undefined} aria-valuetext={score == null ? "Score unavailable" : `${score} out of 100`}>
         <span className={`report-progress block h-full rounded-full ${scoreBarColor(score)}`} style={{ width: `${score == null ? 0 : Math.max(2, Math.min(100, score))}%` }} />
       </div>
-      {detail && <p className="mt-1 text-[10px] text-foreground/35">{detail}</p>}
+      {detail && <p className="mt-1.5 text-[10px] text-subtle">{detail}</p>}
     </Wrapper>
   );
 }
 
 function EmptyAnalysis({ title, detail }: { title: string; detail: string }) {
-  return <EmptyState icon={<Activity className="h-5 w-5" />} title={title} description={detail} className="rounded-lg border-white/12" />;
+  return <EmptyState icon={<Activity className="h-5 w-5" />} title={title} description={detail} className="rounded-lg border-ui" />;
 }
 
 function FactorRows({ factors, empty }: { factors: IntelligenceFactor[]; empty: string }) {
   if (!factors.length) return <EmptyAnalysis title="No scored evidence" detail={empty} />;
   return (
-    <div className="divide-y divide-white/6">
+    <div className="divide-y divide-ui">
       {factors.map((factor) => {
         const score = roundedScore(factor.score);
         return (
-          <article key={factor.factorId} className="report-card my-2 overflow-hidden rounded-lg border border-white/8 bg-white/[0.018] first:mt-0 last:mb-0">
+          <article key={factor.factorId} className="report-card my-2 overflow-hidden rounded-lg border border-ui bg-surface-elevated/45 first:mt-0 last:mb-0">
             <div className="grid gap-2 p-3 md:grid-cols-[minmax(0,1fr)_92px] md:items-start">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm font-medium text-foreground/82">{factor.title}</p>
-                  <span className="rounded border border-white/10 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-foreground/38">{factor.applicability.replaceAll("_", " ")}</span>
+                  <p className="text-sm font-medium text-foreground">{factor.title}</p>
+                  <span className="rounded border border-ui px-1.5 py-0.5 text-[9px] uppercase text-subtle">{factor.applicability.replaceAll("_", " ")}</span>
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-foreground/48">{factor.definition}</p>
-                {factor.action && <p className="mt-1.5 text-xs leading-relaxed text-sky-100/70">Next: {factor.action}</p>}
+                <p className="mt-1 text-xs leading-5 text-muted">{factor.definition}</p>
+                {factor.action && <p className="mt-1.5 text-xs leading-5 text-info-light">Next: {factor.action}</p>}
               </div>
               <div className="text-left md:text-right">
                 <p className={`text-lg font-semibold tabular-nums ${scoreColor(score)}`}>{score == null ? "N/A" : score}</p>
-                <p className="text-[10px] text-foreground/35">{Math.round(factor.confidence * 100)}% confidence</p>
+                <p className="text-[10px] text-subtle">{Math.round(factor.confidence * 100)}% confidence</p>
               </div>
             </div>
             <ReportExplanation
@@ -171,7 +171,7 @@ function OverviewPanel({ intelligence, report, onOpenTab }: { intelligence: Resu
   const issues = report.summary.failedChecks + report.summary.warningChecks;
   return (
     <div className="space-y-4" data-testid="report-overview-panel">
-      <div className="grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard onClick={() => onOpenTab("roadmap")} icon={<Target className="h-4 w-4" />} label="Overall score" value={overall == null ? "Withheld" : `${overall}/100`} detail={`${Math.round(intelligence.overallScore.confidence * 100)}% confidence, ${Math.round(intelligence.overallScore.coverage * 100)}% evidence coverage`} tone={overall == null ? "amber" : overall >= 80 ? "emerald" : overall >= 55 ? "amber" : "rose"} explanation={{ what: "A weighted summary of the active resume-quality categories.", why: "It gives you one consistent baseline for prioritizing the most valuable changes.", how: "Open the action plan and resolve high-priority recommendations before smaller polish items.", expectedImprovement: `${report.summary.estimatedImpactPoints || 0} estimated points are available across current recommendations.`, evidence: `${Math.round(intelligence.overallScore.coverage * 100)}% of expected evidence was available to the scoring engines.`, scoreImpact: "This is the final weighted score; category weights remain fixed when evidence is missing." }} />
         <MetricCard onClick={() => onOpenTab("roadmap")} icon={<ShieldCheck className="h-4 w-4" />} label="ATS compatibility" value={ats == null ? "N/A" : `${ats}/100`} detail="Extraction, reading order, structure, contact, and file integrity" tone="sky" explanation={{ what: "An estimate of how reliably common applicant tracking systems can read this Resume.", why: "Parsing failures can hide otherwise strong experience from recruiters.", how: "Use standard headings, readable text, consistent dates, and simple document structure.", expectedImprovement: ats == null ? "Add enough structured content to enable scoring." : ats >= 80 ? "Maintain the current parser-safe structure." : "Resolve ATS and section-structure issues, then re-analyze.", evidence: "Based on parser output, section hierarchy, contact extraction, reading order, and file checks.", scoreImpact: "Contributes through the ATS interoperability category in Resume Quality; it is not a score from a specific employer system." }} />
         <MetricCard onClick={() => onOpenTab("roadmap")} icon={<Activity className="h-4 w-4" />} label="Resume health" value={healthLabel(overall, issues)} detail={`${issues} open issue${issues === 1 ? "" : "s"} across the complete report`} tone={issues > 6 ? "rose" : issues > 2 ? "amber" : "emerald"} explanation={{ what: "A plain-language status derived from your score and open issue count.", why: "It separates a technically high score from a report that still contains important risks.", how: "Clear failed checks first, then warnings, then optional informational improvements.", expectedImprovement: issues ? `Resolving ${issues} open issue${issues === 1 ? "" : "s"} should move the report toward Healthy or Excellent.` : "No issue-driven improvement is currently required.", evidence: `${report.summary.failedChecks} failed and ${report.summary.warningChecks} warning checks are currently open.`, scoreImpact: "Health is descriptive; the underlying category checks determine the score." }} />
@@ -179,26 +179,26 @@ function OverviewPanel({ intelligence, report, onOpenTab }: { intelligence: Resu
       </div>
 
       <div className="grid min-w-0 gap-4 xl:grid-cols-2">
-        <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4" aria-labelledby="category-scores-title">
+        <section className="min-w-0 rounded-lg border border-ui bg-surface-elevated/45 p-4 sm:p-5" aria-labelledby="category-scores-title">
           <div className="flex items-center justify-between gap-3">
-            <div><h4 id="category-scores-title" className="flex items-center gap-2 text-sm font-semibold text-white">Category score chart <ReportTooltip label="Each category has a fixed weight. Missing evidence lowers confidence or withholds a score instead of silently changing the scoring formula." /></h4><p className="mt-1 text-xs text-foreground/38">Fixed weights stay unchanged when evidence is missing.</p></div>
+            <div><h4 id="category-scores-title" className="flex items-center gap-2 text-sm font-semibold text-foreground">Category score chart <ReportTooltip label="Each category has a fixed weight. Missing evidence lowers confidence or withholds a score instead of silently changing the scoring formula." /></h4><p className="mt-1 text-xs text-subtle">Fixed weights stay unchanged when evidence is missing.</p></div>
             <BarChart3 className="h-4 w-4 text-brand-light" />
           </div>
           <div className="mt-3">
             {intelligence.categoryScores.map((category) => <ScoreBar key={category.categoryId} label={category.name} score={roundedScore(category.score)} detail={`${category.weight}% weight - ${Math.round(category.confidence * 100)}% confidence`} onClick={() => onOpenTab(categoryTab(category.categoryId))} />)}
           </div>
         </section>
-        <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4" aria-labelledby="section-scores-title">
+        <section className="min-w-0 rounded-lg border border-ui bg-surface-elevated/45 p-4 sm:p-5" aria-labelledby="section-scores-title">
           <div className="flex items-center justify-between gap-3">
-            <div><h4 id="section-scores-title" className="text-sm font-semibold text-white">Section scores</h4><p className="mt-1 text-xs text-foreground/38">Quality and issue density by parsed resume section.</p></div>
-            <ListChecks className="h-4 w-4 text-sky-300" />
+            <div><h4 id="section-scores-title" className="text-sm font-semibold text-foreground">Section scores</h4><p className="mt-1 text-xs text-subtle">Quality and issue density by parsed resume section.</p></div>
+            <ListChecks className="h-4 w-4 text-info-light" />
           </div>
           <div className="mt-3">
             {intelligence.sectionScores.length ? intelligence.sectionScores.slice(0, 10).map((section) => <ScoreBar key={section.sectionId} label={section.heading || section.sectionType} score={roundedScore(section.score)} detail={`${section.itemCount} items - ${section.issueCount} issues - ${Math.round(section.confidence * 100)}% confidence`} />) : <EmptyAnalysis title="No section scores yet" detail="The parser did not recover enough section structure for a reliable section-level score." />}
           </div>
         </section>
       </div>
-      <p className="rounded-lg border border-sky-400/15 bg-sky-400/[0.045] px-3 py-2 text-[11px] leading-relaxed text-sky-100/60">
+      <p className="rounded-lg border border-info/20 bg-info/5 px-3 py-2.5 text-[11px] leading-5 text-info-light">
         ATS compatibility is an estimate based on known parsing and formatting practices. No score can guarantee an outcome in a specific employer system.
       </p>
     </div>
@@ -387,7 +387,7 @@ export const ResumeIntelligenceDashboard = memo(function ResumeIntelligenceDashb
   const [activeTab, setActiveTab] = useState<ReportTab>("overview");
   const intelligence = report.intelligence;
   if (!intelligence) {
-    return <section role="status" className="rounded-lg border border-amber-400/20 bg-amber-400/[0.055] p-4"><p className="text-sm font-medium text-amber-100">Resume intelligence is unavailable for this older report.</p><p className="mt-1 text-xs text-amber-100/65">Re-analyze the draft to generate section, skill, project, keyword, and confidence scores.</p></section>;
+    return <section role="status" className="rounded-lg border border-warning/25 bg-warning/5 p-4"><p className="text-sm font-medium text-warning-light">Resume intelligence is unavailable for this older report.</p><p className="mt-1 text-xs text-muted">Re-analyze the draft to generate section, skill, project, keyword, and confidence scores.</p></section>;
   }
 
   const activeIndex = TABS.findIndex((tab) => tab.id === activeTab);
@@ -404,14 +404,14 @@ export const ResumeIntelligenceDashboard = memo(function ResumeIntelligenceDashb
   }
 
   return (
-    <section id="report-overview" data-testid="resume-report-dashboard" className="min-w-0 scroll-mt-24 overflow-hidden rounded-lg border border-white/10 bg-[#0f1720]/95 shadow-[0_16px_48px_rgba(0,0,0,0.18)]">
-      <div className="flex flex-col gap-3 border-b border-white/10 px-3 py-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0"><h2 className="flex items-center gap-2 text-sm font-semibold text-white"><Activity className="h-4 w-4 text-emerald-300" />Report details <ReportTooltip label="Use the tabs to review score evidence, parsed Resume sections, role alignment, the action plan, and saved-version comparison." /></h2><p className="mt-1 text-xs text-foreground/38">Generated {dateLabel(intelligence.methodology.generatedAt)} / {Math.round(intelligence.overallScore.coverage * 100)}% evidence coverage / view {activeIndex + 1} of {TABS.length}</p></div>
-        <div role="tablist" aria-label="Resume report views" aria-orientation="horizontal" className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/15 p-1 [scrollbar-width:thin]">
-          {TABS.map((tab) => <button id={`report-tab-${tab.id}`} key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls="resume-report-tabpanel" tabIndex={activeTab === tab.id ? 0 : -1} data-testid={`report-tab-${tab.id}`} onClick={() => setActiveTab(tab.id)} onKeyDown={(event) => handleTabKeyDown(event, tab.id)} className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/70 ${activeTab === tab.id ? "bg-brand text-white shadow-sm" : "text-foreground/48 hover:bg-white/[0.05] hover:text-foreground/78"}`}>{tab.icon}{tab.label}</button>)}
+    <section id="report-overview" data-testid="resume-report-dashboard" className="min-w-0 scroll-mt-24 overflow-hidden rounded-lg border border-ui bg-surface">
+      <div className="flex flex-col gap-3 border-b border-ui bg-surface-elevated/40 px-4 py-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0"><h2 className="flex items-center gap-2 text-sm font-semibold text-foreground"><Activity className="h-4 w-4 text-success-light" />Report details <ReportTooltip label="Use the tabs to review score evidence, parsed Resume sections, role alignment, the action plan, and saved-version comparison." /></h2><p className="mt-1 text-xs text-subtle">Generated {dateLabel(intelligence.methodology.generatedAt)} / {Math.round(intelligence.overallScore.coverage * 100)}% evidence coverage / view {activeIndex + 1} of {TABS.length}</p></div>
+        <div role="tablist" aria-label="Resume report views" aria-orientation="horizontal" className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-ui bg-surface-raised p-1 [scrollbar-width:thin]">
+          {TABS.map((tab) => <button id={`report-tab-${tab.id}`} key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls="resume-report-tabpanel" tabIndex={activeTab === tab.id ? 0 : -1} data-testid={`report-tab-${tab.id}`} onClick={() => setActiveTab(tab.id)} onKeyDown={(event) => handleTabKeyDown(event, tab.id)} className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/70 ${activeTab === tab.id ? "bg-brand text-white shadow-sm" : "text-muted hover:bg-surface-hover hover:text-foreground"}`}>{tab.icon}{tab.label}</button>)}
         </div>
       </div>
-      <div key={activeTab} id="resume-report-tabpanel" role="tabpanel" aria-labelledby={`report-tab-${activeTab}`} tabIndex={0} className="report-section-enter min-w-0 p-3 outline-none sm:p-4" data-testid="checker-recommendations">
+      <div key={activeTab} id="resume-report-tabpanel" role="tabpanel" aria-labelledby={`report-tab-${activeTab}`} tabIndex={0} className="report-section-enter min-w-0 p-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/45 sm:p-5" data-testid="checker-recommendations">
         {activeTab === "overview" && <OverviewPanel intelligence={intelligence} report={report} onOpenTab={setActiveTab} />}
         {activeTab === "skills" && <SkillsPanel intelligence={intelligence} report={report} />}
         {activeTab === "experience" && <ExperiencePanel intelligence={intelligence} report={report} />}

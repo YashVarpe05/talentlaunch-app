@@ -786,7 +786,7 @@ export function DocumentEditor({
 
   return (
     <div
-      className="w-full max-w-full overflow-hidden rounded-lg border border-white/10 bg-[#f4f7fb] p-3"
+      className="resume-document-editor w-full max-w-full overflow-hidden rounded-lg border border-white/10 bg-[#f4f7fb] p-3"
       data-testid="resume-document-editor"
       aria-busy={busy}
     >
@@ -817,7 +817,7 @@ export function DocumentEditor({
       <div ref={viewportRef} className={canvasZoom === "100" ? "overflow-x-auto pb-2" : "overflow-hidden"} style={canvasZoom === "fit" ? { height: canvasLayout.height } : undefined}>
         <div
           ref={pageRef}
-          className="resume-doc min-h-[1123px] w-[794px] overflow-hidden bg-[#fdfdfc] text-[#1a1a1a] shadow-[0_12px_38px_rgba(15,23,42,0.18)]"
+          className="resume-document-paper resume-doc min-h-[1123px] w-[794px] overflow-hidden bg-[#fdfdfc] text-[#1a1a1a] shadow-[0_12px_38px_rgba(15,23,42,0.18)]"
           data-testid="resume-document-page"
           data-zoom={canvasZoom}
           data-quality-map={qualityMapEnabled ? "on" : "off"}
@@ -1016,8 +1016,8 @@ function EditorToolbar({
 }) {
   const disabled = !editor;
   return (
-    <div role="toolbar" aria-label="Resume formatting" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-slate-700">
-      <div className="flex flex-wrap items-center gap-1">
+    <div role="toolbar" aria-label="Resume formatting" className="resume-editor-toolbar mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-slate-700">
+      <div className="resume-format-actions flex flex-wrap items-center gap-1">
         <ToolbarButton
           label="Name heading"
           disabled={disabled}
@@ -1096,13 +1096,13 @@ function EditorToolbar({
           <Indent className="h-4 w-4" />
         </ToolbarButton>
       </div>
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
+      <div className="resume-editor-assists flex flex-wrap items-center justify-end gap-1.5">
         <button
           type="button"
           onClick={onToggleQualityMap}
           aria-pressed={qualityMapEnabled}
           title="Show or hide document quality markers"
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-600 hover:bg-slate-50"
+          className="resume-quality-toggle inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-600 hover:bg-slate-50"
         >
           {qualityState === "analyzing"
             ? <LoaderCircle className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
@@ -1114,7 +1114,7 @@ function EditorToolbar({
           onClick={onImprove}
           disabled={disabled || busy || !canAi}
           title={!canAi ? "AI improvement is not available on the current plan" : "Improve the line containing the cursor (Alt+Enter)"}
-          className="inline-flex h-8 items-center gap-2 rounded-md border border-blue-500/20 bg-blue-50 px-3 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-45"
+          className="resume-improve-action inline-flex h-8 items-center gap-2 rounded-md border border-blue-500/20 bg-blue-50 px-3 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Sparkles className="h-3.5 w-3.5" />
           {busy ? "Improving..." : aiLabel}
@@ -1146,7 +1146,7 @@ function ToolbarButton({
       aria-pressed={active}
       disabled={disabled}
       onClick={onClick}
-      className={`inline-flex h-8 w-8 items-center justify-center rounded-md border text-slate-600 transition-colors ${
+      className={`resume-format-command inline-flex h-8 w-8 items-center justify-center rounded-md border text-slate-600 transition-colors ${
         active
           ? "border-blue-300 bg-blue-50 text-blue-700"
           : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"

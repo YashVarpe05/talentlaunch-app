@@ -42,6 +42,12 @@ test("Authenticated dashboard features", async ({ page, context }) => {
   expect((await nextAction.boundingBox())?.y ?? Infinity).toBeLessThan((await evidence.boundingBox())?.y ?? 0);
   await expect(page.getByText("GitHub is optional technical proof, not a requirement.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Book Career Launch 1:1" })).toBeVisible();
+  for (const source of ["Open Resume", "Open LinkedIn", "Open GitHub"]) {
+    const sourceLink = page.getByRole("link", { name: new RegExp(`^${source}`) });
+    await expect(sourceLink).toBeVisible();
+    await sourceLink.focus();
+    await expect(sourceLink).toBeFocused();
+  }
   
   // Verify sidebar highlights "Overview" as active
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
@@ -60,6 +66,7 @@ test("Dashboard remains task-focused without horizontal overflow", async ({ page
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 768, height: 1024 },
+    { width: 1024, height: 900 },
   ]) {
     await page.setViewportSize(viewport);
     await page.goto("/dashboard");

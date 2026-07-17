@@ -78,13 +78,13 @@ export function Dialog({ open, onClose, title, description, children, footer, in
       data-resume-editor={privacy === "resume-editor" ? "" : undefined}
       onMouseDown={(event) => { if (event.currentTarget === event.target) onClose(); }}
     >
-      <section ref={dialogRef} tabIndex={-1} className={`ui-dialog-panel flex max-h-[calc(100dvh-1rem)] w-full flex-col overflow-hidden rounded-lg border border-ui bg-surface-elevated shadow-dialog outline-none sm:max-h-[calc(100dvh-2rem)] ${size === "sm" ? "max-w-md" : size === "lg" ? "max-w-2xl" : "max-w-lg"}`} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}>
-        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-ui px-5 py-4">
-          <div><h2 id={titleId} className="text-base font-semibold">{title}</h2>{description && <p id={descriptionId} className="mt-1 text-sm text-muted">{description}</p>}</div>
+      <section ref={dialogRef} tabIndex={-1} className={`ui-dialog-panel flex max-h-[calc(100dvh-1rem)] w-full flex-col overflow-hidden rounded-lg border border-ui-strong bg-surface-elevated shadow-dialog outline-none sm:max-h-[calc(100dvh-2rem)] ${size === "sm" ? "max-w-md" : size === "lg" ? "max-w-2xl" : "max-w-lg"}`} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}>
+        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-ui bg-surface/45 px-5 py-4">
+          <div><h2 id={titleId} className="text-base font-semibold text-foreground">{title}</h2>{description && <p id={descriptionId} className="mt-1 text-sm leading-6 text-muted">{description}</p>}</div>
           <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close dialog"><X className="h-4 w-4" /></Button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
-        {footer && <footer className="flex max-h-[40dvh] shrink-0 flex-wrap justify-end gap-2 overflow-y-auto border-t border-ui px-5 py-4">{footer}</footer>}
+        {footer && <footer className="flex max-h-[40dvh] shrink-0 flex-wrap justify-end gap-2 overflow-y-auto border-t border-ui bg-surface/45 px-5 py-4">{footer}</footer>}
       </section>
     </div>,
     document.body,

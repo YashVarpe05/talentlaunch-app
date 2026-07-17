@@ -127,36 +127,36 @@ export function JobIntakeForm({ onCreated, onCancel, onError }: {
   }
 
   return (
-    <section className="border-y border-ui bg-surface/35 px-4 py-5 sm:px-5" aria-labelledby="job-intake-title">
+    <section className="rounded-lg border border-ui bg-surface px-4 py-5 shadow-card sm:px-6 sm:py-6" aria-labelledby="job-intake-title">
       <JobJourneyProgress current={1} className="mb-5" />
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-light">Job Tailoring / Step 1</p>
-          <h2 id="job-intake-title" className="mt-1 text-lg font-semibold">Help TalentLaunch understand the job</h2>
-          <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">Review the role, requirements, and responsibilities before any Resume comparison or change.</p>
+          <h2 id="job-intake-title" className="mt-1.5 text-xl font-semibold leading-7">Help TalentLaunch understand the job</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Add the complete job description, then confirm the role, requirements, and responsibilities before Resume matching begins.</p>
         </div>
         <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
       </div>
 
-      <form onSubmit={understand} className="mt-5">
-        <div className="inline-flex rounded-lg border border-ui bg-control p-1" aria-label="Job description source">
+      <form onSubmit={understand} className="mt-6">
+        <div className="flex w-full overflow-x-auto rounded-lg border border-ui bg-control p-1 sm:w-fit" aria-label="Job description source">
           {([
             ["text", Type, "Paste text"],
             ["file", FileText, "PDF or DOCX"],
             ["url", Link2, "Public URL"],
           ] as const).map(([value, Icon, label]) => (
-            <button key={value} type="button" aria-pressed={mode === value} onClick={() => changeMode(value)} className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${mode === value ? "bg-surface-raised text-foreground" : "text-muted hover:text-foreground"}`}>
+            <button key={value} type="button" aria-pressed={mode === value} onClick={() => changeMode(value)} className={`inline-flex h-9 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 sm:flex-none ${mode === value ? "bg-surface-raised text-foreground shadow-sm" : "text-muted hover:bg-surface-hover hover:text-foreground"}`}>
               <Icon className="h-3.5 w-3.5" aria-hidden="true" />{label}
             </button>
           ))}
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
           <FormField label="Company" help="Optional before analysis; confirm it before saving."><Input value={company} onChange={(event) => { setCompany(event.target.value); if (profile) setProfileCurrent(false); }} placeholder="Company (e.g. Zerodha)" maxLength={200} /></FormField>
           <FormField label="Role title" help="Optional before analysis; confirm it before saving."><Input value={roleTitle} onChange={(event) => { setRoleTitle(event.target.value); if (profile) setProfileCurrent(false); }} placeholder="Role (e.g. SDE 1 - Backend)" maxLength={200} /></FormField>
         </div>
 
-        {mode === "text" && <FormField className="mt-3" label="Job description"><Textarea value={jobDescription} onChange={(event) => editSource(event.target.value)} rows={8} placeholder="Paste the full job description..." /></FormField>}
+        {mode === "text" && <FormField className="mt-4" label="Job description"><Textarea className="min-h-64 resize-y text-sm leading-6" value={jobDescription} onChange={(event) => editSource(event.target.value)} rows={10} placeholder="Paste the full job description..." /></FormField>}
         {mode === "url" && <FormField className="mt-3" label="Public job URL" help="Only public HTTPS pages are read. Private and local network URLs are blocked."><Input type="url" value={sourceUrl} onChange={(event) => { setSourceUrl(event.target.value); setProfile(null); setProfileCurrent(false); }} placeholder="https://company.com/careers/job" /></FormField>}
         {mode === "file" && <div className="mt-3"><input ref={fileInput} type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="sr-only" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setProfile(null); setProfileCurrent(false); }} /><button type="button" onClick={() => fileInput.current?.click()} className="flex min-h-24 w-full items-center justify-center gap-3 border border-dashed border-ui px-4 text-left text-sm text-muted transition-colors hover:border-ui-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55"><Upload className="h-5 w-5 text-brand-light" aria-hidden="true" /><span>{file ? <><span className="block font-medium text-foreground">{file.name}</span><span className="mt-0.5 block text-xs">Click to replace</span></> : <><span className="block font-medium text-foreground">Choose a job-description file</span><span className="mt-0.5 block text-xs">PDF or DOCX, up to 5 MB</span></>}</span></button></div>}
 
@@ -193,28 +193,29 @@ function JobProfileReview({ profile, company, roleTitle, location, employmentTyp
   const preferred = profile.skills.filter((skill) => skill.priority === "preferred");
   const optional = profile.skills.filter((skill) => skill.priority === "optional");
   return (
-    <div className="mt-6 border-t border-ui pt-5" data-testid="job-understanding-review">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><div className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-success-light" aria-hidden="true" /><h3 className="text-sm font-semibold">What TalentLaunch understood</h3></div><p className="mt-1 text-xs text-muted">Confirm this interpretation before Resume matching begins.</p></div>
-        <div className="w-44"><Progress value={profile.confidence.overall} label="Extraction confidence" /></div>
+    <div className="mt-7 border-t border-ui pt-6" data-testid="job-understanding-review">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0"><div className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-success-light" aria-hidden="true" /><h3 className="text-base font-semibold">What TalentLaunch understood</h3></div><p className="mt-1.5 text-sm leading-6 text-muted">Confirm this interpretation before Resume matching begins.</p></div>
+        <div className="w-full max-w-56 sm:w-56"><Progress value={profile.confidence.overall} label="Extraction confidence" /></div>
       </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <FormField label="Company" required><Input value={company} onChange={(event) => onCompany(event.target.value)} /></FormField>
         <FormField label="Role" required><Input value={roleTitle} onChange={(event) => onRoleTitle(event.target.value)} /></FormField>
         <FormField label="Location"><Input value={location} onChange={(event) => onLocation(event.target.value)} /></FormField>
         <FormField label="Employment type"><Input value={employmentType} onChange={(event) => onEmploymentType(event.target.value)} /></FormField>
       </div>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_1fr]">
-        <div>
-          <p className="text-xs font-medium">Skill signals</p>
-          <SkillGroup label="Required" skills={required} />
-          <SkillGroup label="Preferred" skills={preferred} />
-          <SkillGroup label="Other signals" skills={optional} />
+      <div className="mt-6 grid gap-6 border-y border-ui py-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">Skill signals</p>
+          <p className="mt-1 text-xs leading-5 text-subtle">Required signals lead the comparison. Preferred and optional signals remain secondary.</p>
+          <SkillGroup label="Required" skills={required} tone="required" />
+          <SkillGroup label="Preferred" skills={preferred} tone="preferred" />
+          <SkillGroup label="Other signals" skills={optional} tone="optional" />
           {!profile.skills.length && <p className="mt-2 text-xs text-muted">No known skill signals were detected.</p>}
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+        <div className="grid min-w-0 gap-5 sm:grid-cols-2">
           <TextList title="Responsibilities" values={profile.responsibilities} empty="No clear responsibilities detected." />
           <TextList title="Qualifications" values={profile.qualifications} empty="No explicit qualifications detected." />
         </div>
@@ -222,7 +223,7 @@ function JobProfileReview({ profile, company, roleTitle, location, employmentTyp
 
       {profile.warnings.length > 0 && <Alert tone="warning" className="mt-4" title="Review needed"><ul className="space-y-1">{profile.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></Alert>}
 
-      <details className="mt-4 border-y border-ui py-3"><summary className="cursor-pointer text-xs font-medium text-muted">Review or correct extracted source text</summary><Textarea className="mt-3" value={jobDescription} onChange={(event) => onJobDescription(event.target.value)} rows={10} /></details>
+      <details className="group mt-5 border-y border-ui py-4"><summary className="cursor-pointer text-sm font-medium text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55">Review or correct extracted source text</summary><Textarea className="mt-4 max-h-[32rem] min-h-64 resize-y text-sm leading-6" value={jobDescription} onChange={(event) => onJobDescription(event.target.value)} rows={12} /></details>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         {!profileCurrent ? <Button variant="primary" size="lg" onClick={onReanalyze} pending={busy === "understand"} pendingLabel="Re-analyzing" disabled={busy !== null || jobDescription.trim().length < 80}><RefreshCw className="h-4 w-4" aria-hidden="true" />Re-analyze corrections</Button> : <Button variant="primary" size="lg" onClick={onSave} pending={busy === "save"} pendingLabel="Saving job" disabled={!canSave}><CheckCircle2 className="h-4 w-4" aria-hidden="true" />Confirm and save job</Button>}
@@ -232,11 +233,12 @@ function JobProfileReview({ profile, company, roleTitle, location, employmentTyp
   );
 }
 
-function SkillGroup({ label, skills }: { label: string; skills: NormalizedJobProfile["skills"] }) {
+function SkillGroup({ label, skills, tone }: { label: string; skills: NormalizedJobProfile["skills"]; tone: "required" | "preferred" | "optional" }) {
   if (!skills.length) return null;
-  return <div className="mt-3"><p className="text-[10px] uppercase tracking-wider text-subtle">{label}</p><div className="mt-1.5 flex flex-wrap gap-1.5">{skills.map((skill) => <span key={skill.name} title={skill.evidence} className="rounded border border-ui px-2 py-1 text-[11px] text-muted">{skill.name}</span>)}</div></div>;
+  const style = tone === "required" ? "border-danger/25 bg-danger/8 text-danger-light" : tone === "preferred" ? "border-warning/25 bg-warning/8 text-warning-light" : "border-ui bg-surface-raised text-muted";
+  return <div className="mt-4"><p className="text-[10px] font-semibold uppercase tracking-wider text-subtle">{label} <span className="ml-1 tabular-nums">{skills.length}</span></p><div className="mt-2 flex flex-wrap gap-2">{skills.map((skill) => <span key={skill.name} title={skill.evidence} className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${style}`}>{skill.name}</span>)}</div></div>;
 }
 
 function TextList({ title, values, empty }: { title: string; values: string[]; empty: string }) {
-  return <div><p className="text-xs font-medium">{title}</p>{values.length ? <ul className="mt-2 space-y-2">{values.slice(0, 6).map((value) => <li key={value} className="border-l border-ui pl-3 text-xs leading-5 text-muted">{value}</li>)}</ul> : <p className="mt-2 text-xs text-subtle">{empty}</p>}</div>;
+  return <div className="min-w-0"><p className="text-sm font-medium">{title}</p>{values.length ? <ul className="mt-3 space-y-3">{values.slice(0, 6).map((value) => <li key={value} className="border-l-2 border-ui pl-3 text-xs leading-5 text-muted">{value}</li>)}</ul> : <p className="mt-2 text-xs leading-5 text-subtle">{empty}</p>}</div>;
 }

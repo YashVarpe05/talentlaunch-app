@@ -6,7 +6,7 @@ type CardProps = HTMLAttributes<HTMLElement> & {
 };
 
 export function Card({ as: Component = "div", className, ...props }: CardProps) {
-  return <Component className={cn("rounded-lg border border-ui bg-surface shadow-card", className)} {...props} />;
+  return <Component className={cn("ui-card rounded-lg border border-ui bg-surface", className)} {...props} />;
 }
 
 export function StatCard({
@@ -23,13 +23,13 @@ export function StatCard({
   className?: string;
 }) {
   return (
-    <Card className={cn("min-w-0 p-4", className)}>
+    <Card className={cn("min-w-0 p-4 sm:p-5", className)}>
       <div className="flex items-center justify-between gap-3 text-xs font-medium text-muted">
         <span>{label}</span>
-        {icon && <span className="text-subtle" aria-hidden="true">{icon}</span>}
+        {icon && <span className="flex h-7 w-7 items-center justify-center rounded-md border border-ui bg-surface-raised text-subtle" aria-hidden="true">{icon}</span>}
       </div>
-      <div className="mt-2 text-2xl font-semibold tabular-nums text-foreground">{value}</div>
-      {detail && <div className="mt-1 text-xs text-subtle">{detail}</div>}
+      <div className="mt-3 text-2xl font-semibold tabular-nums text-foreground">{value}</div>
+      {detail && <div className="mt-1.5 text-xs leading-5 text-subtle">{detail}</div>}
     </Card>
   );
 }

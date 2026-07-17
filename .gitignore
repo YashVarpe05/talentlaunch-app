@@ -16,10 +16,14 @@
 /.smoke/
 /test-results/
 /playwright-report/
+/.playwright-cli/
 /tmp/
 /evals/parser/fixtures/
 /evals/parser/manifest.local.json
 /eng.traineddata
+/pv1-evidence/
+/autoae-saas-video/*.log
+/.ai/checker-*.png
 
 # next.js
 /.next/
