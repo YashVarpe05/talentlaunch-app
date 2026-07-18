@@ -19,6 +19,8 @@ const sidebarNav = read("src/components/sidebar-nav.tsx");
 const appShell = read("src/components/app-shell.tsx");
 const appShellDialogs = read("src/components/app-shell-dialogs.tsx");
 const dashboardLayout = read("src/app/dashboard/layout.tsx");
+const dashboardPage = read("src/app/dashboard/page.tsx");
+const dashboardLoading = read("src/app/dashboard/loading.tsx");
 const recruiterLayout = read("src/app/recruiter/layout.tsx");
 const notificationRoute = read("src/app/api/v1/notifications/route.ts");
 const adminConfirmation = read("src/components/admin/confirm-submit-button.tsx");
@@ -29,6 +31,16 @@ const careerDashboard = read("src/components/career/career-dashboard.tsx");
 const profileSyncPanel = read("src/components/career/profile-sync-panel.tsx");
 const careerPage = read("src/app/dashboard/career/page.tsx");
 const careerLoading = read("src/app/dashboard/career/loading.tsx");
+const settingsPage = read("src/app/dashboard/settings/page.tsx");
+const settingsLoading = read("src/app/dashboard/settings/loading.tsx");
+const deleteAccountButton = read("src/components/delete-account-button.tsx");
+const authShell = read("src/components/auth/auth-shell.tsx");
+const signInPage = read("src/app/sign-in/[[...sign-in]]/page.tsx");
+const signUpPage = read("src/app/sign-up/[[...sign-up]]/page.tsx");
+const adminAiPage = read("src/app/dashboard/admin/ai/page.tsx");
+const adminPaymentsPage = read("src/app/dashboard/admin/payments/page.tsx");
+const marketingPage = read("src/app/page.tsx");
+const marketingScenes = read("src/components/marketing/product-scenes.tsx");
 
 for (const token of ["--surface", "--control", "--border", "--muted", "--success", "--warning", "--danger"]) {
   assert.match(globals, new RegExp(token), `missing design token ${token}`);
@@ -61,15 +73,20 @@ assert.match(dialog, /export function ConfirmationDialog/);
 assert.match(button, /aria-busy=\{pending \|\| undefined\}/);
 assert.match(button, /active:translate-y-px/);
 assert.match(button, /motion-reduce:transform-none/);
+assert.match(button, /max-sm:min-h-11/, "shared buttons should preserve mobile touch targets");
 assert.match(card, /ui-card/);
 assert.match(feedback, /export function EmptyState/);
 assert.match(feedback, /export function ProcessingState/);
 assert.match(feedback, /aria-busy="true"/);
 assert.match(feedback, /ariaLabel \?\? label/, "progress bars should accept a non-visual accessible label");
+assert.match(feedback, /transition-transform/);
+assert.match(feedback, /scaleX\(/);
+assert.doesNotMatch(feedback, /transition-\[width\]/, "progress animation should not trigger layout");
 assert.match(feedback, /ui-skeleton/);
 assert.match(form, /export function FormField/);
 assert.match(form, /<label/);
 assert.match(form, /"h-10"/, "shared form controls should have a stable, accessible height");
+assert.match(form, /max-sm:min-h-11/, "shared form controls should preserve mobile touch targets");
 assert.match(page, /max-w-\[1400px\]/);
 assert.match(page, /sm:w-auto/);
 assert.match(table, /ui-card/);
@@ -86,18 +103,89 @@ assert.match(checkerFlow, /<CheckerAnalysisState/);
 assert.match(checkerFlow, /data-testid="checker-analysis-state"/);
 assert.match(checkerFlow, /data-testid="checker-report-reveal"/);
 assert.match(globals, /\.checker-analysis-scanline/);
+assert.match(globals, /\.report-progress\s*\{[\s\S]*?transition: transform/);
+assert.doesNotMatch(globals, /\.report-progress[^}]*transition:\s*width/, "report progress should animate on the compositor");
+const checkerInterview = checkerFlow.slice(checkerFlow.indexOf("function InterviewPanel"), checkerFlow.indexOf("function DiagnosticPanel"));
+assert.match(checkerInterview, /id="report-interview"[^>]*rounded-lg border border-ui bg-surface/);
+assert.match(checkerInterview, /<Textarea/);
+assert.doesNotMatch(checkerInterview, /rounded-(?:xl|2xl)|border-white\/10|bg-black\/10|text-slate-950|bg-\[#/, "Checker interview UI should use the shared visual system");
 assert.match(applications, /<ConfirmationDialog/);
+assert.match(applications, /<Textarea/);
+assert.doesNotMatch(applications, /rounded-(?:xl|2xl)|border-white\/10|bg-black\/20|placeholder:text-foreground\/30/, "Applications support panels should use semantic design tokens");
 assert.match(careerPage, /<PageHeader/);
+assert.match(careerPage, /title="Career mission"/);
 assert.match(careerDashboard, /data-testid="career-next-action"/);
+assert.match(careerDashboard, /data-testid="career-mission-dock"/);
+assert.match(careerDashboard, /data-testid="career-mission-plan"/);
+assert.match(careerDashboard, /data-testid="career-mission-roadmap"/);
+assert.match(careerDashboard, /data-testid="career-mission-activity"/);
 assert.match(careerDashboard, /data-testid="career-timeline"/);
+assert.match(careerDashboard, />Mission command</);
+assert.match(careerDashboard, />Evidence ledger</);
+const careerMissionOrder = [
+  'data-testid="career-overview"',
+  "<NextAction item=",
+  "<MissionDock",
+  'data-testid="career-readiness-signals"',
+  'data-testid="career-mission-plan"',
+  "<ProfileSyncPanel",
+  'data-testid="career-mission-activity"',
+].map((marker) => careerDashboard.indexOf(marker));
+assert.ok(careerMissionOrder.every((index) => index >= 0), "Career Mission should render every primary section");
+assert.ok(
+  careerMissionOrder.every((index, position) => position === 0 || index > careerMissionOrder[position - 1]),
+  "Career Mission should prioritize its command center, sticky context, readiness, plan, evidence sync, then activity",
+);
 assert.match(careerDashboard, /<EmptyState/);
 assert.match(careerDashboard, /<Card/);
 assert.match(profileSyncPanel, /data-testid="profile-sync-panel"/);
 assert.match(profileSyncPanel, /aria-pressed=\{evidenceFilter === filter\}/);
 assert.match(profileSyncPanel, /Nothing changes without your approval/);
 assert.match(careerLoading, /aria-label="Loading Career Intelligence"/);
+assert.match(careerLoading, /grid gap-px border-t border-ui bg-ui/, "Career Mission loading state should reserve the readiness layout");
+assert.match(careerLoading, /data-testid="career-loading-readiness"/, "Career Mission loading state should mirror the grouped readiness layout");
 assert.doesNotMatch(careerDashboard, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "Career Intelligence should use semantic design tokens");
 assert.doesNotMatch(profileSyncPanel, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "Profile Sync should use semantic design tokens");
+assert.match(settingsPage, /<PageHeader/);
+assert.match(settingsPage, /aria-label="Settings sections"/);
+assert.match(settingsPage, /<fieldset/);
+assert.match(settingsPage, /<legend/);
+assert.match(settingsPage, /<FormField/);
+assert.match(settingsPage, /<UserProfile/);
+assert.match(settingsPage, /data-testid="settings-preferences-form"/);
+assert.match(settingsPage, /data-testid="settings-account-controls"/);
+const settingsSectionOrder = [
+  'id="profile"',
+  'id="preferences"',
+  'id="account-security"',
+  'id="danger-zone"',
+].map((marker) => settingsPage.indexOf(marker));
+assert.ok(settingsSectionOrder.every((index) => index >= 0), "Settings should render every account section");
+assert.ok(
+  settingsSectionOrder.every((index, position) => position === 0 || index > settingsSectionOrder[position - 1]),
+  "Settings should keep destructive account controls last",
+);
+assert.match(settingsLoading, /aria-label="Loading Settings"/);
+assert.match(settingsLoading, /lg:grid-cols-\[190px_minmax\(0,1fr\)\]/);
+assert.match(deleteAccountButton, /data-testid="delete-account-confirmation"/);
+assert.match(deleteAccountButton, /X-Confirm-Account-Deletion/);
+assert.doesNotMatch(settingsPage, /border-white\/10|bg-white\/\[|text-foreground\/\d+|rounded-2xl/, "Settings should use semantic design tokens");
+assert.doesNotMatch(deleteAccountButton, /border-white\/10|bg-white\/\[|text-foreground\/\d+|rounded-2xl/, "Account deletion should use shared UI primitives");
+assert.match(authShell, /data-testid="auth-shell"/);
+assert.match(authShell, /data-testid="auth-brand-panel"/);
+assert.match(authShell, /id="main-content"/);
+assert.match(authShell, /<Logo variant="signal"/);
+assert.match(authShell, /export function AuthFormSkeleton/);
+assert.match(authShell, /aria-label="Loading secure account form"/);
+assert.match(authShell, /colorPrimary: "#5b9be6"/);
+assert.match(authShell, /min-h-11/);
+assert.match(authShell, /motion-reduce:transition-none/);
+for (const authPage of [signInPage, signUpPage]) {
+  assert.match(authPage, /<AuthShell mode=/);
+  assert.match(authPage, /appearance=\{AUTH_APPEARANCE\}/);
+  assert.match(authPage, /fallback=\{<AuthFormSkeleton \/>\}/);
+}
+assert.doesNotMatch(authShell, /rounded-2xl|border-white\/10|bg-white\/\[|text-foreground\/\d+|gradient/, "Authentication should preserve the restrained Talent Launch design system");
 assert.doesNotMatch(mobileNav, /<svg\b/, "mobile navigation should use the shared icon library");
 assert.match(mobileNav, /aria-modal="true"/);
 assert.match(mobileNav, /event\.key === "Escape"/);
@@ -112,10 +200,39 @@ assert.match(appShell, /<SidebarNav/);
 assert.match(appShell, /bg-surface\/55/);
 assert.match(dashboardTopbar, /<kbd/);
 assert.match(dashboardTopbar, /Ctrl K/);
+assert.match(dashboardTopbar, /h-11 w-11[^"\n]*sm:h-10 sm:w-10/, "mobile top-bar actions should meet the 44px target");
 assert.match(dashboardLayout, /<AppShell/);
 assert.match(recruiterLayout, /<AppShell/);
+assert.match(dashboardPage, /data-testid="dashboard-next-action"/);
+assert.match(dashboardPage, /data-testid="dashboard-mission-center"/);
+assert.match(dashboardPage, /data-testid="dashboard-career-health"/);
+assert.match(dashboardPage, /data-testid="dashboard-evidence-ledger"/);
+assert.match(dashboardPage, /data-testid="dashboard-recent-progress"/);
+assert.match(dashboardPage, /data-testid="dashboard-guidance"/);
+assert.match(dashboardPage, /overflow-hidden rounded-lg border border-ui bg-surface\/25/, "Dashboard evidence should render as one connected ledger");
+assert.match(dashboardPage, /grid gap-px bg-ui md:grid-cols-2 xl:grid-cols-4/);
+assert.match(dashboardPage, /Open Career Mission/);
+assert.match(dashboardPage, /Open Applications/);
+assert.doesNotMatch(dashboardPage, /hover:-translate-y/, "Dashboard records should not float like marketing cards");
+assert.match(dashboardLoading, /data-testid="dashboard-loading-evidence-ledger"/, "Dashboard loading should reserve the connected evidence layout");
+assert.match(dashboardLoading, /grid gap-px bg-ui md:grid-cols-2 xl:grid-cols-4/);
 assert.match(notificationRoute, /withApiContract/);
 assert.match(notificationRoute, /getAuthUserId/);
+assert.match(adminAiPage, /Select as SelectControl/, "AI admin selects should consume the shared form primitive");
+assert.match(adminAiPage, /function Select[\s\S]*?<SelectControl/, "the AI option adapter should delegate to the shared primitive");
+assert.match(adminPaymentsPage, /import \{ Select \} from "@\/components\/ui\/form"/, "Payments should use the shared Select directly");
+assert.doesNotMatch(adminPaymentsPage, /function Select\(/, "Payments should not wrap the shared Select without adding behavior");
+assert.match(marketingPage, /HeroWorkspacePreview/);
+assert.match(marketingPage, /ResumeIntelligencePreview/);
+assert.match(marketingPage, /AI that works like a review, not an autopilot/);
+assert.match(marketingPage, /No placeholder praise or fabricated outcomes/);
+assert.match(marketingPage, /listSubscriptionPlans\(\)/, "Homepage pricing should reuse configured product plans");
+assert.match(marketingPage, /marketing\/talentlaunch-robot\.webp/, "Homepage should preserve the official brand character");
+assert.doesNotMatch(marketingPage, /rounded-(?:2xl|3xl)|border-white\/10|bg-white\/\[/, "Homepage should use the restrained TalentLaunch surface system");
+assert.doesNotMatch(marketingPage, /gradient/, "Homepage should not fall back to generic marketing gradients");
+assert.match(marketingScenes, /role="img"/);
+assert.match(marketingScenes, /Sample profile/);
+assert.doesNotMatch(marketingScenes, /<svg\b|rounded-(?:2xl|3xl)|border-white\/10|bg-white\/\[/, "Product scenes should use Lucide and shared visual tokens");
 assert.doesNotThrow(() => read("docs/FRONTEND_EXPERIENCE_PLATFORM.md"));
 
 for (const file of [

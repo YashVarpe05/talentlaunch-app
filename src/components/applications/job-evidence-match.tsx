@@ -71,9 +71,9 @@ export function JobEvidenceMatch({ jobMatch }: { jobMatch: JobMatchIntelligence 
             <div><p className="text-[10px] font-medium uppercase tracking-wider text-subtle">Current match</p><p className="mt-1 text-3xl font-semibold tabular-nums">{jobMatch.improvement.currentScore}%</p></div>
             <div className="text-right"><p className="text-[10px] font-medium uppercase tracking-wider text-subtle">Potential</p><p className="mt-1 text-3xl font-semibold tabular-nums text-success-light">{jobMatch.improvement.potentialScore}%</p></div>
           </div>
-          <div className="relative mt-2 h-2 overflow-hidden rounded-full bg-surface-raised" aria-label={`Current match ${jobMatch.improvement.currentScore}%, potential ${jobMatch.improvement.potentialScore}%`}>
-            <span className="absolute inset-y-0 left-0 rounded-full bg-success/30" style={{ width: `${jobMatch.improvement.potentialScore}%` }} aria-hidden="true" />
-            <span className="absolute inset-y-0 left-0 rounded-full bg-brand transition-[width] duration-500 ease-out motion-reduce:transition-none" style={{ width: `${jobMatch.improvement.currentScore}%` }} aria-hidden="true" />
+          <div className="relative mt-2 h-2 overflow-hidden rounded-full bg-surface-raised" role="progressbar" aria-label="Current and potential job match" aria-valuemin={0} aria-valuemax={100} aria-valuenow={jobMatch.improvement.currentScore} aria-valuetext={`Current match ${jobMatch.improvement.currentScore}%, potential ${jobMatch.improvement.potentialScore}%`}>
+            <span className="absolute inset-0 origin-left rounded-full bg-success/30" style={{ transform: `scaleX(${jobMatch.improvement.potentialScore / 100})` }} aria-hidden="true" />
+            <span className="absolute inset-0 origin-left rounded-full bg-brand transition-transform duration-500 ease-out motion-reduce:transition-none" style={{ transform: `scaleX(${jobMatch.improvement.currentScore / 100})` }} aria-hidden="true" />
           </div>
           <p className="mt-2 flex items-center justify-between gap-3 text-[10px] leading-4 text-subtle"><span>{jobMatch.confidence} confidence</span><span className="font-medium text-success-light">+{jobMatch.improvement.potentialGain} possible</span></p>
         </div>

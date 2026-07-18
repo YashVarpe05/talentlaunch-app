@@ -1,6 +1,10 @@
 "use client";
 
+import { Trash2, X } from "lucide-react";
 import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Alert } from "@/components/ui/feedback";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 export function DeleteAccountButton() {
@@ -32,35 +36,37 @@ export function DeleteAccountButton() {
 
   if (!confirming) {
     return (
-      <button
-        onClick={() => setConfirming(true)}
-        className="rounded-lg border border-red-500/30 px-4 py-2 text-sm font-medium text-red-400 transition-colors hover:bg-red-500/10"
-      >
+      <Button variant="danger" size="lg" onClick={() => setConfirming(true)} data-testid="delete-account-button">
+        <Trash2 className="h-4 w-4" aria-hidden="true" />
         Delete my account
-      </button>
+      </Button>
     );
   }
 
   return (
-    <div>
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="text-sm text-red-400/80">Are you sure? This is permanent.</span>
-        <button
-          onClick={handleDelete}
-          disabled={deleting}
-          className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50"
-      >
-        {deleting ? "Deleting…" : "Yes, delete everything"}
-      </button>
-        <button
+    <div aria-live="polite" data-testid="delete-account-confirmation">
+      <p className="text-sm font-semibold text-danger-light">Confirm permanent deletion</p>
+      <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">This removes your account and associated Talent Launch data. There is no recovery step.</p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button variant="danger" size="lg" onClick={handleDelete} pending={deleting} pendingLabel="Deleting account">
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          Yes, delete everything
+        </Button>
+        <Button
+          variant="ghost"
+          size="lg"
           onClick={() => { setConfirming(false); setError(null); }}
           disabled={deleting}
-          className="rounded-lg border border-white/10 px-4 py-2 text-sm text-foreground/60 transition-colors hover:bg-white/5"
-      >
-        Cancel
-      </button>
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+          Cancel
+        </Button>
       </div>
-      {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
+      {error && (
+        <Alert tone="danger" title="Account deletion failed" className="mt-4">
+          {error}
+        </Alert>
+      )}
     </div>
   );
 }

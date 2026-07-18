@@ -130,6 +130,51 @@ textarea,
   font-family: var(--font-poppins), var(--font-inter), system-ui, sans-serif;
 }
 
+.marketing-serif {
+  font-family: var(--font-marketing-serif), Georgia, serif;
+}
+
+.marketing-home .text-subtle {
+  color: var(--muted);
+}
+
+.marketing-home .marketing-primary-cta,
+.marketing-home .marketing-primary-cta:hover {
+  color: var(--background);
+}
+
+.marketing-hero-copy {
+  animation: marketing-hero-copy 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.marketing-product-rise {
+  animation: marketing-product-rise 680ms 80ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.marketing-robot {
+  filter: drop-shadow(0 12px 14px rgb(0 0 0 / 0.34));
+  animation: marketing-robot-float 5s ease-in-out infinite;
+}
+
+.marketing-progress {
+  transition: transform 700ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes marketing-hero-copy {
+  from { opacity: 0.62; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes marketing-product-rise {
+  from { opacity: 0.62; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes marketing-robot-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
 .shell-page-enter {
   animation: shell-page-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -221,9 +266,13 @@ textarea,
   transform: translateY(-1px);
 }
 
-.report-progress,
+.report-progress {
+  transform-origin: left center;
+  transition: transform 700ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .score-gauge-progress {
-  transition: width 700ms cubic-bezier(0.22, 1, 0.36, 1), stroke-dashoffset 1s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: stroke-dashoffset 1s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .report-section-enter {
@@ -1099,6 +1148,7 @@ textarea,
 @media (prefers-reduced-motion: reduce) {
   .report-card,
   .report-progress,
+  .marketing-progress,
   .score-gauge-progress {
     transition: none;
   }
@@ -1111,6 +1161,9 @@ textarea,
   .report-indeterminate,
   .checker-analysis-scanline,
   .checker-report-reveal,
+  .marketing-hero-copy,
+  .marketing-product-rise,
+  .marketing-robot,
   .ui-dialog-backdrop,
   .ui-dialog-panel,
   .ui-indeterminate,

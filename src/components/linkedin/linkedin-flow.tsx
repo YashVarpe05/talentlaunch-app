@@ -510,7 +510,7 @@ function PathToTarget({ summary, currentScore }: { summary: NonNullable<LinkedIn
         </p>
       </div>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/8" role="progressbar" aria-label="Progress toward a 90 point LinkedIn score" aria-valuemin={0} aria-valuemax={targetScore} aria-valuenow={Math.min(currentScore, targetScore)}>
-        <div className="report-progress h-full rounded-full bg-emerald-400" style={{ width: `${progress}%` }} />
+        <div className="report-progress h-full w-full rounded-full bg-emerald-400" style={{ transform: `scaleX(${progress / 100})` }} />
       </div>
 
       {targetReached ? (

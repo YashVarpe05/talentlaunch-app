@@ -2047,25 +2047,25 @@ function CareerProfileCompleteness({
   const percentage = Math.round((completed / items.length) * 100);
 
   return (
-    <section data-testid="career-profile-completeness" className="rounded-xl border border-white/10 bg-[#0f1720]/85 p-4">
+    <section data-testid="career-profile-completeness" className="rounded-lg border border-ui bg-surface/70 p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-white">Career Profile Completeness</h3>
-          <p className="mt-1 text-xs text-foreground/42">Your Base Resume is ready. Optional signals improve role-specific guidance.</p>
+          <h3 className="text-sm font-semibold text-foreground">Career Profile Completeness</h3>
+          <p className="mt-1 text-xs text-muted">Your Base Resume is ready. Optional signals improve role-specific guidance.</p>
         </div>
         <p className="text-2xl font-semibold tabular-nums text-emerald-300">{percentage}%</p>
       </div>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="Career profile completeness" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage}>
-        <span className="report-progress block h-full rounded-full bg-emerald-400" style={{ width: `${percentage}%` }} />
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-raised" role="progressbar" aria-label="Career profile completeness" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage}>
+        <span className="report-progress block h-full w-full rounded-full bg-emerald-400" style={{ transform: `scaleX(${percentage / 100})` }} />
       </div>
       <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
         {items.map((item) => (
-          <div key={item.label} className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/10 px-3 py-2.5">
-            <span className="flex min-w-0 items-center gap-2 text-xs text-foreground/70">
-              {item.complete ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-300" /> : <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/20" />}
+          <div key={item.label} className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-ui bg-control px-3 py-2.5">
+            <span className="flex min-w-0 items-center gap-2 text-xs text-muted">
+              {item.complete ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success-light" /> : <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-ui-strong" />}
               <span className="truncate">{item.label}</span>
             </span>
-            {item.complete ? <span className="text-[10px] text-emerald-200/70">Ready</span> : <Link href={item.href} className="shrink-0 text-[10px] font-medium text-sky-300 hover:text-sky-200">{item.action}</Link>}
+            {item.complete ? <span className="text-[10px] text-success-light">Ready</span> : <Link href={item.href} className="shrink-0 text-[10px] font-medium text-info hover:text-info-light">{item.action}</Link>}
           </div>
         ))}
       </div>
@@ -2105,30 +2105,31 @@ function InterviewPanel({
   }
 
   return (
-    <section id="report-interview" className="scroll-mt-20 rounded-2xl border border-emerald-400/15 bg-[#0d1718]/95 p-4 shadow-[0_18px_60px_rgba(0,0,0,0.18)]">
+    <section id="report-interview" className="scroll-mt-20 rounded-lg border border-ui bg-surface/70 p-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
-          <p className="inline-flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/[0.08] px-3 py-1 text-xs font-semibold uppercase tracking-wider text-emerald-200">
+          <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-success-light">
             <MessageSquare className="h-4 w-4" />
             Interview simulation
           </p>
-          <h3 className="mt-3 text-lg font-semibold text-white">
+          <h3 className="mt-3 text-lg font-semibold text-foreground">
             {targetRole ? `${targetRole} readiness practice` : "Role readiness practice"}
           </h3>
-          <p className="mt-1 max-w-2xl text-sm leading-6 text-foreground/55">
+          <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
             Typed Q&A grounded in your checker report, resume evidence, and target role. Voice can be layered in later without changing this session model.
           </p>
         </div>
         {!session && (
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="lg"
             onClick={onStart}
             disabled={loading || !targetRole}
-            className="inline-flex items-center justify-center gap-2 rounded-full bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="w-full md:w-auto"
           >
             <PlayCircle className="h-4 w-4" />
             {loading ? "Starting..." : "Start simulation"}
-          </button>
+          </Button>
         )}
       </div>
 
@@ -2139,9 +2140,9 @@ function InterviewPanel({
             ["Role fit", "Prompts connect your skills to the role you selected."],
             ["Readiness score", "The final report scores ownership, metrics, outcomes, and completion."],
           ].map(([title, text]) => (
-            <div key={title} className="rounded-xl border border-white/10 bg-white/[0.025] p-3">
-              <p className="text-sm font-semibold text-white">{title}</p>
-              <p className="mt-1 text-xs leading-relaxed text-foreground/50">{text}</p>
+            <div key={title} className="rounded-lg border border-ui bg-control p-3">
+              <p className="text-sm font-semibold text-foreground">{title}</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted">{text}</p>
             </div>
           ))}
         </div>
@@ -2158,48 +2159,48 @@ function InterviewPanel({
                   key={questionItem.id}
                   type="button"
                   onClick={() => setActiveQuestionId(questionItem.id)}
-                  className={`w-full rounded-xl border px-3 py-3 text-left transition-colors ${
+                  className={`w-full rounded-lg border px-3 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 ${
                     active
-                      ? "border-emerald-400/35 bg-emerald-400/[0.08]"
-                      : "border-white/10 bg-black/10 hover:border-white/20"
+                      ? "border-success/35 bg-success/8"
+                      : "border-ui bg-control hover:border-ui-strong hover:bg-surface-hover"
                   }`}
                 >
                   <span className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold uppercase tracking-wider text-foreground/45">
+                    <span className="font-semibold uppercase tracking-wider text-subtle">
                       Q{index + 1} - {questionItem.kind.replace("_", " ")}
                     </span>
-                    <span className={answered ? "text-emerald-300" : "text-foreground/35"}>
+                    <span className={answered ? "text-success-light" : "text-subtle"}>
                       {answered ? "Answered" : "Open"}
                     </span>
                   </span>
-                  <span className="mt-1 block text-sm leading-snug text-foreground/78">{questionItem.question}</span>
+                  <span className="mt-1 block text-sm leading-snug text-foreground">{questionItem.question}</span>
                 </button>
               );
             })}
           </aside>
 
-          <div className="min-w-0 rounded-xl border border-white/10 bg-black/10 p-4">
+          <div className="min-w-0 rounded-lg border border-ui bg-control p-4">
             {activeQuestion && (
               <>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-foreground/45">
+                  <span className="rounded-md border border-ui bg-surface-raised px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-subtle">
                     {activeQuestion.kind.replace("_", " ")}
                   </span>
-                  <span className="text-xs text-foreground/40">
+                  <span className="text-xs text-subtle">
                     {answeredCount}/{session.questions.length} answered
                   </span>
                 </div>
-                <h4 className="mt-3 text-base font-semibold text-white">{activeQuestion.question}</h4>
-                <p className="mt-2 text-sm leading-6 text-foreground/55">{activeQuestion.whyAsked}</p>
+                <h4 className="mt-3 text-base font-semibold text-foreground">{activeQuestion.question}</h4>
+                <p className="mt-2 text-sm leading-6 text-muted">{activeQuestion.whyAsked}</p>
                 {activeQuestion.evidence && (
-                  <p className="mt-3 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2 text-xs leading-relaxed text-foreground/62">
+                  <p className="mt-3 rounded-lg border border-ui bg-surface-raised px-3 py-2 text-xs leading-relaxed text-muted">
                     Evidence: {activeQuestion.evidence}
                   </p>
                 )}
                 <p className="mt-3 rounded-lg border border-sky-400/15 bg-sky-400/[0.05] px-3 py-2 text-xs leading-relaxed text-sky-100/75">
                   Guide: {activeQuestion.answerGuide}
                 </p>
-                <textarea
+                <Textarea
                   value={answerDraft}
                   onChange={(e) => {
                     if (!activeQuestion) return;
@@ -2207,37 +2208,37 @@ function InterviewPanel({
                   }}
                   data-testid="checker-interview-answer"
                   rows={5}
-                  className="mt-4 w-full rounded-xl border border-white/10 bg-[#071015] px-3 py-3 text-sm leading-6 text-white outline-none placeholder:text-foreground/30 focus:border-emerald-400/50"
+                  className="mt-4 min-h-32"
                   placeholder="Answer in STAR format: situation, task, action, result..."
                 />
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
+                  <Button
+                    variant="primary"
+                    size="sm"
                     onClick={submitAnswer}
                     disabled={answering || answerDraft.trim().length < 12 || session.status === "completed"}
-                    className="inline-flex items-center gap-2 rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Send className="h-4 w-4" />
                     {answering ? "Scoring..." : activeAnswer ? "Update answer" : "Submit answer"}
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
                     onClick={onFinish}
                     disabled={loading || answeredCount === 0}
-                    className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-foreground/70 hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Trophy className="h-4 w-4" />
                     {loading ? "Finishing..." : "Finish report"}
-                  </button>
+                  </Button>
                 </div>
 
                 {activeAnswer && (
-                  <div className="mt-4 rounded-xl border border-emerald-400/15 bg-emerald-400/[0.05] p-3">
+                  <div className="mt-4 rounded-lg border border-success/20 bg-success/5 p-3">
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-sm font-semibold text-emerald-100">Answer score</p>
                       <span className="text-2xl font-semibold tabular-nums text-emerald-300">{activeAnswer.score}</span>
                     </div>
-                    <p className="mt-1 text-sm leading-6 text-foreground/65">{activeAnswer.feedback}</p>
+                    <p className="mt-1 text-sm leading-6 text-muted">{activeAnswer.feedback}</p>
                     <div className="mt-3 grid gap-2 md:grid-cols-2">
                       <FeedbackList title="Strengths" items={activeAnswer.strengths} tone="emerald" />
                       <FeedbackList title="Risks" items={activeAnswer.risks} tone="amber" />
@@ -2251,13 +2252,13 @@ function InterviewPanel({
       )}
 
       {session?.finalReport && (
-        <div className="mt-4 rounded-2xl border border-brand/20 bg-brand/[0.07] p-4">
+        <div className="mt-4 rounded-lg border border-brand/20 bg-brand/[0.07] p-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-brand-light">Final readiness report</p>
-              <h4 className="mt-1 text-lg font-semibold text-white">{session.finalReport.summary}</h4>
+              <h4 className="mt-1 text-lg font-semibold text-foreground">{session.finalReport.summary}</h4>
             </div>
-            <span className="text-4xl font-semibold tabular-nums text-white">{session.finalReport.readinessScore}</span>
+            <span className="text-4xl font-semibold tabular-nums text-foreground">{session.finalReport.readinessScore}</span>
           </div>
           <div className="mt-4 grid gap-3 md:grid-cols-3">
             <FeedbackList title="Strengths" items={session.finalReport.strengths} tone="emerald" />
@@ -2277,7 +2278,7 @@ function FeedbackList({ title, items, tone }: { title: string; items: string[]; 
     sky: "border-sky-400/15 bg-sky-400/[0.05] text-sky-100",
   }[tone];
   return (
-    <div className={`rounded-xl border p-3 ${toneClass}`}>
+    <div className={`rounded-lg border p-3 ${toneClass}`}>
       <p className="text-xs font-semibold uppercase tracking-wider opacity-80">{title}</p>
       {items.length > 0 ? (
         <ul className="mt-2 space-y-1.5 text-xs leading-relaxed">

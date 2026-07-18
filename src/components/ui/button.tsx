@@ -15,7 +15,7 @@ const sizes: Record<ButtonSize, string> = {
   sm: "h-8 gap-1.5 px-3 text-xs",
   md: "h-9 gap-2 px-4 text-sm",
   lg: "h-11 gap-2 px-5 text-sm",
-  icon: "h-9 w-9 justify-center p-0",
+  icon: "h-9 w-9 justify-center p-0 max-sm:min-w-11",
 };
 
 export function buttonStyles({
@@ -28,7 +28,7 @@ export function buttonStyles({
   className?: string;
 } = {}): string {
   return cn(
-    "inline-flex shrink-0 items-center justify-center rounded-lg border font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-out active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:translate-y-0 disabled:opacity-45 motion-reduce:transform-none motion-reduce:transition-none [&_svg]:shrink-0",
+    "inline-flex shrink-0 items-center justify-center rounded-lg border font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-out max-sm:min-h-11 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:translate-y-0 disabled:opacity-45 motion-reduce:transform-none motion-reduce:transition-none [&_svg]:shrink-0",
     variants[variant],
     sizes[size],
     className,

@@ -1,22 +1,175 @@
+import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { auth } from "@clerk/nextjs/server";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
-import { ArrowRight, Check, Code2, Contact, FileCheck2 } from "lucide-react";
+import { Instrument_Serif } from "next/font/google";
+import {
+  ArrowRight,
+  BadgeCheck,
+  BriefcaseBusiness,
+  Check,
+  ChevronDown,
+  CircleCheck,
+  Code2,
+  Contact,
+  FileCheck2,
+  FileText,
+  LockKeyhole,
+  SearchCheck,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  UserCheck,
+} from "lucide-react";
 import { Logo } from "@/components/logo";
+import {
+  AiWorkflowPreview,
+  HeroWorkspacePreview,
+  ResumeIntelligencePreview,
+} from "@/components/marketing/product-scenes";
 import { PoweredByDorkLab } from "@/components/powered-by-dorklab";
 import { buttonStyles } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { choosePlanPrice, formatPlanMoney, listSubscriptionPlans } from "@/lib/pricing";
+import {
+  choosePlanPrice,
+  formatPlanMoney,
+  listSubscriptionPlans,
+  type BillingPeriod,
+  type SubscriptionPlan,
+} from "@/lib/pricing";
 import { isLocalPlaywrightRuntime } from "@/lib/runtime-mode";
 
-function TestAuthButton({
-  children,
-  className,
-}: {
-  children: ReactNode;
-  className: string;
-}) {
+const instrumentSerif = Instrument_Serif({
+  variable: "--font-marketing-serif",
+  subsets: ["latin"],
+  weight: "400",
+  style: ["normal", "italic"],
+});
+
+export const metadata: Metadata = {
+  title: "AI career platform for job-ready applications",
+  description:
+    "TalentLaunch connects your resume, job requirements, and career evidence so you can review grounded improvements and apply with confidence.",
+  alternates: { canonical: "/" },
+  openGraph: {
+    title: "TalentLaunch - Make every application job-ready",
+    description:
+      "Review your resume, compare it with a job, improve it with evidence, and track every application in one career workspace.",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "TalentLaunch - Make every application job-ready",
+    description:
+      "A connected AI career workspace for resume intelligence, job tailoring, and application readiness.",
+  },
+};
+
+const capabilities = [
+  {
+    icon: FileCheck2,
+    title: "Resume intelligence",
+    description: "See ATS readiness, missing evidence, section quality, and the next improvement that matters.",
+  },
+  {
+    icon: FileText,
+    title: "Document-first builder",
+    description: "Edit one protected Base Resume, preview the export, and keep job-specific variants separate.",
+  },
+  {
+    icon: SearchCheck,
+    title: "Job tailoring",
+    description: "Compare role requirements with visible and connected evidence, not keyword overlap alone.",
+  },
+  {
+    icon: BriefcaseBusiness,
+    title: "Application tracking",
+    description: "Keep each role, tailored resume, follow-up, interview, and application event in context.",
+  },
+  {
+    icon: Code2,
+    title: "GitHub evidence",
+    description: "Review public repositories and surface project proof that supports your application.",
+  },
+  {
+    icon: Contact,
+    title: "LinkedIn intelligence",
+    description: "Improve user-provided profile content without scraping or silently changing your account.",
+  },
+  {
+    icon: Target,
+    title: "Career mission",
+    description: "See your current goal, readiness, missing proof, and one clear next action in the same workspace.",
+  },
+  {
+    icon: Sparkles,
+    title: "Reviewable AI",
+    description: "Every meaningful suggestion includes the change, reason, evidence, and your approval controls.",
+  },
+];
+
+const workflow = [
+  {
+    title: "Add your resume",
+    description: "Upload a PDF or DOCX and create your protected career foundation.",
+  },
+  {
+    title: "Understand the evidence",
+    description: "TalentLaunch maps skills, experience, projects, and connected proof.",
+  },
+  {
+    title: "Compare with a job",
+    description: "See matched requirements, hidden strengths, and honest gaps.",
+  },
+  {
+    title: "Review and apply",
+    description: "Accept only the improvements you trust, then export a job-ready variant.",
+  },
+];
+
+const proofMetrics = [
+  { value: "3", label: "scores kept separate", detail: "Resume quality, job fit, and export integrity" },
+  { value: "2", label: "verified export formats", detail: "ATS-readable PDF and DOCX" },
+  { value: "1", label: "protected career truth", detail: "Your Base Resume remains the source" },
+  { value: "0", label: "silent AI edits", detail: "Meaningful changes require your approval" },
+];
+
+const faqs = [
+  {
+    question: "Can I start with TalentLaunch for free?",
+    answer:
+      "Yes. You can create a free workspace and explore the core career tools. Paid plans are shown transparently when a feature needs one.",
+  },
+  {
+    question: "Does TalentLaunch guarantee an ATS score or interview?",
+    answer:
+      "No tool can guarantee how every employer system or hiring team will respond. TalentLaunch checks parseability, content, evidence, keywords, and export integrity, then explains the limits of each result.",
+  },
+  {
+    question: "How does TalentLaunch use AI?",
+    answer:
+      "AI helps explain evidence and draft improvements. It cannot silently overwrite your Base Resume, invent candidate facts, or approve a meaningful change on your behalf.",
+  },
+  {
+    question: "Can I tailor my resume for different jobs?",
+    answer:
+      "Yes. Each job can have its own reviewable resume variant while your Base Resume remains protected and reusable.",
+  },
+  {
+    question: "Does TalentLaunch support GitHub and LinkedIn?",
+    answer:
+      "GitHub analysis uses public repository evidence or an authorized connection. LinkedIn analysis uses content you provide through an export, PDF, or manual input; TalentLaunch does not scrape profile pages.",
+  },
+  {
+    question: "How is my career data handled?",
+    answer:
+      "Career data is user-scoped, private by default, and excluded from prompt-content telemetry. You control which suggestions are accepted and which connected evidence is used.",
+  },
+];
+
+function TestAuthButton({ children, className }: { children: ReactNode; className: string }) {
   return (
     <form action="/api/test-auth/sign-in" method="post">
       <button type="submit" className={className}>
@@ -26,244 +179,394 @@ function TestAuthButton({
   );
 }
 
-function SignInCta({
-  children,
-  className,
-}: {
-  children: ReactNode;
-  className: string;
-}) {
+function SignInCta({ children, className }: { children: ReactNode; className: string }) {
   if (isLocalPlaywrightRuntime()) {
     return <TestAuthButton className={className}>{children}</TestAuthButton>;
   }
   return (
     <SignInButton mode="modal">
-      <button className={className}>{children}</button>
+      <button type="button" className={className}>{children}</button>
     </SignInButton>
   );
 }
 
-function SignUpCta({
-  children,
-  className,
-}: {
-  children: ReactNode;
-  className: string;
-}) {
+function SignUpCta({ children, className }: { children: ReactNode; className: string }) {
   if (isLocalPlaywrightRuntime()) {
     return <TestAuthButton className={className}>{children}</TestAuthButton>;
   }
   return (
     <SignUpButton mode="modal">
-      <button className={className}>{children}</button>
+      <button type="button" className={className}>{children}</button>
     </SignUpButton>
   );
 }
 
-export default async function Home() {
-  const [{ userId }, configuredPlans] = await Promise.all([auth(), listSubscriptionPlans()]);
-  const signedIn = Boolean(userId);
-  const pricingPlans = configuredPlans.filter((plan) => plan.id !== "free");
+function PrimaryCta({ signedIn, label, className = "" }: { signedIn: boolean; label: string; className?: string }) {
+  const styles = buttonStyles({ variant: "primary", size: "lg", className: `marketing-primary-cta ${className}` });
+  return signedIn ? (
+    <Link href="/dashboard" className={styles}>
+      Open dashboard <ArrowRight className="h-4 w-4" aria-hidden="true" />
+    </Link>
+  ) : (
+    <SignUpCta className={styles}>
+      {label} <ArrowRight className="h-4 w-4" aria-hidden="true" />
+    </SignUpCta>
+  );
+}
+
+function SectionHeading({
+  title,
+  description,
+  align = "left",
+}: {
+  title: string;
+  description: string;
+  align?: "left" | "center";
+}) {
+  return (
+    <div className={align === "center" ? "mx-auto max-w-2xl text-center" : "max-w-2xl"}>
+      <h2 className="font-brand text-3xl font-semibold text-foreground sm:text-4xl">{title}</h2>
+      <p className="mt-4 text-base leading-7 text-muted">{description}</p>
+    </div>
+  );
+}
+
+function pricePeriodLabel(period: BillingPeriod): string {
+  if (period === "monthly") return "per month";
+  if (period === "quarterly") return "per quarter";
+  if (period === "yearly") return "per year";
+  if (period === "trial") return "trial";
+  return "one-time";
+}
+
+function PricingCard({ plan }: { plan: SubscriptionPlan }) {
+  const price = choosePlanPrice(plan);
+  const featured = plan.id === "full_package" || Boolean(plan.badge);
+  const priceLabel = price?.amount === 0
+    ? "Free"
+    : price
+      ? formatPlanMoney(price.amount, price.currency)
+      : "Contact us";
 
   return (
-    <main className="flex min-h-screen flex-col">
-      {/* ─── Header ─── */}
-      <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-6 py-5">
-        <Logo />
-        <div className="flex items-center gap-3 text-sm">
-          {signedIn ? (
-            <Link
-              href="/dashboard"
-              className={buttonStyles({ variant: "primary" })}
-            >
-              Go to dashboard
-            </Link>
-          ) : (
-            <>
-              <SignInCta className={buttonStyles({ variant: "ghost" })}>
-                Sign in
-              </SignInCta>
-              <SignUpCta className={buttonStyles({ variant: "primary" })}>
-                Get started
-              </SignUpCta>
-            </>
-          )}
+    <Card className={`relative flex min-w-0 flex-col p-5 sm:p-6 ${featured ? "border-brand/55 bg-brand/[0.055]" : ""}`}>
+      {plan.badge && (
+        <span className="absolute right-4 top-4 rounded-md bg-brand/15 px-2 py-1 text-[10px] font-medium text-brand-light">
+          {plan.badge}
+        </span>
+      )}
+      <h3 className="pr-20 text-base font-semibold text-foreground">{plan.name}</h3>
+      <div className="mt-4 flex flex-wrap items-end gap-2">
+        <span className="text-3xl font-semibold text-foreground">{priceLabel}</span>
+        {price && price.amount > 0 && <span className="pb-1 text-xs text-subtle">{pricePeriodLabel(price.period)}</span>}
+      </div>
+      <p className="mt-3 text-sm leading-6 text-muted">{plan.description}</p>
+      <ul className="mt-5 space-y-2.5 border-t border-ui pt-5">
+        {plan.benefits.slice(0, 4).map((benefit) => (
+          <li key={benefit} className="flex items-start gap-2 text-sm leading-5 text-muted">
+            <Check className="mt-0.5 h-4 w-4 shrink-0 text-success-light" aria-hidden="true" />
+            {benefit}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+export default async function Home() {
+  const [{ userId }, pricingPlans] = await Promise.all([auth(), listSubscriptionPlans()]);
+  const signedIn = Boolean(userId);
+
+  return (
+    <div className={`${instrumentSerif.variable} marketing-home min-h-screen overflow-x-clip bg-background`}>
+      <header className="sticky top-0 z-40 border-b border-ui bg-background/90 backdrop-blur-md">
+        <div className="mx-auto flex h-16 w-full max-w-[1240px] items-center justify-between gap-3 px-4 sm:px-6">
+          <Logo variant="signal" />
+          <nav className="hidden items-center gap-6 text-xs text-muted lg:flex" aria-label="Homepage navigation">
+            <a href="#product" className="transition-colors hover:text-foreground">Product</a>
+            <a href="#how-it-works" className="transition-colors hover:text-foreground">How it works</a>
+            <a href="#trust" className="transition-colors hover:text-foreground">Trust</a>
+            <a href="#pricing" className="transition-colors hover:text-foreground">Pricing</a>
+            <a href="#faq" className="transition-colors hover:text-foreground">FAQ</a>
+          </nav>
+          <div className="flex items-center gap-1 sm:gap-2">
+            {signedIn ? (
+              <Link href="/dashboard" className={buttonStyles({ variant: "primary", className: "marketing-primary-cta" })}>Dashboard</Link>
+            ) : (
+              <>
+                <SignInCta className={buttonStyles({ variant: "ghost", className: "max-sm:px-2" })}>Sign in</SignInCta>
+                <SignUpCta className={buttonStyles({ variant: "primary", className: "marketing-primary-cta max-sm:px-3" })}>Start free</SignUpCta>
+              </>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* ─── Hero ─── */}
-      <section
-        id="main-content"
-        className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center px-6 text-center"
-      >
-        <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 font-mono text-xs text-brand-light">
-          Talent Launch · App
-        </span>
-        <h1 className="mt-6 text-4xl font-semibold tracking-tight md:text-5xl">
-          Your profile, recruiter-ready.
-        </h1>
-        <p className="mt-5 max-w-md text-foreground/60">
-          Optimize your resume, LinkedIn and GitHub against any job description —
-          all in one place.
-        </p>
-        <div className="mt-8">
-          {signedIn ? (
-            <Link
-              href="/dashboard"
-              className={buttonStyles({ variant: "primary", size: "lg" })}
-            >
-              Open dashboard
-            </Link>
-          ) : (
-            <SignUpCta className={buttonStyles({ variant: "primary", size: "lg" })}>
-              Create your account
-            </SignUpCta>
-          )}
-        </div>
-      </section>
-
-      {/* ─── Features ─── */}
-      <section className="mx-auto w-full max-w-5xl px-6 py-20">
-        <h2 className="text-center text-2xl font-semibold tracking-tight md:text-3xl">
-          Everything you need to land the interview
-        </h2>
-        <p className="mx-auto mt-3 max-w-lg text-center text-sm text-foreground/55">
-          Three pillars, one dashboard. Each feature is designed to close the gap between your profile and the job you want.
-        </p>
-
-        <div className="mt-12 grid gap-6 sm:grid-cols-3">
-          {[
-            {
-              icon: FileCheck2,
-              title: "Resume ATS Match",
-              desc: "Upload your resume and a JD. Get an instant ATS score, keyword gaps, and AI-powered STAR rewrites — then export an ATS-safe DOCX.",
-            },
-            {
-              icon: Contact,
-              title: "LinkedIn Optimization",
-              desc: "Upload your resume with a visible LinkedIn URL and target role. Get a role-fit score and a prioritized checklist to boost discoverability.",
-            },
-            {
-              icon: Code2,
-              title: "GitHub Portfolio",
-              desc: "Audit your GitHub for free. Then push recruiter-ready projects with auto-generated READMEs — real code, one commit.",
-            },
-          ].map((f) => (
-            <Card
-              key={f.title}
-              className="p-6 transition-colors hover:border-brand/30 hover:bg-surface-raised"
-            >
-              <f.icon className="h-5 w-5 text-brand-light" aria-hidden="true" />
-              <h3 className="mt-3 font-semibold">{f.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-foreground/55">{f.desc}</p>
-            </Card>
-          ))}
-        </div>
-      </section>
-
-      {/* ─── How it works ─── */}
-      <section className="border-t border-white/[0.06] bg-white/[0.01]">
-        <div className="mx-auto w-full max-w-5xl px-6 py-20">
-          <h2 className="text-center text-2xl font-semibold tracking-tight md:text-3xl">
-            How it works
-          </h2>
-
-          <div className="mt-12 grid gap-8 sm:grid-cols-3">
-            {[
-              {
-                step: "01",
-                title: "Upload",
-                desc: "Drop your resume (PDF/DOCX) and paste the target job description.",
-              },
-              {
-                step: "02",
-                title: "Analyze",
-                desc: "Get a deterministic ATS score, keyword gap analysis, and a 20+ point resume intelligence report — instantly and free.",
-              },
-              {
-                step: "03",
-                title: "Optimize",
-                desc: "AI rewrites your bullets with STAR method, fills skill gaps, and generates an ATS-safe download. LinkedIn and GitHub too.",
-              },
-            ].map((s) => (
-              <div key={s.step} className="text-center">
-                <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-brand/15 font-mono text-sm font-semibold text-brand-light">
-                  {s.step}
-                </span>
-                <h3 className="mt-4 font-semibold">{s.title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-foreground/55">{s.desc}</p>
+      <main id="main-content">
+        <section className="relative border-b border-ui">
+          <div className="mx-auto w-full max-w-[1240px] px-4 pb-10 pt-12 text-center sm:px-6 sm:pb-14 sm:pt-16">
+            <div className="marketing-hero-copy mx-auto max-w-4xl">
+              <p className="inline-flex items-center gap-2 rounded-full border border-ui-strong bg-surface px-3 py-1.5 text-xs font-medium text-brand-light">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                AI career workspace for evidence-backed applications
+              </p>
+              <h1 className="mt-6 font-brand text-4xl font-semibold leading-[1.08] text-foreground sm:text-5xl lg:text-6xl">
+                Make every application <span className="marketing-serif block whitespace-nowrap font-normal italic text-brand-light sm:inline">job-ready.</span>
+              </h1>
+              <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-muted sm:text-lg sm:leading-8">
+                TalentLaunch connects your resume, job requirements, and career evidence, then helps you review every improvement before it reaches your application.
+              </p>
+              <div className="mt-7 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
+                <PrimaryCta signedIn={signedIn} label="Start free" className="w-full sm:w-auto" />
+                <a href="#product" className={buttonStyles({ variant: "secondary", size: "lg", className: "w-full sm:w-auto" })}>
+                  See the product
+                </a>
               </div>
+              <div className="mt-5 flex flex-wrap justify-center gap-x-5 gap-y-2 text-xs text-subtle">
+                <span className="inline-flex items-center gap-1.5"><CircleCheck className="h-3.5 w-3.5 text-success-light" />Free workspace</span>
+                <span className="inline-flex items-center gap-1.5"><CircleCheck className="h-3.5 w-3.5 text-success-light" />No silent AI edits</span>
+                <span className="inline-flex items-center gap-1.5"><CircleCheck className="h-3.5 w-3.5 text-success-light" />PDF and DOCX exports</span>
+              </div>
+            </div>
+
+            <div id="product" className="marketing-product-rise relative mx-auto mt-10 scroll-mt-24 sm:mt-12">
+              <HeroWorkspacePreview />
+              <Image
+                src="/marketing/talentlaunch-robot.webp"
+                alt="TalentLaunch AI guide"
+                width={896}
+                height={1312}
+                unoptimized
+                className="marketing-robot pointer-events-none absolute -bottom-8 -right-10 hidden h-auto w-[145px] xl:block 2xl:-right-16 2xl:w-[165px]"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section className="border-b border-ui bg-surface-elevated/45">
+          <div className="mx-auto w-full max-w-[1240px] px-4 py-7 sm:px-6">
+            <p className="text-center text-xs text-subtle">One application context across the tools candidates already use</p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-xs font-medium text-muted sm:gap-x-9">
+              <span className="inline-flex items-center gap-2"><FileText className="h-4 w-4 text-brand-light" />Resume</span>
+              <span className="inline-flex items-center gap-2"><BriefcaseBusiness className="h-4 w-4 text-brand-light" />Job description</span>
+              <span className="inline-flex items-center gap-2"><Code2 className="h-4 w-4 text-brand-light" />GitHub</span>
+              <span className="inline-flex items-center gap-2"><Contact className="h-4 w-4 text-brand-light" />LinkedIn</span>
+              <span className="inline-flex items-center gap-2"><Target className="h-4 w-4 text-brand-light" />Career mission</span>
+            </div>
+          </div>
+        </section>
+
+        <section className="mx-auto w-full max-w-[1240px] px-4 py-20 sm:px-6 sm:py-24">
+          <SectionHeading
+            title="A connected workspace, not another resume tool"
+            description="TalentLaunch keeps the document, job, evidence, and next action together so every improvement has a reason and a destination."
+          />
+          <div className="mt-12 grid border-y border-ui sm:grid-cols-2 lg:grid-cols-4">
+            {capabilities.map((capability, index) => (
+              <article
+                key={capability.title}
+                className={`min-w-0 border-ui py-6 sm:p-6 ${
+                  index % 2 === 0 ? "sm:border-r" : ""
+                } ${index < 4 ? "border-b lg:border-b-0" : index < 6 ? "border-b lg:border-b-0" : ""} ${
+                  index > 0 && index % 4 !== 0 ? "lg:border-l" : ""
+                }`}
+              >
+                <capability.icon className="h-5 w-5 text-brand-light" aria-hidden="true" />
+                <h3 className="mt-4 text-sm font-semibold text-foreground">{capability.title}</h3>
+                <p className="mt-2 text-sm leading-6 text-muted">{capability.description}</p>
+              </article>
             ))}
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ─── Pricing preview ─── */}
-      <section className="mx-auto w-full max-w-5xl px-6 py-20">
-        <h2 className="text-center text-2xl font-semibold tracking-tight md:text-3xl">
-          Clear pricing, configured in one place
-        </h2>
-        <p className="mx-auto mt-3 max-w-md text-center text-sm text-foreground/55">
-          Compare current plans and choose the available billing period that fits you.
-        </p>
-
-        <div className="mt-12 grid gap-6 sm:grid-cols-3">
-          {pricingPlans.map((plan) => {
-            const price = choosePlanPrice(plan);
-            return (
-            <Card
-              key={plan.id}
-              className={`p-6 transition-colors ${
-                plan.id === "full_package"
-                  ? "border-brand/40 bg-brand/[0.06]"
-                  : ""
-              }`}
-            >
-              <h3 className="font-semibold">{plan.name}</h3>
-              <p className="mt-1 text-2xl font-bold tracking-tight">
-                {price ? formatPlanMoney(price.amount, price.currency) : "Contact us"}
-              </p>
-              <p className="mt-2 text-sm text-foreground/55">{plan.description}</p>
-              <ul className="mt-4 space-y-2">
-                {plan.benefits.map((perk) => (
-                  <li key={perk} className="flex items-start gap-2 text-sm text-foreground/70">
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-success-light" aria-hidden="true" />
-                    {perk}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )})}
-        </div>
-
-        <div className="mt-10 text-center">
-          {signedIn ? (
-            <Link
-              href="/dashboard/billing"
-              className={buttonStyles({ variant: "primary", size: "lg" })}
-            >
-              View plans <ArrowRight className="h-4 w-4" />
-            </Link>
-          ) : (
-            <SignUpCta className={buttonStyles({ variant: "primary", size: "lg" })}>
-              Get started free
-            </SignUpCta>
-          )}
-        </div>
-      </section>
-
-      {/* ─── Footer ─── */}
-      <footer className="border-t border-white/[0.06] bg-white/[0.01]">
-        <div className="mx-auto flex w-full max-w-5xl flex-col items-center gap-4 px-6 py-8 sm:flex-row sm:justify-between">
-          <div className="flex items-center gap-4">
-            <Logo />
-            <span className="text-xs text-foreground/40">
-              © {new Date().getFullYear()} Talent Launch
-            </span>
+        <section id="how-it-works" className="scroll-mt-20 border-y border-ui bg-surface py-20 sm:py-24">
+          <div className="mx-auto w-full max-w-[1240px] px-4 sm:px-6">
+            <SectionHeading
+              title="From resume to ready-to-apply"
+              description="Four clear steps keep the work focused. TalentLaunch explains the evidence; you remain in control of the result."
+              align="center"
+            />
+            <ol className="mt-12 grid gap-0 border-y border-ui md:grid-cols-4">
+              {workflow.map((step, index) => (
+                <li key={step.title} className="relative border-b border-ui py-6 md:border-b-0 md:border-r md:px-6 md:last:border-r-0">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-md border border-brand/30 bg-brand/10 text-xs font-semibold text-brand-light">
+                    {index + 1}
+                  </span>
+                  <h3 className="mt-4 text-base font-semibold text-foreground">{step.title}</h3>
+                  <p className="mt-2 text-sm leading-6 text-muted">{step.description}</p>
+                </li>
+              ))}
+            </ol>
           </div>
-          <PoweredByDorkLab align="center" />
+        </section>
+
+        <section className="mx-auto grid w-full max-w-[1240px] gap-12 px-4 py-20 sm:px-6 sm:py-24 lg:grid-cols-[0.78fr_1.22fr] lg:items-center">
+          <div>
+            <SectionHeading
+              title="Know what is strong, weak, and worth fixing"
+              description="The report separates ATS compatibility, keyword coverage, impact evidence, and job fit instead of hiding everything behind one score."
+            />
+            <ul className="mt-7 space-y-4">
+              {[
+                "Section-by-section evidence and clear scoring limits",
+                "Priority ordered by expected impact and effort",
+                "Before-and-after review before any change is applied",
+              ].map((item) => (
+                <li key={item} className="flex items-start gap-3 text-sm leading-6 text-muted">
+                  <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-light" aria-hidden="true" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <ResumeIntelligencePreview />
+        </section>
+
+        <section className="border-y border-ui bg-surface-elevated/45 py-20 sm:py-24">
+          <div className="mx-auto w-full max-w-[1240px] px-4 sm:px-6">
+            <SectionHeading
+              title="AI that works like a review, not an autopilot"
+              description="TalentLaunch reads the context, finds defensible evidence, proposes a specific change, and waits for your decision."
+              align="center"
+            />
+            <div className="mt-10">
+              <AiWorkflowPreview />
+            </div>
+          </div>
+        </section>
+
+        <section id="trust" className="scroll-mt-20 border-b border-ui">
+          <div className="mx-auto grid w-full max-w-[1240px] gap-12 px-4 py-20 sm:px-6 sm:py-24 lg:grid-cols-[0.9fr_1.1fr] lg:items-start">
+            <div>
+              <SectionHeading
+                title="Built to earn trust before making claims"
+                description="Verified candidate stories will be published only after participants approve them. Until then, TalentLaunch leads with product controls you can inspect."
+              />
+              <div className="mt-7 flex items-center gap-3 border-y border-ui py-4">
+                <div className="flex -space-x-2" aria-hidden="true">
+                  {["A", "B", "C"].map((label) => (
+                    <span key={label} className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-background bg-surface-raised text-[10px] text-muted">{label}</span>
+                  ))}
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-foreground">Private beta feedback in validation</p>
+                  <p className="mt-0.5 text-[11px] text-subtle">No placeholder praise or fabricated outcomes</p>
+                </div>
+              </div>
+            </div>
+            <div className="divide-y divide-ui border-y border-ui">
+              {[
+                { icon: ShieldCheck, title: "Evidence before confidence", body: "Every recommendation shows what supports it and where that proof came from." },
+                { icon: UserCheck, title: "AI proposes. You decide.", body: "Accept, edit, reject, or defer meaningful changes before they touch a resume variant." },
+                { icon: LockKeyhole, title: "Your career truth stays protected", body: "The Base Resume remains separate from job-specific drafts and generated suggestions." },
+              ].map((item) => (
+                <div key={item.title} className="flex gap-4 py-5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-brand/12 text-brand-light">
+                    <item.icon className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-semibold text-foreground">{item.title}</h3>
+                    <p className="mt-1.5 text-sm leading-6 text-muted">{item.body}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="bg-surface py-16">
+          <div className="mx-auto w-full max-w-[1240px] px-4 sm:px-6">
+            <div className="flex flex-col gap-4 border-b border-ui pb-7 md:flex-row md:items-end md:justify-between">
+              <h2 className="font-brand text-2xl font-semibold text-foreground sm:text-3xl">Numbers we can stand behind</h2>
+              <p className="max-w-xl text-sm leading-6 text-muted">Capability facts from the product, not unverified usage counters.</p>
+            </div>
+            <dl className="grid sm:grid-cols-2 lg:grid-cols-4">
+              {proofMetrics.map((metric, index) => (
+                <div key={metric.label} className={`py-6 sm:px-6 ${index > 0 ? "border-t border-ui sm:border-t-0" : ""} ${index % 2 === 1 ? "sm:border-l" : ""} ${index > 1 ? "sm:border-t lg:border-t-0" : ""} ${index > 0 ? "lg:border-l" : ""}`}>
+                  <dt className="text-sm font-medium text-foreground">{metric.label}</dt>
+                  <dd className="mt-2 text-4xl font-semibold tabular-nums text-brand-light">{metric.value}</dd>
+                  <dd className="mt-2 text-xs leading-5 text-subtle">{metric.detail}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
+
+        <section id="pricing" className="scroll-mt-20 border-y border-ui py-20 sm:py-24">
+          <div className="mx-auto w-full max-w-[1240px] px-4 sm:px-6">
+            <SectionHeading
+              title="Start free. Upgrade when the work needs it."
+              description="Plans come from the same configuration used inside TalentLaunch, so the pricing shown here stays aligned with the product."
+              align="center"
+            />
+            {pricingPlans.length ? (
+              <div className="mt-12 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {pricingPlans.map((plan) => <PricingCard key={plan.id} plan={plan} />)}
+              </div>
+            ) : (
+              <div className="mx-auto mt-10 max-w-xl rounded-lg border border-ui bg-surface p-6 text-center">
+                <p className="text-sm font-medium text-foreground">Pricing is being configured.</p>
+                <p className="mt-2 text-sm text-muted">You can still create a free workspace and explore TalentLaunch.</p>
+              </div>
+            )}
+            <div className="mt-9 flex justify-center">
+              <PrimaryCta signedIn={signedIn} label="Create free workspace" />
+            </div>
+          </div>
+        </section>
+
+        <section id="faq" className="scroll-mt-20 py-20 sm:py-24">
+          <div className="mx-auto grid w-full max-w-[1100px] gap-10 px-4 sm:px-6 lg:grid-cols-[0.7fr_1.3fr]">
+            <SectionHeading
+              title="Questions, answered plainly"
+              description="What TalentLaunch can do, what it cannot promise, and how you remain in control."
+            />
+            <div className="divide-y divide-ui border-y border-ui">
+              {faqs.map((faq) => (
+                <details key={faq.question} className="group">
+                  <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 py-4 text-left text-sm font-medium text-foreground focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+                    {faq.question}
+                    <ChevronDown className="h-4 w-4 shrink-0 text-subtle transition-transform duration-150 group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
+                  </summary>
+                  <p className="max-w-2xl pb-5 pr-8 text-sm leading-6 text-muted">{faq.answer}</p>
+                </details>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="border-y border-ui bg-surface">
+          <div className="mx-auto flex w-full max-w-[1100px] flex-col items-center px-4 py-16 text-center sm:px-6 sm:py-20">
+            <span className="flex h-11 w-11 items-center justify-center rounded-lg border border-brand/30 bg-brand/10 text-brand-light">
+              <Target className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <h2 className="mt-6 max-w-3xl font-brand text-3xl font-semibold text-foreground sm:text-4xl">Turn your next application into a clear mission.</h2>
+            <p className="mt-4 max-w-xl text-base leading-7 text-muted">Start with your resume. Leave with a grounded plan, a reviewable variant, and the confidence to explain every change.</p>
+            <div className="mt-7">
+              <PrimaryCta signedIn={signedIn} label="Start free" />
+            </div>
+            <p className="mt-3 text-xs text-subtle">No credit card is required to create the free workspace.</p>
+          </div>
+        </section>
+      </main>
+
+      <footer>
+        <div className="mx-auto grid w-full max-w-[1240px] gap-8 px-4 py-10 sm:px-6 md:grid-cols-[1fr_auto_auto] md:items-center">
+          <div>
+            <Logo variant="signal" />
+            <p className="mt-2 max-w-md text-xs leading-5 text-subtle">Evidence-backed career intelligence for candidates who want every application to make sense.</p>
+          </div>
+          <nav className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-muted" aria-label="Footer navigation">
+            <a href="#product" className="hover:text-foreground">Product</a>
+            <a href="#pricing" className="hover:text-foreground">Pricing</a>
+            <a href="#faq" className="hover:text-foreground">FAQ</a>
+          </nav>
+          <PoweredByDorkLab compact />
+        </div>
+        <div className="border-t border-ui px-4 py-5 text-center text-[11px] text-subtle">
+          {"\u00A9"} {new Date().getFullYear()} Talent Launch. Decision support, not a hiring guarantee.
         </div>
       </footer>
-    </main>
+    </div>
   );
 }

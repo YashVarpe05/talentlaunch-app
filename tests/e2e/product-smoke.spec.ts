@@ -4,7 +4,7 @@ import { gotoWithDevRetry, signInAsMockUser } from "./helpers";
 test.setTimeout(240_000);
 
 const ROUTES = [
-  ["/dashboard", /^Welcome, Playwright\.$/],
+  ["/dashboard", /^Career overview$/],
   ["/dashboard/checker", /^Resume Checker$/],
   ["/dashboard/resume", /^Applications$/],
   ["/dashboard/builder", /^(Build the first draft through a conversation\.|Resume Builder is unavailable)$/],
@@ -64,6 +64,52 @@ test("primary workspaces do not overflow on mobile", async ({ page, context }) =
     }));
     expect(overflow.overflowing, `${route} should not overflow horizontally: ${JSON.stringify(overflow)}`).toBe(false);
   }
+});
+
+test("polished journeys remain structurally consistent across supported breakpoints", async ({ page, context }) => {
+  await signInAsMockUser(context, "test_playwright_responsive_consistency");
+  const routes = ["/dashboard", "/dashboard/checker", "/dashboard/builder", "/dashboard/applications", "/dashboard/career", "/dashboard/settings"];
+  const breakpoints = [
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+    { width: 1024, height: 900 },
+    { width: 1366, height: 900 },
+    { width: 1440, height: 900 },
+  ];
+
+  for (const route of routes) {
+    await gotoWithDevRetry(page, route);
+    await expect(page.locator("h1").first()).toBeVisible({ timeout: 30_000 });
+    for (const viewport of breakpoints) {
+      await page.setViewportSize(viewport);
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await expect(page.locator("main")).toBeVisible();
+      const structure = await page.evaluate(() => {
+        const visible = (element: Element) => {
+          const rect = element.getBoundingClientRect();
+          const style = window.getComputedStyle(element);
+          return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
+        };
+        const headings = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6")].filter(visible);
+        const levels = headings.map((heading) => Number(heading.tagName.slice(1)));
+        return {
+          mainCount: [...document.querySelectorAll("main")].filter(visible).length,
+          h1Count: [...document.querySelectorAll("h1")].filter(visible).length,
+          overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+          headingJump: levels.some((level, index) => index > 0 && level > levels[index - 1] + 1),
+        };
+      });
+      expect(structure, `${route} at ${viewport.width}px`).toEqual({ mainCount: 1, h1Count: 1, overflow: false, headingJump: false });
+    }
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await gotoWithDevRetry(page, "/dashboard");
+  const notificationTarget = page.getByRole("button", { name: /Notifications/ });
+  await expect(notificationTarget).toBeVisible();
+  const targetBox = await notificationTarget.boundingBox();
+  expect(targetBox?.width).toBeGreaterThanOrEqual(44);
+  expect(targetBox?.height).toBeGreaterThanOrEqual(44);
 });
 
 test("dashboard shell exposes route context and accessible mobile navigation", async ({ page, context }) => {

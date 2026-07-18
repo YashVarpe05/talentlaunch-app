@@ -10,7 +10,9 @@ import {
   CircleAlert,
   Clock3,
   Code2,
+  Contact,
   ExternalLink,
+  FileText,
   GitBranch,
   Globe2,
   GraduationCap,
@@ -107,6 +109,12 @@ export function CareerDashboard({
   const primaryRecommendation = report.recommendations[0] ?? null;
   const remainingRecommendations = report.recommendations.slice(1, 8);
   const completedMilestones = report.roadmap.filter((step) => step.status === "complete").length;
+  const activeMilestone = report.roadmap.find((step) => step.status === "current")
+    ?? report.roadmap.find((step) => step.status === "next")
+    ?? report.roadmap[0]
+    ?? null;
+  const applicationReadinessMetrics = report.metrics.filter((item) => ["resume_health", "recruiter_readiness", "ats_readiness"].includes(item.id));
+  const roleReadinessMetrics = report.metrics.filter((item) => ["technical_depth", "industry_readiness"].includes(item.id));
 
   async function refresh() {
     const targetRole = selectedRole === "Custom Role" ? customRole.trim() : selectedRole;
@@ -136,333 +144,333 @@ export function CareerDashboard({
   }
 
   return (
-    <div className="space-y-10" data-testid="career-intelligence-dashboard">
+    <div data-testid="career-intelligence-dashboard">
       <Card
         as="section"
-        className="overflow-hidden border-brand/20 bg-surface-elevated"
+        className="overflow-hidden border-brand/30 bg-surface-elevated"
         aria-labelledby="career-overview-heading"
         data-testid="career-overview"
       >
-        <div className="grid gap-6 p-5 sm:p-6 lg:grid-cols-[168px_minmax(0,1fr)] xl:grid-cols-[168px_minmax(0,1fr)_320px] xl:items-center">
-          <CareerScore score={report.profile.careerScore} confidence={report.profile.careerConfidence} />
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ui px-5 py-3 sm:px-6">
+          <div className="flex items-center gap-2 text-xs font-medium text-muted">
+            <Target className="h-3.5 w-3.5 text-brand-light" aria-hidden="true" />
+            <span>Mission command</span>
+          </div>
+          <span className="text-xs text-subtle">Updated {formatDateTime(report.generatedAt)}</span>
+        </div>
 
-          <div className="min-w-0">
+        <div className="grid lg:grid-cols-[minmax(0,1.25fr)_minmax(320px,0.75fr)]">
+          <div className="min-w-0 p-5 sm:p-7 lg:col-start-1 lg:row-start-1 lg:px-8 lg:pb-6 lg:pt-8">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-md border border-info/25 bg-info/10 px-2 py-1 text-xs font-medium text-info-light">
-                {report.profile.stageLabel}
-              </span>
+              <span className="rounded-md border border-info/25 bg-info/10 px-2 py-1 text-xs font-medium text-info-light">{report.profile.stageLabel}</span>
               <span className="text-xs text-subtle">{report.profile.stageConfidence}% stage confidence</span>
             </div>
-            <h2 id="career-overview-heading" className="mt-3 text-xl font-semibold text-balance sm:text-2xl">
-              {report.profile.currentPosition}
+            <h2 id="career-overview-heading" className="mt-4 max-w-3xl text-2xl font-semibold leading-8 text-balance sm:text-[30px] sm:leading-9">
+              {report.targetRole}
             </h2>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-muted text-pretty">
-              Evidence-based readiness for {report.targetRole}. Scores reflect what Talent Launch can verify across your current Resume and connected profile data.
+              From <span className="font-medium text-foreground">{report.profile.currentPosition}</span> to a role-ready evidence profile. Every signal below comes from your Resume and connected sources.
             </p>
-            <dl className="mt-5 grid grid-cols-2 gap-x-5 gap-y-3 border-t border-ui pt-4 text-xs sm:flex sm:flex-wrap sm:gap-x-6">
-              <EvidenceSummary label="Resume" value={report.evidenceSummary.resume ? "Current" : "Missing"} />
-              <EvidenceSummary label="GitHub" value={report.evidenceSummary.github ? "Scanned" : "Not scanned"} />
-              <EvidenceSummary label="Projects" value={String(report.evidenceSummary.projects)} />
-              <EvidenceSummary label="Applications" value={String(report.evidenceSummary.applications)} />
-            </dl>
           </div>
 
-          <div className="space-y-3 border-t border-ui pt-5 lg:col-span-2 xl:col-span-1 xl:border-l xl:border-t-0 xl:pl-6 xl:pt-0">
-            <div>
-              <Label htmlFor="career-target-role">Target role</Label>
-              <p className="mt-1 text-xs leading-5 text-subtle">Refresh the same evidence against a different role baseline.</p>
+          <div className="border-t border-ui bg-background/20 p-5 sm:p-7 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:border-l lg:border-t-0 lg:p-8">
+            <NextAction item={primaryRecommendation} />
+          </div>
+
+          <div className="min-w-0 border-t border-ui p-5 sm:p-7 lg:col-start-1 lg:row-start-2 lg:px-8 lg:pb-8 lg:pt-6">
+            <div className="grid gap-6 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
+              <CareerScore score={report.profile.careerScore} confidence={report.profile.careerConfidence} />
+              <div className="border-t border-ui pt-5 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
+                <div className="flex items-start gap-2.5">
+                  <Route className="mt-0.5 h-4 w-4 shrink-0 text-brand-light" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-subtle">Current milestone</p>
+                    <p className="mt-1 text-sm font-medium text-foreground">{activeMilestone?.label ?? "Review current evidence"}</p>
+                    <p className="mt-1 text-xs leading-5 text-muted">{activeMilestone?.action ?? "Refresh the mission when your evidence changes."}</p>
+                  </div>
+                </div>
+                <Progress
+                  className="mt-4"
+                  value={completedMilestones}
+                  max={Math.max(report.roadmap.length, 1)}
+                  ariaLabel={`${completedMilestones} of ${report.roadmap.length} career milestones complete`}
+                />
+                <p className="mt-2 text-xs tabular-nums text-subtle">{completedMilestones} of {report.roadmap.length} milestones complete</p>
+              </div>
             </div>
-            <Select
-              id="career-target-role"
-              value={selectedRole}
-              onChange={(event) => setSelectedRole(event.target.value)}
-              className="h-10"
-            >
-              {CAREER_TARGET_ROLES.map((role) => <option key={role}>{role}</option>)}
-              <option>Custom Role</option>
-            </Select>
-            {selectedRole === "Custom Role" && (
-              <Input
-                value={customRole}
-                onChange={(event) => setCustomRole(event.target.value)}
-                maxLength={80}
-                placeholder="e.g. Robotics Engineer"
-                className="h-10"
-              />
-            )}
-            <Button variant="primary" onClick={refresh} pending={busy} pendingLabel="Refreshing profile" className="h-11 w-full sm:h-10">
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              Refresh profile
-            </Button>
-            <p className="text-xs leading-5 text-subtle" role="status">
-              {persisted ? "Saved as an evidence snapshot" : "Snapshot saving is unavailable until the database is ready"}
-            </p>
+
+            <details className="mt-7 border-t border-ui pt-4">
+              <summary className="flex min-h-11 cursor-pointer select-none items-center gap-2 text-sm font-medium text-muted transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 motion-reduce:transition-none">
+                <RefreshCw className="h-4 w-4 text-brand-light" aria-hidden="true" />
+                Change mission target
+              </summary>
+              <div className="grid gap-3 pb-1 pt-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                <div>
+                  <Label htmlFor="career-target-role">Mission target</Label>
+                  <Select
+                    id="career-target-role"
+                    value={selectedRole}
+                    onChange={(event) => setSelectedRole(event.target.value)}
+                    className="mt-1.5 h-10"
+                  >
+                    {CAREER_TARGET_ROLES.map((role) => <option key={role}>{role}</option>)}
+                    <option>Custom Role</option>
+                  </Select>
+                </div>
+                {selectedRole === "Custom Role" && (
+                  <Input
+                    aria-label="Custom mission target"
+                    value={customRole}
+                    onChange={(event) => setCustomRole(event.target.value)}
+                    maxLength={80}
+                    placeholder="e.g. Robotics Engineer"
+                    className="h-10"
+                  />
+                )}
+                <Button variant="secondary" onClick={refresh} pending={busy} pendingLabel="Refreshing profile" className="h-11 sm:h-10">
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                  Refresh profile
+                </Button>
+              </div>
+              <p className="mt-2 text-xs leading-5 text-subtle" role="status">
+                {persisted ? "Saved as an evidence snapshot" : "Snapshot saving is unavailable until the database is ready"}
+              </p>
+              {error && <Alert tone="danger" className="mt-3">{error}</Alert>}
+            </details>
           </div>
         </div>
-        {error && <Alert tone="danger" className="m-5 mt-0 sm:m-6 sm:mt-0">{error}</Alert>}
+
+        <dl className="grid gap-px border-t border-ui bg-ui sm:grid-cols-2 xl:grid-cols-4">
+          <EvidenceLedgerItem icon={<FileText className="h-4 w-4" />} label="Resume" value={report.evidenceSummary.resume ? "Current" : "Missing"} score={report.completeness.find((item) => item.id === "resume")?.score} />
+          <EvidenceLedgerItem icon={<Contact className="h-4 w-4" />} label="LinkedIn" value={report.evidenceSummary.linkedin ? "Connected" : "Not connected"} score={report.completeness.find((item) => item.id === "linkedin")?.score} />
+          <EvidenceLedgerItem icon={<GitBranch className="h-4 w-4" />} label="GitHub" value={report.evidenceSummary.github ? "Scanned" : "Not scanned"} score={report.completeness.find((item) => item.id === "github")?.score} />
+          <EvidenceLedgerItem icon={<BriefcaseBusiness className="h-4 w-4" />} label="Applications" value={`${report.evidenceSummary.applications} tracked`} score={report.completeness.find((item) => item.id === "applications")?.score} />
+        </dl>
       </Card>
 
-      <NextAction item={primaryRecommendation} />
-
-      <section aria-labelledby="readiness-heading" data-testid="career-readiness-signals">
-        <SectionHeader
-          id="readiness-heading"
-          title="Readiness signals"
-          description="A role-specific view of Resume quality, technical proof, recruiter clarity, and ATS interoperability."
-          aside={`Updated ${formatDateTime(report.generatedAt)}`}
-        />
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-          {report.metrics.map((item) => <ReadinessMetric key={item.id} item={item} />)}
-        </div>
-      </section>
-
-      <ProfileSyncPanel
-        initialState={initialProfileSync}
-        unavailableReason={profileSyncError}
+      <MissionDock
+        targetRole={report.targetRole}
+        score={report.profile.careerScore}
+        milestone={activeMilestone?.label ?? "Review current evidence"}
+        item={primaryRecommendation}
       />
 
-      {report.portfolio && <PortfolioHealth portfolio={report.portfolio} />}
+      <div className="mt-14 space-y-14 sm:mt-16 sm:space-y-16">
+      <section className="border-y border-ui py-8 sm:py-10" aria-labelledby="readiness-heading" data-testid="career-readiness-signals">
+        <SectionHeader
+          id="readiness-heading"
+          title="Mission readiness"
+          description="Five supporting signals explain the overall career health shown above."
+          aside="Measured from current evidence"
+        />
+        <div className="mt-7 grid gap-10 lg:grid-cols-2 lg:gap-14">
+          <ReadinessGroup title="Application readiness" description="How clearly your current profile can move through recruiter and ATS review." items={applicationReadinessMetrics} />
+          <ReadinessGroup title="Role readiness" description={`How strongly your evidence supports the ${report.targetRole} baseline.`} items={roleReadinessMetrics} />
+        </div>
+      </section>
 
-      <section className="grid gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.7fr)]" aria-label="Career evidence coverage">
-        <Card as="section" className="min-w-0 p-5 sm:p-6" aria-labelledby="skill-evidence-heading">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h2 id="skill-evidence-heading" className="text-lg font-semibold">Skill evidence</h2>
-              <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">Confidence grows when a skill appears in applied evidence, not only a list.</p>
-            </div>
-            <Select
-              aria-label="Filter skill category"
-              value={skillCategory}
-              onChange={(event) => setSkillCategory(event.target.value)}
-              className="w-full text-xs sm:w-auto sm:min-w-44"
-            >
-              <option value="all">All categories</option>
-              {categories.map((item) => <option key={item} value={item}>{CATEGORY_LABELS[item] ?? item}</option>)}
-            </Select>
-          </div>
-          {visibleSkills.length > 0 ? (
-            <div className="mt-6 grid gap-x-6 gap-y-5 md:grid-cols-2">
-              {visibleSkills.map((skill) => <SkillRow key={skill.id} skill={skill} />)}
-            </div>
-          ) : (
-            <EmptyState
-              compact
-              className="mt-5"
-              icon={<Code2 className="h-5 w-5" />}
-              title="No skills in this category"
-              description="Choose another category to inspect the available evidence."
-            />
-          )}
-        </Card>
-
-        <Card as="section" className="p-5 sm:p-6" aria-labelledby="career-completeness-heading">
-          <h2 id="career-completeness-heading" className="text-lg font-semibold">Profile completeness</h2>
-          <p className="mt-1 text-sm leading-6 text-muted">Coverage across the sources that support your career story.</p>
-          <div className="mt-6 space-y-5">
-            {report.completeness.map((item) => (
-              <div key={item.id}>
-                <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="font-medium">{item.label}</span>
-                  <span className={`tabular-nums ${scoreTone(item.score)}`}>{item.score}%</span>
-                </div>
-                <Progress className="mt-2" value={item.score} ariaLabel={`${item.label} completeness ${item.score}%`} />
-                {item.missing && <p className="mt-1.5 text-xs leading-5 text-subtle">{item.missing}</p>}
+      <section aria-labelledby="mission-plan-heading" data-testid="career-mission-plan">
+        <SectionHeader
+          id="mission-plan-heading"
+          title="Mission plan"
+          description="Follow the milestone sequence, then use supporting work only when it helps the current mission."
+          aside={`${completedMilestones} of ${report.roadmap.length} milestones complete`}
+        />
+        <div className="mt-7 grid gap-12 xl:grid-cols-[minmax(320px,0.8fr)_minmax(0,1.2fr)] xl:gap-16">
+          <section aria-labelledby="career-roadmap-heading">
+            <div className="flex items-start gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-brand/10 text-brand-light" aria-hidden="true"><Route className="h-4 w-4" /></span>
+              <div className="min-w-0 flex-1">
+                <h3 id="career-roadmap-heading" className="text-base font-semibold">Milestone timeline</h3>
+                <p className="mt-1 text-sm leading-6 text-muted">Your current stage, the work ahead, and the job-ready outcome.</p>
               </div>
-            ))}
-          </div>
-        </Card>
-      </section>
-
-      <section className="grid gap-8 xl:grid-cols-2" aria-label="Career findings">
-        <div>
-          <SectionHeader
-            id="priority-gaps-heading"
-            title="Priority skill gaps"
-            description="Highest-impact gaps against the selected role baseline."
-            icon={<CircleAlert className="h-4 w-4 text-warning" />}
-          />
-          {report.gaps.length > 0 ? (
-            <div className="mt-4 divide-y divide-ui border-y border-ui">
-              {report.gaps.slice(0, 8).map((gap) => (
-                <article key={gap.id} className="py-5">
+            </div>
+            <Progress className="mt-5" value={completedMilestones} max={Math.max(report.roadmap.length, 1)} ariaLabel={`${completedMilestones} of ${report.roadmap.length} career milestones complete`} />
+            <ol className="mt-6 border-l border-ui pl-5" data-testid="career-mission-roadmap">
+              {report.roadmap.map((step) => (
+                <li key={step.id} className="relative pb-6 last:pb-0">
+                  <span className={`absolute -left-[25px] top-1 h-2.5 w-2.5 rounded-full ring-4 ring-background ${roadmapDot(step.status)}`} aria-hidden="true" />
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-semibold">{gap.skill}</h3>
-                    <span className="rounded-md border border-ui bg-surface-raised px-2 py-1 text-xs text-muted">{gap.kind.replaceAll("_", " ")}</span>
-                    <span className="ml-auto text-xs font-medium text-warning-light">Potential +{gap.readinessImpact}</span>
+                    <h4 className="text-sm font-semibold">{step.label}</h4>
+                    <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${roadmapStatusTone(step.status)}`}>{roadmapStatusLabel(step.status)}</span>
                   </div>
-                  <p className="mt-2 text-sm leading-6 text-muted">{gap.whyItMatters}</p>
-                  <p className="mt-2 text-xs leading-5 text-subtle"><span className="font-medium text-foreground">Next:</span> {gap.learningPath}</p>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              compact
-              className="mt-4"
-              icon={<CheckCircle2 className="h-5 w-5 text-success" />}
-              title="Core role evidence is covered"
-              description="No priority role-baseline gaps were detected in the current profile."
-            />
-          )}
-        </div>
-
-        <div>
-          <SectionHeader
-            id="evidence-insights-heading"
-            title="Evidence insights"
-            description="Grounded observations from your Resume and connected sources."
-            icon={<Sparkles className="h-4 w-4 text-info" />}
-          />
-          {report.insights.length > 0 ? (
-            <div className="mt-4 overflow-hidden rounded-lg border border-ui bg-surface/45">
-              {report.insights.map((insight) => (
-                <article key={insight.id} className="flex gap-3 border-b border-ui p-4 last:border-b-0 sm:p-5">
-                  <InsightIcon tone={insight.tone} />
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-semibold leading-6">{insight.text}</h3>
-                    <p className="mt-1 text-xs leading-5 text-subtle">Evidence: {insight.evidence.join("; ")}</p>
-                  </div>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              compact
-              className="mt-4"
-              icon={<Sparkles className="h-5 w-5" />}
-              title="More evidence will unlock insights"
-              description="Connect or refresh profile sources to create grounded comparisons."
-            />
-          )}
-        </div>
-      </section>
-
-      <section className="grid gap-5 xl:grid-cols-[minmax(320px,0.75fr)_minmax(0,1.25fr)]" aria-label="Career roadmap and recommendations">
-        <Card as="section" className="p-5 sm:p-6" aria-labelledby="career-roadmap-heading">
-          <div className="flex items-start gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-brand/20 bg-brand/10 text-brand-light" aria-hidden="true">
-              <Route className="h-4 w-4" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h2 id="career-roadmap-heading" className="text-lg font-semibold">Career roadmap</h2>
-              <p className="mt-1 text-sm leading-6 text-muted">{completedMilestones} of {report.roadmap.length} milestones complete</p>
-            </div>
-          </div>
-          <Progress
-            className="mt-5"
-            value={completedMilestones}
-            max={Math.max(report.roadmap.length, 1)}
-            ariaLabel={`${completedMilestones} of ${report.roadmap.length} career milestones complete`}
-          />
-          <ol className="mt-6 border-l border-ui pl-5">
-            {report.roadmap.map((step) => (
-              <li key={step.id} className="relative pb-6 last:pb-0">
-                <span className={`absolute -left-[25px] top-1 h-2.5 w-2.5 rounded-full ring-4 ring-surface ${roadmapDot(step.status)}`} aria-hidden="true" />
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-semibold">{step.label}</h3>
-                  <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${roadmapStatusTone(step.status)}`}>{roadmapStatusLabel(step.status)}</span>
-                </div>
-                <p className="mt-1 text-xs leading-5 text-muted">{step.action}</p>
-                {step.href && (
-                  <Link href={step.href} className="mt-2 inline-flex min-h-11 items-center gap-1 text-xs font-medium text-brand-light hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 sm:min-h-8">
-                    Open milestone <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
-                )}
-              </li>
-            ))}
-          </ol>
-        </Card>
-
-        <Card as="section" className="p-5 sm:p-6" aria-labelledby="recommended-work-heading">
-          <div className="flex items-start gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-success/20 bg-success/10 text-success-light" aria-hidden="true">
-              <BookOpen className="h-4 w-4" />
-            </span>
-            <div>
-              <h2 id="recommended-work-heading" className="text-lg font-semibold">More recommended work</h2>
-              <p className="mt-1 text-sm leading-6 text-muted">Supporting actions, ordered by the current evidence impact.</p>
-            </div>
-          </div>
-          {remainingRecommendations.length > 0 ? (
-            <div className="mt-5 divide-y divide-ui border-y border-ui">
-              {remainingRecommendations.map((item) => <RecommendationRow key={item.id} item={item} />)}
-            </div>
-          ) : (
-            <EmptyState
-              compact
-              className="mt-5"
-              icon={<CheckCircle2 className="h-5 w-5 text-success" />}
-              title="No additional work is queued"
-              description={primaryRecommendation ? "Complete the priority action above. New recommendations appear as your evidence changes." : "Your current evidence has no unresolved recommendations."}
-            />
-          )}
-        </Card>
-      </section>
-
-      <section className="grid gap-5 lg:grid-cols-[280px_minmax(0,1fr)]" aria-label="Career progress and timeline">
-        <Card as="section" className="p-5 sm:p-6" aria-labelledby="career-progress-heading">
-          <h2 id="career-progress-heading" className="text-lg font-semibold">Progress</h2>
-          <p className="mt-1 text-sm leading-6 text-muted">Change from immutable profile snapshots.</p>
-          <div className="mt-5 grid grid-cols-2 divide-x divide-ui">
-            <ProgressDelta label="7 days" value={report.progress.weeklyDelta} />
-            <ProgressDelta label="30 days" value={report.progress.monthlyDelta} />
-          </div>
-          <p className="mt-4 text-xs leading-5 text-subtle">A dash means there is not enough snapshot history yet.</p>
-        </Card>
-
-        <section className="min-w-0" aria-labelledby="career-timeline-heading">
-          <SectionHeader
-            id="career-timeline-heading"
-            title="Career timeline"
-            description="A chronological view of the experience and platform evidence in your profile."
-            icon={<Clock3 className="h-4 w-4 text-brand-light" />}
-          />
-          {report.timeline.length > 0 ? (
-            <ol className="mt-5 border-l border-ui pl-5" data-testid="career-timeline">
-              {report.timeline.slice(0, 12).map((item) => (
-                <li key={`${item.type}-${item.id}`} className="relative pb-5 last:pb-0">
-                  <span className="absolute -left-[25px] top-1 h-2.5 w-2.5 rounded-full bg-brand ring-4 ring-background" aria-hidden="true" />
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <h3 className="text-sm font-semibold">{item.title}</h3>
-                    <span className="text-xs text-subtle">{formatTimelineDate(item.occurredAt)}</span>
-                  </div>
-                  <p className="mt-1 text-xs font-medium text-brand-light">{item.type.replaceAll("_", " ")}</p>
-                  {item.subtitle && <p className="mt-1 max-w-3xl text-xs leading-5 text-muted">{item.subtitle}</p>}
+                  <p className="mt-1 text-xs leading-5 text-muted">{step.action}</p>
+                  {step.href && (
+                    <Link href={step.href} className="mt-2 inline-flex min-h-11 items-center gap-1 text-xs font-medium text-brand-light transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 motion-reduce:transition-none sm:min-h-8">
+                      Open milestone <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  )}
                 </li>
               ))}
             </ol>
-          ) : (
-            <EmptyState
-              compact
-              className="mt-5"
-              icon={<Clock3 className="h-5 w-5" />}
-              title="No timeline events yet"
-              description="Resume versions and application activity will appear here as your profile develops."
-            />
-          )}
-        </section>
+          </section>
+
+          <section aria-labelledby="recommended-work-heading">
+            <div className="flex items-start gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-success/10 text-success-light" aria-hidden="true"><BookOpen className="h-4 w-4" /></span>
+              <div>
+                <h3 id="recommended-work-heading" className="text-base font-semibold">Supporting work</h3>
+                <p className="mt-1 text-sm leading-6 text-muted">Compact recommendations ordered by their expected mission impact.</p>
+              </div>
+            </div>
+            {remainingRecommendations.length > 0 ? (
+              <div className="mt-5 divide-y divide-ui border-y border-ui">
+                {remainingRecommendations.map((item) => <RecommendationRow key={item.id} item={item} />)}
+              </div>
+            ) : (
+              <EmptyState compact className="mt-5" icon={<CheckCircle2 className="h-5 w-5 text-success" />} title="No additional work is queued" description={primaryRecommendation ? "Complete the priority action above. New recommendations appear as your evidence changes." : "Your current evidence has no unresolved recommendations."} />
+            )}
+          </section>
+        </div>
+      </section>
+
+      <ProfileSyncPanel initialState={initialProfileSync} unavailableReason={profileSyncError} />
+
+      {report.portfolio && <PortfolioHealth portfolio={report.portfolio} />}
+
+      <section aria-labelledby="career-evidence-coverage-heading">
+        <SectionHeader id="career-evidence-coverage-heading" title="Evidence coverage" description="Inspect the proof behind your skills and the completeness of each career source." />
+        <div className="mt-7 grid gap-12 xl:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.65fr)] xl:gap-16">
+          <section className="min-w-0" aria-labelledby="skill-evidence-heading">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h3 id="skill-evidence-heading" className="text-base font-semibold">Skill evidence</h3>
+                <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">Confidence grows when a skill appears in applied evidence, not only a list.</p>
+              </div>
+              <Select aria-label="Filter skill category" value={skillCategory} onChange={(event) => setSkillCategory(event.target.value)} className="w-full text-xs sm:w-auto sm:min-w-44">
+                <option value="all">All categories</option>
+                {categories.map((item) => <option key={item} value={item}>{CATEGORY_LABELS[item] ?? item}</option>)}
+              </Select>
+            </div>
+            {visibleSkills.length > 0 ? (
+              <div className="mt-6 grid gap-x-8 gap-y-6 md:grid-cols-2">{visibleSkills.map((skill) => <SkillRow key={skill.id} skill={skill} />)}</div>
+            ) : (
+              <EmptyState compact className="mt-5" icon={<Code2 className="h-5 w-5" />} title="No skills in this category" description="Choose another category to inspect the available evidence." />
+            )}
+          </section>
+
+          <section aria-labelledby="career-completeness-heading">
+            <h3 id="career-completeness-heading" className="text-base font-semibold">Evidence ledger</h3>
+            <p className="mt-1 text-sm leading-6 text-muted">Coverage across every source that supports your career story.</p>
+            <div className="mt-5 divide-y divide-ui border-y border-ui">
+              {report.completeness.map((item) => (
+                <div key={item.id} className="py-4">
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span className="font-medium">{item.label}</span>
+                    <span className={`tabular-nums ${scoreTone(item.score)}`}>{item.score}%</span>
+                  </div>
+                  <Progress className="mt-2" value={item.score} ariaLabel={`${item.label} completeness ${item.score}%`} />
+                  {item.missing && <p className="mt-1.5 text-xs leading-5 text-subtle">{item.missing}</p>}
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section aria-labelledby="career-findings-heading">
+        <SectionHeader id="career-findings-heading" title="What the evidence says" description="Role gaps and grounded observations, separated from the actions above." />
+        <div className="mt-7 grid gap-12 xl:grid-cols-2 xl:gap-16">
+          <div>
+            <SectionHeader id="priority-gaps-heading" title="Priority skill gaps" description="Highest-impact gaps against the selected role baseline." icon={<CircleAlert className="h-4 w-4 text-warning" />} level={3} />
+            {report.gaps.length > 0 ? (
+              <div className="mt-4 divide-y divide-ui border-y border-ui">
+                {report.gaps.slice(0, 8).map((gap) => (
+                  <article key={gap.id} className="py-5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-semibold">{gap.skill}</h3>
+                      <span className="rounded-md bg-surface-raised px-2 py-1 text-xs text-muted">{gap.kind.replaceAll("_", " ")}</span>
+                      <span className="ml-auto text-xs font-medium text-warning-light">Potential +{gap.readinessImpact}</span>
+                    </div>
+                    <p className="mt-2 text-sm leading-6 text-muted">{gap.whyItMatters}</p>
+                    <p className="mt-2 text-xs leading-5 text-subtle"><span className="font-medium text-foreground">Next:</span> {gap.learningPath}</p>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <EmptyState compact className="mt-4" icon={<CheckCircle2 className="h-5 w-5 text-success" />} title="Core role evidence is covered" description="No priority role-baseline gaps were detected in the current profile." />
+            )}
+          </div>
+
+          <div>
+            <SectionHeader id="evidence-insights-heading" title="Evidence insights" description="Grounded observations from your Resume and connected sources." icon={<Sparkles className="h-4 w-4 text-info" />} level={3} />
+            {report.insights.length > 0 ? (
+              <div className="mt-4 divide-y divide-ui border-y border-ui">
+                {report.insights.map((insight) => (
+                  <article key={insight.id} className="flex gap-3 py-5">
+                    <InsightIcon tone={insight.tone} />
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold leading-6">{insight.text}</h3>
+                      <p className="mt-1 text-xs leading-5 text-subtle">Evidence: {insight.evidence.join("; ")}</p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <EmptyState compact className="mt-4" icon={<Sparkles className="h-5 w-5" />} title="More evidence will unlock insights" description="Connect or refresh profile sources to create grounded comparisons." />
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="career-activity-heading" data-testid="career-mission-activity">
+        <SectionHeader id="career-activity-heading" title="Momentum and activity" description="Recent movement in your score and the evidence events behind your profile." />
+        <div className="mt-7 grid gap-12 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-16">
+          <section className="border-y border-ui py-5" aria-labelledby="career-progress-heading">
+            <h3 id="career-progress-heading" className="text-base font-semibold">Progress</h3>
+            <p className="mt-1 text-sm leading-6 text-muted">Change from immutable profile snapshots.</p>
+            <div className="mt-5 grid grid-cols-2 divide-x divide-ui" data-testid="career-mission-progress">
+              <ProgressDelta label="7 days" value={report.progress.weeklyDelta} />
+              <ProgressDelta label="30 days" value={report.progress.monthlyDelta} />
+            </div>
+            <p className="mt-4 text-xs leading-5 text-subtle">A dash means there is not enough snapshot history yet.</p>
+          </section>
+
+          <section className="min-w-0" aria-labelledby="career-timeline-heading">
+            <SectionHeader id="career-timeline-heading" title="Career timeline" description="Experience and platform evidence, newest first." icon={<Clock3 className="h-4 w-4 text-brand-light" />} level={3} />
+            {report.timeline.length > 0 ? (
+              <ol className="mt-5 divide-y divide-ui border-y border-ui" data-testid="career-timeline">
+                {report.timeline.slice(0, 12).map((item) => (
+                  <li key={`${item.type}-${item.id}`} className="grid gap-3 py-4 sm:grid-cols-[88px_28px_minmax(0,1fr)] sm:items-start">
+                    <time className="text-xs tabular-nums text-subtle" dateTime={item.occurredAt ?? undefined}>{formatTimelineDate(item.occurredAt)}</time>
+                    <span className="flex h-7 w-7 items-center justify-center rounded-md bg-brand/10 text-brand-light" aria-hidden="true"><Clock3 className="h-3.5 w-3.5" /></span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="text-sm font-semibold">{item.title}</h4>
+                        <span className="rounded-md bg-surface-raised px-2 py-0.5 text-xs text-muted">{item.type.replaceAll("_", " ")}</span>
+                      </div>
+                      {item.subtitle && <p className="mt-1 max-w-3xl text-xs leading-5 text-muted">{item.subtitle}</p>}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <EmptyState compact className="mt-5" icon={<Clock3 className="h-5 w-5" />} title="No timeline events yet" description="Resume versions and application activity will appear here as your profile develops." />
+            )}
+          </section>
+        </div>
       </section>
 
       <details className="rounded-lg border border-ui bg-surface/35 px-4 py-3 text-xs text-muted">
-        <summary className="min-h-11 cursor-pointer select-none py-2 font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 sm:min-h-8 sm:py-1">Method and limits</summary>
-        <ul className="mt-3 space-y-2 border-t border-ui pt-3 leading-5">
-          {report.limitations.map((item) => <li key={item}>{item}</li>)}
-        </ul>
+        <summary className="min-h-11 cursor-pointer select-none py-2 font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 sm:min-h-8 sm:py-1">How this mission is measured</summary>
+        <ul className="mt-3 space-y-2 border-t border-ui pt-3 leading-5">{report.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
       </details>
+      </div>
     </div>
   );
 }
 
 function CareerScore({ score, confidence }: { score: number; confidence: number }) {
+  const ringTone = score >= 75 ? "text-success" : score >= 50 ? "text-warning" : "text-danger";
   return (
-    <div className="flex items-center gap-4 lg:flex-col lg:justify-center lg:text-center" role="img" aria-label={`Career health ${score} out of 100, ${confidence}% confidence`}>
+    <div className="flex items-center gap-4" role="img" aria-label={`Career health ${score} out of 100, ${confidence}% confidence`}>
       <div className="relative grid h-28 w-28 shrink-0 place-items-center">
         <svg className="absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 120 120" aria-hidden="true">
-          <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" strokeWidth="9" className="text-success/15" />
-          <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" strokeWidth="9" strokeLinecap="round" pathLength="100" strokeDasharray={`${score} 100`} className="text-success" />
+          <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" strokeWidth="9" className="text-surface-raised" />
+          <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" strokeWidth="9" strokeLinecap="round" pathLength="100" strokeDasharray={`${score} 100`} className={ringTone} />
         </svg>
         <div className="relative">
-          <span className="block text-3xl font-semibold tabular-nums">{score}</span>
+          <span className={`block text-3xl font-semibold tabular-nums ${scoreTone(score)}`}>{score}</span>
           <span className="block text-xs text-subtle">of 100</span>
         </div>
       </div>
@@ -474,11 +482,16 @@ function CareerScore({ score, confidence }: { score: number; confidence: number 
   );
 }
 
-function EvidenceSummary({ label, value }: { label: string; value: string }) {
+function EvidenceLedgerItem({ icon, label, value, score }: { icon: ReactNode; label: string; value: string; score?: number }) {
   return (
-    <div className="min-w-0">
-      <dt className="text-subtle">{label}</dt>
-      <dd className="mt-0.5 truncate font-medium text-foreground">{value}</dd>
+    <div className="min-w-0 bg-surface-elevated px-5 py-4 sm:px-6">
+      <div className="flex items-center gap-2 text-subtle">
+        <span className="text-brand-light" aria-hidden="true">{icon}</span>
+        <dt className="text-xs">{label}</dt>
+        {score != null && <span className={`ml-auto text-xs tabular-nums ${scoreTone(score)}`}>{score}%</span>}
+      </div>
+      <dd className="mt-2 truncate text-sm font-medium text-foreground">{value}</dd>
+      {score != null && <Progress className="mt-2" value={score} ariaLabel={`${label} evidence coverage ${score}%`} />}
     </div>
   );
 }
@@ -486,57 +499,78 @@ function EvidenceSummary({ label, value }: { label: string; value: string }) {
 function NextAction({ item }: { item: CareerRecommendation | null }) {
   if (!item) {
     return (
-      <EmptyState
-        icon={<CheckCircle2 className="h-5 w-5 text-success" />}
-        title="Your current evidence is on track"
-        description="No unresolved recommendation is waiting. Refresh the profile when your Resume or connected evidence changes."
-      />
+      <section className="flex h-full flex-col justify-center" aria-labelledby="next-action-heading" data-testid="career-next-action">
+        <span className="flex h-10 w-10 items-center justify-center rounded-md bg-success/10 text-success-light" aria-hidden="true"><CheckCircle2 className="h-5 w-5" /></span>
+        <h3 id="next-action-heading" className="mt-4 text-lg font-semibold">Your current evidence is on track</h3>
+        <p className="mt-2 text-sm leading-6 text-muted">No unresolved recommendation is waiting. Refresh the profile when your Resume or connected evidence changes.</p>
+      </section>
     );
   }
 
-  const content = (
-    <>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-md border border-brand/20 bg-brand/10 text-brand-light" aria-hidden="true">
-            <Target className="h-4 w-4" />
-          </span>
-          <p className="font-mono text-xs font-medium text-brand-light">Next best action</p>
-          <span className="rounded-md border border-warning/20 bg-warning/10 px-2 py-1 text-xs font-medium text-warning-light">Potential +{item.impact}</span>
-        </div>
-        <h2 id="next-action-heading" className="mt-4 text-xl font-semibold text-balance sm:text-[22px]">{item.title}</h2>
-        <p className="mt-1.5 max-w-3xl text-sm leading-6 text-muted text-pretty">{item.why}</p>
-        <p className="mt-3 text-xs leading-5 text-subtle"><span className="font-medium text-foreground">Recommended work:</span> {item.action}</p>
-      </div>
-      <div className="flex w-full flex-col gap-3 sm:w-auto sm:min-w-44 sm:items-end">
-        <span className="inline-flex items-center gap-1.5 text-xs text-subtle"><Clock3 className="h-3.5 w-3.5" aria-hidden="true" />{item.effort}</span>
-        {item.href && <RecommendationAction item={item} label={item.href.startsWith("http") ? "Open resource" : "Open next step"} />}
-      </div>
-    </>
-  );
-
   return (
-    <Card as="section" className="flex flex-col gap-5 border-brand/20 bg-brand/5 p-5 sm:flex-row sm:items-center sm:p-6" aria-labelledby="next-action-heading" data-testid="career-next-action">
-      {content}
-    </Card>
+    <section className="flex h-full flex-col" aria-labelledby="next-action-heading" data-testid="career-next-action">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex h-9 w-9 items-center justify-center rounded-md bg-brand/10 text-brand-light" aria-hidden="true"><Target className="h-4 w-4" /></span>
+        <p className="text-xs font-medium text-brand-light">Today&apos;s mission</p>
+      </div>
+      <h3 id="next-action-heading" className="mt-5 text-xl font-semibold leading-7 text-balance">{item.title}</h3>
+      <p className="mt-2 text-sm leading-6 text-muted text-pretty">{item.why}</p>
+      {item.href && <div className="mt-5"><RecommendationAction item={item} label={item.href.startsWith("http") ? "Start mission" : "Continue mission"} /></div>}
+      <p className="mt-4 text-xs leading-5 text-subtle"><span className="font-medium text-foreground">Do next:</span> {item.action}</p>
+      <dl className="mt-5 grid grid-cols-2 gap-4 border-y border-ui py-4 text-xs">
+        <div>
+          <dt className="text-subtle">Estimated impact</dt>
+          <dd className="mt-1 font-medium text-warning-light">+{item.impact} readiness</dd>
+        </div>
+        <div>
+          <dt className="text-subtle">Estimated effort</dt>
+          <dd className="mt-1 flex items-center gap-1.5 font-medium text-foreground"><Clock3 className="h-3.5 w-3.5" aria-hidden="true" />{item.effort}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+function MissionDock({ targetRole, score, milestone, item }: { targetRole: string; score: number; milestone: string; item: CareerRecommendation | null }) {
+  return (
+    <div className="sticky top-16 z-20 -mx-2 mt-4 border-y border-ui bg-background/95 px-2 py-2" data-testid="career-mission-dock" aria-label="Mission progress">
+      <div className="flex min-h-11 items-center gap-3">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-brand/10 text-brand-light" aria-hidden="true"><Target className="h-4 w-4" /></span>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-foreground">{targetRole}</p>
+          <p className="truncate text-xs text-subtle sm:hidden">{milestone}</p>
+        </div>
+        <span className={`ml-auto shrink-0 text-sm font-semibold tabular-nums ${scoreTone(score)}`}>{score}/100</span>
+        <span className="hidden min-w-0 truncate border-l border-ui pl-3 text-xs text-muted sm:block">Next: {milestone}</span>
+        {item?.href && <RecommendationAction item={item} label="Continue" compact />}
+      </div>
+    </div>
+  );
+}
+
+function ReadinessGroup({ title, description, items }: { title: string; description: string; items: CareerMetric[] }) {
+  return (
+    <section aria-label={title}>
+      <h3 className="text-base font-semibold">{title}</h3>
+      <p className="mt-1 text-sm leading-6 text-muted">{description}</p>
+      <div className="mt-4 divide-y divide-ui border-y border-ui">
+        {items.map((item) => <ReadinessMetric key={item.id} item={item} />)}
+      </div>
+    </section>
   );
 }
 
 function ReadinessMetric({ item }: { item: CareerMetric }) {
   return (
-    <Card as="article" className="min-w-0 p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-medium text-muted">{item.label}</h3>
-          <p className={`mt-2 text-2xl font-semibold tabular-nums ${scoreTone(item.score)}`}>{item.score}</p>
-        </div>
-        <span className={`rounded-md px-2 py-1 text-xs font-medium ${item.status === "strong" ? "bg-success/10 text-success-light" : item.status === "developing" ? "bg-warning/10 text-warning-light" : "bg-danger/10 text-danger-light"}`}>
-          {scoreStatus(item)}
-        </span>
+    <article className="min-w-0 py-4">
+      <div className="flex items-center gap-3">
+        <h4 className="min-w-0 flex-1 text-sm font-medium text-foreground">{item.label}</h4>
+        <span className={`text-xs font-medium ${item.status === "strong" ? "text-success-light" : item.status === "developing" ? "text-warning-light" : "text-danger-light"}`}>{scoreStatus(item)}</span>
+        <span className={`w-8 text-right text-sm font-semibold tabular-nums ${scoreTone(item.score)}`}>{item.score}</span>
       </div>
-      <Progress className="mt-3" value={item.score} ariaLabel={`${item.label} ${item.score} out of 100`} />
-      <p className="mt-3 text-xs leading-5 text-subtle">{item.explanation}</p>
-    </Card>
+      <Progress className="mt-2.5" value={item.score} ariaLabel={`${item.label} ${item.score} out of 100`} />
+      <p className="mt-2 text-xs leading-5 text-subtle">{item.explanation}</p>
+    </article>
   );
 }
 
@@ -569,19 +603,21 @@ function PortfolioHealth({ portfolio }: { portfolio: NonNullable<CareerIntellige
   );
 }
 
-function SectionHeader({ id, title, description, aside, icon }: {
+function SectionHeader({ id, title, description, aside, icon, level = 2 }: {
   id: string;
   title: string;
   description?: string;
   aside?: ReactNode;
   icon?: ReactNode;
+  level?: 2 | 3;
 }) {
+  const Heading = level === 3 ? "h3" : "h2";
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           {icon && <span aria-hidden="true">{icon}</span>}
-          <h2 id={id} className="text-lg font-semibold text-balance">{title}</h2>
+          <Heading id={id} className={`${level === 3 ? "text-base" : "text-lg"} font-semibold text-balance`}>{title}</Heading>
         </div>
         {description && <p className="mt-1 max-w-3xl text-sm leading-6 text-muted text-pretty">{description}</p>}
       </div>
@@ -626,17 +662,24 @@ function InsightIcon({ tone }: { tone: CareerIntelligenceReport["insights"][numb
 
 function RecommendationRow({ item }: { item: CareerRecommendation }) {
   return (
-    <article className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start">
-      <RecommendationIcon kind={item.kind} />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold">{item.title}</h3>
-          <span className="text-xs font-medium text-warning-light">Potential +{item.impact}</span>
+    <article className="py-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+        <RecommendationIcon kind={item.kind} />
+        <div className="min-w-0 flex-1">
+          <h4 className="text-sm font-semibold">{item.title}</h4>
+          <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            <div className="flex gap-1"><dt className="text-subtle">Priority</dt><dd className="font-medium text-foreground">{recommendationPriority(item.priority)}</dd></div>
+            <div className="flex gap-1"><dt className="text-subtle">Impact</dt><dd className="font-medium text-warning-light">+{item.impact}</dd></div>
+            <div className="flex gap-1"><dt className="text-subtle">Time</dt><dd className="font-medium text-foreground">{item.effort}</dd></div>
+          </dl>
         </div>
-        <p className="mt-1 text-xs leading-5 text-muted">{item.why}</p>
-        <p className="mt-2 text-xs text-subtle">{item.effort}</p>
+        {item.href && <RecommendationAction item={item} label="Open" compact />}
       </div>
-      {item.href && <RecommendationAction item={item} label="Open" compact />}
+      <details className="mt-2 sm:ml-11">
+        <summary className="inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 sm:min-h-8">Why this matters</summary>
+        <p className="mt-1 text-xs leading-5 text-muted">{item.why}</p>
+        <p className="mt-2 text-xs leading-5 text-subtle"><span className="font-medium text-foreground">Suggested action:</span> {item.action}</p>
+      </details>
     </article>
   );
 }
@@ -668,6 +711,12 @@ function RecommendationIcon({ kind }: { kind: CareerRecommendation["kind"] }) {
             ? <Globe2 className={className} />
             : <Sparkles className={className} />;
   return <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light" aria-hidden="true">{icon}</span>;
+}
+
+function recommendationPriority(priority: number): string {
+  if (priority >= 75) return "High";
+  if (priority >= 50) return "Medium";
+  return "Low";
 }
 
 function PortfolioMetric({ label, value, plain = false }: { label: string; value: number; plain?: boolean }) {

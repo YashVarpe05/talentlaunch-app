@@ -3,6 +3,7 @@ import { Fragment, type ReactNode } from "react";
 import { Download, ExternalLink, FileCheck2, RefreshCw } from "lucide-react";
 import { AdminCharts } from "@/components/admin/admin-charts";
 import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
+import { Select } from "@/components/ui/form";
 import { getCurrentAdmin } from "@/lib/admin";
 import {
   getPaymentOperationsData,
@@ -327,8 +328,6 @@ function Distribution({ title, rows, detail }: { title: string; rows: { label: s
   const max = Math.max(...rows.map((row) => row.value), 1);
   return <div className="rounded-lg border border-white/10 bg-white/[0.02] p-5"><div className="flex items-center justify-between gap-3"><h3 className="text-sm font-semibold">{title}</h3><span className="text-[11px] text-foreground/40">{detail}</span></div><div className="mt-4 space-y-3">{rows.map((row) => <div key={row.label}><div className="flex justify-between text-xs"><span>{row.label}</span><span className="text-foreground/50">{row.value.toLocaleString("en-IN")}</span></div><div className="mt-1 h-2 overflow-hidden rounded-full bg-white/10"><div className={`h-full ${row.color}`} style={{ width: `${Math.max(row.value ? 4 : 0, row.value / max * 100)}%` }} /></div></div>)}</div></div>;
 }
-
-function Select({ name, defaultValue, children }: { name: string; defaultValue: string; children: ReactNode }) { return <select name={name} defaultValue={defaultValue} className="field">{children}</select>; }
 
 function StatusBadge({ payment }: { payment: AdminPaymentRow }) {
   const styles = { successful: "border-emerald-400/25 bg-emerald-400/10 text-emerald-300", pending: "border-amber-400/25 bg-amber-400/10 text-amber-200", failed: "border-rose-400/25 bg-rose-400/10 text-rose-300", cancelled: "border-orange-400/25 bg-orange-400/10 text-orange-200", refunded: "border-sky-400/25 bg-sky-400/10 text-sky-300" }[payment.lifecycleStatus];

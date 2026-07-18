@@ -2019,7 +2019,7 @@ function BuilderJourneyBanner({ context, recommendation, state, measuredBeforeSc
       {progress && <div className="mb-3 grid gap-2 border-b border-brand/15 pb-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" data-testid="tailoring-review-progress">
         <div>
           <div className="flex items-center justify-between gap-3 text-[10px]"><span className="font-medium text-foreground">Career progress: {progress.reviewed} of {progress.total} decisions</span><span className="text-muted">{progress.remaining ? `${progress.remaining} remaining` : "Review complete"}</span></div>
-          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-control" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.reviewed} aria-label="Tailoring recommendations reviewed"><span className="block h-full rounded-full bg-brand transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${progressPercent}%` }} /></div>
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-control" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.reviewed} aria-label="Tailoring recommendations reviewed"><span className="block h-full w-full origin-left rounded-full bg-brand transition-transform duration-300 motion-reduce:transition-none" style={{ transform: `scaleX(${progressPercent / 100})` }} /></div>
         </div>
         <div className="flex gap-4 text-[10px] text-muted"><span><strong className="block text-xs text-success-light">{progress.accepted}</strong>Accepted</span><span><strong className="block text-xs text-foreground">{progress.remainingMinutes} min</strong>Work remaining</span><span aria-live="polite"><strong key={measuredCurrent ?? "unknown"} className="journey-score-pop block text-xs text-foreground">{measuredCurrent == null ? "--" : `${measuredCurrent}%`}</strong>Measured Job Fit</span></div>
       </div>}
@@ -2344,7 +2344,7 @@ function BuilderReviewPanel({ analysis, improvementPlan, state, error, targetRol
           <span className={`shrink-0 text-xs font-semibold ${scorePath.targetReached ? "text-success-light" : "text-brand-light"}`}>{scorePath.targetReached ? "Target met" : `${scorePath.gap ?? "--"} pts left`}</span>
         </div>
         <div className="relative mt-3 h-2 overflow-hidden rounded bg-white/8" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={score == null ? undefined : Math.round(score)} aria-valuetext={score == null ? "Quality score unavailable" : `Quality score ${Math.round(score)} out of 100; target 90`}>
-          <span className="block h-full rounded bg-brand transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${Math.max(0, Math.min(100, score ?? 0))}%` }} />
+          <span className="block h-full w-full origin-left rounded bg-brand transition-transform duration-300 motion-reduce:transition-none" style={{ transform: `scaleX(${Math.max(0, Math.min(100, score ?? 0)) / 100})` }} />
           <span className="absolute inset-y-0 left-[90%] w-px bg-white" aria-hidden="true" />
         </div>
         {scorePath.projectedScore != null && !scorePath.targetReached && <p className="mt-2 text-[10px] leading-4 text-muted">Current recommendations indicate a possible score near {scorePath.projectedScore}. Impacts can overlap, so re-analyze after every accepted change.</p>}
@@ -2366,7 +2366,7 @@ function BuilderReviewPanel({ analysis, improvementPlan, state, error, targetRol
         {analysis.categoryScores.map((category) => (
           <div key={category.categoryId}>
             <div className="flex items-center justify-between gap-3 text-[11px]"><span className="truncate text-muted">{category.name}</span><span className="shrink-0 tabular-nums">{category.score == null ? "N/A" : Math.round(category.score)}</span></div>
-            <div className="mt-1 h-1.5 overflow-hidden rounded bg-white/8"><span className="block h-full rounded bg-brand transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${Math.max(0, Math.min(100, category.score ?? 0))}%` }} /></div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded bg-control"><span className="block h-full w-full origin-left rounded bg-brand transition-transform duration-300 motion-reduce:transition-none" style={{ transform: `scaleX(${Math.max(0, Math.min(100, category.score ?? 0)) / 100})` }} /></div>
           </div>
         ))}
       </div>

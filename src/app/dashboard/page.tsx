@@ -2,18 +2,19 @@ import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import {
   ArrowRight,
+  BriefcaseBusiness,
   CalendarCheck2,
   CheckCircle2,
   CircleDashed,
   Code2,
   Contact,
   FileCheck2,
+  Network,
   Target,
   TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
 import { buttonStyles } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Alert, Progress } from "@/components/ui/feedback";
 import { Page, PageHeader } from "@/components/ui/page";
 import {
@@ -52,80 +53,127 @@ export default async function DashboardOverview() {
     ? `${activeSources} active, ${unavailableSources} temporarily unavailable`
     : `${activeSources} of 3 sources active`;
   const hasUnavailableSignals = unavailableSources > 0 || !state.resume.scoreAvailable;
+  const evidenceCoverage = Math.round((activeSources / 3) * 100);
+  const strongestSignal = getStrongestSignal(state);
+  const progressItems = buildProgressItems(state);
+  const evidenceSources: DashboardEvidenceSource[] = [
+    {
+      id: "resume",
+      href: "/dashboard/checker",
+      icon: FileCheck2,
+      title: "Resume",
+      status: !state.resume.available
+        ? "Unavailable"
+        : state.resume.ready
+          ? `Base Resume v${state.resume.version ?? 1}`
+          : "Foundation needed",
+      tone: !state.resume.available ? "warning" : state.resume.ready ? "success" : "brand",
+      value: sourceScoreValue(state.resume.score, state.resume.available && state.resume.scoreAvailable),
+      detail: state.resume.updatedAt ? `Updated ${formatDate(state.resume.updatedAt)}` : "Primary career record",
+      destination: "Open Resume",
+    },
+    {
+      id: "linkedin",
+      href: "/dashboard/linkedin",
+      icon: Contact,
+      title: "LinkedIn",
+      status: !state.linkedin.available ? "Unavailable" : state.linkedin.ready ? "Analysis ready" : "Not analyzed",
+      tone: !state.linkedin.available ? "warning" : state.linkedin.ready ? "success" : "brand",
+      value: sourceScoreValue(state.linkedin.score, state.linkedin.available),
+      detail: state.linkedin.ready ? "Recruiter positioning ready" : "Professional story",
+      destination: "Open LinkedIn",
+    },
+    {
+      id: "github",
+      href: "/dashboard/github",
+      icon: Code2,
+      title: "GitHub",
+      status: !state.github.available ? "Unavailable" : state.github.connected ? "Evidence connected" : "Optional source",
+      tone: !state.github.available ? "warning" : state.github.connected ? "success" : "neutral",
+      value: sourceScoreValue(state.github.score, state.github.available),
+      detail: state.github.connected ? "Technical proof connected" : "Project evidence",
+      destination: "Open GitHub",
+    },
+    {
+      id: "applications",
+      href: "/dashboard/applications",
+      icon: BriefcaseBusiness,
+      title: "Applications",
+      status: "Workspace",
+      tone: "neutral",
+      value: "Role context",
+      detail: "Jobs, variants, and follow-ups",
+      destination: "Open Applications",
+    },
+  ];
 
   return (
-    <Page className="pb-12">
+    <Page className="pb-16">
       <PageHeader
-        title={`Welcome${firstName ? `, ${firstName}` : ""}.`}
-        description="Your strongest evidence and the single action most likely to improve recruiter confidence."
+        title="Career overview"
+        description={firstName
+          ? `${firstName}, keep one career mission in focus and move the evidence that matters now.`
+          : "Keep one career mission in focus and move the evidence that matters now."}
         actions={
-          <span className="inline-flex min-h-9 items-center gap-2 rounded-md border border-brand/20 bg-brand/8 px-3 text-xs" aria-label={`Current plan: ${planName}`}>
+          <span className="inline-flex min-h-9 items-center gap-2 rounded-md border border-ui bg-surface px-3 text-xs" aria-label={`Current plan: ${planName}`}>
             <span className="text-muted">Plan</span>
             <span className="font-medium text-brand-light">{planName}</span>
           </span>
         }
       />
 
-      <NextAction priority={primaryPriority} hasUnavailableSignals={hasUnavailableSignals} />
+      <section
+        className="mt-8 overflow-hidden border-y border-ui bg-surface/35 xl:grid xl:grid-cols-[minmax(340px,0.82fr)_minmax(0,1.18fr)]"
+        aria-label="Career Mission and next action"
+        data-testid="dashboard-mission-center"
+      >
+        <MissionSummary
+          activeSources={activeSources}
+          coverage={evidenceCoverage}
+          sourceProgressLabel={sourceProgressLabel}
+          strongestSignal={strongestSignal}
+          primaryPriority={primaryPriority}
+          hasUnavailableSignals={hasUnavailableSignals}
+          coreProfileReady={state.resume.ready && state.linkedin.ready}
+        />
+        <NextAction
+          priority={primaryPriority}
+          hasUnavailableSignals={hasUnavailableSignals}
+          currentScore={getPriorityScore(primaryPriority, state)}
+        />
+      </section>
 
       <section className="mt-10" aria-labelledby="evidence-title">
-        <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(240px,300px)] md:items-end">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 id="evidence-title" className="text-xl font-semibold text-balance">Career evidence</h2>
             <p className="mt-1 max-w-2xl text-sm leading-6 text-muted text-pretty">
-              Resume and LinkedIn establish your story. GitHub is optional technical proof, not a requirement.
+              Resume, LinkedIn, and GitHub support your profile. Applications add the role context that turns evidence into action.
             </p>
           </div>
-          <Progress value={activeSources} max={3} label={sourceProgressLabel} className="w-full" />
+          <span className="inline-flex min-h-8 w-fit items-center gap-2 rounded-md border border-ui bg-surface px-2.5 text-xs text-muted">
+            <Network className="h-3.5 w-3.5 text-brand-light" aria-hidden="true" />
+            One profile, four workspaces
+          </span>
         </div>
 
-        <div className="mt-5 grid gap-3 md:grid-cols-3">
-          <ProfileSignal
-            href="/dashboard/checker"
-            icon={FileCheck2}
-            title="Resume"
-            available={state.resume.available}
-            scoreAvailable={state.resume.scoreAvailable}
-            ready={state.resume.ready}
-            readyText={`Base Resume v${state.resume.version ?? 1}`}
-            pendingText="Foundation needed"
-            description={state.resume.ready
-              ? "Canonical source for reports, tailoring, applications, and career guidance."
-              : "Upload once to create the source used by every Resume workflow."}
-            score={state.resume.score}
-            detail={state.resume.updatedAt ? `Updated ${formatDate(state.resume.updatedAt)}` : null}
-            destination="Open Resume"
-          />
-          <ProfileSignal
-            href="/dashboard/linkedin"
-            icon={Contact}
-            title="LinkedIn"
-            available={state.linkedin.available}
-            scoreAvailable={state.linkedin.available}
-            ready={state.linkedin.ready}
-            readyText="Analysis ready"
-            pendingText="Not analyzed"
-            description="Positioning, recruiter search keywords, completeness, and consistency with your Resume."
-            score={state.linkedin.score}
-            destination="Open LinkedIn"
-          />
-          <ProfileSignal
-            href="/dashboard/github"
-            icon={Code2}
-            title="GitHub"
-            available={state.github.available}
-            scoreAvailable={state.github.available}
-            ready={state.github.connected}
-            readyText="Evidence connected"
-            pendingText="Optional source"
-            description="Inspectable projects, documentation quality, technical depth, and proof behind skills."
-            score={state.github.score}
-            destination="Open GitHub"
-          />
+        <div
+          className="mt-5 overflow-hidden rounded-lg border border-ui bg-surface/25"
+          data-testid="dashboard-evidence-ledger"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ui bg-surface-raised/45 px-4 py-3 sm:px-5">
+            <span className="text-xs font-medium text-foreground">Unified evidence coverage</span>
+            <Progress value={activeSources} max={3} label={sourceProgressLabel} className="w-full sm:w-72" />
+          </div>
+          <div className="grid gap-px bg-ui md:grid-cols-2 xl:grid-cols-4">
+            {evidenceSources.map((source) => <EvidenceSource key={source.id} source={source} />)}
+          </div>
         </div>
       </section>
 
-      <section className="mt-10 grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start" aria-labelledby="follow-up-title">
+      <RecentProgress items={progressItems} />
+
+      <section className="mt-10 grid gap-8 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start" aria-labelledby="follow-up-title">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <CircleDashed className="h-4 w-4 text-info" aria-hidden="true" />
@@ -134,9 +182,9 @@ export default async function DashboardOverview() {
           <p className="mt-1 text-sm text-muted">A short queue that refreshes as your saved evidence changes.</p>
 
           {followUps.length > 0 ? (
-            <ol className="mt-4 divide-y divide-ui overflow-hidden rounded-lg border border-ui bg-surface/40">
+            <ol className="mt-4 divide-y divide-ui border-y border-ui">
               {followUps.map((item, index) => (
-                <li key={item.id} className="grid gap-3 px-4 py-4 transition-colors duration-150 hover:bg-surface-elevated/55 motion-reduce:transition-none sm:grid-cols-[32px_minmax(0,1fr)_auto] sm:items-center sm:px-5 sm:py-5">
+                <li key={item.id} className="grid gap-3 py-5 transition-colors duration-150 hover:bg-surface-elevated/35 motion-reduce:transition-none sm:grid-cols-[32px_minmax(0,1fr)_auto] sm:items-center sm:px-4">
                   <span className="flex h-8 w-8 items-center justify-center rounded-md border border-ui bg-surface-raised text-xs font-semibold tabular-nums text-brand-light" aria-hidden="true">
                     {String(index + 2).padStart(2, "0")}
                   </span>
@@ -159,7 +207,7 @@ export default async function DashboardOverview() {
               ))}
             </ol>
           ) : (
-            <div className="mt-4 flex items-start gap-3 rounded-lg border border-ui bg-surface/40 p-5" role="status">
+            <div className="mt-4 flex items-start gap-3 border-y border-ui py-5" role="status">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" aria-hidden="true" />
               <div>
                 <h3 className="font-semibold">No additional actions queued</h3>
@@ -179,7 +227,81 @@ export default async function DashboardOverview() {
   );
 }
 
-function NextAction({ priority, hasUnavailableSignals }: { priority: CareerPriority | null; hasUnavailableSignals: boolean }) {
+type StrongestSignal = { label: string; score: number } | null;
+
+function MissionSummary({ activeSources, coverage, sourceProgressLabel, strongestSignal, primaryPriority, hasUnavailableSignals, coreProfileReady }: {
+  activeSources: number;
+  coverage: number;
+  sourceProgressLabel: string;
+  strongestSignal: StrongestSignal;
+  primaryPriority: CareerPriority | null;
+  hasUnavailableSignals: boolean;
+  coreProfileReady: boolean;
+}) {
+  const status = hasUnavailableSignals
+    ? "Some signals need a refresh"
+    : coreProfileReady
+      ? "Core profile active"
+      : activeSources > 0
+        ? "Profile in progress"
+        : "Foundation not started";
+
+  return (
+    <section className="p-5 sm:p-6 lg:p-7" aria-labelledby="career-mission-title" data-testid="dashboard-career-health">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2">
+          <Target className="h-4 w-4 text-brand-light" aria-hidden="true" />
+          <h2 id="career-mission-title" className="text-sm font-semibold">Career Mission</h2>
+        </div>
+        <Link href="/dashboard/career" className="group inline-flex min-h-11 items-center gap-1.5 text-xs font-medium text-brand-light transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/45 motion-reduce:transition-none">
+          Open Career Mission<ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
+        </Link>
+      </div>
+
+      <div className="mt-5 flex items-center gap-5">
+        <CoverageDial value={coverage} />
+        <div className="min-w-0">
+          <p className="text-lg font-semibold text-balance">{status}</p>
+          <p className="mt-1 text-sm leading-6 text-muted">{sourceProgressLabel}</p>
+          <p className="mt-2 text-xs leading-5 text-subtle">Open the mission for your full readiness score, roadmap, and evidence gaps.</p>
+        </div>
+      </div>
+
+      <dl className="mt-6 grid grid-cols-2 gap-5">
+        <div>
+          <dt className="text-[11px] text-subtle">Strongest signal</dt>
+          <dd className="mt-1 text-sm font-medium text-foreground">
+            {strongestSignal ? `${strongestSignal.label} - ${strongestSignal.score}/100` : "No score yet"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-[11px] text-subtle">Current focus</dt>
+          <dd className="mt-1 text-sm font-medium text-foreground">{getPriorityArea(primaryPriority)}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+function CoverageDial({ value }: { value: number }) {
+  return (
+    <span
+      className="relative grid h-20 w-20 shrink-0 place-items-center rounded-full"
+      style={{ background: `conic-gradient(var(--brand) ${value}%, var(--surface-raised) 0)` }}
+      role="img"
+      aria-label={`Evidence coverage ${value}%`}
+    >
+      <span className="absolute inset-[5px] rounded-full bg-surface" aria-hidden="true" />
+      <span className="relative text-lg font-semibold tabular-nums text-foreground">{value}%</span>
+    </span>
+  );
+}
+
+function NextAction({ priority, hasUnavailableSignals, currentScore }: {
+  priority: CareerPriority | null;
+  hasUnavailableSignals: boolean;
+  currentScore: number | null;
+}) {
   const blocked = priority == null && hasUnavailableSignals;
   const complete = priority == null && !blocked;
   const Icon = blocked ? TriangleAlert : complete ? CheckCircle2 : Target;
@@ -196,86 +318,166 @@ function NextAction({ priority, hasUnavailableSignals }: { priority: CareerPrior
       : "border-brand/30 bg-brand/10 text-brand-light";
 
   return (
-    <section className="mt-8 grid gap-5 overflow-hidden rounded-lg border border-brand/20 bg-surface-elevated px-5 py-5 shadow-[inset_0_1px_0_rgb(255_255_255_/_0.03)] sm:px-6 sm:py-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center" aria-labelledby="next-action-title">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className={`inline-flex h-7 w-7 items-center justify-center rounded-md border ${tone}`}>
-            <Icon className="h-4 w-4" aria-hidden="true" />
+    <section
+      className="border-t border-ui bg-surface-elevated/65 p-5 sm:p-6 lg:p-7 xl:border-l xl:border-t-0"
+      aria-labelledby="next-action-title"
+      data-testid="dashboard-next-action"
+    >
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <span className={`inline-flex h-10 w-10 items-center justify-center rounded-md border ${tone}`}>
+            <Icon className="h-5 w-5" aria-hidden="true" />
           </span>
-          <p className="font-mono text-[10px] font-medium uppercase text-brand-light">Next best action</p>
-          <span className={`rounded-md border px-2 py-1 text-xs font-medium ${blocked || priority?.impact === "High" ? "border-warning/20 bg-warning/8 text-warning-light" : complete ? "border-success/20 bg-success/8 text-success-light" : "border-ui bg-surface-raised text-muted"}`}>
-            {blocked ? "Refresh needed" : priority ? `${priority.impact} impact` : "On track"}
-          </span>
+          <div>
+            <p className="font-mono text-[10px] font-medium uppercase text-brand-light">Next best action</p>
+            <p className="mt-0.5 text-xs text-muted">One focused move, based on saved evidence</p>
+          </div>
         </div>
-        <h2 id="next-action-title" className="mt-4 text-xl font-semibold text-balance sm:text-[22px]">{title}</h2>
+        <span className={`inline-flex min-h-7 items-center whitespace-nowrap rounded-md border px-2 text-xs font-medium ${blocked || priority?.impact === "High" ? "border-warning/20 bg-warning/8 text-warning-light" : complete ? "border-success/20 bg-success/8 text-success-light" : "border-ui bg-surface-raised text-muted"}`}>
+          {blocked ? "Refresh needed" : priority ? `${priority.impact} impact` : "On track"}
+        </span>
+      </div>
+
+      <div className="mt-5 min-w-0">
+        <h2 id="next-action-title" className="text-xl font-semibold text-balance sm:text-[22px]">{title}</h2>
         <p className="mt-1.5 max-w-3xl text-sm leading-6 text-muted text-pretty">{why}</p>
       </div>
-      <Link href={href} prefetch={!blocked} className={buttonStyles({ variant: blocked ? "secondary" : "primary", size: "lg", className: "group w-full sm:w-fit" })}>
-        {action}<ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
-      </Link>
+
+      <div className="mt-6 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+        <dl className="order-2 flex flex-wrap gap-x-8 gap-y-3 sm:order-1">
+          {currentScore != null && (
+            <div>
+              <dt className="text-[11px] text-subtle">Current score</dt>
+              <dd className="mt-1 text-sm font-semibold tabular-nums text-foreground">{currentScore}/100</dd>
+            </div>
+          )}
+          <div>
+            <dt className="text-[11px] text-subtle">Expected impact</dt>
+            <dd className="mt-1 text-sm font-semibold text-foreground">{blocked ? "Restore signals" : priority?.impact ?? "Maintain quality"}</dd>
+          </div>
+          <div>
+            <dt className="text-[11px] text-subtle">Focus</dt>
+            <dd className="mt-1 text-sm font-semibold text-foreground">{getPriorityArea(priority)}</dd>
+          </div>
+        </dl>
+        <Link href={href} prefetch={!blocked} className={buttonStyles({ variant: blocked ? "secondary" : "primary", size: "lg", className: "group order-1 w-fit shrink-0 sm:order-2" })}>
+          {action}<ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
+        </Link>
+      </div>
     </section>
   );
 }
 
-function ProfileSignal({ href, icon: Icon, title, available, scoreAvailable, ready, readyText, pendingText, description, score, detail, destination }: {
+type DashboardEvidenceSource = {
+  id: "resume" | "linkedin" | "github" | "applications";
   href: string;
   icon: LucideIcon;
   title: string;
-  available: boolean;
-  scoreAvailable: boolean;
-  ready: boolean;
-  readyText: string;
-  pendingText: string;
-  description: string;
-  score: number | null;
-  detail?: string | null;
+  status: string;
+  tone: "success" | "warning" | "brand" | "neutral";
+  value: string;
+  detail: string;
   destination: string;
-}) {
-  const StatusIcon = !available ? TriangleAlert : ready ? CheckCircle2 : CircleDashed;
-  const scoreStatus = describeScore(score);
-  const statusText = !available ? "Temporarily unavailable" : ready ? readyText : pendingText;
+};
+
+function EvidenceSource({ source }: { source: DashboardEvidenceSource }) {
+  const Icon = source.icon;
+  const tone = source.tone === "success"
+    ? "border-success/20 bg-success/8 text-success-light"
+    : source.tone === "warning"
+      ? "border-warning/20 bg-warning/8 text-warning-light"
+      : source.tone === "brand"
+        ? "border-brand/20 bg-brand/8 text-brand-light"
+        : "border-ui bg-surface-raised text-muted";
   return (
-    <Link href={href} className="group min-w-0 rounded-lg border border-ui bg-surface p-4 transition-[border-color,background-color,transform] duration-150 hover:-translate-y-0.5 hover:border-ui-strong hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/45 motion-reduce:transform-none motion-reduce:transition-none sm:p-5" aria-label={`${destination}. ${statusText}.`}>
-      <article className="flex h-full flex-col">
-        <div className="flex items-start justify-between gap-4 md:flex-col md:gap-3 xl:flex-row xl:gap-4">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light" aria-hidden="true"><Icon className="h-4.5 w-4.5" /></span>
-            <h3 className="font-semibold">{title}</h3>
+    <Link
+      href={source.href}
+      className="group min-w-0 bg-surface/85 p-4 transition-colors duration-150 hover:bg-surface-elevated focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/45 motion-reduce:transition-none sm:p-5"
+      aria-label={`${source.destination}. ${source.status}. ${source.value}.`}
+    >
+      <article className="flex h-full min-h-28 flex-col">
+        <div className="flex items-start gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light" aria-hidden="true"><Icon className="h-4.5 w-4.5" /></span>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-semibold">{source.title}</h3>
+            <p className="mt-1 truncate text-xs text-subtle">{source.detail}</p>
           </div>
-          <span className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 text-xs md:w-fit ${!available ? "border-warning/20 bg-warning/8 text-warning-light" : ready ? "border-success/20 bg-success/8 text-success-light" : "border-ui bg-surface-raised text-muted"}`}>
-            <StatusIcon className="h-3.5 w-3.5" aria-hidden="true" />
-            {statusText}
-          </span>
+          <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-subtle transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-brand-light motion-reduce:transition-none" aria-hidden="true" />
         </div>
-        <p className="mt-4 text-sm leading-6 text-muted text-pretty md:min-h-[72px] xl:min-h-12">{description}</p>
-        <div className="mt-auto flex min-h-14 flex-wrap items-end justify-between gap-3 border-t border-ui pt-4 text-xs text-muted">
-          <div>
-            <span className="block text-[11px] text-subtle">Profile score</span>
-          {!available
-            ? <span className="mt-1 block font-medium text-warning-light">Source status unavailable</span>
-            : !scoreAvailable
-              ? <span className="mt-1 block font-medium text-muted">Score temporarily unavailable</span>
-              : score != null
-                ? <span className="mt-1 block"><strong className={`text-lg font-semibold tabular-nums ${scoreStatus.className}`}>{score}</strong><span className="text-subtle">/100</span> <span className="ml-1">{scoreStatus.label}</span></span>
-                : <span className="mt-1 block font-medium text-muted">Not scored yet</span>}
-            {detail && <span className="mt-1 block text-subtle">{detail}</span>}
-          </div>
-          <span className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-brand-light transition-colors group-hover:text-foreground">
-            {destination}<ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
-          </span>
+        <div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-4">
+          <span className="text-sm font-semibold tabular-nums text-foreground">{source.value}</span>
+          <span className={`inline-flex min-h-7 items-center rounded-md border px-2 text-xs ${tone}`}>{source.status}</span>
         </div>
       </article>
     </Link>
   );
 }
 
+type DashboardProgressItem = {
+  id: "resume" | "linkedin" | "github";
+  title: string;
+  detail: string;
+  status: "complete" | "next" | "optional" | "warning";
+  icon: LucideIcon;
+};
+
+function RecentProgress({ items }: { items: DashboardProgressItem[] }) {
+  return (
+    <section className="mt-10" aria-labelledby="recent-progress-title" data-testid="dashboard-recent-progress">
+      <div>
+        <h2 id="recent-progress-title" className="text-lg font-semibold">Mission progress</h2>
+        <p className="mt-1 text-sm text-muted">A compact view of what is ready, what needs attention, and what remains optional.</p>
+      </div>
+      <div className="relative mt-5">
+        <span className="absolute left-[16.666%] right-[16.666%] top-4 hidden h-px bg-ui md:block" aria-hidden="true" />
+        <ol className="relative grid gap-5 md:grid-cols-3">
+          {items.map((item) => {
+            const Icon = item.icon;
+            const tone = item.status === "complete"
+              ? "border-success/25 bg-success/10 text-success-light"
+              : item.status === "warning"
+                ? "border-warning/25 bg-warning/10 text-warning-light"
+                : item.status === "next"
+                  ? "border-brand/25 bg-brand/10 text-brand-light"
+                  : "border-ui bg-surface-raised text-muted";
+            const statusLabel = item.status === "complete"
+              ? "Complete"
+              : item.status === "warning"
+                ? "Unavailable"
+                : item.status === "next"
+                  ? "Next"
+                  : "Optional";
+
+            return (
+              <li key={item.id} className="flex gap-3 md:block md:pr-5">
+                <span className={`relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border ${tone}`} aria-hidden="true">
+                  <Icon className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0 md:mt-3">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <h3 className="text-sm font-semibold">{item.title}</h3>
+                    <span className="text-[11px] text-subtle">{statusLabel}</span>
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-muted">{item.detail}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </section>
+  );
+}
+
 function GuidanceCard() {
   return (
-    <Card as="aside" className="h-fit p-5 sm:p-6" aria-labelledby="guidance-title">
-      <div className="sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end sm:gap-6 xl:block">
+    <aside className="h-fit border-y border-ui bg-surface/25 py-5 sm:px-5 xl:px-0" aria-labelledby="guidance-title" data-testid="dashboard-guidance">
+      <div className="sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end sm:gap-6 xl:block xl:px-5">
         <div>
-          <span className="flex h-10 w-10 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light"><CalendarCheck2 className="h-5 w-5" aria-hidden="true" /></span>
-          <h2 id="guidance-title" className="mt-4 text-lg font-semibold text-balance">Need a human review?</h2>
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light"><CalendarCheck2 className="h-4.5 w-4.5" aria-hidden="true" /></span>
+            <h2 id="guidance-title" className="text-base font-semibold text-balance">Need a human review?</h2>
+          </div>
           <p className="mt-2 text-sm leading-6 text-muted text-pretty">
             Book a focused 1:1 for Resume, LinkedIn, GitHub, career direction, and a practical learning roadmap.
           </p>
@@ -290,8 +492,8 @@ function GuidanceCard() {
           </Link>
         </div>
       </div>
-      <p className="mt-4 border-t border-ui pt-4 text-xs leading-5 text-subtle">Focused guidance and an action plan. No placement guarantees.</p>
-    </Card>
+      <p className="mt-4 border-t border-ui pt-4 text-xs leading-5 text-subtle xl:px-5">Focused guidance and an action plan. No placement guarantees.</p>
+    </aside>
   );
 }
 
@@ -299,8 +501,10 @@ function OverviewUnavailable({ firstName, planName }: { firstName: string | null
   return (
     <Page className="pb-12">
       <PageHeader
-        title={`Welcome${firstName ? `, ${firstName}` : ""}.`}
-        description="Your career evidence and next recommended action will appear here."
+        title="Career overview"
+        description={firstName
+          ? `${firstName}, your career evidence and next recommended action will appear here.`
+          : "Your career evidence and next recommended action will appear here."}
         actions={
           <span className="inline-flex min-h-9 items-center gap-2 rounded-md border border-brand/20 bg-brand/8 px-3 text-xs" aria-label={`Current plan: ${planName}`}>
             <span className="text-muted">Plan</span>
@@ -327,11 +531,62 @@ async function loadCareerLaunchState(userId: string): Promise<CareerLaunchState 
   }
 }
 
-function describeScore(score: number | null): { label: string; className: string } {
-  if (score == null) return { label: "Not scored", className: "text-muted" };
-  if (score >= 80) return { label: "Strong", className: "text-success-light" };
-  if (score >= 60) return { label: "Improving", className: "text-warning-light" };
-  return { label: "Needs attention", className: "text-danger-light" };
+function sourceScoreValue(score: number | null, available: boolean): string {
+  if (!available) return "Score unavailable";
+  if (score == null) return "Not scored yet";
+  const label = score >= 80 ? "Strong" : score >= 60 ? "Improving" : "Needs attention";
+  return `${score}/100 ${label}`;
+}
+
+function getStrongestSignal(state: CareerLaunchState): StrongestSignal {
+  const candidates = [
+    state.resume.available && state.resume.scoreAvailable && state.resume.score != null
+      ? { label: "Resume", score: state.resume.score }
+      : null,
+    state.linkedin.available && state.linkedin.score != null
+      ? { label: "LinkedIn", score: state.linkedin.score }
+      : null,
+    state.github.available && state.github.score != null
+      ? { label: "GitHub", score: state.github.score }
+      : null,
+  ].filter((item): item is Exclude<StrongestSignal, null> => item != null);
+
+  return candidates.sort((a, b) => b.score - a.score)[0] ?? null;
+}
+
+function getPriorityScore(priority: CareerPriority | null, state: CareerLaunchState): number | null {
+  if (!priority) return null;
+  if (priority.id.startsWith("resume_")) return state.resume.score;
+  if (priority.id.startsWith("linkedin_")) return state.linkedin.score;
+  if (priority.id.startsWith("github_")) return state.github.score;
+  return null;
+}
+
+function getPriorityArea(priority: CareerPriority | null): string {
+  if (!priority) return "Profile review";
+  if (priority.id.startsWith("resume_")) return "Resume readiness";
+  if (priority.id.startsWith("linkedin_")) return "LinkedIn positioning";
+  return "GitHub evidence";
+}
+
+function buildProgressItems(state: CareerLaunchState): DashboardProgressItem[] {
+  return [
+    !state.resume.available
+      ? { id: "resume", title: "Resume status unavailable", detail: "Your saved Resume has not been changed.", status: "warning", icon: FileCheck2 }
+      : state.resume.ready
+        ? { id: "resume", title: "Base Resume ready", detail: state.resume.updatedAt ? `Updated ${formatDate(state.resume.updatedAt)}` : "Available for analysis and tailoring.", status: "complete", icon: FileCheck2 }
+        : { id: "resume", title: "Create your Base Resume", detail: "Start the career profile used across TalentLaunch.", status: "next", icon: FileCheck2 },
+    !state.linkedin.available
+      ? { id: "linkedin", title: "LinkedIn status unavailable", detail: "Try the analysis again when the source recovers.", status: "warning", icon: Contact }
+      : state.linkedin.ready
+        ? { id: "linkedin", title: "LinkedIn analysis ready", detail: "Recruiter positioning is available for review.", status: "complete", icon: Contact }
+        : { id: "linkedin", title: "Analyze LinkedIn", detail: "Check public positioning against your Resume.", status: "next", icon: Contact },
+    !state.github.available
+      ? { id: "github", title: "GitHub status unavailable", detail: "This optional source can be reviewed later.", status: "warning", icon: Code2 }
+      : state.github.connected
+        ? { id: "github", title: "GitHub evidence connected", detail: "Project proof is contributing to your profile.", status: "complete", icon: Code2 }
+        : { id: "github", title: "GitHub remains optional", detail: "Connect it when technical proof supports your goals.", status: "optional", icon: Code2 },
+  ];
 }
 
 function formatDate(value: string): string {

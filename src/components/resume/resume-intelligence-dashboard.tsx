@@ -108,7 +108,7 @@ function ScoreBar({ label, score, detail, onClick }: { label: string; score: num
         <span className={`shrink-0 font-semibold tabular-nums ${scoreColor(score)}`}>{score == null ? "N/A" : score}</span>
       </div>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-raised" role="progressbar" aria-label={`${label} score`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={score ?? undefined} aria-valuetext={score == null ? "Score unavailable" : `${score} out of 100`}>
-        <span className={`report-progress block h-full rounded-full ${scoreBarColor(score)}`} style={{ width: `${score == null ? 0 : Math.max(2, Math.min(100, score))}%` }} />
+        <span className={`report-progress block h-full w-full rounded-full ${scoreBarColor(score)}`} style={{ transform: `scaleX(${(score == null ? 0 : Math.max(2, Math.min(100, score))) / 100})` }} />
       </div>
       {detail && <p className="mt-1.5 text-[10px] text-subtle">{detail}</p>}
     </Wrapper>

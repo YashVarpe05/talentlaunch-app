@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
+import { Select as SelectControl } from "@/components/ui/form";
 import { getCurrentAdmin } from "@/lib/admin";
 import {
   getAiAdminDashboard,
@@ -594,9 +595,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 function Select({ name, value, options }: { name: string; value: string; options: string[] }) {
   return (
-    <select name={name} defaultValue={value} className="field min-w-0">
+    <SelectControl name={name} defaultValue={value} className="min-w-0">
       {options.map((option) => <option key={option} value={option}>{option.replaceAll("_", " ")}</option>)}
-    </select>
+    </SelectControl>
   );
 }
 

@@ -72,7 +72,7 @@ export function ProfileSyncPanel({ initialState, unavailableReason }: { initialS
         <Button
           variant="secondary"
           size="sm"
-          className="h-10 w-full sm:h-8 sm:w-auto"
+          className="h-11 w-full sm:h-8 sm:w-auto"
           pending={busy === refreshUrl}
           pendingLabel="Refreshing sources"
           disabled={Boolean(busy)}
@@ -116,7 +116,7 @@ export function ProfileSyncPanel({ initialState, unavailableReason }: { initialS
                     key={filter}
                     onClick={() => setEvidenceFilter(filter)}
                     aria-pressed={evidenceFilter === filter}
-                    className={`min-h-10 shrink-0 rounded-md border px-3 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 motion-reduce:transition-none sm:min-h-8 ${evidenceFilter === filter ? "border-brand/45 bg-brand/10 text-brand-light" : "border-ui bg-surface text-muted hover:border-ui-strong hover:text-foreground"}`}
+                    className={`min-h-11 shrink-0 rounded-md border px-3 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 motion-reduce:transition-none sm:min-h-8 ${evidenceFilter === filter ? "border-brand/45 bg-brand/10 text-brand-light" : "border-ui bg-surface text-muted hover:border-ui-strong hover:text-foreground"}`}
                   >
                     {filterLabel(filter)}
                   </button>

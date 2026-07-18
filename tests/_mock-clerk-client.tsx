@@ -2,6 +2,11 @@
 
 import React from "react";
 
+function completeMockAuthentication() {
+  document.cookie = "mock_user=test_playwright_user; path=/";
+  window.location.href = "/dashboard";
+}
+
 export function ClerkProvider({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
@@ -15,26 +20,16 @@ export function useAuth() {
 }
 
 export function SignInButton() {
-  const handler = () => {
-    document.cookie = "mock_user=test_playwright_user; path=/";
-    window.location.href = "/dashboard";
-  };
-
   return (
-    <button onClick={handler} className="rounded-full px-4 py-2 text-foreground/70 hover:text-foreground">
+    <button onClick={completeMockAuthentication} className="min-h-11 rounded-lg px-4 text-sm font-medium text-muted hover:bg-surface-hover hover:text-foreground">
       Sign in
     </button>
   );
 }
 
 export function SignUpButton() {
-  const handler = () => {
-    document.cookie = "mock_user=test_playwright_user; path=/";
-    window.location.href = "/dashboard";
-  };
-
   return (
-    <button onClick={handler} className="rounded-full bg-brand px-6 py-3 font-medium text-white hover:bg-brand/90">
+    <button onClick={completeMockAuthentication} className="min-h-11 rounded-lg border border-brand/80 bg-brand px-5 text-sm font-medium text-white hover:bg-brand-strong">
       Create your account
     </button>
   );
@@ -48,10 +43,10 @@ export function UserButton() {
 
   return (
     <div className="flex items-center gap-3">
-      <span className="text-xs text-foreground/60 font-medium">Playwright Tester</span>
+      <span className="text-xs font-medium text-muted">Playwright Tester</span>
       <button
         onClick={handleSignOut}
-        className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-foreground/80 hover:bg-white/10 hover:text-white transition-colors"
+        className="min-h-9 rounded-lg border border-ui bg-surface-raised px-3 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground"
       >
         Sign out
       </button>
@@ -61,17 +56,38 @@ export function UserButton() {
 
 export function UserProfile() {
   return (
-    <div className="rounded-xl border border-white/10 bg-white/[0.01] p-6 text-sm">
-      <p className="font-semibold text-foreground/80">Mock Clerk Settings Control</p>
-      <p className="mt-1 text-foreground/50">Clerk self-service profile settings are stubbed out during integration testing.</p>
+    <div className="p-6 text-sm">
+      <p className="font-semibold text-foreground">Mock Clerk Settings Control</p>
+      <p className="mt-1 text-muted">Clerk self-service profile settings are stubbed out during integration testing.</p>
+    </div>
+  );
+}
+
+function MockAuthCard({ mode }: { mode: "sign-in" | "sign-up" }) {
+  const signingIn = mode === "sign-in";
+  return (
+    <div className="w-full rounded-lg border border-ui bg-surface p-6" data-testid="clerk-auth-mock">
+      <h1 className="font-brand text-xl font-semibold text-foreground">
+        {signingIn ? "Welcome back" : "Create your account"}
+      </h1>
+      <p className="mt-2 text-sm leading-6 text-muted">
+        {signingIn ? "Sign in to continue to Talent Launch." : "Create an account to start your Talent Launch workspace."}
+      </p>
+      <button
+        onClick={completeMockAuthentication}
+        className="mt-6 min-h-11 w-full rounded-lg border border-brand/80 bg-brand px-5 text-sm font-medium text-white transition-colors hover:bg-brand-strong focus-visible:ring-2 focus-visible:ring-brand/55"
+      >
+        {signingIn ? "Sign in" : "Create your account"}
+      </button>
+      <p className="mt-4 text-center text-xs text-subtle">Secure authentication control</p>
     </div>
   );
 }
 
 export function SignIn() {
-  return <SignInButton />;
+  return <MockAuthCard mode="sign-in" />;
 }
 
 export function SignUp() {
-  return <SignUpButton />;
+  return <MockAuthCard mode="sign-up" />;
 }

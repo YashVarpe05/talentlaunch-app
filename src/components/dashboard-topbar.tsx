@@ -36,7 +36,7 @@ export function DashboardTopbar({
 }) {
   const pathname = usePathname();
   const active = findActiveNavItem(pathname, items);
-  const iconButton = "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-transparent text-muted transition-[background-color,border-color,color] duration-150 hover:border-ui hover:bg-surface-hover hover:text-foreground active:bg-surface-raised";
+  const iconButton = "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-transparent text-muted transition-[background-color,border-color,color] duration-150 hover:border-ui hover:bg-surface-hover hover:text-foreground active:bg-surface-raised sm:h-10 sm:w-10";
 
   return (
     <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-ui bg-background/88 px-3 shadow-[0_1px_0_rgb(255_255_255/0.015)] backdrop-blur-xl sm:px-5 lg:px-6">
@@ -80,7 +80,7 @@ export function DashboardTopbar({
           <CircleHelp className="h-4 w-4" aria-hidden="true" />
         </Link>
         <span className="hidden rounded-md border border-ui bg-surface/50 px-2 py-1 font-mono text-[9px] font-medium uppercase text-subtle 2xl:inline">{plan}</span>
-        <div className="ml-1 flex h-10 w-10 items-center justify-center"><UserButton /></div>
+        <div className="ml-1 flex h-11 w-11 items-center justify-center sm:h-10 sm:w-10"><UserButton /></div>
       </div>
     </header>
   );

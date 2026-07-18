@@ -16,7 +16,7 @@ export function Progress({ value, max = 100, label, ariaLabel, className }: {
     <div className={className}>
       {label && <div className="mb-1.5 flex justify-between text-xs text-muted"><span>{label}</span><span className="tabular-nums">{Math.round(percent)}%</span></div>}
       <div className="h-1.5 overflow-hidden rounded-full bg-surface-raised" role="progressbar" aria-label={ariaLabel ?? label} aria-valuemin={0} aria-valuemax={safeMax} aria-valuenow={current}>
-        <div className="h-full rounded-full bg-brand transition-[width] duration-500 ease-out motion-reduce:transition-none" style={{ width: `${percent}%` }} />
+        <div className="h-full w-full origin-left rounded-full bg-brand transition-transform duration-500 ease-out motion-reduce:transition-none" style={{ transform: `scaleX(${percent / 100})` }} />
       </div>
     </div>
   );

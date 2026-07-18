@@ -13,7 +13,7 @@ import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import { Activity, ArrowLeft, ArrowRight, BellRing, BriefcaseBusiness, Building2, CalendarClock, ChartNoAxesCombined, CircleCheck, Download, Eye, EyeOff, FileCheck2, Gauge, LoaderCircle, Plus, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { StatCard } from "@/components/ui/card";
-import { FormField as Field, Input, Label, Select } from "@/components/ui/form";
+import { FormField as Field, Input, Label, Select, Textarea } from "@/components/ui/form";
 import { Alert, EmptyState, ProcessingState, Progress } from "@/components/ui/feedback";
 import { ConfirmationDialog } from "@/components/ui/dialog";
 import { JobIntakeForm } from "@/components/applications/job-intake-form";
@@ -720,7 +720,7 @@ function ApplicationDetail({
       </div>
 
       {/* Interview Prep (Phase 8) */}
-      <div className="mt-6 border-t border-white/10 pt-6">
+      <div className="mt-6 border-t border-ui pt-6">
         {app.interview_prep ? (
           <InterviewPrepView prep={app.interview_prep} />
         ) : (
@@ -748,8 +748,8 @@ function InterviewPrepGenerator({
 
   if (!canPrep) {
     return (
-      <p className="text-xs text-foreground/45">
-        <span className="font-medium text-foreground/70">Interview Prep</span> — likely questions with
+      <p className="text-xs text-muted">
+        <span className="font-medium text-foreground">Interview Prep</span> — likely questions with
         STAR answer guides for this exact JD — unlocks with any paid plan.
       </p>
     );
@@ -779,8 +779,8 @@ function InterviewPrepGenerator({
 
   return (
     <div>
-      <p className="text-sm font-medium text-foreground/80">Generate Interview Prep</p>
-      <p className="mt-1 text-xs text-foreground/50">
+      <p className="text-sm font-medium text-foreground">Generate Interview Prep</p>
+      <p className="mt-1 text-xs text-muted">
         The questions this interview is likely to ask — behavioral + technical — each with a STAR
         answer guide grounded in your resume, plus smart questions to ask them.
       </p>
@@ -790,31 +790,34 @@ function InterviewPrepGenerator({
             key={c.id}
             type="button"
             onClick={() => setCategory(category === c.id ? "" : c.id)}
-            className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${
+            className={`min-h-9 rounded-md border px-3 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 ${
               category === c.id
-                ? "border-brand bg-brand/15 text-brand-light"
-                : "border-white/10 text-foreground/60 hover:border-white/20"
+                ? "border-brand/60 bg-brand/15 text-brand-light"
+                : "border-ui bg-control text-muted hover:border-ui-strong hover:bg-surface-hover hover:text-foreground"
             }`}
           >
             {c.label}
           </button>
         ))}
       </div>
-      <textarea
+      <Textarea
         value={resume}
         onChange={(e) => setResume(e.target.value)}
         placeholder="Paste your resume text here…"
         rows={7}
-        className="mt-3 w-full resize-y rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-foreground placeholder:text-foreground/30 focus:border-brand/50 focus:outline-none"
+        className="mt-3 min-h-40 resize-y"
       />
-      {error && <p className="mt-2 text-xs text-red-300/90">{error}</p>}
-      <button
+      {error && <p className="mt-2 text-xs text-danger-light" role="alert">{error}</p>}
+      <Button
+        variant="primary"
+        pending={busy}
+        pendingLabel="Preparing..."
         onClick={generate}
         disabled={resume.trim().length < 100 || busy}
-        className="mt-3 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-40"
+        className="mt-3"
       >
-        {busy ? "Preparing…" : "Generate prep"}
-      </button>
+        Generate prep
+      </Button>
     </div>
   );
 }
@@ -832,15 +835,15 @@ function InterviewPrepView({ prep }: { prep: InterviewPrep }) {
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="mr-1 text-sm font-medium text-foreground/80">Interview Prep</span>
+        <span className="mr-1 text-sm font-medium text-foreground">Interview Prep</span>
         {tabs.map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={`rounded-full border px-4 py-1.5 text-xs transition-colors ${
+            className={`min-h-9 rounded-md border px-4 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 ${
               tab === t
-                ? "border-brand bg-brand/15 text-brand-light"
-                : "border-white/10 text-foreground/60 hover:border-white/20"
+                ? "border-brand/60 bg-brand/15 text-brand-light"
+                : "border-ui bg-control text-muted hover:border-ui-strong hover:bg-surface-hover hover:text-foreground"
             }`}
           >
             {t}
@@ -852,17 +855,17 @@ function InterviewPrepView({ prep }: { prep: InterviewPrep }) {
         {tab === "Questions" && (
           <div className="space-y-3">
             {prep.questions.map((q, i) => (
-              <div key={i} className="rounded-xl border border-white/10 bg-black/20 p-4">
+              <div key={i} className="rounded-lg border border-ui bg-control p-4">
                 <div className="flex items-start justify-between gap-3">
-                  <p className="text-sm font-medium text-foreground/85">{q.question}</p>
+                  <p className="text-sm font-medium text-foreground">{q.question}</p>
                   <span
                     className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${KIND_STYLES[q.kind]}`}
                   >
                     {q.kind}
                   </span>
                 </div>
-                <p className="mt-2 text-xs italic text-foreground/45">{q.why_asked}</p>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-foreground/65">
+                <p className="mt-2 text-xs italic text-subtle">{q.why_asked}</p>
+                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-muted">
                   {q.answer_guide}
                 </p>
               </div>
@@ -875,7 +878,7 @@ function InterviewPrepView({ prep }: { prep: InterviewPrep }) {
             {prep.questions_to_ask.map((q, i) => (
               <li
                 key={i}
-                className="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-foreground/75"
+                className="rounded-lg border border-ui bg-control px-4 py-3 text-sm text-muted"
               >
                 {q}
               </li>
@@ -888,7 +891,7 @@ function InterviewPrepView({ prep }: { prep: InterviewPrep }) {
             {prep.prep_tips.map((t, i) => (
               <li
                 key={i}
-                className="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-foreground/75"
+                className="rounded-lg border border-ui bg-control px-4 py-3 text-sm text-muted"
               >
                 {t}
               </li>
@@ -917,14 +920,14 @@ function KitGenerator({
 
   if (!canKit) {
     return (
-      <div className="rounded-xl border border-brand/30 bg-brand/10 p-6 text-center">
-        <p className="text-sm text-foreground/80">
-          Generate a full <span className="font-semibold text-white">Application Kit</span> — tailored
+      <div className="rounded-lg border border-brand/30 bg-brand/10 p-6 text-center">
+        <p className="text-sm text-muted">
+          Generate a full <span className="font-semibold text-foreground">Application Kit</span> — tailored
           resume, cover letter and form answers for this exact JD — with any paid plan.
         </p>
         <Link
           href="/dashboard/billing"
-          className="mt-4 inline-block rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
+          className={buttonStyles({ variant: "primary", size: "lg", className: "mt-4" })}
         >
           See plans →
         </Link>
@@ -956,8 +959,8 @@ function KitGenerator({
 
   return (
     <div>
-      <p className="text-sm font-medium text-foreground/80">Generate the Application Kit</p>
-      <p className="mt-1 text-xs text-foreground/50">
+      <p className="text-sm font-medium text-foreground">Generate the Application Kit</p>
+      <p className="mt-1 text-xs text-muted">
         Tailored resume + cover letter + answers to the standard form questions, built from your resume
         and this JD. You review and paste — we never auto-submit applications.
       </p>
@@ -967,31 +970,34 @@ function KitGenerator({
             key={c.id}
             type="button"
             onClick={() => setCategory(category === c.id ? "" : c.id)}
-            className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${
+            className={`min-h-9 rounded-md border px-3 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 ${
               category === c.id
-                ? "border-brand bg-brand/15 text-brand-light"
-                : "border-white/10 text-foreground/60 hover:border-white/20"
+                ? "border-brand/60 bg-brand/15 text-brand-light"
+                : "border-ui bg-control text-muted hover:border-ui-strong hover:bg-surface-hover hover:text-foreground"
             }`}
           >
             {c.label}
           </button>
         ))}
       </div>
-      <textarea
+      <Textarea
         value={resume}
         onChange={(e) => setResume(e.target.value)}
         placeholder="Paste your resume text here…"
         rows={7}
-        className="mt-3 w-full resize-y rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-foreground placeholder:text-foreground/30 focus:border-brand/50 focus:outline-none"
+        className="mt-3 min-h-40 resize-y"
       />
-      {error && <p className="mt-2 text-xs text-red-300/90">{error}</p>}
-      <button
+      {error && <p className="mt-2 text-xs text-danger-light" role="alert">{error}</p>}
+      <Button
+        variant="primary"
+        pending={busy}
+        pendingLabel="Generating..."
         onClick={generate}
         disabled={resume.trim().length < 100 || busy}
-        className="mt-3 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-40"
+        className="mt-3"
       >
-        {busy ? "Generating…" : "Generate kit"}
-      </button>
+        Generate kit
+      </Button>
     </div>
   );
 }
@@ -1012,12 +1018,15 @@ function KitView({ kit }: { kit: ApplicationKit }) {
   }
 
   const copyBtn = (label: string, text: string) => (
-    <button
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
       onClick={() => copy(label, text)}
-      className="rounded-md border border-white/10 px-2.5 py-1 text-[11px] text-foreground/50 hover:border-white/25"
+      className="text-[11px]"
     >
       {copied === label ? "Copied ✓" : "Copy"}
-    </button>
+    </Button>
   );
 
   return (
@@ -1027,10 +1036,10 @@ function KitView({ kit }: { kit: ApplicationKit }) {
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={`rounded-full border px-4 py-1.5 text-xs transition-colors ${
+            className={`min-h-9 rounded-md border px-4 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55 ${
               tab === t
-                ? "border-brand bg-brand/15 text-brand-light"
-                : "border-white/10 text-foreground/60 hover:border-white/20"
+                ? "border-brand/60 bg-brand/15 text-brand-light"
+                : "border-ui bg-control text-muted hover:border-ui-strong hover:bg-surface-hover hover:text-foreground"
             }`}
           >
             {t}
@@ -1040,9 +1049,9 @@ function KitView({ kit }: { kit: ApplicationKit }) {
 
       <div className="mt-4">
         {tab === "Cover letter" && (
-          <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+          <div className="rounded-lg border border-ui bg-control p-4">
             <div className="flex justify-end">{copyBtn("cover", kit.cover_letter)}</div>
-            <pre className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-foreground/80">
+            <pre className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-muted">
               {kit.cover_letter}
             </pre>
           </div>
@@ -1051,12 +1060,12 @@ function KitView({ kit }: { kit: ApplicationKit }) {
         {tab === "Form answers" && (
           <div className="space-y-3">
             {kit.form_answers.map((fa, i) => (
-              <div key={i} className="rounded-xl border border-white/10 bg-black/20 p-4">
+              <div key={i} className="rounded-lg border border-ui bg-control p-4">
                 <div className="flex items-start justify-between gap-3">
-                  <p className="text-sm font-medium text-foreground/85">{fa.question}</p>
+                  <p className="text-sm font-medium text-foreground">{fa.question}</p>
                   {copyBtn(`fa-${i}`, fa.answer)}
                 </div>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-foreground/65">
+                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-muted">
                   {fa.answer}
                 </p>
               </div>
@@ -1065,9 +1074,9 @@ function KitView({ kit }: { kit: ApplicationKit }) {
         )}
 
         {tab === "Resume" && (
-          <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+          <div className="rounded-lg border border-ui bg-control p-4">
             <div className="flex items-center justify-between">
-              <p className="text-xs text-foreground/45">
+              <p className="text-xs text-subtle">
                 JD-tailored resume (Markdown) — polish it further in the{" "}
                 <Link href="/dashboard/builder" className="text-brand-light underline">
                   Resume Builder
@@ -1076,7 +1085,7 @@ function KitView({ kit }: { kit: ApplicationKit }) {
               </p>
               {copyBtn("resume", kit.resume_markdown)}
             </div>
-            <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap text-xs leading-relaxed text-foreground/70">
+            <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap text-xs leading-relaxed text-muted">
               {kit.resume_markdown}
             </pre>
           </div>
@@ -1087,7 +1096,7 @@ function KitView({ kit }: { kit: ApplicationKit }) {
             {kit.highlights.map((h, i) => (
               <li
                 key={i}
-                className="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-foreground/75"
+                className="rounded-lg border border-ui bg-control px-4 py-3 text-sm text-muted"
               >
                 {h}
               </li>

@@ -1,7 +1,7 @@
 import type { ComponentPropsWithRef, LabelHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 import { cn } from "@/lib/cn";
 
-const control = "w-full rounded-lg border border-ui bg-control px-3 text-sm text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.02)] outline-none transition-[border-color,box-shadow,background-color] placeholder:text-subtle hover:border-ui-strong hover:bg-surface focus:border-brand/70 focus:bg-control focus:ring-2 focus:ring-brand/20 aria-invalid:border-danger/60 aria-invalid:ring-2 aria-invalid:ring-danger/15 disabled:cursor-not-allowed disabled:opacity-50";
+const control = "w-full rounded-lg border border-ui bg-control px-3 text-sm text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.02)] outline-none transition-[border-color,box-shadow,background-color] max-sm:min-h-11 placeholder:text-subtle hover:border-ui-strong hover:bg-surface focus:border-brand/70 focus:bg-control focus:ring-2 focus:ring-brand/20 aria-invalid:border-danger/60 aria-invalid:ring-2 aria-invalid:ring-danger/15 disabled:cursor-not-allowed disabled:opacity-50";
 
 export function Label({ className, ...props }: LabelHTMLAttributes<HTMLLabelElement>) {
   return <label className={cn("mb-1.5 block text-xs font-medium text-muted", className)} {...props} />;

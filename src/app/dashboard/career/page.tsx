@@ -9,8 +9,8 @@ import { getAuthUserId } from "@/lib/server-auth";
 import { getProfileSyncState } from "@/lib/profile-sync-service";
 
 export const metadata = {
-  title: "Career Intelligence",
-  description: "Evidence-grounded career health, skill gaps, readiness, and next steps.",
+  title: "Career Mission",
+  description: "Evidence-grounded career goals, progress, milestones, and next steps.",
 };
 
 export default async function CareerPage() {
@@ -60,8 +60,9 @@ export default async function CareerPage() {
   return (
     <Page className="pb-12">
       <PageHeader
-        title="Career Intelligence"
-        description="See what your current evidence supports, which role gaps matter most, and the next work worth doing."
+        eyebrow="Career Intelligence"
+        title="Career mission"
+        description="Keep one role goal in focus, see the evidence behind your progress, and move to the next useful action."
         actions={(
           <span className="inline-flex min-h-9 items-center gap-2 rounded-md border border-success/20 bg-success/8 px-3 text-xs font-medium text-success-light">
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
