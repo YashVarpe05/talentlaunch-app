@@ -16,7 +16,7 @@ export default async function AdminIntegrationsPage({
   return (
     <div>
       <div>
-        <h2 className="text-xl font-semibold">Integrations</h2>
+        <h2 className="text-lg font-semibold">Integrations</h2>
         <p className="mt-1 text-sm text-subtle">
           Replace provider secrets without exposing plaintext in the browser. Supabase bootstrap stays in env.
         </p>

@@ -1,9 +1,7 @@
 import { UserButton } from "@clerk/nextjs";
 import { AppShell } from "@/components/app-shell";
 import type { NavItem } from "@/components/sidebar-nav";
-import { isCurrentUserAdmin } from "@/lib/admin";
-import { isUsingMockAi } from "@/lib/ai";
-import { listUserNotifications } from "@/lib/user-notifications";
+import { hasBootstrapAdminAccess } from "@/lib/admin";
 import { ensureAppUser } from "@/lib/users";
 
 const baseNav: NavItem[] = [
@@ -25,7 +23,7 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const [isAdmin, user, usingMockAi] = await Promise.all([isCurrentUserAdmin(), ensureAppUser(), isUsingMockAi()]);
+  const user = await ensureAppUser();
   if (user && user.account_status !== "active") {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
@@ -39,14 +37,13 @@ export default async function DashboardLayout({
       </div>
     );
   }
+  const isAdmin = Boolean(user && (user.is_admin === true || hasBootstrapAdminAccess(user)));
   const nav: NavItem[] = isAdmin
     ? [
         ...baseNav,
         { href: "/dashboard/admin", label: "Admin", icon: "admin", section: "administration" },
       ]
     : baseNav;
-  const notifications = user ? await listUserNotifications(user.id) : [];
-
   return (
     <AppShell
       items={nav}
@@ -54,8 +51,6 @@ export default async function DashboardLayout({
       workspaceName="Personal workspace"
       workspaceOptions={[{ label: "Personal workspace", href: "/dashboard", current: true }]}
       plan={user?.current_plan ?? "free"}
-      aiMode={usingMockAi ? "development" : "live"}
-      initialNotifications={notifications}
     >
       {children}
     </AppShell>

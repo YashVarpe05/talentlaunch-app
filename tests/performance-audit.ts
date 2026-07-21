@@ -5,6 +5,22 @@ import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..");
 const read = (file: string) => readFileSync(resolve(root, file), "utf8");
 
+const packageJson = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
+assert.equal(packageJson.scripts?.dev, "next dev", "local development should use Next.js Turbopack by default");
+assert.equal(packageJson.scripts?.["dev:webpack"], "next dev --webpack", "webpack should remain available as an explicit compatibility command");
+
+const dashboardLayout = read("src/app/dashboard/layout.tsx");
+assert.doesNotMatch(dashboardLayout, /isUsingMockAi|listUserNotifications|isCurrentUserAdmin/, "optional shell data must not block dashboard rendering");
+
+const appShell = read("src/components/app-shell.tsx");
+assert.match(appShell, /fetch\("\/api\/v1\/notifications"/, "notifications should load after the shell becomes interactive");
+assert.match(appShell, /overlay !== "ai"/, "AI readiness should be requested only when the AI workspace is opened");
+
+const instrumentationClient = read("src/instrumentation-client.ts");
+const productAnalytics = read("src/components/telemetry/product-analytics.tsx");
+assert.doesNotMatch(instrumentationClient, /^import posthog from "posthog-js"/m, "PostHog must stay outside the initial instrumentation bundle");
+assert.match(productAnalytics, /import\("posthog-js"\)/, "PostHog should load through a split client chunk");
+
 const checker = read("src/components/resume/checker-flow.tsx");
 assert.match(checker, /dynamic\(\(\) => import\("\.\/document-editor"\)/);
 assert.match(checker, /dynamic\([\s\S]*resume-intelligence-dashboard/);

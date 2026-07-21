@@ -34,7 +34,7 @@ export default async function AdminAuditPage({ searchParams }: { searchParams: P
   return (
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div><h2 className="text-xl font-semibold">Audit Logs</h2><p className="mt-1 text-sm text-subtle">Administrative, security, payment, AI, and system activity with request context.</p></div>
+        <div><h2 className="text-lg font-semibold">Audit Logs</h2><p className="mt-1 text-sm text-subtle">Administrative, security, payment, AI, and system activity with request context.</p></div>
         <Link href="/dashboard/admin" className="rounded-lg border border-ui px-4 py-2 text-sm text-muted hover:bg-surface-hover">Back to overview</Link>
       </div>
 

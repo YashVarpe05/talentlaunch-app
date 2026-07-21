@@ -498,7 +498,9 @@ export function CheckerFlow({
                 How it works
               </button>
             </div>
-            <h2 className="mt-4 max-w-3xl text-3xl font-semibold text-balance sm:text-4xl">
+            {/* Stays below the 32px page H1 — an empty-state hero must not
+                out-rank the page title it sits under. */}
+            <h2 className="mt-4 max-w-3xl text-2xl font-semibold text-balance sm:text-3xl">
               {isUpdatingBaseResume ? "Update your Base Resume." : "Upload once. Build your Base Resume."}
             </h2>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-muted sm:text-base">
@@ -865,7 +867,8 @@ function CheckerAnalysisState({ file, targetRole, updatingBaseResume }: { file: 
             <span className="h-2 w-2 animate-pulse rounded-full bg-info motion-reduce:animate-none" aria-hidden="true" />
             Resume intelligence is working
           </p>
-          <h2 className="mt-4 max-w-2xl text-3xl font-semibold text-balance sm:text-4xl">Building your Resume report.</h2>
+          {/* Matches the upload hero — stays under the 32px page H1. */}
+          <h2 className="mt-4 max-w-2xl text-2xl font-semibold text-balance sm:text-3xl">Building your Resume report.</h2>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-muted sm:text-base">
             We are reading the document, checking what an ATS can recover, and connecting recommendations to exact Resume evidence.
           </p>
@@ -1034,7 +1037,7 @@ function HistoryPanel({
   if (loading) {
     return (
       <section className="border-y border-ui py-5" aria-busy="true">
-        <h2 className="flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-brand-light" />Recent reports</h2>
+        <h2 className="flex items-center gap-2 text-lg font-semibold"><History className="h-4 w-4 text-brand-light" />Recent reports</h2>
         <div className="mt-4 space-y-3">{[0, 1].map((item) => <Skeleton key={item} className="h-12" />)}</div>
       </section>
     );
@@ -1042,7 +1045,7 @@ function HistoryPanel({
   if (!available) {
     return (
       <Alert tone="warning" className="p-5">
-        <h2 className="text-sm font-semibold text-warning-light">Recent reports</h2>
+        <h2 className="text-lg font-semibold text-warning-light">Recent reports</h2>
         <p className="mt-2 text-sm leading-relaxed text-current/80">
           {warning || "Saved checker history is temporarily unavailable."}
         </p>
@@ -1052,7 +1055,7 @@ function HistoryPanel({
   if (reports.length === 0) {
     return (
       <section className="border-y border-ui py-5">
-        <h2 className="flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-brand-light" />Recent reports</h2>
+        <h2 className="flex items-center gap-2 text-lg font-semibold"><History className="h-4 w-4 text-brand-light" />Recent reports</h2>
         <p className="mt-2 text-sm text-muted">Your first saved report and Resume Version will appear here after analysis.</p>
       </section>
     );

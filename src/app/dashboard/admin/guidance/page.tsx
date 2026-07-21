@@ -10,7 +10,7 @@ export default async function AdminGuidancePage({ searchParams }: { searchParams
   const [bookings, params] = await Promise.all([listAdminCareerGuidanceBookings(), searchParams]);
   return (
     <div className="space-y-6">
-      <header><h2 className="flex items-center gap-2 text-xl font-semibold"><CalendarCheck2 className="h-5 w-5 text-brand-light" />Career guidance</h2><p className="mt-1 text-sm text-muted">Paid mentor sessions, scheduling state, assignment, and delivery status.</p></header>
+      <header><h2 className="flex items-center gap-2 text-lg font-semibold"><CalendarCheck2 className="h-5 w-5 text-brand-light" />Career guidance</h2><p className="mt-1 text-sm text-muted">Paid mentor sessions, scheduling state, assignment, and delivery status.</p></header>
       {(params.updated || params.error) && <p className={`border px-4 py-3 text-sm ${params.error ? "border-danger/30 bg-danger/10 text-danger" : "border-success/30 bg-success/10 text-success"}`}>{params.error ?? params.updated}</p>}
       <div className="overflow-x-auto border border-ui">
         <table className="w-full min-w-[1080px] text-left text-xs">

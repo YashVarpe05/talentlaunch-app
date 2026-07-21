@@ -5,12 +5,12 @@ import { useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Bell, Check, ChevronRight, Circle, Contact, FileSearch, PenLine, Search, ShieldCheck, Sparkles, UserRound } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
-import { EmptyState } from "@/components/ui/feedback";
+import { EmptyState, Skeleton } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/form";
 import { cn } from "@/lib/cn";
 import type { UserNotification } from "@/lib/user-notifications";
 import { navIcons, navSectionLabels, type NavItem } from "./sidebar-nav";
-import type { WorkspaceOption } from "./dashboard-topbar";
+import type { ShellAiMode, WorkspaceOption } from "./dashboard-topbar";
 
 export type ShellOverlay = "command" | "notifications" | "ai" | "workspace" | null;
 
@@ -31,6 +31,7 @@ export function AppShellDialogs({
   query,
   items,
   notifications,
+  notificationsState,
   aiMode,
   workspaceOptions,
   onClose,
@@ -42,7 +43,8 @@ export function AppShellDialogs({
   query: string;
   items: NavItem[];
   notifications: UserNotification[];
-  aiMode: "live" | "development";
+  notificationsState: "loading" | "ready" | "unavailable";
+  aiMode: ShellAiMode;
   workspaceOptions: WorkspaceOption[];
   onClose: () => void;
   onQueryChange: (value: string) => void;
@@ -110,7 +112,13 @@ export function AppShellDialogs({
       </Dialog>
 
       <Dialog open={overlay === "notifications"} onClose={onClose} title="Notifications" description={unreadCount ? "Workspace updates that may need your attention." : "You are up to date."} size="lg">
-        {notifications.length ? (
+        {notificationsState === "loading" ? (
+          <div className="space-y-px overflow-hidden rounded-lg border border-ui bg-ui" role="status" aria-live="polite" aria-label="Loading notifications">
+            {[0, 1, 2].map((item) => <div key={item} className="flex gap-3 bg-control px-3 py-4"><Skeleton className="h-9 w-9 shrink-0" /><div className="min-w-0 flex-1 space-y-2"><Skeleton className="h-3 w-2/5" /><Skeleton className="h-3 w-4/5" /></div></div>)}
+          </div>
+        ) : notificationsState === "unavailable" ? (
+          <EmptyState icon={<Bell className="h-5 w-5" />} title="Notifications are unavailable" description="Your workspace is still ready. Refresh the page to try again." className="border-0 bg-transparent" />
+        ) : notifications.length ? (
           <>
             <div className="mb-3 flex min-h-9 items-center justify-between gap-3 px-1">
               <p className="text-xs text-muted"><span className="font-medium tabular-nums text-foreground">{unreadCount}</span> unread</p>
@@ -131,9 +139,9 @@ export function AppShellDialogs({
       </Dialog>
 
       <Dialog open={overlay === "ai"} onClose={onClose} title="AI workspace" description="Choose a focused workflow. Your saved career evidence stays in context." size="lg">
-        <div className={cn("mb-4 flex items-start gap-3 rounded-lg border px-3 py-3", aiMode === "live" ? "border-info/20 bg-info/5" : "border-warning/20 bg-warning/5")}>
-          <span className={cn("mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border", aiMode === "live" ? "border-info/25 bg-info/8 text-info-light" : "border-warning/25 bg-warning/8 text-warning-light")}><Sparkles className="h-4 w-4" aria-hidden="true" /></span>
-          <div className="min-w-0"><p className={cn("text-sm font-medium", aiMode === "live" ? "text-info-light" : "text-warning-light")}>{aiMode === "live" ? "AI is ready" : "Development responses are active"}</p><p className="mt-0.5 text-xs leading-5 text-muted">Suggestions remain reviewable and never overwrite your saved work automatically.</p></div>
+        <div className={cn("mb-4 flex items-start gap-3 rounded-lg border px-3 py-3", aiMode === "live" ? "border-info/20 bg-info/5" : aiMode === "development" ? "border-warning/20 bg-warning/5" : "border-ui bg-surface/60")} role="status" aria-live="polite">
+          <span className={cn("mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border", aiMode === "live" ? "border-info/25 bg-info/8 text-info-light" : aiMode === "development" ? "border-warning/25 bg-warning/8 text-warning-light" : "border-ui bg-surface-raised text-subtle")}><Sparkles className="h-4 w-4" aria-hidden="true" /></span>
+          <div className="min-w-0"><p className={cn("text-sm font-medium", aiMode === "live" ? "text-info-light" : aiMode === "development" ? "text-warning-light" : "text-muted")}>{aiMode === "live" ? "AI is ready" : aiMode === "development" ? "Development responses are active" : aiMode === "checking" ? "Checking AI availability" : "AI status is unavailable"}</p><p className="mt-0.5 text-xs leading-5 text-muted">Suggestions remain reviewable and never overwrite your saved work automatically.</p></div>
         </div>
         <div className="overflow-hidden rounded-lg border border-ui bg-control/35">
           {[

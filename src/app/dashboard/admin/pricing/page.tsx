@@ -55,7 +55,7 @@ export default async function AdminPricingPage({
     <div className="max-w-7xl space-y-10">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold">Pricing management</h2>
+          <h2 className="text-lg font-semibold">Pricing management</h2>
           <p className="mt-1 max-w-3xl text-sm text-subtle">
             One source controls public prices, checkout amounts, plan access, usage limits, coupons, and admin analytics.
           </p>

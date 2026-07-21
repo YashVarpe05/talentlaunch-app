@@ -1,7 +1,5 @@
 import { AppShell } from "@/components/app-shell";
 import type { NavItem } from "@/components/sidebar-nav";
-import { isUsingMockAi } from "@/lib/ai";
-import { listUserNotifications } from "@/lib/user-notifications";
 import { ensureAppUser } from "@/lib/users";
 
 const recruiterNav: NavItem[] = [
@@ -11,11 +9,10 @@ const recruiterNav: NavItem[] = [
 ];
 
 export default async function RecruiterLayout({ children }: { children: React.ReactNode }) {
-  const [user, usingMockAi] = await Promise.all([ensureAppUser(), isUsingMockAi()]);
+  const user = await ensureAppUser();
   if (user && user.account_status !== "active") {
     return <div className="flex min-h-screen items-center justify-center p-6"><p className="text-sm text-muted">This account cannot access Recruiter Workspace.</p></div>;
   }
-  const notifications = user ? await listUserNotifications(user.id) : [];
   return (
     <AppShell
       items={recruiterNav}
@@ -26,8 +23,6 @@ export default async function RecruiterLayout({ children }: { children: React.Re
         { label: "Personal workspace", href: "/dashboard" },
       ]}
       plan={user?.current_plan ?? "free"}
-      aiMode={usingMockAi ? "development" : "live"}
-      initialNotifications={notifications}
     >
       {children}
     </AppShell>

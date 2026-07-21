@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { usePathname } from "next/navigation";
 import { PanelLeftClose, PanelLeftOpen, Sparkles } from "lucide-react";
 import { AppShellDialogs, type ShellOverlay } from "@/components/app-shell-dialogs";
-import { DashboardTopbar, type WorkspaceOption } from "@/components/dashboard-topbar";
+import { DashboardTopbar, type ShellAiMode, type WorkspaceOption } from "@/components/dashboard-topbar";
 import { Logo } from "@/components/logo";
 import { SidebarNav, findActiveNavItem, type NavItem } from "@/components/sidebar-nav";
 import { ToastProvider, useToast } from "@/components/ui/toast";
@@ -32,21 +32,21 @@ export function AppShell(props: {
   workspaceName: string;
   workspaceOptions: WorkspaceOption[];
   plan: string;
-  aiMode: "live" | "development";
-  initialNotifications: UserNotification[];
+  initialAiMode?: ShellAiMode;
+  initialNotifications?: UserNotification[];
 }) {
   return <ToastProvider><AppShellFrame {...props} /></ToastProvider>;
 }
 
-function AppShellFrame({ children, items, homeHref, workspaceName, workspaceOptions, plan, aiMode, initialNotifications }: {
+function AppShellFrame({ children, items, homeHref, workspaceName, workspaceOptions, plan, initialAiMode, initialNotifications }: {
   children: ReactNode;
   items: NavItem[];
   homeHref: string;
   workspaceName: string;
   workspaceOptions: WorkspaceOption[];
   plan: string;
-  aiMode: "live" | "development";
-  initialNotifications: UserNotification[];
+  initialAiMode?: ShellAiMode;
+  initialNotifications?: UserNotification[];
 }) {
   const pathname = usePathname();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -54,7 +54,9 @@ function AppShellFrame({ children, items, homeHref, workspaceName, workspaceOpti
   const [collapsed, setCollapsed] = useState(false);
   const [overlay, setOverlay] = useState<ShellOverlay>(null);
   const [query, setQuery] = useState("");
-  const [notifications, setNotifications] = useState(initialNotifications);
+  const [notifications, setNotifications] = useState<UserNotification[]>(initialNotifications ?? []);
+  const [notificationsState, setNotificationsState] = useState<"loading" | "ready" | "unavailable">(initialNotifications ? "ready" : "loading");
+  const [aiMode, setAiMode] = useState<ShellAiMode>(initialAiMode ?? "checking");
   const [recentHrefs, setRecentHrefs] = useState<string[]>([]);
 
   const openCommand = useCallback((nextQuery = "") => { setQuery(nextQuery); setOverlay("command"); }, []);
@@ -104,6 +106,40 @@ function AppShellFrame({ children, items, homeHref, workspaceName, workspaceOpti
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [openAi, openCommand]);
+
+  useEffect(() => {
+    if (initialNotifications) return;
+    const controller = new AbortController();
+    void fetch("/api/v1/notifications", { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        const payload = await response.json() as { data?: { notifications?: UserNotification[] } };
+        if (!response.ok || !Array.isArray(payload.data?.notifications)) throw new Error("Notification load failed");
+        setNotifications(payload.data.notifications);
+        setNotificationsState("ready");
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setNotificationsState("unavailable");
+      });
+    return () => controller.abort();
+  }, [initialNotifications]);
+
+  useEffect(() => {
+    if (overlay !== "ai" || aiMode !== "checking") return;
+    const controller = new AbortController();
+    void fetch("/api/v1/ai/status", { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        const payload = await response.json() as { data?: { aiMode?: ShellAiMode } };
+        const mode = payload.data?.aiMode;
+        if (!response.ok || (mode !== "live" && mode !== "development")) throw new Error("AI status load failed");
+        setAiMode(mode);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setAiMode("unavailable");
+      });
+    return () => controller.abort();
+  }, [aiMode, overlay]);
 
   const setSidebarCollapsed = () => setCollapsed((value) => {
     const next = !value;
@@ -159,7 +195,7 @@ function AppShellFrame({ children, items, homeHref, workspaceName, workspaceOpti
           <Sparkles className="h-5 w-5" aria-hidden="true" />
         </button>
 
-        <AppShellDialogs overlay={overlay} query={query} items={items} notifications={notifications} aiMode={aiMode} workspaceOptions={workspaceOptions} onClose={closeOverlay} onQueryChange={setQuery} onMarkRead={(id) => void markRead(id)} onMarkAllRead={() => void markRead()} />
+        <AppShellDialogs overlay={overlay} query={query} items={items} notifications={notifications} notificationsState={notificationsState} aiMode={aiMode} workspaceOptions={workspaceOptions} onClose={closeOverlay} onQueryChange={setQuery} onMarkRead={(id) => void markRead(id)} onMarkAllRead={() => void markRead()} />
       </div>
     </AppShellContext.Provider>
   );

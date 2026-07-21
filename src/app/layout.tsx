@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono, Poppins } from "next/font/google";
 import { ClerkProvider } from "@clerk/nextjs";
+import { SmoothScroll } from "@/components/smooth-scroll";
 import { ProductAnalytics } from "@/components/telemetry/product-analytics";
 import { getAppOrigin } from "@/lib/app-url";
 import "./globals.css";
@@ -53,6 +54,7 @@ export default function RootLayout({
         className={`${inter.variable} ${jetBrainsMono.variable} ${poppins.variable} h-full antialiased`}
       >
         <body className="min-h-full" suppressHydrationWarning>
+          <SmoothScroll />
           {/* Skip to content — accessibility */}
           <a
             href="#main-content"

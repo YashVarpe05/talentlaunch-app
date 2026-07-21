@@ -69,6 +69,7 @@ export default async function DashboardOverview() {
           : "Foundation needed",
       tone: !state.resume.available ? "warning" : state.resume.ready ? "success" : "brand",
       value: sourceScoreValue(state.resume.score, state.resume.available && state.resume.scoreAvailable),
+      scored: state.resume.available && state.resume.scoreAvailable && state.resume.score != null,
       detail: state.resume.updatedAt ? `Updated ${formatDate(state.resume.updatedAt)}` : "Primary career record",
       destination: "Open Resume",
     },
@@ -80,6 +81,7 @@ export default async function DashboardOverview() {
       status: !state.linkedin.available ? "Unavailable" : state.linkedin.ready ? "Analysis ready" : "Not analyzed",
       tone: !state.linkedin.available ? "warning" : state.linkedin.ready ? "success" : "brand",
       value: sourceScoreValue(state.linkedin.score, state.linkedin.available),
+      scored: state.linkedin.available && state.linkedin.score != null,
       detail: state.linkedin.ready ? "Recruiter positioning ready" : "Professional story",
       destination: "Open LinkedIn",
     },
@@ -91,6 +93,7 @@ export default async function DashboardOverview() {
       status: !state.github.available ? "Unavailable" : state.github.connected ? "Evidence connected" : "Optional source",
       tone: !state.github.available ? "warning" : state.github.connected ? "success" : "neutral",
       value: sourceScoreValue(state.github.score, state.github.available),
+      scored: state.github.available && state.github.score != null,
       detail: state.github.connected ? "Technical proof connected" : "Project evidence",
       destination: "Open GitHub",
     },
@@ -102,13 +105,16 @@ export default async function DashboardOverview() {
       status: "Workspace",
       tone: "neutral",
       value: "Role context",
+      scored: false,
       detail: "Jobs, variants, and follow-ups",
       destination: "Open Applications",
     },
   ];
 
+  // ui-stagger reveals each top-level section in sequence on load
+  // (no-ops under prefers-reduced-motion — see globals.css).
   return (
-    <Page className="pb-16">
+    <Page className="ui-stagger pb-16">
       <PageHeader
         eyebrow="Career operating system"
         title="Career overview"
@@ -148,7 +154,7 @@ export default async function DashboardOverview() {
       <section className="mt-10" aria-labelledby="evidence-title">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h2 id="evidence-title" className="text-xl font-semibold text-balance">Career evidence</h2>
+            <h2 id="evidence-title" className="text-lg font-semibold text-balance">Career evidence</h2>
             <p className="mt-1 max-w-2xl text-sm leading-6 text-muted text-pretty">
               Resume, LinkedIn, and GitHub build one connected profile. Applications add the role context.
             </p>
@@ -288,15 +294,19 @@ function MissionSummary({ activeSources, coverage, sourceProgressLabel, stronges
 function CoverageDial({ value }: { value: number }) {
   return (
     <span
-      className="relative grid h-24 w-24 shrink-0 place-items-center rounded-full shadow-[0_0_0_1px_rgb(255_255_255/0.04)]"
-      style={{ background: `conic-gradient(var(--brand) ${value}%, var(--surface-raised) 0)` }}
+      className="relative grid h-24 w-24 shrink-0 place-items-center rounded-full shadow-[0_0_0_1px_rgb(255_255_255/0.05),0_6px_22px_-8px_rgb(91_155_230/0.55)]"
+      // Brand → accent sweep across the filled arc (matches ScoreGauge), then
+      // a flat track for the remainder.
+      style={{
+        background: `conic-gradient(var(--brand) 0%, var(--brand-accent) ${value}%, var(--surface-raised) ${value}%)`,
+      }}
       role="img"
       aria-label={`Evidence coverage ${value}%`}
     >
       <span className="absolute inset-1.5 rounded-full bg-surface" aria-hidden="true" />
       <span className="relative flex flex-col items-center">
-        <span className="text-xl font-semibold tabular-nums text-foreground">{value}%</span>
-        <span className="mt-0.5 text-[10px] text-subtle">coverage</span>
+        <span className="text-2xl font-semibold tabular-nums leading-none text-foreground">{value}%</span>
+        <span className="mt-1 text-[10px] uppercase tracking-wide text-subtle">coverage</span>
       </span>
     </span>
   );
@@ -387,6 +397,9 @@ type DashboardEvidenceSource = {
   status: string;
   tone: "success" | "warning" | "brand" | "neutral";
   value: string;
+  /** True when `value` is a real score. Placeholders ("Not scored yet") are
+   *  rendered quieter so actual data — not its absence — leads the eye. */
+  scored: boolean;
   detail: string;
   destination: string;
 };
@@ -416,7 +429,15 @@ function EvidenceSource({ source }: { source: DashboardEvidenceSource }) {
           <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-subtle transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-brand-light motion-reduce:transition-none" aria-hidden="true" />
         </div>
         <div className="mt-auto flex flex-wrap items-end justify-between gap-3 pt-5">
-          <span className="text-base font-semibold tabular-nums text-foreground">{source.value}</span>
+          {/* A real score is the loudest thing in the cell; an empty state must
+              never out-shout the source label above it. */}
+          <span
+            className={source.scored
+              ? "text-lg font-semibold tabular-nums text-foreground"
+              : "text-sm font-normal tabular-nums text-subtle"}
+          >
+            {source.value}
+          </span>
           <span className={`inline-flex min-h-7 items-center rounded-md border px-2 text-xs ${tone}`}>{source.status}</span>
         </div>
       </article>
@@ -482,28 +503,29 @@ function RecentProgress({ items }: { items: DashboardProgressItem[] }) {
 
 function GuidanceCard() {
   return (
-    <aside className="h-fit border-y border-ui bg-surface/25 py-5 sm:px-5 xl:px-0" aria-labelledby="guidance-title" data-testid="dashboard-guidance">
+    <aside className="h-fit border-y border-ui bg-surface/25 py-4 sm:px-5 xl:px-0" aria-labelledby="guidance-title" data-testid="dashboard-guidance">
       <div className="sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end sm:gap-6 xl:block xl:px-5">
         <div>
-          <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light"><CalendarCheck2 className="h-4.5 w-4.5" aria-hidden="true" /></span>
-            <h2 id="guidance-title" className="text-base font-semibold text-balance">Need a human review?</h2>
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light"><CalendarCheck2 className="h-4 w-4" aria-hidden="true" /></span>
+            <h2 id="guidance-title" className="text-lg font-semibold text-balance">Need a human review?</h2>
           </div>
           <p className="mt-2 text-sm leading-6 text-muted text-pretty">
             Book a focused 1:1 for Resume, LinkedIn, GitHub, career direction, and a practical learning roadmap.
           </p>
         </div>
-        <div className="mt-5 sm:mt-0 xl:mt-5">
-          <div className="flex items-end gap-2 border-t border-ui pt-5 sm:border-t-0 sm:pt-0 xl:border-t xl:pt-5">
-            <span className="text-2xl font-semibold tabular-nums">{"\u20b9"}500</span>
-            <span className="pb-1 text-xs text-muted">one-time</span>
+        {/* Price + CTA read as one block \u2014 no divider between them. */}
+        <div className="mt-4 sm:mt-0 xl:mt-4">
+          <div className="flex items-baseline gap-2">
+            <span className="text-2xl font-semibold tabular-nums leading-none text-foreground">{"\u20b9"}500</span>
+            <span className="text-xs text-muted">one-time</span>
           </div>
-          <Link href="/dashboard/guidance" className={buttonStyles({ className: "mt-4 min-h-11 w-full whitespace-nowrap" })}>
+          <Link href="/dashboard/guidance" className={buttonStyles({ variant: "primary", className: "mt-3 min-h-11 w-full whitespace-nowrap" })}>
             Book Career Launch 1:1<ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </div>
       </div>
-      <p className="mt-4 border-t border-ui pt-4 text-xs leading-5 text-subtle xl:px-5">Focused guidance and an action plan. No placement guarantees.</p>
+      <p className="mt-3 border-t border-ui pt-3 text-xs leading-5 text-subtle xl:px-5">Focused guidance and an action plan. No placement guarantees.</p>
     </aside>
   );
 }

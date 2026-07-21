@@ -1,8 +1,14 @@
 import { apiData, ApiError, isApiUuid, readApiJson, withApiContract } from "@/lib/api-contract";
 import { getAuthUserId } from "@/lib/server-auth";
-import { markUserNotificationsRead } from "@/lib/user-notifications";
+import { listUserNotifications, markUserNotificationsRead } from "@/lib/user-notifications";
 
 export const runtime = "nodejs";
+
+async function GETHandler(request: Request) {
+  const userId = await getAuthUserId();
+  if (!userId) throw new ApiError(401, "AUTHENTICATION_REQUIRED", "Sign in to view notifications.");
+  return apiData(request, { notifications: await listUserNotifications(userId) });
+}
 
 async function PATCHHandler(request: Request) {
   const userId = await getAuthUserId();
@@ -19,4 +25,5 @@ async function PATCHHandler(request: Request) {
   return apiData(request, { updated: true });
 }
 
+export const GET = withApiContract(GETHandler);
 export const PATCH = withApiContract(PATCHHandler);

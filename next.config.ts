@@ -7,6 +7,7 @@ const localPlaywright = process.env.PLAYWRIGHT_TEST === "true" && process.env.VE
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   distDir: localPlaywright ? ".next-playwright" : ".next",
+  turbopack: {},
   serverExternalPackages: ["@napi-rs/canvas", "tesseract.js"],
   experimental: {
     serverActions: {

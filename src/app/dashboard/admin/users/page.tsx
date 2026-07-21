@@ -43,7 +43,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
     <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold">User management</h2>
+          <h2 className="text-lg font-semibold">User management</h2>
           <p className="mt-1 text-sm text-subtle">
             {result.total.toLocaleString()} Talent Launch account(s). Open a user to manage profile, resumes, billing, access, sessions, and linked data.
           </p>

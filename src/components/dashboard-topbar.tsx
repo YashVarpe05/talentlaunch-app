@@ -10,6 +10,7 @@ import { MobileNav } from "./mobile-nav";
 import { findActiveNavItem, navSectionLabels, type NavItem } from "./sidebar-nav";
 
 export type WorkspaceOption = { label: string; href: string; current?: boolean };
+export type ShellAiMode = "checking" | "live" | "development" | "unavailable";
 
 export function DashboardTopbar({
   items,
@@ -27,7 +28,7 @@ export function DashboardTopbar({
   workspaceName: string;
   workspaceOptions: WorkspaceOption[];
   plan: string;
-  aiMode: "live" | "development";
+  aiMode: ShellAiMode;
   unreadCount: number;
   onOpenCommand: (query?: string) => void;
   onOpenNotifications: () => void;
@@ -68,9 +69,9 @@ export function DashboardTopbar({
         <button type="button" onClick={() => onOpenCommand("create")} className={cn(iconButton, "hidden sm:flex")} aria-label="Quick create" title="Quick create">
           <Plus className="h-4 w-4" aria-hidden="true" />
         </button>
-        <button type="button" onClick={onOpenAi} className={cn(iconButton, "hidden sm:flex")} aria-label={`Open AI workspace, ${aiMode === "live" ? "ready" : "development mode"}`} title="AI workspace">
+        <button type="button" onClick={onOpenAi} className={cn(iconButton, "hidden sm:flex")} aria-label={`Open AI workspace, ${aiMode === "live" ? "ready" : aiMode === "development" ? "development mode" : aiMode === "checking" ? "status available when opened" : "status unavailable"}`} title="AI workspace">
           <Sparkles className="h-4 w-4 text-info" aria-hidden="true" />
-          <span className={cn("absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ring-2 ring-background", aiMode === "live" ? "bg-success-light" : "bg-warning-light")} aria-hidden="true" />
+          <span className={cn("absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ring-2 ring-background", aiMode === "live" ? "bg-success-light" : aiMode === "development" ? "bg-warning-light" : "bg-subtle")} aria-hidden="true" />
         </button>
         <button type="button" onClick={onOpenNotifications} className={iconButton} aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`} title="Notifications">
           <Bell className="h-4 w-4" aria-hidden="true" />

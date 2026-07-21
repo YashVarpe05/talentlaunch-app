@@ -71,7 +71,7 @@ export default async function AdminOverviewPage() {
       <section aria-labelledby="operations-overview-title">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 id="operations-overview-title" className="text-xl font-semibold text-foreground">Operations overview</h2>
+            <h2 id="operations-overview-title" className="text-lg font-semibold text-foreground">Operations overview</h2>
             <p className="mt-1 max-w-3xl text-sm leading-6 text-muted">
               Account activity, settled revenue, AI usage, and readiness from the current production data sources.
             </p>

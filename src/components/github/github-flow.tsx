@@ -164,7 +164,7 @@ export function GithubFlow({
   const visibleTemplates = templates.filter((template) => template.category === track);
 
   return (
-    <div className="space-y-8" data-testid="github-evidence-workspace">
+    <div className="ui-stagger space-y-8" data-testid="github-evidence-workspace">
       {banner && (
         <Alert tone="danger" title="GitHub could not finish that request">
           <div className="flex items-start justify-between gap-3">
@@ -617,7 +617,7 @@ function ProjectCard({
   }
 
   return (
-    <Card as="article" className="flex min-h-[360px] flex-col p-5" data-testid="github-project-card">
+    <Card as="article" interactive className="flex min-h-[360px] flex-col p-5" data-testid="github-project-card">
       <div className="flex items-start justify-between gap-3">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ui bg-surface-raised text-subtle" aria-hidden="true">
           <Code2 className="h-4 w-4" />
