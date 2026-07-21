@@ -1,13 +1,14 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import {
   AppWindow, BriefcaseBusiness, Contact, Code2, CreditCard, FileCheck2, FilePenLine,
-  Globe2, LayoutDashboard, MessageSquareText, Settings, ShieldCheck, Sparkles, UserRoundSearch, UsersRound,
+  Globe2, LayoutDashboard, LoaderCircle, MessageSquareText, Settings, ShieldCheck, Sparkles, UserRoundSearch, UsersRound,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { markRouteTransition, measureRouteTransition, ROUTE_PERFORMANCE_EVENT } from "@/lib/client-performance";
 
 export type NavIcon = "overview" | "career" | "resume" | "builder" | "checker" | "linkedin" | "github" | "portfolio" | "applications" | "interviews" | "billing" | "settings" | "admin" | "jobs" | "pipeline";
 export type NavSection = "workspace" | "profile" | "opportunities" | "account" | "administration" | "recruiter";
@@ -50,6 +51,33 @@ export const navIcons = {
   pipeline: UsersRound,
 } satisfies Record<NavIcon, typeof AppWindow>;
 
+function NavigationPending({ href, label, className }: { href: string; label: string; className?: string }) {
+  const { pending } = useLinkStatus();
+  const wasPending = useRef(false);
+
+  useEffect(() => {
+    const settled = wasPending.current && !pending;
+    wasPending.current = pending;
+    if (pending) markRouteTransition(href, "push");
+    if (!settled) return;
+    const measurement = measureRouteTransition(window.location.pathname, "settled");
+    if (measurement) window.dispatchEvent(new CustomEvent(ROUTE_PERFORMANCE_EVENT, { detail: measurement }));
+  }, [href, pending]);
+
+  return (
+    <>
+      <span className={cn("ml-auto flex h-4 w-4 shrink-0 items-center justify-center", className)} aria-hidden="true">
+        <LoaderCircle
+          className={cn("h-3.5 w-3.5 transition-opacity duration-150 motion-reduce:transition-none", pending && "animate-spin motion-reduce:animate-none")}
+          style={{ opacity: pending ? 0.9 : 0, visibility: pending ? "visible" : "hidden", transitionDelay: pending ? "100ms" : "0ms" }}
+        />
+      </span>
+      {pending ? <span className="shell-navigation-progress" aria-hidden="true" /> : null}
+      <span className="sr-only" aria-live="polite">{pending ? `Opening ${label}` : ""}</span>
+    </>
+  );
+}
+
 export function findActiveNavItem(pathname: string, items: NavItem[]): NavItem | null {
   const candidates = items.flatMap((item) => [item, ...(item.children ?? []).map((child) => ({ ...child, section: item.section }))]);
   return candidates
@@ -81,7 +109,7 @@ export function SidebarNav({ items, onNavigate, className, collapsed = false, co
           <div className="mt-1.5 flex flex-col gap-0.5">
             {items.filter((item) => item.pinned).map((item) => {
               const Icon = navIcons[item.icon];
-              return <Link key={`pinned-${item.href}`} href={item.href} onClick={onNavigate} className="group flex min-h-9 items-center gap-2.5 rounded-md border border-transparent px-3 text-xs text-muted transition-[background-color,border-color,color] hover:border-ui hover:bg-surface-hover hover:text-foreground"><Icon className="h-3.5 w-3.5 text-subtle group-hover:text-muted" aria-hidden="true" /><span className="truncate">{item.label}</span></Link>;
+              return <Link key={`pinned-${item.href}`} href={item.href} onClick={onNavigate} className="group flex min-h-9 items-center gap-2.5 rounded-md border border-transparent px-3 text-xs text-muted transition-[background-color,border-color,color] hover:border-ui hover:bg-surface-hover hover:text-foreground"><Icon className="h-3.5 w-3.5 text-subtle group-hover:text-muted" aria-hidden="true" /><span className="truncate">{item.label}</span><NavigationPending href={item.href} label={item.label} /></Link>;
             })}
           </div>
         </section>
@@ -92,7 +120,7 @@ export function SidebarNav({ items, onNavigate, className, collapsed = false, co
           <div className="mt-1.5 flex flex-col gap-0.5">
             {recentItems.map((item) => {
               const Icon = navIcons[item.icon];
-              return <Link key={`recent-${item.href}`} href={item.href} onClick={onNavigate} className="group flex min-h-9 items-center gap-2.5 rounded-md border border-transparent px-3 text-xs text-muted transition-[background-color,border-color,color] hover:border-ui hover:bg-surface-hover hover:text-foreground"><Icon className="h-3.5 w-3.5 text-subtle group-hover:text-muted" aria-hidden="true" /><span className="truncate">{item.label}</span></Link>;
+              return <Link key={`recent-${item.href}`} href={item.href} onClick={onNavigate} className="group flex min-h-9 items-center gap-2.5 rounded-md border border-transparent px-3 text-xs text-muted transition-[background-color,border-color,color] hover:border-ui hover:bg-surface-hover hover:text-foreground"><Icon className="h-3.5 w-3.5 text-subtle group-hover:text-muted" aria-hidden="true" /><span className="truncate">{item.label}</span><NavigationPending href={item.href} label={item.label} /></Link>;
             })}
           </div>
         </section>
@@ -126,12 +154,13 @@ export function SidebarNav({ items, onNavigate, className, collapsed = false, co
                   {isActive && <span className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-brand-light shadow-[0_0_10px_rgb(187_212_240/0.8)]" aria-hidden="true" />}
                   <Icon className={cn("h-4 w-4 shrink-0 transition-colors duration-150", isActive ? "text-brand-light" : "text-subtle group-hover:text-muted")} aria-hidden="true" />
                   <span className={cn("truncate", collapsed ? "sr-only" : compactAtTablet ? "md:sr-only xl:not-sr-only" : "")}>{item.label}</span>
+                  <NavigationPending href={item.href} label={item.label} className={collapsed ? "hidden" : compactAtTablet ? "hidden xl:flex" : undefined} />
                 </Link>
                 {!collapsed && item.children?.length ? (
                   <div className={cn("ml-7 mt-0.5 flex flex-col gap-0.5 border-l border-ui pl-2", compactAtTablet && "md:hidden xl:flex")}>
                     {item.children.map((child) => (
-                      <Link key={child.href} href={child.href} onClick={onNavigate} className="rounded-md px-3 py-2 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground">
-                        {child.label}
+                      <Link key={child.href} href={child.href} onClick={onNavigate} className="flex items-center rounded-md px-3 py-2 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground">
+                        <span className="truncate">{child.label}</span><NavigationPending href={child.href} label={child.label} />
                       </Link>
                     ))}
                   </div>

@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/nextjs";
+import { markRouteTransition } from "@/lib/client-performance";
 import { sanitizeSentryEvent, telemetrySampleRate } from "@/lib/telemetry-privacy";
 
 const sentryDsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
@@ -11,4 +12,7 @@ Sentry.init({
   beforeSend: sanitizeSentryEvent,
 });
 
-export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;
+export function onRouterTransitionStart(url: string, navigationType: string) {
+  markRouteTransition(url, navigationType);
+  Sentry.captureRouterTransitionStart(url, navigationType);
+}

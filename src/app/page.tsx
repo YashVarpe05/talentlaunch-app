@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { auth } from "@clerk/nextjs/server";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
 import { Instrument_Serif } from "next/font/google";
@@ -29,13 +29,14 @@ import {
   HeroWorkspacePreview,
   ResumeIntelligencePreview,
 } from "@/components/marketing/product-scenes";
+import { MarketingScrollChoreography } from "@/components/marketing/scroll-choreography";
 import { PoweredByDorkLab } from "@/components/powered-by-dorklab";
 import { buttonStyles } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
   choosePlanPrice,
   formatPlanMoney,
-  listSubscriptionPlans,
+  listPublicSubscriptionPlans,
   type BillingPeriod,
   type SubscriptionPlan,
 } from "@/lib/pricing";
@@ -273,12 +274,47 @@ function PricingCard({ plan }: { plan: SubscriptionPlan }) {
   );
 }
 
+async function HomepagePricingCards() {
+  const pricingPlans = await listPublicSubscriptionPlans();
+
+  if (!pricingPlans.length) {
+    return (
+      <div className="mx-auto max-w-xl rounded-lg border border-ui bg-surface p-6 text-center">
+        <p className="text-sm font-medium text-foreground">Pricing is being configured.</p>
+        <p className="mt-2 text-sm text-muted">You can still create a free workspace and explore TalentLaunch.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {pricingPlans.map((plan) => <PricingCard key={plan.id} plan={plan} />)}
+    </div>
+  );
+}
+
+function HomepagePricingFallback() {
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-hidden="true">
+      {Array.from({ length: 4 }, (_, index) => (
+        <div key={index} className="min-h-64 animate-pulse rounded-lg border border-ui bg-surface p-6">
+          <div className="h-4 w-24 rounded bg-surface-raised" />
+          <div className="mt-5 h-8 w-32 rounded bg-surface-raised" />
+          <div className="mt-5 h-3 w-full rounded bg-surface-raised" />
+          <div className="mt-2 h-3 w-4/5 rounded bg-surface-raised" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default async function Home() {
-  const [{ userId }, pricingPlans] = await Promise.all([auth(), listSubscriptionPlans()]);
+  const { userId } = await auth();
   const signedIn = Boolean(userId);
 
   return (
-    <div className={`${instrumentSerif.variable} marketing-home min-h-screen overflow-x-clip bg-background`}>
+    <div className={`${instrumentSerif.variable} marketing-home min-h-screen overflow-x-clip bg-background`} data-marketing-page>
+      <MarketingScrollChoreography />
       <header className="sticky top-0 z-40 border-b border-ui bg-background/90 backdrop-blur-md">
         <div className="mx-auto flex h-16 w-full max-w-[1240px] items-center justify-between gap-3 px-4 sm:px-6">
           <Logo variant="signal" />
@@ -337,7 +373,7 @@ export default async function Home() {
                 alt="TalentLaunch AI guide"
                 width={896}
                 height={1312}
-                unoptimized
+                sizes="165px"
                 className="marketing-robot pointer-events-none absolute -bottom-8 -right-10 hidden h-auto w-[145px] xl:block 2xl:-right-16 2xl:w-[165px]"
               />
             </div>
@@ -345,7 +381,7 @@ export default async function Home() {
         </section>
 
         <section className="border-b border-ui bg-surface-elevated/45">
-          <div className="mx-auto w-full max-w-[1240px] px-4 py-7 sm:px-6">
+          <div className="mx-auto w-full max-w-[1240px] px-4 py-7 sm:px-6" data-marketing-reveal>
             <p className="text-center text-xs text-subtle">One application context across the tools candidates already use</p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-xs font-medium text-muted sm:gap-x-9">
               <span className="inline-flex items-center gap-2"><FileText className="h-4 w-4 text-brand-light" />Resume</span>
@@ -358,14 +394,18 @@ export default async function Home() {
         </section>
 
         <section className="mx-auto w-full max-w-[1240px] px-4 py-20 sm:px-6 sm:py-24">
-          <SectionHeading
-            title="A connected workspace, not another resume tool"
-            description="TalentLaunch keeps the document, job, evidence, and next action together so every improvement has a reason and a destination."
-          />
+          <div data-marketing-reveal>
+            <SectionHeading
+              title="A connected workspace, not another resume tool"
+              description="TalentLaunch keeps the document, job, evidence, and next action together so every improvement has a reason and a destination."
+            />
+          </div>
           <div className="mt-12 grid border-y border-ui sm:grid-cols-2 lg:grid-cols-4">
             {capabilities.map((capability, index) => (
               <article
                 key={capability.title}
+                data-marketing-reveal
+                data-marketing-delay={String(index % 4)}
                 className={`min-w-0 border-ui py-6 sm:p-6 ${
                   index % 2 === 0 ? "sm:border-r" : ""
                 } ${index < 4 ? "border-b lg:border-b-0" : index < 6 ? "border-b lg:border-b-0" : ""} ${
@@ -382,14 +422,16 @@ export default async function Home() {
 
         <section id="how-it-works" className="scroll-mt-20 border-y border-ui bg-surface py-20 sm:py-24">
           <div className="mx-auto w-full max-w-[1240px] px-4 sm:px-6">
-            <SectionHeading
-              title="From resume to ready-to-apply"
-              description="Four clear steps keep the work focused. TalentLaunch explains the evidence; you remain in control of the result."
-              align="center"
-            />
+            <div data-marketing-reveal>
+              <SectionHeading
+                title="From resume to ready-to-apply"
+                description="Four clear steps keep the work focused. TalentLaunch explains the evidence; you remain in control of the result."
+                align="center"
+              />
+            </div>
             <ol className="mt-12 grid gap-0 border-y border-ui md:grid-cols-4">
               {workflow.map((step, index) => (
-                <li key={step.title} className="relative border-b border-ui py-6 md:border-b-0 md:border-r md:px-6 md:last:border-r-0">
+                <li key={step.title} data-marketing-reveal data-marketing-delay={String(index)} className="relative border-b border-ui py-6 md:border-b-0 md:border-r md:px-6 md:last:border-r-0">
                   <span className="flex h-8 w-8 items-center justify-center rounded-md border border-brand/30 bg-brand/10 text-xs font-semibold text-brand-light">
                     {index + 1}
                   </span>
@@ -401,36 +443,42 @@ export default async function Home() {
           </div>
         </section>
 
-        <section className="mx-auto grid w-full max-w-[1240px] gap-12 px-4 py-20 sm:px-6 sm:py-24 lg:grid-cols-[0.78fr_1.22fr] lg:items-center">
-          <div>
+        <section className="mx-auto grid w-full max-w-[1240px] gap-12 px-4 py-20 sm:px-6 sm:py-24 lg:grid-cols-[0.78fr_1.22fr] lg:items-start">
+          <div className="lg:sticky lg:top-28" data-marketing-reveal>
             <SectionHeading
               title="Know what is strong, weak, and worth fixing"
               description="The report separates ATS compatibility, keyword coverage, impact evidence, and job fit instead of hiding everything behind one score."
             />
-            <ul className="mt-7 space-y-4">
+          </div>
+          <div className="min-w-0">
+            <div data-marketing-reveal="preview">
+              <ResumeIntelligencePreview />
+            </div>
+            <ul className="mt-6 divide-y divide-ui border-y border-ui">
               {[
                 "Section-by-section evidence and clear scoring limits",
                 "Priority ordered by expected impact and effort",
                 "Before-and-after review before any change is applied",
-              ].map((item) => (
-                <li key={item} className="flex items-start gap-3 text-sm leading-6 text-muted">
+              ].map((item, index) => (
+                <li key={item} data-marketing-reveal data-marketing-delay={String(index + 1)} className="flex items-start gap-3 py-5 text-sm leading-6 text-muted">
                   <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-light" aria-hidden="true" />
                   {item}
                 </li>
               ))}
             </ul>
           </div>
-          <ResumeIntelligencePreview />
         </section>
 
         <section className="border-y border-ui bg-surface-elevated/45 py-20 sm:py-24">
           <div className="mx-auto w-full max-w-[1240px] px-4 sm:px-6">
-            <SectionHeading
-              title="AI that works like a review, not an autopilot"
-              description="TalentLaunch reads the context, finds defensible evidence, proposes a specific change, and waits for your decision."
-              align="center"
-            />
-            <div className="mt-10">
+            <div data-marketing-reveal>
+              <SectionHeading
+                title="AI that works like a review, not an autopilot"
+                description="TalentLaunch reads the context, finds defensible evidence, proposes a specific change, and waits for your decision."
+                align="center"
+              />
+            </div>
+            <div className="mt-10" data-marketing-reveal="preview">
               <AiWorkflowPreview />
             </div>
           </div>
@@ -438,7 +486,7 @@ export default async function Home() {
 
         <section id="trust" className="scroll-mt-20 border-b border-ui">
           <div className="mx-auto grid w-full max-w-[1240px] gap-12 px-4 py-20 sm:px-6 sm:py-24 lg:grid-cols-[0.9fr_1.1fr] lg:items-start">
-            <div>
+            <div data-marketing-reveal>
               <SectionHeading
                 title="Built to earn trust before making claims"
                 description="Verified candidate stories will be published only after participants approve them. Until then, TalentLaunch leads with product controls you can inspect."
@@ -455,7 +503,7 @@ export default async function Home() {
                 </div>
               </div>
             </div>
-            <div className="divide-y divide-ui border-y border-ui">
+            <div className="divide-y divide-ui border-y border-ui" data-marketing-reveal="preview">
               {[
                 { icon: ShieldCheck, title: "Evidence before confidence", body: "Every recommendation shows what supports it and where that proof came from." },
                 { icon: UserCheck, title: "AI proposes. You decide.", body: "Accept, edit, reject, or defer meaningful changes before they touch a resume variant." },
@@ -477,13 +525,13 @@ export default async function Home() {
 
         <section className="bg-surface py-16">
           <div className="mx-auto w-full max-w-[1240px] px-4 sm:px-6">
-            <div className="flex flex-col gap-4 border-b border-ui pb-7 md:flex-row md:items-end md:justify-between">
+            <div className="flex flex-col gap-4 border-b border-ui pb-7 md:flex-row md:items-end md:justify-between" data-marketing-reveal>
               <h2 className="font-brand text-2xl font-semibold text-foreground sm:text-3xl">Numbers we can stand behind</h2>
               <p className="max-w-xl text-sm leading-6 text-muted">Capability facts from the product, not unverified usage counters.</p>
             </div>
             <dl className="grid sm:grid-cols-2 lg:grid-cols-4">
               {proofMetrics.map((metric, index) => (
-                <div key={metric.label} className={`py-6 sm:px-6 ${index > 0 ? "border-t border-ui sm:border-t-0" : ""} ${index % 2 === 1 ? "sm:border-l" : ""} ${index > 1 ? "sm:border-t lg:border-t-0" : ""} ${index > 0 ? "lg:border-l" : ""}`}>
+                <div key={metric.label} data-marketing-reveal data-marketing-delay={String(index)} className={`py-6 sm:px-6 ${index > 0 ? "border-t border-ui sm:border-t-0" : ""} ${index % 2 === 1 ? "sm:border-l" : ""} ${index > 1 ? "sm:border-t lg:border-t-0" : ""} ${index > 0 ? "lg:border-l" : ""}`}>
                   <dt className="text-sm font-medium text-foreground">{metric.label}</dt>
                   <dd className="mt-2 text-4xl font-semibold tabular-nums text-brand-light">{metric.value}</dd>
                   <dd className="mt-2 text-xs leading-5 text-subtle">{metric.detail}</dd>
@@ -495,21 +543,18 @@ export default async function Home() {
 
         <section id="pricing" className="scroll-mt-20 border-y border-ui py-20 sm:py-24">
           <div className="mx-auto w-full max-w-[1240px] px-4 sm:px-6">
-            <SectionHeading
-              title="Start free. Upgrade when the work needs it."
-              description="Plans come from the same configuration used inside TalentLaunch, so the pricing shown here stays aligned with the product."
-              align="center"
-            />
-            {pricingPlans.length ? (
-              <div className="mt-12 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                {pricingPlans.map((plan) => <PricingCard key={plan.id} plan={plan} />)}
-              </div>
-            ) : (
-              <div className="mx-auto mt-10 max-w-xl rounded-lg border border-ui bg-surface p-6 text-center">
-                <p className="text-sm font-medium text-foreground">Pricing is being configured.</p>
-                <p className="mt-2 text-sm text-muted">You can still create a free workspace and explore TalentLaunch.</p>
-              </div>
-            )}
+            <div data-marketing-reveal>
+              <SectionHeading
+                title="Start free. Upgrade when the work needs it."
+                description="Plans come from the same configuration used inside TalentLaunch, so the pricing shown here stays aligned with the product."
+                align="center"
+              />
+            </div>
+            <div className="mt-12" data-marketing-reveal>
+              <Suspense fallback={<HomepagePricingFallback />}>
+                <HomepagePricingCards />
+              </Suspense>
+            </div>
             <div className="mt-9 flex justify-center">
               <PrimaryCta signedIn={signedIn} label="Create free workspace" />
             </div>
@@ -518,11 +563,13 @@ export default async function Home() {
 
         <section id="faq" className="scroll-mt-20 py-20 sm:py-24">
           <div className="mx-auto grid w-full max-w-[1100px] gap-10 px-4 sm:px-6 lg:grid-cols-[0.7fr_1.3fr]">
-            <SectionHeading
-              title="Questions, answered plainly"
-              description="What TalentLaunch can do, what it cannot promise, and how you remain in control."
-            />
-            <div className="divide-y divide-ui border-y border-ui">
+            <div data-marketing-reveal>
+              <SectionHeading
+                title="Questions, answered plainly"
+                description="What TalentLaunch can do, what it cannot promise, and how you remain in control."
+              />
+            </div>
+            <div className="divide-y divide-ui border-y border-ui" data-marketing-reveal="preview">
               {faqs.map((faq) => (
                 <details key={faq.question} className="group">
                   <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 py-4 text-left text-sm font-medium text-foreground focus-visible:outline-none [&::-webkit-details-marker]:hidden">
@@ -537,7 +584,7 @@ export default async function Home() {
         </section>
 
         <section className="border-y border-ui bg-surface">
-          <div className="mx-auto flex w-full max-w-[1100px] flex-col items-center px-4 py-16 text-center sm:px-6 sm:py-20">
+          <div className="mx-auto flex w-full max-w-[1100px] flex-col items-center px-4 py-16 text-center sm:px-6 sm:py-20" data-marketing-reveal>
             <span className="flex h-11 w-11 items-center justify-center rounded-lg border border-brand/30 bg-brand/10 text-brand-light">
               <Target className="h-5 w-5" aria-hidden="true" />
             </span>
@@ -558,9 +605,9 @@ export default async function Home() {
             <p className="mt-2 max-w-md text-xs leading-5 text-subtle">Evidence-backed career intelligence for candidates who want every application to make sense.</p>
           </div>
           <nav className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-muted" aria-label="Footer navigation">
-            <a href="#product" className="hover:text-foreground">Product</a>
-            <a href="#pricing" className="hover:text-foreground">Pricing</a>
-            <a href="#faq" className="hover:text-foreground">FAQ</a>
+            <a href="#product" className="inline-flex min-h-11 min-w-11 items-center justify-center hover:text-foreground">Product</a>
+            <a href="#pricing" className="inline-flex min-h-11 min-w-11 items-center justify-center hover:text-foreground">Pricing</a>
+            <a href="#faq" className="inline-flex min-h-11 min-w-11 items-center justify-center hover:text-foreground">FAQ</a>
           </nav>
           <PoweredByDorkLab compact />
         </div>

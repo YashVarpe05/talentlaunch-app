@@ -1,5 +1,5 @@
 import { apiLogError, withApiContract } from "@/lib/api-contract";
-import { CareerIntelligenceError, getCareerIntelligence } from "@/lib/career-service";
+import { CareerIntelligenceError, getCareerIntelligence, getSavedCareerIntelligence } from "@/lib/career-service";
 import { readResumeJson, resumeData, resumeProblem } from "@/lib/resume-api";
 import { getAuthUserId } from "@/lib/server-auth";
 
@@ -15,7 +15,7 @@ async function GETHandler(request: Request) {
   const userId = await getAuthUserId();
   if (!userId) return resumeProblem(request, 401, "AUTHENTICATION_REQUIRED", "Sign in to view Career Intelligence.");
   try {
-    return resumeData(request, await getCareerIntelligence(userId));
+    return resumeData(request, await getSavedCareerIntelligence(userId));
   } catch (error) {
     return failure(request, error);
   }

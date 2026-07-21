@@ -200,7 +200,11 @@ export function AiWorkflowPreview() {
     <div className="flex flex-col gap-3 md:flex-row md:items-stretch" aria-label="TalentLaunch AI review workflow">
       {steps.map((step, index) => (
         <div key={step.label} className="contents">
-          <div className="flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-ui bg-surface p-4">
+          <div
+            className="flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-ui bg-surface p-4"
+            data-marketing-reveal
+            data-marketing-delay={String(index)}
+          >
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-brand/12 text-brand-light">
               <step.icon className="h-4 w-4" aria-hidden="true" />
             </span>

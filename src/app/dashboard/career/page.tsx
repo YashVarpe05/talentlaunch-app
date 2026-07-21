@@ -4,7 +4,7 @@ import { CareerDashboard } from "@/components/career/career-dashboard";
 import { buttonStyles } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/feedback";
 import { Page, PageHeader } from "@/components/ui/page";
-import { CareerIntelligenceError, getCareerIntelligence } from "@/lib/career-service";
+import { CareerIntelligenceError, getSavedCareerIntelligence } from "@/lib/career-service";
 import { getAuthUserId } from "@/lib/server-auth";
 import { getProfileSyncState } from "@/lib/profile-sync-service";
 
@@ -16,13 +16,13 @@ export const metadata = {
 export default async function CareerPage() {
   const userId = await getAuthUserId();
   if (!userId) return null;
-  let result: Awaited<ReturnType<typeof getCareerIntelligence>> | null = null;
+  let result: Awaited<ReturnType<typeof getSavedCareerIntelligence>> | null = null;
   let profileSync: Awaited<ReturnType<typeof getProfileSyncState>> | null = null;
   let profileSyncError: string | null = null;
   let loadError: unknown = null;
   try {
     [result, profileSync] = await Promise.all([
-      getCareerIntelligence(userId),
+      getSavedCareerIntelligence(userId),
       getProfileSyncState(userId).catch((error: unknown) => { profileSyncError = error instanceof Error ? error.message : "Profile Sync is unavailable."; return null; }),
     ]);
   } catch (error) {

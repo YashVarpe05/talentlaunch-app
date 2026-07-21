@@ -28,6 +28,11 @@ export class CareerIntelligenceError extends Error {
 
 export type CareerIntelligenceResult = { report: CareerIntelligenceReport; persisted: boolean };
 
+export async function getSavedCareerIntelligence(userId: string): Promise<CareerIntelligenceResult> {
+  const report = await getLatestCareerIntelligenceSnapshot(userId);
+  return report ? { report, persisted: true } : getCareerIntelligence(userId);
+}
+
 type UserSignals = {
   targetRole: string | null;
   githubScan: unknown;

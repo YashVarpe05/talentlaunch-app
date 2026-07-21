@@ -1,5 +1,6 @@
 import "server-only";
 
+import { unstable_cache } from "next/cache";
 import { getAdminPaymentAnalytics, type AdminPaymentRow } from "./admin-payments";
 import { recordAdminAudit } from "./admin-config";
 import { DEFAULT_DAILY_LIMITS, PLANS, type Feature } from "./plans";
@@ -134,6 +135,16 @@ export async function listSubscriptionPlans(options: { includeInactive?: boolean
   return plans
     .filter((plan) => options.includeInactive || plan.status === "active")
     .sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
+}
+
+const listPublicSubscriptionPlansCached = unstable_cache(
+  () => listSubscriptionPlans(),
+  ["public-subscription-plans"],
+  { revalidate: 300 },
+);
+
+export function listPublicSubscriptionPlans(): Promise<SubscriptionPlan[]> {
+  return listPublicSubscriptionPlansCached();
 }
 
 export async function getSubscriptionPlan(id: string): Promise<SubscriptionPlan | null> {

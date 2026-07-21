@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { after } from "next/server";
 import { apiProblem } from "./api-contract";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { planAllows, type Feature, type Plan } from "./plans";
@@ -94,11 +95,13 @@ export const ensureAppUser = cache(async (): Promise<AppUser | null> => {
     const lastSnapshot = existing.last_active_at ? Date.parse(String(existing.last_active_at)) : 0;
     const nextSnapshot = snapshot.last_active_at ? Date.parse(snapshot.last_active_at) : 0;
     if (nextSnapshot > lastSnapshot || existing.email !== email || existing.name !== name) {
-      const { error: snapshotError } = await supabase
-        .from("app_users")
-        .update({ ...snapshot, updated_at: new Date().toISOString() })
-        .eq("id", user.id);
-      if (snapshotError) console.error("[users] identity snapshot update failed:", snapshotError.message);
+      after(async () => {
+        const { error: snapshotError } = await supabase
+          .from("app_users")
+          .update({ ...snapshot, updated_at: new Date().toISOString() })
+          .eq("id", user.id);
+        if (snapshotError) console.error("[users] identity snapshot update failed:", snapshotError.message);
+      });
     }
     return normalizeUser(existing as AppUserRow);
   }

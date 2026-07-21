@@ -25,7 +25,7 @@
     "test:background": "tsx --require ./tests/_stub-server-only.cjs tests/background-worker.ts",
     "test:database": "tsx tests/database-production-readiness.ts",
     "test:ui": "tsx tests/design-system.ts",
-    "test:performance": "tsx tests/performance-audit.ts",
+    "test:performance": "tsx tests/performance-audit.ts && tsx tests/client-performance.ts",
     "test:db-readiness": "tsx tests/checker-db-readiness.ts",
     "test:security": "tsx --require ./tests/_stub-server-only.cjs tests/production-readiness.ts && tsx --require ./tests/_stub-server-only.cjs tests/telemetry-privacy.ts",
     "qa:checker-db": "tsx scripts/check-resume-checker-db-readiness.ts",

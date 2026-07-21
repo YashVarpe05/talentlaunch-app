@@ -3,6 +3,13 @@
 import { useEffect, useRef } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { usePathname } from "next/navigation";
+import { useReportWebVitals } from "next/web-vitals";
+import {
+  createWebVitalProperties,
+  measureRouteTransition,
+  ROUTE_PERFORMANCE_EVENT,
+  type RoutePerformanceProperties,
+} from "@/lib/client-performance";
 import { sanitizeAnalyticsPath, sanitizeTelemetry } from "@/lib/telemetry-privacy";
 
 type PostHogClient = (typeof import("posthog-js"))["default"];
@@ -43,7 +50,23 @@ function loadPostHog(): Promise<PostHogClient | null> {
   return clientPromise;
 }
 
+function capturePerformance(event: "performance_route_transition" | "performance_web_vital", properties: Record<string, unknown>): void {
+  if (!process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN) return;
+  void loadPostHog().then((posthog) => {
+    posthog?.capture(event, sanitizeTelemetry(properties) as Record<string, unknown>);
+  });
+}
+
+type ReportWebVitalsCallback = Parameters<typeof useReportWebVitals>[0];
+
+const reportWebVital: ReportWebVitalsCallback = (metric) => {
+  if (typeof window === "undefined") return;
+  const properties = createWebVitalProperties(metric, window.location.pathname, window.innerWidth);
+  if (properties) capturePerformance("performance_web_vital", properties);
+};
+
 export function ProductAnalytics() {
+  useReportWebVitals(reportWebVital);
   const { isLoaded, userId } = useAuth();
   const pathname = usePathname();
   const identifiedUser = useRef<string | null>(null);
@@ -66,13 +89,24 @@ export function ProductAnalytics() {
 
   useEffect(() => {
     if (!process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN || !pathname) return;
+    const routePerformance = measureRouteTransition(pathname, "commit");
     let cancelled = false;
     void loadPostHog().then((posthog) => {
       if (!posthog || cancelled) return;
       posthog.capture("$pageview", { $current_url: `${window.location.origin}${sanitizeAnalyticsPath(pathname)}` });
+      if (routePerformance) posthog.capture("performance_route_transition", sanitizeTelemetry(routePerformance) as Record<string, unknown>);
     });
     return () => { cancelled = true; };
   }, [pathname]);
+
+  useEffect(() => {
+    function reportSettledRoute(event: Event) {
+      const properties = (event as CustomEvent<RoutePerformanceProperties>).detail;
+      if (properties?.phase === "settled") capturePerformance("performance_route_transition", properties);
+    }
+    window.addEventListener(ROUTE_PERFORMANCE_EVENT, reportSettledRoute);
+    return () => window.removeEventListener(ROUTE_PERFORMANCE_EVENT, reportSettledRoute);
+  }, []);
 
   return null;
 }

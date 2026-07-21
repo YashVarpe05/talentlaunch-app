@@ -382,6 +382,8 @@ approval-gated, and high-risk mutations stay deterministic and human-controlled.
 - AI attempts persist provider, model, status, tokens, cost and latency without prompt content.
 - Langfuse exports only `talentlaunch.ai.*` spans and applies telemetry sanitization.
 - PostHog autocapture is disabled. Resume text and form input are masked.
+- `performance_web_vital` records bounded Core Web Vitals by sanitized route, navigation type and device class.
+- `performance_route_transition` records sanitized client-navigation `commit` and `settled` durations; use the settled phase for route p50/p75/p95 comparisons.
 - Domain events use a transactional outbox and a credential-protected worker endpoint.
 
 ## Quality gates

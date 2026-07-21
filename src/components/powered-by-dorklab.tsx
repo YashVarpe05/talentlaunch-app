@@ -15,7 +15,7 @@ export function PoweredByDorkLab({
 
   return (
     <div className={`flex flex-col ${alignment} ${className}`}>
-      <span className="font-mono text-[10px] uppercase text-subtle">
+      <span className="text-[10px] font-medium uppercase text-subtle">
         Powered by
       </span>
       <span className={`mt-2 inline-flex rounded-md bg-white shadow-[0_12px_30px_rgba(0,0,0,0.18)] ring-1 ring-white/15 ${compact ? "px-2 py-1.5" : "px-3 py-2"}`}>
@@ -24,7 +24,7 @@ export function PoweredByDorkLab({
           alt="DorkLab"
           width={150}
           height={54}
-          loading="eager"
+          sizes={compact ? "96px" : "160px"}
           className={`h-auto ${compact ? "w-24" : "w-36 sm:w-40"}`}
         />
       </span>
