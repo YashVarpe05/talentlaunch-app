@@ -21,6 +21,15 @@ const productAnalytics = read("src/components/telemetry/product-analytics.tsx");
 assert.doesNotMatch(instrumentationClient, /^import posthog from "posthog-js"/m, "PostHog must stay outside the initial instrumentation bundle");
 assert.match(productAnalytics, /import\("posthog-js"\)/, "PostHog should load through a split client chunk");
 
+const smoothScroll = read("src/components/smooth-scroll.tsx");
+assert.doesNotMatch(smoothScroll, /^import Lenis from "lenis"/m, "smooth scrolling must stay outside the initial client bundle");
+assert.match(smoothScroll, /await import\("lenis"\)/, "smooth scrolling should load through a split client chunk");
+assert.match(smoothScroll, /prefers-reduced-motion: reduce/, "smooth scrolling must respect reduced motion");
+assert.match(smoothScroll, /pointer: fine/, "coarse pointers should retain native scrolling");
+assert.match(smoothScroll, /prevent: shouldUseNativeScroll/, "nested scroll regions should remain native");
+assert.match(smoothScroll, /anchors: true/, "anchor navigation should remain available");
+assert.match(smoothScroll, /instance\?\.destroy\(\)/, "the scroll engine should release its animation loop and listeners");
+
 const checker = read("src/components/resume/checker-flow.tsx");
 assert.match(checker, /dynamic\(\(\) => import\("\.\/document-editor"\)/);
 assert.match(checker, /dynamic\([\s\S]*resume-intelligence-dashboard/);

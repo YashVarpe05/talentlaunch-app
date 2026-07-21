@@ -59,6 +59,8 @@ const adminAiPage = read("src/app/dashboard/admin/ai/page.tsx");
 const adminPaymentsPage = read("src/app/dashboard/admin/payments/page.tsx");
 const marketingPage = read("src/app/page.tsx");
 const marketingScenes = read("src/components/marketing/product-scenes.tsx");
+const rootLayout = read("src/app/layout.tsx");
+const smoothScroll = read("src/components/smooth-scroll.tsx");
 
 for (const token of ["--surface", "--control", "--border", "--muted", "--success", "--warning", "--danger"]) {
   assert.match(globals, new RegExp(token), `missing design token ${token}`);
@@ -69,6 +71,9 @@ assert.match(globals, /--brand: #5b9be6/, "the app should preserve the official 
 assert.match(globals, /\.ui-card/);
 assert.match(globals, /\.ui-skeleton/);
 assert.match(globals, /@keyframes ui-skeleton-shimmer/);
+assert.match(globals, /@import "lenis\/dist\/lenis\.css"/, "the global motion layer should include Lenis' required state styles");
+assert.match(rootLayout, /<SmoothScroll \/>/, "the root layout should provide consistent scroll behavior across routes");
+assert.match(smoothScroll, /data-lenis-prevent/, "scrollable tools should be able to opt out of inertial scrolling");
 
 for (const primitive of ["button", "card", "dialog", "feedback", "form", "page", "table"]) {
   assert.doesNotThrow(() => read(`src/components/ui/${primitive}.tsx`), `missing ${primitive} primitive`);
