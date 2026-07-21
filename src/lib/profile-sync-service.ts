@@ -20,6 +20,7 @@ import { sha256Hex, stableResumeJson } from "./resume-hash";
 import { getBaseResumeResource, getResumeVersion } from "./resume-repository";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { recordAiFeedback } from "./ai-intelligence";
+import { CAREER_EVIDENCE_SCHEMA_VERSION } from "./career-evidence";
 
 export class ProfileSyncError extends Error {
   constructor(public readonly code: "BASE_RESUME_REQUIRED" | "DEPENDENCY_UNAVAILABLE" | "SUGGESTION_NOT_FOUND" | "SUGGESTION_ALREADY_DECIDED" | "DECISION_INVALID", message: string, public readonly status: number) {
@@ -55,6 +56,7 @@ export async function getProfileSyncState(userId: string): Promise<ProfileSyncSt
     }));
     const sourceFingerprint = sha256Hex(stableResumeJson({
       profileSchemaVersion: UNIFIED_PROFILE_SCHEMA_VERSION,
+      evidenceSchemaVersion: CAREER_EVIDENCE_SCHEMA_VERSION,
       resumeVersionId: version.id,
       resumeDocumentHash: version.documentHash,
       github,

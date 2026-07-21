@@ -157,12 +157,13 @@ export async function getResumeBuilderSourceContext(
 export async function refreshResumeBuilderGithubSource(
   userId: string,
   fallbackUser?: Pick<AppUser, "name" | "email"> | null,
+  usernameOverride?: string | null,
 ): Promise<ResumeBuilderSourceContext> {
   const supabase = getSupabaseAdmin();
   if (!supabase) throw new ResumeBuilderSourceError("DEPENDENCY_UNAVAILABLE", "GitHub source refresh requires the configured database.", 503);
   const { data, error } = await supabase.from("app_users").select("github_username, github_url").eq("id", userId).maybeSingle();
   if (error) throw new ResumeBuilderSourceError("DEPENDENCY_UNAVAILABLE", "The saved GitHub profile could not be read.", 503);
-  const username = text(data?.github_username) || githubUsernameFromUrl(text(data?.github_url));
+  const username = text(usernameOverride) || text(data?.github_username) || githubUsernameFromUrl(text(data?.github_url));
   if (!username) throw new ResumeBuilderSourceError("GITHUB_REQUIRED", "Add a GitHub profile before refreshing public evidence.", 400);
   try {
     const scan = await scanGithubPublicProfile({ username, resumeText: fallbackUser?.name || username });

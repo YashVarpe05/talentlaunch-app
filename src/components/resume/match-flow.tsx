@@ -2,9 +2,15 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
+import { ArrowRight, FileUp, FolderGit2, Lightbulb, Sparkles, Target } from "lucide-react";
 import type { MatchResult } from "@/lib/ai";
 import type { ProjectSuggestion } from "@/lib/project-gap";
 import { ScoreGauge } from "@/components/score-gauge";
+import { Button, buttonStyles } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Alert } from "@/components/ui/feedback";
+import { Label, Textarea } from "@/components/ui/form";
+import { Table, TableCell, TableHead } from "@/components/ui/table";
 import { OptimizerEditor } from "./optimizer-editor";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
@@ -145,21 +151,22 @@ export function MatchFlow({ canOptimize, canGithub }: { canOptimize: boolean; ca
 
   // ── Form view ──
   return (
-    <form onSubmit={onSubmit} className="space-y-6">
+    <form onSubmit={onSubmit} className="ui-section-enter space-y-6">
       <div>
-        <label className="mb-2 block text-sm font-medium text-foreground/70">
-          Target track <span className="text-foreground/35">(optional)</span>
-        </label>
+        <Label className="mb-2 block">
+          Target track <span className="font-normal text-subtle">(optional)</span>
+        </Label>
         <div className="flex flex-wrap gap-2">
           {categories.map((c) => (
             <button
               key={c.id}
               type="button"
+              aria-pressed={category === c.id}
               onClick={() => setCategory(category === c.id ? "" : c.id)}
               className={`rounded-full border px-4 py-2 text-sm transition-colors ${
                 category === c.id
                   ? "border-brand bg-brand/15 text-brand-light"
-                  : "border-white/10 text-foreground/60 hover:border-white/20"
+                  : "border-ui text-muted hover:border-ui-strong hover:text-foreground"
               }`}
             >
               {c.label}
@@ -169,7 +176,7 @@ export function MatchFlow({ canOptimize, canGithub }: { canOptimize: boolean; ca
       </div>
 
       <div>
-        <label className="mb-2 block text-sm font-medium text-foreground/70">Your resume</label>
+        <Label className="mb-2 block">Your resume</Label>
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -183,8 +190,8 @@ export function MatchFlow({ canOptimize, canGithub }: { canOptimize: boolean; ca
             if (f) pickFile(f);
           }}
           onClick={() => inputRef.current?.click()}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors ${
-            dragging ? "border-brand bg-brand/5" : "border-white/15 hover:border-white/25"
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-6 py-10 text-center transition-colors ${
+            dragging ? "border-brand bg-brand/5" : "border-ui-strong bg-surface hover:border-brand/50"
           }`}
         >
           <input
@@ -194,44 +201,39 @@ export function MatchFlow({ canOptimize, canGithub }: { canOptimize: boolean; ca
             className="hidden"
             onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
           />
+          <FileUp className={`mb-2 h-6 w-6 ${dragging ? "text-brand-light" : "text-subtle"}`} aria-hidden="true" />
           {file ? (
             <p className="text-sm">
               <span className="font-medium text-brand-light">{file.name}</span>
-              <span className="text-foreground/40"> · click to replace</span>
+              <span className="text-subtle"> · click to replace</span>
             </p>
           ) : (
             <>
-              <p className="text-sm text-foreground/70">Drop your resume here, or click to upload</p>
-              <p className="mt-1 text-xs text-foreground/40">PDF or DOCX · max 5 MB</p>
+              <p className="text-sm text-muted">Drop your resume here, or click to upload</p>
+              <p className="mt-1 text-xs text-subtle">PDF or DOCX · max 5 MB</p>
             </>
           )}
         </div>
       </div>
 
       <div>
-        <label className="mb-2 block text-sm font-medium text-foreground/70">Job description</label>
-        <textarea
+        <Label className="mb-2 block" htmlFor="match-jd">Job description</Label>
+        <Textarea
+          id="match-jd"
           value={jd}
           onChange={(e) => setJd(e.target.value)}
           rows={7}
           placeholder="Paste the full job description you're targeting…"
-          className="w-full resize-y rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm outline-none placeholder:text-foreground/30 focus:border-brand/50"
+          className="resize-y"
         />
       </div>
 
-      {error && status === "error" && (
-        <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
-          {error}
-        </p>
-      )}
+      {error && status === "error" && <Alert tone="danger">{error}</Alert>}
 
-      <button
-        type="submit"
-        disabled={!canSubmit}
-        className="inline-flex items-center gap-2 rounded-full bg-brand px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {status === "loading" ? "Scoring…" : "Check my match"}
-      </button>
+      <Button type="submit" variant="primary" size="lg" disabled={!canSubmit} pending={status === "loading"} pendingLabel="Scoring…">
+        <Target className="h-4 w-4" aria-hidden="true" />
+        Check my match
+      </Button>
     </form>
   );
 }
@@ -263,24 +265,24 @@ function Results({
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col items-center gap-6 rounded-2xl border border-white/10 bg-white/[0.02] p-6 sm:flex-row sm:items-center">
+    <div className="ui-stagger space-y-6">
+      <Card className="flex flex-col items-center gap-6 p-6 sm:flex-row sm:items-center">
         <ScoreGauge value={result.total_score} />
-        <div className="flex-1 text-center sm:text-left">
-          <p className="text-xs uppercase tracking-wider text-foreground/40">vs. {result.jd_title}</p>
-          <h2 className="mt-1 text-2xl font-semibold">{result.verdict}</h2>
+        <div className="min-w-0 flex-1 text-center sm:text-left">
+          <p className="text-xs uppercase tracking-wider text-subtle">vs. {result.jd_title}</p>
+          <h2 className="mt-1 text-2xl font-semibold text-foreground">{result.verdict}</h2>
           <div className="mt-4 space-y-2">
             {bars.map((b) => (
               <div key={b.label}>
-                <div className="flex items-center justify-between text-xs text-foreground/55">
+                <div className="flex items-center justify-between text-xs text-muted">
                   <span>{b.label}</span>
                   <span className="tabular-nums">
                     {b.value} / {b.max}
                   </span>
                 </div>
-                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/8">
+                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-raised">
                   <div
-                    className="h-full rounded-full bg-brand"
+                    className="h-full rounded-full bg-brand transition-[width] duration-500 ease-out"
                     style={{ width: `${(b.value / b.max) * 100}%` }}
                   />
                 </div>
@@ -288,12 +290,11 @@ function Results({
             ))}
           </div>
         </div>
-      </div>
+      </Card>
 
-      <p className="rounded-lg border border-white/10 bg-white/[0.02] px-4 py-2.5 text-xs text-foreground/50">
-        <span className="font-medium text-foreground/70">Target: 75–85%.</span> That&apos;s the range
-        where recruiters shortlist — above ~90% often reads as keyword-stuffed.
-      </p>
+      <Alert tone="info" title="Target: 75–85%">
+        That&apos;s the range where recruiters shortlist — above ~90% often reads as keyword-stuffed.
+      </Alert>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <SkillCard title="Matched skills" empty="No overlapping skills detected." skills={result.matched_skills} tone="ok" />
@@ -301,59 +302,61 @@ function Results({
       </div>
 
       {result.keyword_rows && result.keyword_rows.length > 0 && (
-        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-          <h3 className="text-sm font-semibold">Keyword comparison</h3>
-          <p className="mt-1 text-xs text-foreground/45">
+        <Card className="p-5">
+          <h3 className="text-sm font-semibold text-foreground">Keyword comparison</h3>
+          <p className="mt-1 text-xs text-subtle">
             How often each skill from the job description appears — ATS ranking weighs frequency.
           </p>
-          <table className="mt-3 w-full text-sm">
-            <thead>
-              <tr className="text-left text-xs uppercase tracking-wider text-foreground/40">
-                <th className="pb-2 font-medium">Keyword</th>
-                <th className="pb-2 text-right font-medium">In job post</th>
-                <th className="pb-2 text-right font-medium">In your resume</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.keyword_rows.map((row) => (
-                <tr key={row.keyword} className="border-t border-white/5">
-                  <td className="py-1.5">{row.keyword}</td>
-                  <td className="py-1.5 text-right tabular-nums text-foreground/60">{row.jd_count}</td>
-                  <td
-                    className={`py-1.5 text-right tabular-nums ${
-                      row.resume_count === 0 ? "text-amber-300" : "text-emerald-300"
-                    }`}
-                  >
-                    {row.resume_count === 0 ? "missing" : row.resume_count}
-                  </td>
+          <div className="mt-3 overflow-x-auto">
+            <Table>
+              <thead>
+                <tr>
+                  <TableHead>Keyword</TableHead>
+                  <TableHead className="text-right">In job post</TableHead>
+                  <TableHead className="text-right">In your resume</TableHead>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {result.keyword_rows.map((row) => (
+                  <tr key={row.keyword}>
+                    <TableCell className="py-2">{row.keyword}</TableCell>
+                    <TableCell className="py-2 text-right tabular-nums text-muted">{row.jd_count}</TableCell>
+                    <TableCell
+                      className={`py-2 text-right tabular-nums ${
+                        row.resume_count === 0 ? "text-warning-light" : "text-success-light"
+                      }`}
+                    >
+                      {row.resume_count === 0 ? "missing" : row.resume_count}
+                    </TableCell>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+        </Card>
       )}
 
       {projectSuggestion && (
         <ProjectGapCard suggestion={projectSuggestion} canGithub={canGithub} />
       )}
 
-      <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-        <h3 className="text-sm font-semibold">ATS readability</h3>
+      <Card className="p-5">
+        <h3 className="text-sm font-semibold text-foreground">ATS readability</h3>
         {result.ats_checks && result.ats_checks.length > 0 ? (
           <ul className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2">
             {result.ats_checks.map((c) => (
               <li key={c.id} className="text-sm">
                 {c.passed ? (
-                  <span className="flex items-start gap-2 text-foreground/65">
-                    <span className="mt-0.5 text-emerald-300">✓</span>
+                  <span className="flex items-start gap-2 text-muted">
+                    <span className="mt-0.5 text-success-light">✓</span>
                     {c.label}
                   </span>
                 ) : (
-                  <span className="flex items-start gap-2 text-amber-300/90">
+                  <span className="flex items-start gap-2 text-warning-light">
                     <span className="mt-0.5">⚠</span>
                     <span>
                       {c.label}
-                      {c.detail && <span className="block text-xs text-foreground/50">{c.detail}</span>}
+                      {c.detail && <span className="block text-xs text-subtle">{c.detail}</span>}
                     </span>
                   </span>
                 )}
@@ -361,55 +364,43 @@ function Results({
             ))}
           </ul>
         ) : result.is_ats_friendly ? (
-          <p className="mt-2 text-sm text-emerald-300">✓ Your resume parses cleanly for ATS systems.</p>
+          <p className="mt-2 text-sm text-success-light">✓ Your resume parses cleanly for ATS systems.</p>
         ) : (
           <ul className="mt-2 space-y-1.5">
             {result.ats_issues.map((issue) => (
-              <li key={issue} className="flex items-start gap-2 text-sm text-amber-300/90">
+              <li key={issue} className="flex items-start gap-2 text-sm text-warning-light">
                 <span className="mt-0.5">⚠</span>
                 {issue}
               </li>
             ))}
           </ul>
         )}
-      </div>
+      </Card>
 
-      {error && (
-        <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
-          {error}
-        </p>
-      )}
+      {error && <Alert tone="danger">{error}</Alert>}
 
-      <div className="flex flex-col items-center gap-3 rounded-2xl border border-brand/30 bg-brand/10 p-6 text-center">
-        <p className="text-sm text-foreground/80">
-          Want this at <span className="font-semibold text-white">90%+</span> and ATS-perfect? Let the
+      <Card className="flex flex-col items-center gap-3 border-brand/30 bg-brand/10 p-6 text-center">
+        <p className="text-sm text-foreground">
+          Want this at <span className="font-semibold text-foreground">90%+</span> and ATS-perfect? Let the
           agent rewrite it for this exact job.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3">
           {canOptimize ? (
-            <button
-              onClick={onOptimize}
-              disabled={optimizing}
-              className="rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-60"
-            >
-              {optimizing ? "Optimizing…" : "Optimize my resume →"}
-            </button>
+            <Button variant="primary" onClick={onOptimize} pending={optimizing} pendingLabel="Optimizing…">
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              Optimize my resume
+            </Button>
           ) : (
-            <Link
-              href="/dashboard/billing"
-              className="rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
-            >
-              Unlock optimization →
+            <Link href="/dashboard/billing" className={buttonStyles({ variant: "primary" })}>
+              Unlock optimization
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           )}
-          <button
-            onClick={onReset}
-            className="rounded-full border border-white/15 px-5 py-2.5 text-sm text-foreground/70 hover:bg-white/5"
-          >
+          <Button variant="ghost" onClick={onReset}>
             Check another
-          </button>
+          </Button>
         </div>
-      </div>
+      </Card>
     </div>
   );
 }
@@ -422,14 +413,15 @@ function ProjectGapCard({
   canGithub: boolean;
 }) {
   return (
-    <div className="rounded-2xl border border-brand/25 bg-brand/[0.06] p-5">
+    <Card className="border-brand/25 bg-brand/[0.06] p-5">
       <div className="flex items-center gap-2">
-        <h3 className="text-sm font-semibold">Portfolio project gap</h3>
-        <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-foreground/40">
+        <Lightbulb className="h-4 w-4 text-brand-light" aria-hidden="true" />
+        <h3 className="text-sm font-semibold text-foreground">Portfolio project gap</h3>
+        <span className="rounded-full border border-ui bg-surface-raised px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-subtle">
           Full Package
         </span>
       </div>
-      <p className="mt-1.5 text-sm text-foreground/65">
+      <p className="mt-1.5 text-sm text-muted">
         {suggestion.has_projects_section ? (
           <>
             This job asks for skills your projects don&apos;t demonstrate yet — and projects are the
@@ -445,7 +437,7 @@ function ProjectGapCard({
       {suggestion.gap_skills.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           {suggestion.gap_skills.map((s) => (
-            <span key={s} className="rounded-full border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 text-xs text-amber-200">
+            <span key={s} className="rounded-full border border-warning/25 bg-warning/10 px-2.5 py-1 text-xs text-warning-light">
               {s}
             </span>
           ))}
@@ -453,7 +445,7 @@ function ProjectGapCard({
       )}
 
       {suggestion.templates.length === 0 ? (
-        <p className="mt-3 text-xs text-foreground/50">
+        <p className="mt-3 text-xs text-subtle">
           We don&apos;t have a one-click project for these skills yet — build a small project that uses
           them, or let Optimize weave them into your Skills section where honest.
         </p>
@@ -461,27 +453,27 @@ function ProjectGapCard({
         <>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {suggestion.templates.map((t) => (
-              <div key={t.id} className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-                <h4 className="text-sm font-medium">{t.title}</h4>
-                <p className="mt-1 text-xs text-foreground/55">{t.description}</p>
+              <Card key={t.id} interactive className="bg-surface-elevated p-4">
+                <h4 className="text-sm font-medium text-foreground">{t.title}</h4>
+                <p className="mt-1 text-xs text-muted">{t.description}</p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {t.skills.map((s) => (
                     <span
                       key={s}
                       className={`rounded-full border px-2 py-0.5 text-[11px] ${
                         t.covers.includes(s)
-                          ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
-                          : "border-white/10 bg-white/5 text-foreground/50"
+                          ? "border-success/30 bg-success/10 text-success-light"
+                          : "border-ui bg-surface-raised text-subtle"
                       }`}
                     >
                       {s}
                     </span>
                   ))}
                 </div>
-                <p className="mt-2 text-[11px] text-foreground/35">
+                <p className="mt-2 text-[11px] text-subtle">
                   {t.fileCount} files · working code · professional README
                 </p>
-              </div>
+              </Card>
             ))}
           </div>
 
@@ -489,25 +481,24 @@ function ProjectGapCard({
             {canGithub ? (
               <Link
                 href={`/dashboard/github?track=${suggestion.templates[0]?.category ?? "web_dev"}`}
-                className="rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
+                className={buttonStyles({ variant: "primary" })}
               >
-                Add to my GitHub →
+                <FolderGit2 className="h-4 w-4" aria-hidden="true" />
+                Add to my GitHub
               </Link>
             ) : (
-              <Link
-                href="/dashboard/billing"
-                className="rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
-              >
-                Unlock GitHub auto-projects →
+              <Link href="/dashboard/billing" className={buttonStyles({ variant: "primary" })}>
+                Unlock GitHub auto-projects
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
             )}
-            <p className="text-xs text-foreground/45">
+            <p className="text-xs text-subtle">
               Creates a real public repo on your account — one clean commit, ready to list on this resume.
             </p>
           </div>
         </>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -524,13 +515,13 @@ function SkillCard({
 }) {
   const chip =
     tone === "ok"
-      ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200"
-      : "border-amber-400/25 bg-amber-400/10 text-amber-200";
+      ? "border-success/25 bg-success/10 text-success-light"
+      : "border-warning/25 bg-warning/10 text-warning-light";
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-      <h3 className="text-sm font-semibold">{title}</h3>
+    <Card className="p-5">
+      <h3 className="text-sm font-semibold text-foreground">{title}</h3>
       {skills.length === 0 ? (
-        <p className="mt-2 text-sm text-foreground/45">{empty}</p>
+        <p className="mt-2 text-sm text-subtle">{empty}</p>
       ) : (
         <div className="mt-3 flex flex-wrap gap-2">
           {skills.map((s) => (
@@ -540,6 +531,6 @@ function SkillCard({
           ))}
         </div>
       )}
-    </div>
+    </Card>
   );
 }

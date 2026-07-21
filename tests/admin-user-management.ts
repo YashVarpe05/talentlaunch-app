@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { buildFieldChanges } from "../src/lib/admin-user-management";
+import { buildAdminUserDataSource, buildAdminUserPaymentSummary, buildFieldChanges } from "../src/lib/admin-user-management";
 import { appUserAllowsFeature, type AppUser } from "../src/lib/users";
 import { parseUserSettings } from "../src/lib/user-settings";
 
@@ -24,6 +24,72 @@ assert.deepEqual(changes, {
   name: { previous: "Before", next: "After" },
   skills: { previous: ["React"], next: ["React", "Next.js"] },
 });
+
+assert.deepEqual(buildAdminUserPaymentSummary([
+  { status: "paid", amount: 10_000, final_amount: 9_000, currency: "inr" },
+  { status: "captured", amount: 5_000, currency: "INR" },
+  { status: "paid", amount: 2_500, currency: "USD" },
+  { status: "paid", amount: 9_999, currency: "INR", refund_id: "rfnd_1" },
+  { status: "failed", amount: 4_000, currency: "INR" },
+  { status: "cancelled", amount: 3_000, currency: "INR" },
+  { status: "created", amount: 2_000, currency: "INR" },
+]), {
+  totalPayments: 7,
+  successfulPayments: 3,
+  pendingPayments: 1,
+  failedPayments: 1,
+  cancelledPayments: 1,
+  refundedPayments: 1,
+  revenueByCurrency: { INR: 14_000, USD: 2_500 },
+});
+
+const liveSource = buildAdminUserDataSource("resume", "Resume", [{
+  data: [{ created_at: "2026-07-19T10:00:00.000Z" }],
+  error: null,
+  count: 3,
+}], "Resume data loaded.");
+assert.equal(liveSource.status, "live");
+assert.equal(liveSource.recordCount, 3);
+assert.equal(liveSource.latestRecordAt, "2026-07-19T10:00:00.000Z");
+assert.equal(liveSource.issue, null);
+
+const emptySource = buildAdminUserDataSource("applications", "Applications", [{
+  data: [],
+  error: null,
+  count: 0,
+}], "Application data loaded.");
+assert.equal(emptySource.status, "live");
+assert.equal(emptySource.recordCount, 0);
+assert.equal(emptySource.latestRecordAt, null);
+
+const partialSource = buildAdminUserDataSource("career", "Career", [
+  { data: [{ generated_at: "2026-07-18T10:00:00.000Z" }], error: null, count: 2 },
+  { data: null, error: { code: "PGRST205", message: "table was not found" }, count: null },
+], "Career data loaded.");
+assert.equal(partialSource.status, "partial");
+assert.equal(partialSource.issue, "schema_missing");
+assert.equal(partialSource.availableDatasets, 1);
+assert.equal(partialSource.totalDatasets, 2);
+assert.equal(partialSource.recordCount, 2);
+
+const compatibilitySource = buildAdminUserDataSource("interviews", "Interviews", [{
+  data: [],
+  error: null,
+  count: 0,
+  compatibility: true,
+}], "Interview data loaded.");
+assert.equal(compatibilitySource.status, "partial");
+assert.equal(compatibilitySource.issue, "schema_outdated");
+assert.equal(compatibilitySource.recordCount, 0);
+
+const unavailableSource = buildAdminUserDataSource("billing", "Billing", [{
+  data: null,
+  error: { code: "42501", message: "permission denied" },
+  count: null,
+}], "Billing data loaded.");
+assert.equal(unavailableSource.status, "unavailable");
+assert.equal(unavailableSource.issue, "permission_denied");
+assert.equal(unavailableSource.recordCount, 0);
 
 const paidUser: AppUser = {
   id: "user_1",
@@ -74,6 +140,11 @@ assert.ok(management.includes("client.users.lockUser"));
 assert.ok(management.includes("You cannot deactivate, suspend, or ban your own account"));
 assert.ok(management.includes('select("id, github_username, profile_score, repo_count, audit_gaps, audited_at, created_at")'));
 assert.ok(management.includes('getAiUserUsage(userId, "30d")'), "user detail loads per-user AI token usage");
+assert.ok(management.includes("loadUserPayments(supabase, userId)"), "user detail reads the complete payment ledger");
+assert.ok(management.includes("loadUserInterviewSessions(supabase, userId)"), "user detail falls back to the owned legacy interview schema");
+assert.ok(management.includes("loadUserAuditLogs(supabase, userId)"), "user detail uses the canonical affected-user audit filter");
+assert.ok(management.includes('.eq("affected_user_id", userId)'), "current audit records are scoped by affected user");
+assert.ok(management.includes("revenueByCurrency"), "lifetime revenue is not mixed across currencies");
 for (const table of ["portfolio_analyses", "portfolio_recommendations", "career_memory_snapshots", "career_goal_versions", "career_learning_versions", "resume_interview_sessions", "recruiter_share_requests", "candidate_sharing_grants", "application_intelligence_snapshots", "application_events", "application_follow_ups", "application_attachments"]) {
   assert.ok(management.includes(`from("${table}")`), `admin detail loads ${table}`);
 }
@@ -88,6 +159,9 @@ assert.ok(detailPage.includes("Password resets stay in Clerk"));
 assert.ok(detailPage.includes('id="ai-usage"') && detailPage.includes("Total tokens"), "user detail renders AI and API usage");
 assert.ok(detailPage.includes("Portfolio analyses") && detailPage.includes("Career Memory snapshots") && detailPage.includes("Recruiter sharing grants"), "user detail renders cross-module records");
 assert.ok(detailPage.includes("User preferences"), "user detail renders saved preferences");
+assert.ok(detailPage.includes("Data provenance") && detailPage.includes("Lifetime revenue"), "user detail explains live sources and exact billing totals");
+assert.ok(detailPage.includes("datasets checked") && detailPage.includes("Record count unavailable"), "user detail exposes source health without inventing counts");
+assert.ok(detailPage.includes("Payment lifecycle totals") && detailPage.includes("Settled revenue"), "user detail renders every payment lifecycle total");
 assert.ok(!detailPage.includes('name="password"'), "admin UI never handles plaintext passwords");
 
 console.log("admin user management tests passed");

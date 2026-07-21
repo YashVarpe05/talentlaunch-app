@@ -2,7 +2,7 @@ import { apiLogError, readApiJson, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { getAuthUserId } from "@/lib/server-auth";
 import { createRepo, isGithubConfigured, isGithubDevModeAllowed, pushFiles } from "@/lib/github";
-import { getIntegration, recordProject } from "@/lib/github-store";
+import { findGeneratedProjectEvidenceByTemplate, getIntegration, recordProject } from "@/lib/github-store";
 import { getTemplateForUser } from "@/lib/admin-projects";
 import { AiBusyError, generateReadme } from "@/lib/ai";
 import { ensureAppUser } from "@/lib/users";
@@ -23,6 +23,17 @@ async function POSTHandler(req: Request) {
   }
   const template = await getTemplateForUser(userId, templateId);
   if (!template) return NextResponse.json({ error: "Project template not found." }, { status: 404 });
+  const templateRef = template.templateRef ?? template.id;
+  const existingProject = await findGeneratedProjectEvidenceByTemplate(userId, templateRef);
+  if (existingProject) {
+    return NextResponse.json({
+      projectId: existingProject.id,
+      repoUrl: existingProject.repoUrl,
+      mock: existingProject.mock,
+      filesPushed: existingProject.files.length,
+      steps: ["Reused the saved repository record", "No repository creation was repeated"],
+    });
+  }
 
   const configured = await isGithubConfigured();
   const integration = configured ? await getIntegration(userId) : null;
@@ -67,7 +78,7 @@ async function POSTHandler(req: Request) {
     }
     await new Promise((resolve) => setTimeout(resolve, 1200));
     const repoUrl = `https://github.com/dev-user/${template.name}`;
-    await recordProject({
+    const projectId = await recordProject({
       userId,
       repoName: template.name,
       repoUrl,
@@ -75,12 +86,13 @@ async function POSTHandler(req: Request) {
       skills: template.skills,
       readme,
       files: files.map((file) => file.path),
-      templateRef: template.templateRef ?? template.id,
+      templateRef,
       adminTemplateId: template.adminTemplateId ?? null,
       mock: true,
     });
     return NextResponse.json({
       mock: true,
+      projectId,
       repoUrl,
       filesPushed: files.length,
       steps: [
@@ -107,7 +119,7 @@ async function POSTHandler(req: Request) {
       files,
       `Add ${template.title}`,
     );
-    await recordProject({
+    const projectId = await recordProject({
       userId,
       repoName: repo.name,
       repoUrl: repo.html_url,
@@ -115,12 +127,13 @@ async function POSTHandler(req: Request) {
       skills: template.skills,
       readme,
       files: files.map((file) => file.path),
-      templateRef: template.templateRef ?? template.id,
+      templateRef,
       adminTemplateId: template.adminTemplateId ?? null,
       commitSha,
       mock: false,
     });
     return NextResponse.json({
+      projectId,
       repoUrl: repo.html_url,
       commitSha,
       filesPushed: files.length,

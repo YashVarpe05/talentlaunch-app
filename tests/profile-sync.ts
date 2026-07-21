@@ -44,7 +44,7 @@ const github = {
   profileUrl: "https://github.com/yash",
   name: "Different Person",
   topLanguages: [{ name: "TypeScript", lang: "TypeScript", repos: 3, pct: 100 }],
-  featuredRepos: [{ name: "launch-tracker", url: "https://github.com/yash/launch-tracker", description: null, language: "TypeScript", stars: 0, forks: 0, updatedAt: null, pushedAt: "2026-07-10T00:00:00.000Z" }],
+  featuredRepos: [{ name: "launch-tracker", url: "https://github.com/yash/launch-tracker", description: "Application tracking with Node.js and PostgreSQL", language: "TypeScript", stars: 0, forks: 0, updatedAt: null, pushedAt: "2026-07-10T00:00:00.000Z" }],
   pinnedRepos: [],
   lastScannedAt: "2026-07-11T01:30:00.000Z",
 } as unknown as GithubPublicScan;
@@ -78,6 +78,8 @@ assert.equal(typeScriptEvidence?.status, "verified");
 assert.equal(typeScriptEvidence?.sources.find((source) => source.source === "github")?.count, 3);
 assert.equal(typeScriptEvidence?.sources.find((source) => source.source === "project_library")?.status, "found");
 assert.equal(typeScriptEvidence?.sources.find((source) => source.source === "linkedin")?.status, "found");
+assert.match(typeScriptEvidence?.sources.find((source) => source.source === "github")?.evidence[0] ?? "", /Repository: launch-tracker/);
+assert.match(typeScriptEvidence?.sources.find((source) => source.source === "github")?.evidence[0] ?? "", /Description: Application tracking/);
 const dockerEvidence = profile.evidenceGraph.claims.find((claim) => claim.kind === "skill" && claim.claim === "Docker");
 assert.equal(dockerEvidence?.status, "needs_evidence");
 assert.equal(dockerEvidence?.sources.find((source) => source.source === "applications")?.status, "found", "application demand is context, not independent proof");
@@ -127,5 +129,6 @@ assert.match(atomicReviewMigration, /for update[\s\S]+profile_sync_audit_log/i);
 const service = fs.readFileSync(path.join(process.cwd(), "src/lib/profile-sync-service.ts"), "utf8");
 assert.doesNotMatch(service, /from\("(?:app_users|base_resumes|resume_versions|linkedin_audits|generated_projects|applications)"\)\.update/, "sync service must not overwrite source records");
 assert.match(service, /profileSchemaVersion:\s*UNIFIED_PROFILE_SCHEMA_VERSION/, "schema upgrades must invalidate stale profile fingerprints");
+assert.match(service, /evidenceSchemaVersion:\s*CAREER_EVIDENCE_SCHEMA_VERSION/, "evidence upgrades must invalidate stale profile fingerprints");
 
 console.log("profile-sync: ok");

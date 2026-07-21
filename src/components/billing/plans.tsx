@@ -130,7 +130,7 @@ export function PlansGrid({
                 )}
               </div>
               <p className="mt-2 text-2xl font-semibold">{selected?.display ?? "Contact us"}</p>
-              {plan.taxPercent > 0 && <p className="mt-1 text-xs text-foreground/45">Plus {plan.taxPercent}% tax at checkout</p>}
+              {plan.taxPercent > 0 && <p className="mt-1 text-xs text-subtle">Plus {plan.taxPercent}% tax at checkout</p>}
               {plan.priceOptions.length > 1 && (
                 <Select
                   value={selected?.period}
@@ -141,8 +141,8 @@ export function PlansGrid({
                   {plan.priceOptions.map((option) => <option key={option.period} value={option.period}>{option.label}</option>)}
                 </Select>
               )}
-              <p className="mt-3 text-sm text-foreground/55">{plan.description}</p>
-              <ul className="mt-4 flex-1 space-y-2 text-sm text-foreground/70">
+              <p className="mt-3 text-sm text-muted">{plan.description}</p>
+              <ul className="mt-4 flex-1 space-y-2 text-sm text-muted">
                 {plan.benefits.map((benefit) => (
                   <li key={benefit} className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />{benefit}</li>
                 ))}

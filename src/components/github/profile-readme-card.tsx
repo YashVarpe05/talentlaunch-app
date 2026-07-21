@@ -1,7 +1,18 @@
 "use client";
 
 import { useState } from "react";
+import { Check, Copy, Download, ExternalLink, FileText, GitBranch, PackageCheck, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Alert, ProcessingState } from "@/components/ui/feedback";
+import { Label, Textarea } from "@/components/ui/form";
+import {
+  GITHUB_PROFILE_README_PATHS,
+  isGithubProfileReadmePackage,
+  type GithubProfileReadmePackage,
+} from "@/lib/github-profile-readme";
 import type { AuthenticatedFetch } from "@/lib/use-authenticated-fetch";
+import { ProfileReadmePreview, type ProfileReadmeTheme } from "./profile-readme-preview";
 
 type Phase = "idle" | "generating" | "ready" | "pushing" | "done";
 
@@ -10,26 +21,39 @@ type Phase = "idle" | "generating" | "ready" | "pushing" | "done";
 export function ProfileReadmeCard({ username, apiFetch }: { username?: string; apiFetch: AuthenticatedFetch }) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [markdown, setMarkdown] = useState("");
+  const [profilePackage, setProfilePackage] = useState<GithubProfileReadmePackage | null>(null);
+  const [previewTheme, setPreviewTheme] = useState<ProfileReadmeTheme>("dark");
   const [repoUrl, setRepoUrl] = useState("");
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
 
   async function generate() {
     setPhase("generating");
     setError("");
+    setProfilePackage(null);
+    setDownloaded(false);
     try {
       const res = await apiFetch("/api/github/profile-readme", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "generate" }),
       });
-      const data = await res.json();
+      const data = await res.json() as { error?: string; markdown?: unknown; profilePackage?: unknown };
       if (!res.ok) {
         setError(data.error ?? "Couldn't generate the README.");
         setPhase("idle");
         return;
       }
+      if (typeof data.markdown !== "string" || !isGithubProfileReadmePackage(data.profilePackage)) {
+        setError("The generated README package was incomplete. Please regenerate it.");
+        setPhase("idle");
+        return;
+      }
       setMarkdown(data.markdown);
+      setProfilePackage(data.profilePackage);
+      setPreviewTheme("dark");
       setPhase("ready");
     } catch {
       setError("Network error — please try again.");
@@ -60,82 +84,193 @@ export function ProfileReadmeCard({ username, apiFetch }: { username?: string; a
     }
   }
 
+  async function downloadPackage() {
+    if (!profilePackage) return;
+    setDownloading(true);
+    setDownloaded(false);
+    setError("");
+    try {
+      const JSZip = (await import("jszip")).default;
+      const archive = new JSZip();
+      for (const file of profilePackage.files) {
+        archive.file(
+          file.path,
+          file.path === GITHUB_PROFILE_README_PATHS.readme ? markdown : file.content,
+          { date: new Date("2000-01-01T00:00:00.000Z") },
+        );
+      }
+      const blob = await archive.generateAsync({
+        type: "blob",
+        compression: "DEFLATE",
+        compressionOptions: { level: 6 },
+        mimeType: "application/zip",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `talentlaunch-${username ?? "github"}-profile-readme.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setDownloaded(true);
+    } catch {
+      setError("The README package could not be downloaded. Please try again.");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  const previewPath = previewTheme === "dark"
+    ? GITHUB_PROFILE_README_PATHS.darkBanner
+    : GITHUB_PROFILE_README_PATHS.lightBanner;
+  const previewSvg = profilePackage?.files.find((file) => file.path === previewPath)?.content ?? "";
+
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold">Profile README</h3>
-          <p className="mt-0.5 text-xs text-foreground/50">
-            The <code>{username ?? "username"}/{username ?? "username"}</code> README recruiters see first on your profile — generated from your real repos.
-          </p>
+    <Card as="section" className="p-5 sm:p-6" data-testid="github-profile-readme">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ui bg-surface-raised text-brand-light" aria-hidden="true">
+            <FileText className="h-4 w-4" />
+          </span>
+          <div>
+            <h2 className="text-lg font-semibold text-foreground">Profile README</h2>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-muted">
+              Review a profile introduction generated from your public repositories before anything is pushed to GitHub.
+            </p>
+            <p className="mt-1 max-w-full truncate font-mono text-[11px] text-subtle" title={`${username ?? "username"}/${username ?? "username"}/README.md`}>
+              {username ?? "username"}/{username ?? "username"}/README.md
+            </p>
+          </div>
         </div>
         {phase === "idle" && (
-          <button
-            onClick={generate}
-            className="rounded-full bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand/90"
-          >
-            Generate
-          </button>
+          <Button variant="primary" size="md" onClick={() => void generate()} className="w-full sm:w-auto">
+            <GitBranch className="h-4 w-4" aria-hidden="true" />
+            Generate README
+          </Button>
         )}
-        {phase === "generating" && <span className="text-xs text-foreground/50">Reading your repos…</span>}
       </div>
 
+      {phase === "generating" && (
+        <ProcessingState
+          className="mt-5"
+          title="Reading your public repositories"
+          description="Preparing a draft from repository names, descriptions, and visible language evidence."
+          detail="You will review the complete Markdown before it can be pushed."
+          ariaLabel="Generating GitHub profile README"
+        />
+      )}
+
       {error && (
-        <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300">
-          {error}
-        </p>
+        <Alert tone="danger" title="Profile README action stopped" className="mt-5">
+          {error} Your current GitHub profile remains unchanged.
+        </Alert>
       )}
 
       {(phase === "ready" || phase === "pushing") && (
-        <div className="mt-4 space-y-3">
-          <textarea
-            value={markdown}
-            onChange={(e) => setMarkdown(e.target.value)}
-            rows={14}
-            spellCheck={false}
-            className="w-full resize-y rounded-xl border border-white/10 bg-white/[0.03] p-4 font-mono text-[13px] leading-relaxed outline-none focus:border-brand/50"
-          />
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              onClick={push}
-              disabled={phase === "pushing"}
-              className="rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-60"
+        <div className="mt-5 border-t border-ui pt-5">
+          <div className="grid gap-5 xl:grid-cols-[minmax(0,1.12fr)_minmax(360px,0.88fr)] xl:items-start">
+            <div className="min-w-0">
+              {previewSvg && (
+                <ProfileReadmePreview
+                  svg={previewSvg}
+                  theme={previewTheme}
+                  username={username}
+                  onThemeChange={setPreviewTheme}
+                />
+              )}
+              <div className="mt-3 flex items-start gap-2 border-t border-ui pt-3 text-xs">
+                <PackageCheck className="mt-0.5 h-4 w-4 shrink-0 text-success-light" aria-hidden="true" />
+                <div>
+                  <p className="font-medium text-foreground">Three-file package ready</p>
+                  <p className="mt-0.5 leading-5 text-subtle">README.md and both theme banners will stay together.</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <Label htmlFor="github-profile-readme-editor">Review generated Markdown</Label>
+              <p id="github-profile-readme-help" className="mb-3 text-xs leading-5 text-subtle">
+                Edit any claim that does not accurately represent your work. TalentLaunch will push and download exactly what appears here.
+              </p>
+              <Textarea
+                id="github-profile-readme-editor"
+                aria-describedby="github-profile-readme-help"
+                value={markdown}
+                onChange={(event) => {
+                  setMarkdown(event.target.value);
+                  setDownloaded(false);
+                }}
+                readOnly={phase === "pushing"}
+                aria-busy={phase === "pushing" || undefined}
+                rows={14}
+                spellCheck={false}
+                className="min-h-[320px] resize-y p-4 font-mono text-[13px] leading-6"
+              />
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <Button
+              variant="primary"
+              size="lg"
+              onClick={() => void push()}
+              pending={phase === "pushing"}
+              pendingLabel="Pushing README"
+              className="w-full sm:w-auto"
             >
-              {phase === "pushing" ? "Pushing…" : "Push to my GitHub profile →"}
-            </button>
-            <button
+              <GitBranch className="h-4 w-4" aria-hidden="true" />
+              Push to GitHub profile
+            </Button>
+            <Button
+              variant="secondary"
+              size="lg"
+              onClick={() => void downloadPackage()}
+              pending={downloading}
+              pendingLabel="Building ZIP"
+              disabled={phase === "pushing" || !profilePackage}
+              className="w-full sm:w-auto"
+            >
+              {downloaded ? <Check className="h-4 w-4 text-success-light" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}
+              {downloaded ? "ZIP downloaded" : "Download ZIP"}
+            </Button>
+            <Button
+              variant="secondary"
+              size="lg"
+              disabled={phase === "pushing"}
+              className="w-full sm:w-auto"
               onClick={async () => {
                 await navigator.clipboard.writeText(markdown);
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
               }}
-              className="rounded-full border border-white/15 px-4 py-2.5 text-sm text-foreground/70 hover:bg-white/5"
             >
-              {copied ? "Copied!" : "Copy"}
-            </button>
-            <button
-              onClick={generate}
-              className="text-sm text-foreground/50 hover:text-foreground"
-            >
+              {copied ? <Check className="h-4 w-4 text-success-light" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+              {copied ? "Copied" : "Copy Markdown"}
+            </Button>
+            <Button variant="ghost" size="lg" onClick={() => void generate()} disabled={phase === "pushing"} className="w-full sm:w-auto">
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
               Regenerate
-            </button>
+            </Button>
           </div>
+          <p className="sr-only" aria-live="polite">{downloaded ? "GitHub profile README ZIP downloaded." : ""}</p>
         </div>
       )}
 
       {phase === "done" && (
-        <div className="mt-4 rounded-lg border border-emerald-400/25 bg-emerald-400/[0.07] p-3 text-sm">
-          <p className="text-emerald-300">✓ Profile README pushed to your GitHub.</p>
+        <Alert tone="success" title="Profile README is live" className="mt-5">
+          <p>Your reviewed Markdown was pushed to your GitHub profile.</p>
           <a
             href={repoUrl}
             target="_blank"
             rel="noreferrer"
-            className="mt-1 block truncate text-brand-light underline-offset-2 hover:underline"
+            className="mt-2 inline-flex max-w-full items-center gap-1.5 break-all font-medium text-brand-light hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55"
           >
             {repoUrl}
+            <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           </a>
-        </div>
+        </Alert>
       )}
-    </div>
+    </Card>
   );
 }

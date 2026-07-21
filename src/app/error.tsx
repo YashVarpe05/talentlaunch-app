@@ -24,7 +24,7 @@ export default function GlobalError({
         <h1 className="text-2xl font-semibold tracking-tight">
           Something went wrong
         </h1>
-        <p className="mt-2 max-w-md text-sm text-foreground/60">
+        <p className="mt-2 max-w-md text-sm text-muted">
           An unexpected error occurred. You can try again, or head back to the
           dashboard.
         </p>

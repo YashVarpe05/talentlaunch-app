@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "crypto";
 import { getIntegrationRuntimeConfig } from "./admin-config";
+import type { GithubRepositoryInspection } from "./github-project-verification-contract";
 import { isLocalPlaywrightRuntime } from "./runtime-mode";
 
 // ─────────────────────────────────────────────────────────────────────
@@ -197,6 +198,44 @@ async function repoHasReadme(token: string, owner: string, repo: string): Promis
   if (res.ok) return true;
   if (res.status === 404) return false;
   throw new GhError(`GitHub GET /repos/${owner}/${repo}/readme → ${res.status}`, res.status);
+}
+
+export async function inspectRepository(
+  token: string,
+  owner: string,
+  repo: string,
+  expectedFiles: string[],
+): Promise<GithubRepositoryInspection> {
+  const encodedOwner = encodeURIComponent(owner);
+  const encodedRepo = encodeURIComponent(repo);
+  const metadata = await gh<{
+    html_url: string;
+    private: boolean;
+    default_branch: string;
+    language: string | null;
+    pushed_at: string | null;
+  }>(token, `/repos/${encodedOwner}/${encodedRepo}`);
+  const [hasReadme, tree] = await Promise.all([
+    repoHasReadme(token, encodedOwner, encodedRepo),
+    gh<{ tree: Array<{ path: string; type: string }>; truncated: boolean }>(
+      token,
+      `/repos/${encodedOwner}/${encodedRepo}/git/trees/${encodeURIComponent(metadata.default_branch)}?recursive=1`,
+    ),
+  ]);
+  const files = new Set(tree.tree.filter((entry) => entry.type === "blob").map((entry) => entry.path));
+  const expected = [...new Set(expectedFiles)].slice(0, 500);
+  const missingFiles = expected.filter((path) => !files.has(path));
+
+  return {
+    repoUrl: metadata.html_url,
+    isPublic: !metadata.private,
+    hasReadme,
+    expectedFileCount: expected.length,
+    missingFiles,
+    language: metadata.language,
+    pushedAt: metadata.pushed_at,
+    treeTruncated: tree.truncated,
+  };
 }
 
 export async function createRepo(

@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Download, FileClock, History } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 type HistoryItem = {
@@ -76,55 +79,65 @@ export function ResumeHistory() {
   }
 
   return (
-    <div className="mt-10">
+    <div className="ui-section-enter mt-10">
       {baseVersions.length > 0 && (
         <>
-          <h2 className="text-sm font-semibold text-foreground/70">Base Resume history</h2>
-          <div className="mt-3 divide-y divide-white/5 rounded-lg border border-white/10 bg-white/[0.02]">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-muted">
+            <History className="h-4 w-4 text-subtle" aria-hidden="true" />
+            Base Resume history
+          </h2>
+          <Card className="mt-3 divide-y divide-ui">
             {baseVersions.map((version) => (
-              <div key={version.id} className="flex items-center gap-3 px-5 py-3.5">
+              <div key={version.id} className="flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-surface-elevated">
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">Version {version.versionNumber}</p>
-                  <p className="mt-0.5 truncate text-xs text-foreground/45">
+                  <p className="text-sm font-medium text-foreground">Version {version.versionNumber}</p>
+                  <p className="mt-0.5 truncate text-xs text-subtle">
                     {relativeDate(version.createdAt)}{version.originalName ? ` | ${version.originalName}` : ""}
                   </p>
                 </div>
-                <span className="text-xs text-foreground/45">{version.creationReason.replace(/_/g, " ")}</span>
+                <span className="text-xs text-subtle">{version.creationReason.replace(/_/g, " ")}</span>
                 {version.sourceFileId && (
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    variant="ghost"
                     onClick={() => downloadSource(version)}
                     disabled={downloading === version.id}
-                    className="text-xs font-medium text-brand-light hover:underline disabled:opacity-50"
+                    className="text-brand-light"
                   >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
                     {downloading === version.id ? "Preparing" : "Download"}
-                  </button>
+                  </Button>
                 )}
               </div>
             ))}
-          </div>
+          </Card>
         </>
       )}
-      {items.length > 0 && <h2 className={`${baseVersions.length ? "mt-8" : ""} text-sm font-semibold text-foreground/70`}>Recent checks</h2>}
-      {items.length > 0 && <div className="mt-3 divide-y divide-white/5 rounded-lg border border-white/10 bg-white/[0.02]">
+      {items.length > 0 && (
+        <h2 className={`${baseVersions.length ? "mt-8" : ""} flex items-center gap-2 text-sm font-semibold text-muted`}>
+          <FileClock className="h-4 w-4 text-subtle" aria-hidden="true" />
+          Recent checks
+        </h2>
+      )}
+      {items.length > 0 && <Card className="mt-3 divide-y divide-ui">
         {items.map((item) => (
-          <div key={item.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5">
+          <div key={item.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5 transition-colors hover:bg-surface-elevated">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{item.title}</p>
-              <p className="mt-0.5 text-xs text-foreground/45">
+              <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
+              <p className="mt-0.5 text-xs text-subtle">
                 {item.category && CATEGORY_LABEL[item.category] && `${CATEGORY_LABEL[item.category]} | `}
                 {relativeDate(item.createdAt)}
                 {item.originalName && ` | ${item.originalName}`}
               </p>
             </div>
             <div className="flex items-center gap-1.5 text-xs tabular-nums">
-              <span className="rounded-full border border-white/10 px-2 py-1 text-foreground/60">
+              <span className="rounded-full border border-ui px-2 py-1 text-muted">
                 {item.beforeScore ?? "-"}%
               </span>
               {item.afterScore != null && (
                 <>
-                  <span className="text-foreground/30">-&gt;</span>
-                  <span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2 py-1 text-emerald-300">
+                  <span className="text-subtle" aria-hidden="true">→</span>
+                  <span className="rounded-full border border-success/25 bg-success/10 px-2 py-1 text-success-light">
                     {item.afterScore}%
                   </span>
                 </>
@@ -132,7 +145,7 @@ export function ResumeHistory() {
             </div>
             <div className="flex items-center gap-3 text-xs">
               {item.originalUrl && (
-                <a href={item.originalUrl} target="_blank" rel="noreferrer" className="text-foreground/50 hover:text-foreground/80">
+                <a href={item.originalUrl} target="_blank" rel="noreferrer" className="text-subtle transition-colors hover:text-foreground">
                   Original
                 </a>
               )}
@@ -144,7 +157,7 @@ export function ResumeHistory() {
             </div>
           </div>
         ))}
-      </div>}
+      </Card>}
     </div>
   );
 }

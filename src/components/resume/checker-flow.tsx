@@ -95,10 +95,10 @@ type ScoreChange = { before: number; after: number; delta: number };
 
 const DRAFT_SAVE_STATUS: Record<DraftSaveState, { label: string; className: string; dotClassName: string }> = {
   session: { label: "Session draft", className: "text-muted", dotClassName: "bg-muted" },
-  pending: { label: "Changes waiting to save", className: "text-amber-200", dotClassName: "bg-amber-400" },
+  pending: { label: "Changes waiting to save", className: "text-warning-light", dotClassName: "bg-warning" },
   saving: { label: "Saving changes", className: "text-sky-200", dotClassName: "animate-pulse bg-sky-400" },
-  saved: { label: "All changes saved", className: "text-emerald-200", dotClassName: "bg-emerald-400" },
-  error: { label: "Autosave failed", className: "text-rose-200", dotClassName: "bg-rose-400" },
+  saved: { label: "All changes saved", className: "text-success-light", dotClassName: "bg-success" },
+  error: { label: "Autosave failed", className: "text-danger-light", dotClassName: "bg-danger" },
 };
 
 type CheckerHistoryItem = {
@@ -820,20 +820,20 @@ export function CheckerFlow({
 // ── Report view ──────────────────────────────────────────────────────
 
 const STATUS_ICON: Record<CheckResult["status"], { glyph: string; cls: string }> = {
-  pass: { glyph: "✓", cls: "text-emerald-300" },
-  warning: { glyph: "⚠", cls: "text-amber-300" },
-  fail: { glyph: "✗", cls: "text-rose-400" },
-  info: { glyph: "ℹ", cls: "text-foreground/40" },
+  pass: { glyph: "✓", cls: "text-success-light" },
+  warning: { glyph: "⚠", cls: "text-warning-light" },
+  fail: { glyph: "✗", cls: "text-danger" },
+  info: { glyph: "ℹ", cls: "text-subtle" },
 };
 
 function scoreTone(score: number): string {
-  return score >= 80 ? "text-emerald-300" : score >= 55 ? "text-amber-300" : "text-rose-400";
+  return score >= 80 ? "text-success-light" : score >= 55 ? "text-warning-light" : "text-danger";
 }
 
 function noticeTone(message: string): { role: "alert" | "status"; className: string } {
   const isError = /could not|failed|error|expired|unavailable|network|needs attention|not saved|no exact matching/i.test(message);
   return isError
-    ? { role: "alert", className: "border-rose-400/25 bg-rose-400/[0.07] text-rose-100" }
+    ? { role: "alert", className: "border-danger/25 bg-danger/[0.07] text-danger-light" }
     : { role: "status", className: "border-sky-400/25 bg-sky-400/[0.07] text-sky-100" };
 }
 
@@ -1736,9 +1736,9 @@ function Report({
               <span className={`h-2 w-2 rounded-full ${saveStatus.dotClassName}`} aria-hidden="true" />
               {saveStatus.label}
             </span>
-            {originalName && <span className="text-xs text-foreground/35">{originalName}</span>}
+            {originalName && <span className="text-xs text-subtle">{originalName}</span>}
             {baseResume && (
-              <span className="rounded-md border border-emerald-400/15 bg-emerald-400/[0.07] px-2 py-0.5 text-xs text-emerald-200">
+              <span className="rounded-md border border-success/15 bg-success/[0.07] px-2 py-0.5 text-xs text-success-light">
                 Base Resume v{baseResume.version}
               </span>
             )}
@@ -1852,7 +1852,7 @@ function Report({
       {reanalyzing && (
         <div role="status" aria-live="polite" className="overflow-hidden rounded-lg border border-brand/20 bg-brand/[0.07] px-4 py-3 text-sm text-sky-100">
           <div className="flex items-center justify-between gap-3"><span>Re-analyzing the edited draft and recalculating report scores...</span><RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /></div>
-          <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10"><span className="report-indeterminate block h-full w-1/3 rounded-full bg-brand-light" /></div>
+          <div className="mt-2 h-1 overflow-hidden rounded-full bg-surface-hover"><span className="report-indeterminate block h-full w-1/3 rounded-full bg-brand-light" /></div>
         </div>
       )}
 
@@ -1862,24 +1862,24 @@ function Report({
           aria-live="polite"
           aria-atomic="true"
           data-testid="checker-score-change"
-          className={`report-section-enter flex flex-col gap-3 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${scoreChange.delta > 0 ? "border-emerald-400/20 bg-emerald-400/[0.055]" : scoreChange.delta < 0 ? "border-rose-400/20 bg-rose-400/[0.055]" : "border-sky-400/20 bg-sky-400/[0.055]"}`}
+          className={`report-section-enter flex flex-col gap-3 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${scoreChange.delta > 0 ? "border-success/20 bg-success/[0.055]" : scoreChange.delta < 0 ? "border-danger/20 bg-danger/[0.055]" : "border-sky-400/20 bg-sky-400/[0.055]"}`}
         >
           <div className="flex min-w-0 items-start gap-3">
-            <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${scoreChange.delta > 0 ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-300" : scoreChange.delta < 0 ? "border-rose-400/20 bg-rose-400/10 text-rose-300" : "border-sky-400/20 bg-sky-400/10 text-sky-300"}`} aria-hidden="true">
+            <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${scoreChange.delta > 0 ? "border-success/20 bg-success/10 text-success-light" : scoreChange.delta < 0 ? "border-danger/20 bg-danger/10 text-danger-light" : "border-sky-400/20 bg-sky-400/10 text-sky-300"}`} aria-hidden="true">
               {scoreChange.delta > 0 ? <Trophy className="h-4 w-4" /> : scoreChange.delta < 0 ? <ArrowDown className="h-4 w-4" /> : <RefreshCw className="h-4 w-4" />}
             </span>
             <div className="min-w-0">
-              <p className={`text-sm font-semibold ${scoreChange.delta > 0 ? "text-emerald-100" : scoreChange.delta < 0 ? "text-rose-100" : "text-sky-100"}`}>Resume Quality updated</p>
-              <p className="mt-1 text-xs leading-5 text-foreground/50">
+              <p className={`text-sm font-semibold ${scoreChange.delta > 0 ? "text-success-light" : scoreChange.delta < 0 ? "text-danger-light" : "text-sky-100"}`}>Resume Quality updated</p>
+              <p className="mt-1 text-xs leading-5 text-subtle">
                 The edited draft was recalculated with the same methodology. Scores guide improvement; they do not guarantee an employer outcome.
               </p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:justify-end" aria-label={`Score changed from ${scoreChange.before} to ${scoreChange.after} out of 100`}>
-            <span className="font-mono text-sm tabular-nums text-foreground/45">{scoreChange.before}</span>
-            <span className="text-xs text-foreground/30">to</span>
+            <span className="font-mono text-sm tabular-nums text-subtle">{scoreChange.before}</span>
+            <span className="text-xs text-subtle">to</span>
             <span className="font-mono text-xl font-semibold tabular-nums text-white">{scoreChange.after}</span>
-            <span className={`rounded-md border px-2 py-1 font-mono text-xs font-semibold tabular-nums ${scoreChange.delta > 0 ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300" : scoreChange.delta < 0 ? "border-rose-400/25 bg-rose-400/10 text-rose-300" : "border-white/10 bg-white/[0.04] text-foreground/55"}`}>
+            <span className={`rounded-md border px-2 py-1 font-mono text-xs font-semibold tabular-nums ${scoreChange.delta > 0 ? "border-success/25 bg-success/10 text-success-light" : scoreChange.delta < 0 ? "border-danger/25 bg-danger/10 text-danger-light" : "border-ui bg-surface-raised text-muted"}`}>
               {scoreChange.delta > 0 ? "+" : ""}{scoreChange.delta}
             </span>
           </div>
@@ -1887,7 +1887,7 @@ function Report({
       )}
 
       {note && (
-        <p className="rounded-lg border border-amber-400/25 bg-amber-400/[0.07] px-4 py-2.5 text-sm text-amber-300">
+        <p className="rounded-lg border border-warning/25 bg-warning/[0.07] px-4 py-2.5 text-sm text-warning-light">
           {note}
         </p>
       )}
@@ -1899,7 +1899,7 @@ function Report({
       )}
 
       {!historyAvailable && historyWarning && (
-        <p className="rounded-lg border border-amber-400/25 bg-amber-400/[0.07] px-4 py-2.5 text-sm text-amber-200">
+        <p className="rounded-lg border border-warning/25 bg-warning/[0.07] px-4 py-2.5 text-sm text-warning-light">
           {historyWarning}
         </p>
       )}
@@ -2053,10 +2053,10 @@ function CareerProfileCompleteness({
           <h3 className="text-sm font-semibold text-foreground">Career Profile Completeness</h3>
           <p className="mt-1 text-xs text-muted">Your Base Resume is ready. Optional signals improve role-specific guidance.</p>
         </div>
-        <p className="text-2xl font-semibold tabular-nums text-emerald-300">{percentage}%</p>
+        <p className="text-2xl font-semibold tabular-nums text-success-light">{percentage}%</p>
       </div>
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-raised" role="progressbar" aria-label="Career profile completeness" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage}>
-        <span className="report-progress block h-full w-full rounded-full bg-emerald-400" style={{ transform: `scaleX(${percentage / 100})` }} />
+        <span className="report-progress block h-full w-full rounded-full bg-success" style={{ transform: `scaleX(${percentage / 100})` }} />
       </div>
       <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
         {items.map((item) => (
@@ -2235,8 +2235,8 @@ function InterviewPanel({
                 {activeAnswer && (
                   <div className="mt-4 rounded-lg border border-success/20 bg-success/5 p-3">
                     <div className="flex items-center justify-between gap-3">
-                      <p className="text-sm font-semibold text-emerald-100">Answer score</p>
-                      <span className="text-2xl font-semibold tabular-nums text-emerald-300">{activeAnswer.score}</span>
+                      <p className="text-sm font-semibold text-success-light">Answer score</p>
+                      <span className="text-2xl font-semibold tabular-nums text-success-light">{activeAnswer.score}</span>
                     </div>
                     <p className="mt-1 text-sm leading-6 text-muted">{activeAnswer.feedback}</p>
                     <div className="mt-3 grid gap-2 md:grid-cols-2">
@@ -2273,8 +2273,8 @@ function InterviewPanel({
 
 function FeedbackList({ title, items, tone }: { title: string; items: string[]; tone: "emerald" | "amber" | "sky" }) {
   const toneClass = {
-    emerald: "border-emerald-400/15 bg-emerald-400/[0.05] text-emerald-100",
-    amber: "border-amber-400/15 bg-amber-400/[0.05] text-amber-100",
+    emerald: "border-success/15 bg-success/[0.05] text-success-light",
+    amber: "border-warning/15 bg-warning/[0.05] text-warning-light",
     sky: "border-sky-400/15 bg-sky-400/[0.05] text-sky-100",
   }[tone];
   return (
@@ -2337,7 +2337,7 @@ function DiagnosticPanel({
               disabled={safeFixCount === 0}
               data-testid="checker-apply-safe-fixes"
               title="Applies only rule-based edits that preserve the facts already in your resume."
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-emerald-400/20 bg-emerald-400/[0.08] px-3 py-2 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-400/[0.13] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-success/20 bg-success/[0.08] px-3 py-2 text-xs font-semibold text-success-light transition-colors hover:bg-success/[0.13] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
               {safeFixCount > 0 ? `Apply ${safeFixCount} local ${safeFixCount === 1 ? "fix" : "fixes"}` : "No local fixes"}
@@ -2369,7 +2369,7 @@ function ReportScoreRail({ report }: { report: ResumeReport }) {
   const issueCount = report.summary.failedChecks + report.summary.warningChecks;
   return (
     <aside data-testid="checker-score-rail" className="hidden min-w-0 self-start overflow-hidden rounded-lg border border-ui bg-surface p-3 2xl:sticky 2xl:top-20 2xl:block">
-      <div className="rounded-xl border border-white/8 bg-black/10 p-3 text-center">
+      <div className="rounded-xl border border-ui bg-black/10 p-3 text-center">
         <p className="text-xs uppercase tracking-wider text-sky-200/70">Resume Quality</p>
         <div className="mt-2 flex justify-center">
           <ScoreGauge value={report.overallScore} />
@@ -2377,7 +2377,7 @@ function ReportScoreRail({ report }: { report: ResumeReport }) {
         <p className={`mt-1 text-sm font-semibold ${scoreTone(report.overallScore)}`}>
           {report.overallScore >= 85 ? "Excellent" : report.overallScore >= 70 ? "Strong" : "Needs work"}
         </p>
-        <p className="mt-2 text-xs leading-relaxed text-foreground/48">
+        <p className="mt-2 text-xs leading-relaxed text-subtle">
           {issueCount} issue{issueCount === 1 ? "" : "s"} found across parsing, content, LinkedIn, and role fit.
         </p>
       </div>
@@ -2387,29 +2387,29 @@ function ReportScoreRail({ report }: { report: ResumeReport }) {
           <a
             key={cat.id}
             href={`#cat-${cat.id}`}
-            className="block rounded-lg border border-white/8 bg-black/10 px-3 py-2.5 transition-colors hover:border-white/18 hover:bg-white/[0.04]"
+            className="block rounded-lg border border-ui bg-black/10 px-3 py-2.5 transition-colors hover:border-ui-strong hover:bg-surface-hover"
           >
             <span className="flex items-center justify-between gap-3 text-xs">
-              <span className="font-medium text-foreground/75">{cat.name}</span>
+              <span className="font-medium text-muted">{cat.name}</span>
               <span className={`font-semibold tabular-nums ${scoreTone(cat.score)}`}>{cat.score}%</span>
             </span>
-            <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-white/10">
+            <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-surface-hover">
               <span
                 className={`block h-full rounded-full ${
-                  cat.score >= 80 ? "bg-emerald-400" : cat.score >= 55 ? "bg-amber-400" : "bg-rose-400"
+                  cat.score >= 80 ? "bg-success" : cat.score >= 55 ? "bg-warning" : "bg-danger"
                 }`}
                 style={{ width: `${Math.max(5, Math.min(100, cat.score))}%` }}
               />
             </span>
-            <span className="mt-1.5 block text-[11px] text-foreground/38">
+            <span className="mt-1.5 block text-[11px] text-subtle">
               {cat.issues} issue{cat.issues === 1 ? "" : "s"} - {cat.checks.length} checks - {cat.confidence ?? "medium"} confidence
             </span>
           </a>
         ))}
       </nav>
 
-      <div className="mt-3 rounded-xl border border-emerald-400/15 bg-emerald-400/[0.05] p-3">
-        <p className="flex items-center gap-2 text-xs font-medium text-emerald-100">
+      <div className="mt-3 rounded-xl border border-success/15 bg-success/[0.05] p-3">
+        <p className="flex items-center gap-2 text-xs font-medium text-success-light">
           <Sparkles className="h-3.5 w-3.5" />
           Resume tip
         </p>
@@ -2417,7 +2417,7 @@ function ReportScoreRail({ report }: { report: ResumeReport }) {
           Apply the highest-priority fixes first; rerun the checker after changing metrics, links, and section structure.
         </p>
       </div>
-      <div className="mt-3 overflow-hidden rounded-lg border border-white/10 bg-black/10">
+      <div className="mt-3 overflow-hidden rounded-lg border border-ui bg-black/10">
         <ReportExplanation
           summaryLabel="How this score works"
           what={report.methodology?.explanation ?? "The score combines weighted, active resume-check categories."}
@@ -2427,7 +2427,7 @@ function ReportScoreRail({ report }: { report: ResumeReport }) {
           evidence={`${report.summary.passedChecks} passed, ${report.summary.warningChecks} warning, and ${report.summary.failedChecks} failed checks.`}
           scoreImpact="Category scores roll into the final Resume Quality score using the published methodology."
         />
-        {report.methodology?.fairnessNote && <p className="border-t border-white/8 px-3 py-2 text-[11px] leading-relaxed text-foreground/48">{report.methodology.fairnessNote}</p>}
+        {report.methodology?.fairnessNote && <p className="border-t border-ui px-3 py-2 text-[11px] leading-relaxed text-subtle">{report.methodology.fairnessNote}</p>}
       </div>
     </aside>
   );
@@ -2464,28 +2464,28 @@ function ReportPriorityAction({
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold text-brand-light">Start here</span>
             <StatusBadge status={action.status} />
-            <span className="text-xs text-foreground/42">
+            <span className="text-xs text-subtle">
               1 of {issueCount} open improvement{issueCount === 1 ? "" : "s"}
             </span>
           </div>
           <h3 id="checker-priority-title" className="mt-2 text-lg font-semibold text-white text-balance">
             {action.title}
           </h3>
-          <p className="mt-1 max-w-[72ch] text-sm leading-relaxed text-foreground/62">{action.detail}</p>
-          <p className="mt-2 max-w-[72ch] text-xs leading-relaxed text-foreground/48">
-            <span className="font-medium text-foreground/72">Why: </span>
+          <p className="mt-1 max-w-[72ch] text-sm leading-relaxed text-muted">{action.detail}</p>
+          <p className="mt-2 max-w-[72ch] text-xs leading-relaxed text-subtle">
+            <span className="font-medium text-muted">Why: </span>
             {action.why}
           </p>
         </div>
-        <div className="min-w-0 border-t border-white/10 pt-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+        <div className="min-w-0 border-t border-ui pt-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <p className="text-xs text-foreground/42">Estimated score impact</p>
-              <p className="mt-1 text-xl font-semibold tabular-nums text-emerald-300">
+              <p className="text-xs text-subtle">Estimated score impact</p>
+              <p className="mt-1 text-xl font-semibold tabular-nums text-success-light">
                 {impact}
               </p>
             </div>
-            <span className="rounded-md border border-white/10 px-2 py-1 text-[10px] font-medium text-foreground/50">
+            <span className="rounded-md border border-ui px-2 py-1 text-[10px] font-medium text-subtle">
               {action.priority} priority
             </span>
           </div>
@@ -2510,21 +2510,21 @@ function ReportPriorityAction({
 
 function ActionRow({ action }: { action: ReportAction }) {
   return (
-    <article className="report-card overflow-hidden rounded-xl border border-white/10 bg-black/10">
+    <article className="report-card overflow-hidden rounded-xl border border-ui bg-black/10">
       <div className="p-3.5">
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={action.status} />
           <p className="text-sm font-medium">{action.title}</p>
-          <span className="text-xs text-foreground/35">{action.category}</span>
+          <span className="text-xs text-subtle">{action.category}</span>
         </div>
-        <p className="mt-2 text-xs leading-relaxed text-foreground/55">{action.detail}</p>
+        <p className="mt-2 text-xs leading-relaxed text-muted">{action.detail}</p>
         {action.fix && (
-          <div className="mt-3 flex items-start justify-between gap-3 rounded-lg border border-emerald-400/15 bg-emerald-400/[0.05] px-3 py-2">
-            <p className="text-xs leading-relaxed text-foreground/75"><span className="font-semibold text-emerald-300">Fix: </span>{action.fix}</p>
+          <div className="mt-3 flex items-start justify-between gap-3 rounded-lg border border-success/15 bg-success/[0.05] px-3 py-2">
+            <p className="text-xs leading-relaxed text-muted"><span className="font-semibold text-success-light">Fix: </span>{action.fix}</p>
             <CopyButton value={action.fix} />
           </div>
         )}
-        {action.expectedImpact && <p className="mt-2 text-[11px] text-emerald-300">{action.expectedImpact.label}</p>}
+        {action.expectedImpact && <p className="mt-2 text-[11px] text-success-light">{action.expectedImpact.label}</p>}
       </div>
       <ReportExplanation
         what={action.detail}
@@ -2666,7 +2666,7 @@ function CheckCard({
                 AI
               </span>
             )}
-            <span title="Confidence describes evidence reliability, not the quality score itself." className="rounded-full border border-white/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-foreground/45">{check.confidence ?? (check.engine === "rule" ? "high" : "medium")} confidence</span>
+            <span title="Confidence describes evidence reliability, not the quality score itself." className="rounded-full border border-ui px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-subtle">{check.confidence ?? (check.engine === "rule" ? "high" : "medium")} confidence</span>
           </span>
           <span className="mt-1 block text-sm leading-5 text-muted">{check.summary}</span>
         </span>
@@ -2675,7 +2675,7 @@ function CheckCard({
 
       {open && (
         <div id={panelId} className="report-section-enter ml-0 mt-3 space-y-3 sm:ml-8">
-          {check.detail && <p className="text-xs text-foreground/50">{check.detail}</p>}
+          {check.detail && <p className="text-xs text-subtle">{check.detail}</p>}
           {check.suggestedRewrite && (
             <div className="rounded-lg border border-sky-400/15 bg-sky-400/[0.05] px-3 py-2 text-xs leading-relaxed text-sky-100/80">
               <span className="font-semibold text-sky-300">Example: </span>{check.suggestedRewrite}
@@ -2702,9 +2702,9 @@ function CheckCard({
           {check.items && check.items.length > 0 && (
             <div className="space-y-2.5">
               {check.items.map((item, i) => (
-                <div key={i} className="rounded-lg border border-white/10 bg-white/[0.02] p-3.5">
+                <div key={i} className="rounded-lg border border-ui bg-surface p-3.5">
                   {item.title && (
-                    <p className="text-sm font-medium text-rose-300/90">
+                    <p className="text-sm font-medium text-danger-light/90">
                       <span className="mr-1.5">✗</span>
                       {item.title}
                     </p>
@@ -2723,25 +2723,25 @@ function CheckCard({
                   )}
                   {item.compare && (
                     <div className="mt-2 grid grid-cols-[1fr_auto_1fr] items-stretch gap-2">
-                      <div className="rounded-lg border border-white/10 bg-white/[0.02] p-2.5">
-                        <p className="text-[10px] uppercase tracking-wider text-foreground/40">Resume</p>
-                        <p className="mt-1 text-xs text-foreground/75">{item.compare.resume}</p>
+                      <div className="rounded-lg border border-ui bg-surface p-2.5">
+                        <p className="text-[10px] uppercase tracking-wider text-subtle">Resume</p>
+                        <p className="mt-1 text-xs text-muted">{item.compare.resume}</p>
                       </div>
-                      <span className="self-center text-foreground/30">→</span>
+                      <span className="self-center text-subtle">→</span>
                       <div className="rounded-lg border border-sky-400/20 bg-sky-400/[0.05] p-2.5">
                         <p className="text-[10px] uppercase tracking-wider text-sky-300/60">LinkedIn</p>
-                        <p className="mt-1 text-xs text-foreground/75">{item.compare.linkedin}</p>
+                        <p className="mt-1 text-xs text-muted">{item.compare.linkedin}</p>
                       </div>
                     </div>
                   )}
                   {item.question && (
-                    <p className="mt-2 text-xs text-foreground/70">
+                    <p className="mt-2 text-xs text-muted">
                       <span className="font-semibold text-brand-light">Q:</span> {item.question}
                     </p>
                   )}
                   {item.fix && (
-                    <p className="mt-2 text-xs text-foreground/70">
-                      <span className="font-semibold text-emerald-300">Fix:</span> {item.fix}
+                    <p className="mt-2 text-xs text-muted">
+                      <span className="font-semibold text-success-light">Fix:</span> {item.fix}
                     </p>
                   )}
                 </div>
@@ -2750,16 +2750,16 @@ function CheckCard({
           )}
 
           {check.fix && (
-            <div className="flex items-start justify-between gap-3 rounded-lg border border-emerald-400/15 bg-emerald-400/[0.05] px-3 py-2">
-              <p className="text-xs text-foreground/75">
-                <span className="font-semibold text-emerald-300">Fix: </span>
+            <div className="flex items-start justify-between gap-3 rounded-lg border border-success/15 bg-success/[0.05] px-3 py-2">
+              <p className="text-xs text-muted">
+                <span className="font-semibold text-success-light">Fix: </span>
                 {check.fix}
               </p>
               <CopyButton value={check.fix} />
             </div>
           )}
 
-          <div className="overflow-hidden rounded-lg border border-white/10 bg-black/10">
+          <div className="overflow-hidden rounded-lg border border-ui bg-black/10">
             <ReportExplanation
               what={check.summary}
               why={check.detail ?? `This check evaluates ${check.title.toLocaleLowerCase()} as part of ${check.category.replaceAll("_", " ")}.`}
@@ -2805,31 +2805,31 @@ function EvidenceFixRow({
       : "Opens a reviewable rewrite. Your draft changes only after you approve it.";
 
   return (
-    <div className="report-card rounded-lg border border-rose-400/15 bg-rose-400/[0.045] p-3" data-testid="checker-evidence-fix-row">
+    <div className="report-card rounded-lg border border-danger/15 bg-danger/[0.045] p-3" data-testid="checker-evidence-fix-row">
       <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div className="rounded-lg border border-white/8 bg-black/10 px-3 py-2">
-          <p className="text-[10px] uppercase tracking-wider text-rose-200/55">{localPreview ? "Before" : "Current evidence"}</p>
-          <p data-testid={localPreview ? "checker-fix-preview-before" : undefined} className="mt-1 text-xs leading-relaxed text-foreground/72">
-            &quot;{localPreview?.before ?? matchedText ?? text}&quot;{note && <span className="ml-2 text-rose-300/80">- {note}</span>}
+        <div className="rounded-lg border border-ui bg-black/10 px-3 py-2">
+          <p className="text-[10px] uppercase tracking-wider text-danger-light/55">{localPreview ? "Before" : "Current evidence"}</p>
+          <p data-testid={localPreview ? "checker-fix-preview-before" : undefined} className="mt-1 text-xs leading-relaxed text-muted">
+            &quot;{localPreview?.before ?? matchedText ?? text}&quot;{note && <span className="ml-2 text-danger-light/80">- {note}</span>}
           </p>
         </div>
-        <div className="rounded-lg border border-emerald-400/15 bg-emerald-400/[0.05] px-3 py-2">
-          <p className="text-[10px] uppercase tracking-wider text-emerald-200/55">{localPreview ? "After" : "Recommended change"}</p>
-          <p data-testid={localPreview ? "checker-fix-preview-after" : undefined} className="mt-1 text-xs leading-relaxed text-foreground/72">
+        <div className="rounded-lg border border-success/15 bg-success/[0.05] px-3 py-2">
+          <p className="text-[10px] uppercase tracking-wider text-success-light/55">{localPreview ? "After" : "Recommended change"}</p>
+          <p data-testid={localPreview ? "checker-fix-preview-after" : undefined} className="mt-1 text-xs leading-relaxed text-muted">
             {localPreview?.after ?? fix ?? "Open AI review to generate an evidence-grounded after version for this line."}
           </p>
         </div>
       </div>
-      <div data-testid="checker-fix-mode" className="mt-2 flex items-start gap-2 text-[11px] leading-4 text-foreground/45">
-        {canTarget ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" /> : <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />}
-        <p><span className="font-semibold text-foreground/70">{modeLabel}.</span> {modeDescription}</p>
+      <div data-testid="checker-fix-mode" className="mt-2 flex items-start gap-2 text-[11px] leading-4 text-subtle">
+        {canTarget ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success-light" aria-hidden="true" /> : <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-light" aria-hidden="true" />}
+        <p><span className="font-semibold text-muted">{modeLabel}.</span> {modeDescription}</p>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {canTarget && canApplyLocally && (
           <button
             type="button"
             onClick={() => onApplyFix(text, checkId, fix)}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-emerald-400/25 bg-emerald-400/[0.08] px-3 py-1.5 text-xs font-medium text-emerald-200 outline-none transition-colors hover:bg-emerald-400/[0.12] focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-success/25 bg-success/[0.08] px-3 py-1.5 text-xs font-medium text-success-light outline-none transition-colors hover:bg-success/[0.12] focus-visible:ring-2 focus-visible:ring-success/60"
           >
             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
             Apply local fix
@@ -2845,7 +2845,7 @@ function EvidenceFixRow({
             Review AI rewrite
           </button>
         )}
-        {!canTarget && <span className="text-xs text-amber-100/70">Copy the guidance and edit the intended line manually.</span>}
+        {!canTarget && <span className="text-xs text-warning-light/70">Copy the guidance and edit the intended line manually.</span>}
         {fix && <CopyButton value={fix} />}
       </div>
     </div>
@@ -3013,17 +3013,17 @@ function BuilderWorkspace({
   return (
     <section
       id="resume-builder"
-      className="resume-builder-container min-w-0 self-start scroll-mt-20 overflow-clip rounded-lg border border-white/10 bg-[#0d141d]/95 p-3"
+      className="resume-builder-container min-w-0 self-start scroll-mt-20 overflow-clip rounded-lg border border-ui bg-[#0d141d]/95 p-3"
       data-testid="resume-builder-workspace"
     >
       <div className="resume-builder-grid grid min-w-0 gap-3">
         <div className="resume-builder-canvas min-w-0">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/15 px-3 py-2">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ui bg-black/15 px-3 py-2">
             <div className="flex items-center gap-2">
               <LayoutTemplate className="h-4 w-4 text-brand-light" />
               <div>
                 <h3 className="text-sm font-semibold">Resume canvas</h3>
-                <p className="text-[11px] text-foreground/40">Edit content and preview format changes live.</p>
+                <p className="text-[11px] text-subtle">Edit content and preview format changes live.</p>
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -3034,7 +3034,7 @@ function BuilderWorkspace({
                 aria-expanded={inspectorOpen}
                 aria-controls="resume-builder-inspector"
                 onClick={toggleInspector}
-                className="resume-builder-inspector-toggle inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/12 bg-white/[0.04] px-3 text-xs font-medium text-foreground/75 transition-colors hover:border-white/20 hover:bg-white/[0.07] hover:text-white"
+                className="resume-builder-inspector-toggle inline-flex min-h-9 items-center gap-2 rounded-lg border border-ui bg-surface-raised px-3 text-xs font-medium text-muted transition-colors hover:border-ui-strong hover:bg-surface-hover hover:text-white"
               >
                 <LayoutTemplate className="h-3.5 w-3.5" />
                 Customize
@@ -3081,9 +3081,9 @@ function BuilderWorkspace({
             event.preventDefault();
             closeInspector();
           }}
-          className="resume-builder-inspector min-w-0 space-y-4 overflow-hidden rounded-lg border border-white/10 bg-[#101923] p-3"
+          className="resume-builder-inspector min-w-0 space-y-4 overflow-hidden rounded-lg border border-ui bg-[#101923] p-3"
         >
-          <div className="flex items-start gap-2 border-b border-white/10">
+          <div className="flex items-start gap-2 border-b border-ui">
             <div className="flex min-w-0 flex-1 text-sm" role="tablist" aria-label="Resume inspector">
             {inspectorTabs.map((tab) => (
               <button
@@ -3097,7 +3097,7 @@ function BuilderWorkspace({
                 data-testid={`resume-inspector-${tab}`}
                 onClick={() => setInspectorTab(tab)}
                 onKeyDown={(event) => handleInspectorTabKeyDown(event, tab)}
-                className={`min-h-9 border-b px-2.5 pb-2 capitalize outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/70 ${inspectorTab === tab ? "border-brand text-white" : "border-transparent text-foreground/55 hover:text-foreground/80"}`}
+                className={`min-h-9 border-b px-2.5 pb-2 capitalize outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/70 ${inspectorTab === tab ? "border-brand text-white" : "border-transparent text-muted hover:text-muted"}`}
               >
                 {tab}
               </button>
@@ -3107,7 +3107,7 @@ function BuilderWorkspace({
               type="button"
               aria-label="Close resume inspector"
               onClick={closeInspector}
-              className="resume-builder-inspector-close inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-foreground/50 transition-colors hover:bg-white/[0.06] hover:text-white"
+              className="resume-builder-inspector-close inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-subtle transition-colors hover:bg-surface-hover hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -3135,10 +3135,10 @@ function BuilderWorkspace({
                   className={`group rounded-lg border p-2 text-left transition-colors ${
                     selectedPreset === preset.templateId
                       ? "border-brand bg-brand/10 shadow-[0_0_0_1px_rgba(61,129,227,0.18)]"
-                      : "border-white/10 bg-white/[0.03] hover:border-white/20"
+                      : "border-ui bg-surface-raised hover:border-ui-strong"
                   }`}
                 >
-                  <span className="block h-24 rounded-md border border-white/10 bg-white p-2 shadow-sm">
+                  <span className="block h-24 rounded-md border border-ui bg-white p-2 shadow-sm">
                     <span className="block h-2 w-14 rounded-full" style={{ backgroundColor: preset.accent }} />
                     <span className="mt-3 block h-px w-full bg-slate-300" />
                     <span className="mt-2 block h-1.5 w-full rounded-full bg-slate-300" />
@@ -3147,7 +3147,7 @@ function BuilderWorkspace({
                     <span className="mt-2 block h-1.5 w-3/4 rounded-full bg-slate-300" />
                     <span className="mt-1.5 block h-1.5 w-full rounded-full bg-slate-200" />
                   </span>
-                  <span className="mt-2 block truncate text-xs font-semibold text-foreground/85">{preset.label}</span>
+                  <span className="mt-2 block truncate text-xs font-semibold text-muted">{preset.label}</span>
                 </button>
               ))}
             </div>
@@ -3246,7 +3246,7 @@ function BuilderWorkspace({
             <InspectorSection title="Sections">
               <div className="space-y-2">
                 {sections.map((section, index) => (
-                  <div key={section} className="flex items-center gap-1 rounded-lg border border-white/8 bg-white/[0.02] px-2 py-1.5 text-xs text-foreground/75">
+                  <div key={section} className="flex items-center gap-1 rounded-lg border border-ui bg-surface px-2 py-1.5 text-xs text-muted">
                     <input
                       type="checkbox"
                       aria-label={`Show ${section}`}
@@ -3261,7 +3261,7 @@ function BuilderWorkspace({
                       aria-label={`Move ${section} up`}
                       disabled={index === 0}
                       onClick={() => moveSection(section, "up")}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground/45 hover:bg-white/5 hover:text-white disabled:opacity-20"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-subtle hover:bg-surface-hover hover:text-white disabled:opacity-20"
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
                     </button>
@@ -3271,7 +3271,7 @@ function BuilderWorkspace({
                       aria-label={`Move ${section} down`}
                       disabled={index === sections.length - 1}
                       onClick={() => moveSection(section, "down")}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground/45 hover:bg-white/5 hover:text-white disabled:opacity-20"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-subtle hover:bg-surface-hover hover:text-white disabled:opacity-20"
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
                     </button>
@@ -3286,7 +3286,7 @@ function BuilderWorkspace({
               <button
                 type="button"
                 onClick={addSection}
-                className="rounded-lg border border-emerald-400/20 bg-emerald-400/10 px-3 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-400/15"
+                className="rounded-lg border border-success/20 bg-success/10 px-3 py-2 text-xs font-medium text-success-light hover:bg-success/15"
               >
                 + Insert section
               </button>
@@ -3334,7 +3334,7 @@ function BuilderWorkspace({
                 data-testid="checker-download-resume"
                 onClick={() => onDownloadResume("pdf")}
                 disabled={resumeExporting}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-xs text-foreground/75 hover:bg-white/5 disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-ui-strong px-3 py-2 text-xs text-muted hover:bg-surface-hover disabled:opacity-50"
               >
                 <Download className="h-4 w-4" />
                 {resumeExporting ? "..." : "PDF"}
@@ -3344,7 +3344,7 @@ function BuilderWorkspace({
                 data-testid="checker-download-docx"
                 onClick={() => onDownloadResume("docx")}
                 disabled={resumeExporting}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-xs text-foreground/75 hover:bg-white/5 disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-ui-strong px-3 py-2 text-xs text-muted hover:bg-surface-hover disabled:opacity-50"
               >
                 <Download className="h-4 w-4" />
                 {resumeExporting ? "..." : "DOCX"}
@@ -3353,7 +3353,7 @@ function BuilderWorkspace({
               <button
                 type="button"
                 onClick={resetTemplateControls}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-xs text-foreground/60 hover:bg-white/5"
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-ui-strong px-3 py-2 text-xs text-muted hover:bg-surface-hover"
               >
                 <RotateCcw className="h-4 w-4" />
                 Reset
@@ -3363,11 +3363,11 @@ function BuilderWorkspace({
 
           <InspectorSection title="History">
             {!historyAvailable && historyWarning ? (
-              <p className="rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-100/75">
+              <p className="rounded-lg border border-warning/20 bg-warning/[0.06] px-3 py-2 text-xs text-warning-light/75">
                 {historyWarning}
               </p>
             ) : (
-              <p className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-foreground/55">
+              <p className="rounded-lg border border-ui bg-surface-raised px-3 py-2 text-xs text-muted">
                 {reportId ? "Current version saved with this checker report." : "Session draft only until the checker saves a report."}
               </p>
             )}
@@ -3384,7 +3384,7 @@ function BuilderWorkspace({
           <button
             type="button"
             onClick={onRevisionNeeded}
-            className="w-full rounded-lg border border-white/15 px-3 py-2 text-xs text-foreground/60 hover:bg-white/5"
+            className="w-full rounded-lg border border-ui-strong px-3 py-2 text-xs text-muted hover:bg-surface-hover"
           >
             Refresh editor
           </button>
@@ -3406,8 +3406,8 @@ function Segmented({
   onChange: (value: string) => void;
 }) {
   return (
-      <div className="flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] p-1">
-      <span className="pl-2 text-[10px] uppercase tracking-wider text-foreground/35">{label}</span>
+      <div className="flex flex-wrap items-center gap-1 rounded-full border border-ui bg-surface-raised p-1">
+      <span className="pl-2 text-[10px] uppercase tracking-wider text-subtle">{label}</span>
       {options.map(([id, text]) => (
         <button
           key={id}
@@ -3415,7 +3415,7 @@ function Segmented({
           aria-pressed={value === id}
           onClick={() => onChange(id)}
           className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
-            value === id ? "bg-brand/20 text-brand-light" : "text-foreground/50 hover:text-foreground/80"
+            value === id ? "bg-brand/20 text-brand-light" : "text-subtle hover:text-muted"
           }`}
         >
           {text}
@@ -3427,8 +3427,8 @@ function Segmented({
 
 function InspectorSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="space-y-2 border-b border-white/10 pb-4 last:border-b-0 last:pb-0">
-      <h4 className="text-[10px] font-semibold uppercase tracking-wider text-foreground/45">{title}</h4>
+    <section className="space-y-2 border-b border-ui pb-4 last:border-b-0 last:pb-0">
+      <h4 className="text-[10px] font-semibold uppercase tracking-wider text-subtle">{title}</h4>
       {children}
     </section>
   );
@@ -3447,8 +3447,8 @@ function CompactControlGroup({
 }) {
   return (
     <div className="grid grid-cols-[112px_minmax(0,1fr)] items-center gap-2 text-xs">
-      <span className="text-foreground/55">{label}</span>
-      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-white/10 bg-black/15">
+      <span className="text-muted">{label}</span>
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-ui bg-black/15">
         {options.map(([id, text]) => (
           <button
             key={id}
@@ -3456,7 +3456,7 @@ function CompactControlGroup({
             aria-pressed={value === id}
             onClick={() => onChange(id)}
             className={`px-2 py-1.5 transition-colors ${
-              value === id ? "bg-brand text-white" : "text-foreground/60 hover:bg-white/[0.05]"
+              value === id ? "bg-brand text-white" : "text-muted hover:bg-surface-hover"
             }`}
           >
             {text}
@@ -3480,8 +3480,8 @@ function NumberStrip({
 }) {
   return (
     <div className="grid grid-cols-[112px_minmax(0,1fr)] items-center gap-2 text-xs">
-      <span className="text-foreground/55">{label}</span>
-      <div className="flex overflow-hidden rounded-lg border border-white/10 bg-black/15">
+      <span className="text-muted">{label}</span>
+      <div className="flex overflow-hidden rounded-lg border border-ui bg-black/15">
         {values.map((item) => (
           <button
             key={item}
@@ -3489,7 +3489,7 @@ function NumberStrip({
             aria-pressed={value === item}
             onClick={() => onChange(item)}
             className={`min-w-0 flex-1 px-2 py-1.5 tabular-nums transition-colors ${
-              value === item ? "bg-brand text-white" : "text-foreground/60 hover:bg-white/[0.05]"
+              value === item ? "bg-brand text-white" : "text-muted hover:bg-surface-hover"
             }`}
           >
             {item}
@@ -3502,8 +3502,8 @@ function NumberStrip({
 
 function MiniStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-white/10 bg-black/15 px-3 py-2">
-      <p className="text-[10px] uppercase tracking-wider text-foreground/35">{label}</p>
+    <div className="rounded-lg border border-ui bg-black/15 px-3 py-2">
+      <p className="text-[10px] uppercase tracking-wider text-subtle">{label}</p>
       <p className="mt-1 text-lg font-semibold tabular-nums text-white">{value}</p>
     </div>
   );
@@ -3512,8 +3512,8 @@ function MiniStat({ label, value }: { label: string; value: string }) {
 function FaqList({ faqs }: { faqs: { q: string; a: string }[] }) {
   const [openIdx, setOpenIdx] = useState<number | null>(null);
   return (
-    <div className="rounded-xl border border-white/8 bg-white/[0.015] p-3">
-      <p className="text-[11px] font-medium uppercase tracking-wider text-foreground/35">FAQs</p>
+    <div className="rounded-xl border border-ui bg-surface p-3">
+      <p className="text-[11px] font-medium uppercase tracking-wider text-subtle">FAQs</p>
       <div className="mt-1.5 space-y-1">
         {faqs.map((f, i) => (
           <div key={i}>
@@ -3524,7 +3524,7 @@ function FaqList({ faqs }: { faqs: { q: string; a: string }[] }) {
               <span>{openIdx === i ? "−" : "+"}</span>
               {f.q}
             </button>
-            {openIdx === i && <p className="pb-1.5 pl-5 text-xs leading-relaxed text-foreground/55">{f.a}</p>}
+            {openIdx === i && <p className="pb-1.5 pl-5 text-xs leading-relaxed text-muted">{f.a}</p>}
           </div>
         ))}
       </div>
@@ -3541,7 +3541,7 @@ function CopyButton({ value }: { value: string }) {
         setCopied(true);
         setTimeout(() => setCopied(false), 1500);
       }}
-      className="flex-shrink-0 rounded-full border border-white/15 px-2.5 py-0.5 text-[11px] text-foreground/60 hover:bg-white/5"
+      className="flex-shrink-0 rounded-full border border-ui-strong px-2.5 py-0.5 text-[11px] text-muted hover:bg-surface-hover"
     >
       <span className="inline-flex items-center gap-1">
         <Copy className="h-3 w-3" />

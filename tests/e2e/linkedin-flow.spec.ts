@@ -18,16 +18,21 @@ test("LinkedIn data export produces an optimization report", async ({ page, cont
   }, archiveBytes);
   await page.getByTestId("linkedin-upload-dropzone").dispatchEvent("drop", { dataTransfer });
   await expect(page.getByText("Basic_LinkedInDataExport.zip")).toBeVisible();
-  await page.getByRole("button", { name: "Analyze my profile" }).click();
+  await page.getByRole("button", { name: "Analyze profile evidence" }).click();
 
-  await expect(page.getByText("LinkedIn data export", { exact: true })).toBeVisible({ timeout: 45_000 });
-  await expect(page.getByText(/1 positions · 5 skills · 1 projects/)).toBeVisible();
+  await expect(page.getByTestId("linkedin-result-overview").getByText("LinkedIn data export", { exact: true })).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByRole("heading", { name: "What TalentLaunch understood", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Highest-impact improvement", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Paste-ready profile improvements", exact: true })).toBeVisible();
-  await expect(page.getByText("Optimization checklist", { exact: true })).toBeVisible();
-  await expect(page.getByText(/not an official LinkedIn score/i)).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Professional branding", exact: true })).toBeVisible();
+  await expect(page.getByTestId("linkedin-result-overview").getByText(/not an official LinkedIn score/i)).toBeVisible();
+
+  await page.getByText("Priority improvement roadmap", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "Path to 90+", exact: true })).toBeVisible();
+  await page.getByText("Diagnostics and supporting evidence", { exact: true }).click();
+  await expect(page.getByText("Optimization checklist", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Professional branding", exact: true })).toBeVisible();
   await expect(page.getByText("Skill verification", { exact: true })).toBeVisible();
+  await page.locator("summary").filter({ hasText: "Compare fresh imports" }).click();
   await expect(page.getByRole("heading", { name: "Analysis history", exact: true })).toBeVisible();
   await expect(page.getByLabel("Mark Headline rewrite helpful")).toBeVisible();
 
@@ -43,6 +48,7 @@ test("manual LinkedIn profile import produces grounded intelligence", async ({ p
   await signInAsMockUser(context);
   await page.goto("/dashboard/linkedin");
   await page.getByRole("button", { name: "Manual paste" }).click();
+  await expect(page.getByRole("button", { name: "Manual paste" })).toHaveAttribute("aria-pressed", "true");
   await page.getByLabel("Your LinkedIn profile details").fill(`Yash Varpe
 Full Stack Developer | React | TypeScript
 
@@ -63,10 +69,11 @@ PostgreSQL
 Projects
 Resume Workbench
 Built an ATS checker and editor.`);
-  await page.getByRole("button", { name: "Analyze my profile" }).click();
+  await page.getByRole("button", { name: "Analyze profile evidence" }).click();
 
-  await expect(page.getByText("Manual profile", { exact: true }).first()).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByTestId("linkedin-result-overview").getByText("Manual profile", { exact: true })).toBeVisible({ timeout: 45_000 });
+  await page.getByText("Diagnostics and supporting evidence", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "Recruiter search visibility", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Priority improvement roadmap", exact: true })).toBeVisible();
+  await expect(page.getByText("Priority improvement roadmap", { exact: true })).toBeVisible();
   await expect(page.getByText(/never overwrites your Base Resume/i)).toBeVisible();
 });

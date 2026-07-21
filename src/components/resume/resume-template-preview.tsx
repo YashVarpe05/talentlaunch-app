@@ -75,7 +75,7 @@ export function ResumeTemplatePreview({
   ].join(" ");
 
   return (
-    <div className="w-full max-w-full overflow-hidden rounded-lg border border-white/10 bg-[#f4f7fb] p-3" data-testid="resume-template-preview">
+    <div className="w-full max-w-full overflow-hidden rounded-lg border border-ui bg-[#f4f7fb] p-3" data-testid="resume-template-preview">
       <div ref={viewportRef} className={canvasZoom === "100" ? "overflow-x-auto pb-2" : "overflow-hidden"} style={canvasZoom === "fit" ? { height: layout.height } : undefined}>
         <article
           ref={pageRef}

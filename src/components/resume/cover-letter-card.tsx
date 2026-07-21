@@ -1,6 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { Check, Copy, Download, Mail, RefreshCw, Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Alert, ProcessingState } from "@/components/ui/feedback";
+import { Textarea } from "@/components/ui/form";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
 /** Generate a tailored cover letter from the (optimized) resume + JD.
@@ -58,63 +63,74 @@ export function CoverLetterCard({ resumeText, jdText }: { resumeText: string; jd
   }
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
+    <Card className="p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold">Cover letter</h3>
-          <p className="mt-0.5 text-xs text-foreground/50">
-            A tailored letter connecting your resume to this exact job — grounded only in what your resume says.
-          </p>
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ui bg-surface-raised text-brand-light" aria-hidden="true">
+            <Mail className="h-4 w-4" />
+          </span>
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">Cover letter</h3>
+            <p className="mt-0.5 text-xs text-subtle">
+              A tailored letter connecting your resume to this exact job — grounded only in what your resume says.
+            </p>
+          </div>
         </div>
         {!open && (
-          <button
-            onClick={generate}
-            className="rounded-full bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand/90"
-          >
+          <Button variant="primary" onClick={generate}>
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
             Generate cover letter
-          </button>
+          </Button>
         )}
       </div>
 
       {error && (
-        <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300">
+        <Alert tone="danger" className="mt-3">
           {error}
-        </p>
+        </Alert>
       )}
 
-      {loading && <p className="mt-3 text-sm text-foreground/50">Writing your cover letter…</p>}
+      {loading && (
+        <ProcessingState
+          className="mt-4"
+          title="Writing your cover letter"
+          description="Connecting your real experience to this job's requirements."
+          ariaLabel="Generating cover letter"
+        />
+      )}
 
       {open && !loading && letter && (
-        <div className="mt-4 space-y-3">
-          <textarea
+        <div className="ui-section-enter mt-4 space-y-3">
+          <Textarea
             value={letter}
             onChange={(e) => setLetter(e.target.value)}
             rows={14}
-            className="w-full resize-y rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm leading-relaxed outline-none focus:border-brand/50"
+            className="resize-y p-4 leading-relaxed"
+            aria-label="Cover letter text"
           />
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              onClick={download}
-              className="rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
-            >
+            <Button variant="primary" onClick={download}>
+              <Download className="h-4 w-4" aria-hidden="true" />
               Download .docx
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="secondary"
               onClick={async () => {
                 await navigator.clipboard.writeText(letter);
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
               }}
-              className="rounded-full border border-white/15 px-4 py-2.5 text-sm text-foreground/70 hover:bg-white/5"
             >
+              {copied ? <Check className="h-4 w-4 text-success-light" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
               {copied ? "Copied!" : "Copy"}
-            </button>
-            <button onClick={generate} className="text-sm text-foreground/50 hover:text-foreground">
+            </Button>
+            <Button variant="ghost" onClick={generate}>
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
               Regenerate
-            </button>
+            </Button>
           </div>
         </div>
       )}
-    </div>
+    </Card>
   );
 }

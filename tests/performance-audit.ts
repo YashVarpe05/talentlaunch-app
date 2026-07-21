@@ -13,6 +13,10 @@ const projectUpload = read("src/components/admin/project-upload-panel.tsx");
 assert.doesNotMatch(projectUpload, /^import JSZip from "jszip"/m);
 assert.match(projectUpload, /await import\("jszip"\)/);
 
+const githubReadme = read("src/components/github/profile-readme-card.tsx");
+assert.doesNotMatch(githubReadme, /^import JSZip from "jszip"/m);
+assert.match(githubReadme, /await import\("jszip"\)/);
+
 const resumeCheck = read("src/app/api/resume/check/route.ts");
 assert.match(resumeCheck, /Promise\.all\(\[githubScanPromise, aiChecksPromise, linkedinProjectionPromise\]\)/);
 

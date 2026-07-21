@@ -549,7 +549,7 @@ function ApplicationResumeHandoff({ app, canExport, resumeVariant, events, onTim
     <div className="mt-3 grid max-w-sm grid-cols-2 gap-3 text-xs"><div className="border-l border-ui pl-3"><p className="text-subtle">Resume quality</p><p className="mt-1 font-semibold tabular-nums">{qualityScore == null ? "--" : `${Math.round(qualityScore)}/100`}</p></div><div className="border-l border-ui pl-3"><p className="text-subtle">Job fit</p><p className="mt-1 font-semibold tabular-nums">{jobFitScore == null ? "--" : `${Math.round(jobFitScore)}/100`}</p></div></div>
     <div className="mt-3 border-l border-ui pl-3 text-xs">
       <p className="text-subtle">Submission artifact</p>
-      {latestExport?.artifact ? <p className="mt-1 text-foreground/80"><span className="font-medium">{latestExport.artifact.format.toUpperCase()}</span> exported {new Date(latestExport.artifact.exportedAt).toLocaleString()} <span className="text-subtle">- SHA-256 {latestExport.artifact.sha256.slice(0, 12)}</span></p> : <p className="mt-1 text-subtle">Download a certified PDF or DOCX to create an exact artifact record.</p>}
+      {latestExport?.artifact ? <p className="mt-1 text-muted"><span className="font-medium">{latestExport.artifact.format.toUpperCase()}</span> exported {new Date(latestExport.artifact.exportedAt).toLocaleString()} <span className="text-subtle">- SHA-256 {latestExport.artifact.sha256.slice(0, 12)}</span></p> : <p className="mt-1 text-subtle">Download a certified PDF or DOCX to create an exact artifact record.</p>}
       {confirmedSubmission && <p className="mt-1 inline-flex items-center gap-1.5 font-medium text-success-light"><CircleCheck className="h-3.5 w-3.5" aria-hidden="true" />Submission confirmed {new Date(confirmedSubmission.occurredAt).toLocaleString()}</p>}
     </div>
     <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -649,6 +649,12 @@ function ApplicationDetail({
             className={buttonStyles({ variant: "secondary", size: "sm", className: "flex-1 sm:flex-none" })}
           >
             Use in Resume Checker
+          </Link>
+          <Link
+            href={`/dashboard/interviews?applicationId=${encodeURIComponent(app.id)}`}
+            className={buttonStyles({ variant: "secondary", size: "sm", className: "flex-1 sm:flex-none" })}
+          >
+            Practice interview
           </Link>
           <Button variant="ghost" size="sm" onClick={() => setShowJd((s) => !s)} aria-expanded={showJd} aria-controls="selected-job-description">
             {showJd ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}

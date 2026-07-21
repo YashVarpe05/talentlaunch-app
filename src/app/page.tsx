@@ -303,14 +303,15 @@ export default async function Home() {
       </header>
 
       <main id="main-content">
-        <section className="relative border-b border-ui">
-          <div className="mx-auto w-full max-w-[1240px] px-4 pb-10 pt-12 text-center sm:px-6 sm:pb-14 sm:pt-16">
+        <section className="relative overflow-hidden border-b border-ui">
+          <div className="app-aurora absolute" aria-hidden="true" />
+          <div className="relative z-10 mx-auto w-full max-w-[1240px] px-4 pb-10 pt-12 text-center sm:px-6 sm:pb-14 sm:pt-16">
             <div className="marketing-hero-copy mx-auto max-w-4xl">
-              <p className="inline-flex items-center gap-2 rounded-full border border-ui-strong bg-surface px-3 py-1.5 text-xs font-medium text-brand-light">
+              <p className="inline-flex items-center gap-2 rounded-full border border-ui-strong bg-surface/80 px-3 py-1.5 text-xs font-medium text-brand-light shadow-[0_2px_16px_-6px_rgb(91_155_230/0.6)] backdrop-blur-sm">
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 AI career workspace for evidence-backed applications
               </p>
-              <h1 className="mt-6 font-brand text-4xl font-semibold leading-[1.08] text-foreground sm:text-5xl lg:text-6xl">
+              <h1 className="text-gradient-brand mt-6 font-brand text-4xl font-semibold leading-[1.08] sm:text-5xl lg:text-6xl">
                 Make every application <span className="marketing-serif block whitespace-nowrap font-normal italic text-brand-light sm:inline">job-ready.</span>
               </h1>
               <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-muted sm:text-lg sm:leading-8">

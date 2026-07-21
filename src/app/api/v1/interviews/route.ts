@@ -1,5 +1,5 @@
 import { apiData, apiLogError, apiProblem, readApiJson, withApiContract } from "@/lib/api-contract";
-import { requireAdminApi } from "@/lib/admin";
+import { requireInterviewApiAccess } from "@/lib/interview-access";
 import { getInterviewWorkspace, InterviewIntelligenceError, startInterviewIntelligenceSession } from "@/lib/interview-intelligence-service";
 import { enforceFixedWindowLimit } from "@/lib/usage";
 
@@ -13,20 +13,20 @@ function failure(request: Request, error: unknown) {
 }
 
 async function GETHandler(request: Request) {
-  const auth = await requireAdminApi(request);
-  if (auth.response) return auth.response;
-  try { return apiData(request, await getInterviewWorkspace(auth.admin.id)); }
+  const access = await requireInterviewApiAccess(request);
+  if (access.response) return access.response;
+  try { return apiData(request, await getInterviewWorkspace(access.userId)); }
   catch (error) { return failure(request, error); }
 }
 
 async function POSTHandler(request: Request) {
-  const auth = await requireAdminApi(request);
-  if (auth.response) return auth.response;
-  const limited = await enforceFixedWindowLimit(auth.admin.id, "interview_prep", 30, 86_400);
+  const access = await requireInterviewApiAccess(request);
+  if (access.response) return access.response;
+  const limited = await enforceFixedWindowLimit(access.userId, "interview_prep", 30, 86_400);
   if (limited) return limited;
   try {
     const body = await readApiJson(request, 8_192);
-    return apiData(request, await startInterviewIntelligenceSession({ userId: auth.admin.id, applicationId: body.applicationId, interviewType: body.interviewType, difficulty: body.difficulty, targetRole: body.targetRole, company: body.company, customFocus: body.customFocus, questionCount: body.questionCount }), 201);
+    return apiData(request, await startInterviewIntelligenceSession({ userId: access.userId, applicationId: body.applicationId, interviewType: body.interviewType, difficulty: body.difficulty, targetRole: body.targetRole, company: body.company, customFocus: body.customFocus, questionCount: body.questionCount }), 201);
   } catch (error) { return failure(request, error); }
 }
 

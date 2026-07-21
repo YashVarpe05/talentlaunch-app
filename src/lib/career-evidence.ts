@@ -142,7 +142,7 @@ function projectClaim(project: CanonicalProject, input: CareerEvidenceInput): Ca
   const resume = source("resume", "found", 1, "Project appears in the Base Resume.", [project.name]);
   const githubRepos = uniqueGithubRepos(input.github).filter((repo) => includesLoose(repo.name, project.name) || includesLoose(project.name, repo.name));
   const github = input.github
-    ? githubRepos.length ? source("github", "found", githubRepos.length, `${githubRepos.length} matching GitHub repository record${githubRepos.length === 1 ? "" : "s"}.`, githubRepos.map((repo) => repo.url)) : source("github", "not_found", 0, "No matching GitHub repository was found.")
+    ? githubRepos.length ? source("github", "found", githubRepos.length, `${githubRepos.length} matching GitHub repository record${githubRepos.length === 1 ? "" : "s"}.`, githubRepos.map(githubRepoEvidence)) : source("github", "not_found", 0, "No matching GitHub repository was found.")
     : source("github", "not_connected", 0, "GitHub evidence is not connected.");
   const generated = input.generatedProjects.filter((candidate) => includesLoose(candidate.name, project.name) || includesLoose(project.name, candidate.name));
   const projectLibrary = generated.length ? source("project_library", "found", generated.length, `${generated.length} matching Talent Launch project record${generated.length === 1 ? "" : "s"}.`, generated.map((candidate) => candidate.url ?? candidate.name)) : source("project_library", "not_found", 0, "No matching generated project record was found.");
@@ -185,7 +185,7 @@ function githubSkillEvidence(skill: string, github: GithubPublicScan | null): Cl
   const repos = uniqueGithubRepos(github).filter((repo) => [repo.language, repo.name, repo.description].some((value) => value && includesLoose(value, skill)));
   const count = Math.max(language?.repos ?? 0, repos.length);
   return count
-    ? source("github", "found", count, `${skill} appears across ${count} visible GitHub repositor${count === 1 ? "y" : "ies"}.`, repos.map((repo) => repo.url).slice(0, 5))
+    ? source("github", "found", count, `${skill} appears across ${count} visible GitHub repositor${count === 1 ? "y" : "ies"}.`, repos.map(githubRepoEvidence).slice(0, 5))
     : source("github", "not_found", 0, `${skill} was not found in visible GitHub language or repository evidence.`);
 }
 
@@ -230,6 +230,15 @@ function hasPortfolio(document: CanonicalResumeDocument): boolean {
 function uniqueGithubRepos(github: GithubPublicScan | null) {
   const seen = new Set<string>();
   return [...(github?.featuredRepos ?? []), ...(github?.pinnedRepos ?? [])].filter((repo) => { const key = repo.url.toLowerCase(); if (seen.has(key)) return false; seen.add(key); return true; });
+}
+
+function githubRepoEvidence(repo: GithubPublicScan["featuredRepos"][number]): string {
+  return [
+    `Repository: ${repo.name}`,
+    repo.language ? `Language: ${repo.language}` : null,
+    repo.description ? `Description: ${repo.description}` : null,
+    `URL: ${repo.url}`,
+  ].filter(Boolean).join(" | ");
 }
 
 function source(sourceName: ProfileSource, status: EvidenceSourceStatus, count: number, summary: string, evidence: string[] = []): ClaimSourceEvidence {

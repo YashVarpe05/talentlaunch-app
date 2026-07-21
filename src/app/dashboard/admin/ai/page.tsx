@@ -93,17 +93,17 @@ export default async function AdminAiPage({
             <BrainCircuit className="h-5 w-5 text-sky-300" aria-hidden="true" />
             <h2 className="text-xl font-semibold">AI Integrations</h2>
           </div>
-          <p className="mt-1 text-sm text-foreground/50">
+          <p className="mt-1 text-sm text-subtle">
             Provider routing, encrypted credentials, model health, and request observability.
           </p>
         </div>
-        <div className="flex border border-white/10" aria-label="Usage window">
+        <div className="flex border border-ui" aria-label="Usage window">
           {WINDOWS.map((option) => (
             <Link
               key={option.value}
               href={aiUsageHref(params, { window: option.value, page: undefined })}
               aria-current={dashboard.window === option.value ? "page" : undefined}
-              className={`px-3 py-2 text-xs ${dashboard.window === option.value ? "bg-white/10 text-white" : "text-foreground/45 hover:bg-white/5"}`}
+              className={`px-3 py-2 text-xs ${dashboard.window === option.value ? "bg-surface-hover text-white" : "text-subtle hover:bg-surface-hover"}`}
             >
               {option.label}
             </Link>
@@ -112,21 +112,21 @@ export default async function AdminAiPage({
       </header>
 
       {(params.updated || params.error) && (
-        <p className={`rounded-lg border px-4 py-2 text-sm ${params.error ? "border-rose-500/30 bg-rose-500/10 text-rose-200" : "border-emerald-400/25 bg-emerald-400/[0.07] text-emerald-200"}`}>
+        <p className={`rounded-lg border px-4 py-2 text-sm ${params.error ? "border-danger/30 bg-danger/10 text-danger-light" : "border-success/25 bg-success/[0.07] text-success-light"}`}>
           {params.error ?? params.updated}
         </p>
       )}
 
       {!dashboard.ready && (
-        <div className="rounded-lg border border-amber-400/25 bg-amber-400/[0.07] p-4 text-sm text-amber-100">
+        <div className="rounded-lg border border-warning/25 bg-warning/[0.07] p-4 text-sm text-warning-light">
           <p className="font-medium">AI database resources are not ready.</p>
-          <p className="mt-1 text-amber-100/70">
+          <p className="mt-1 text-warning-light/70">
             {dashboard.error} Apply <code>20260709204154_ai_orchestration.sql</code> from <code>supabase/migrations</code>.
           </p>
         </div>
       )}
       {dashboard.ready && !dashboard.analyticsReady && (
-        <p className="rounded-lg border border-amber-400/25 bg-amber-400/[0.07] px-4 py-3 text-sm text-amber-100">
+        <p className="rounded-lg border border-warning/25 bg-warning/[0.07] px-4 py-3 text-sm text-warning-light">
           {dashboard.analyticsError}
         </p>
       )}
@@ -156,16 +156,16 @@ export default async function AdminAiPage({
         <div className="flex items-end justify-between gap-4">
           <div>
             <h3 className="font-semibold">Providers</h3>
-            <p className="mt-1 text-xs text-foreground/45">
+            <p className="mt-1 text-xs text-subtle">
               Keys are decrypted only inside server requests. Add a replacement key before disabling an old one.
             </p>
           </div>
-          <span className="text-xs text-foreground/40">
+          <span className="text-xs text-subtle">
             {dashboard.providers.filter((provider) => provider.enabled).length} enabled
           </span>
         </div>
 
-        <details className="mt-4 rounded-lg border border-dashed border-white/15 bg-white/[0.02] p-4">
+        <details className="mt-4 rounded-lg border border-dashed border-ui-strong bg-surface p-4">
           <summary className="cursor-pointer text-sm font-medium">Add compatible provider</summary>
           <ProviderForm className="mt-4" />
         </details>
@@ -182,9 +182,9 @@ export default async function AdminAiPage({
           <Route className="h-4 w-4 text-violet-300" aria-hidden="true" />
           <h3 className="font-semibold">Feature routing</h3>
         </div>
-        <div className="mt-4 overflow-x-auto rounded-lg border border-white/10">
+        <div className="mt-4 overflow-x-auto rounded-lg border border-ui">
           <table className="w-full min-w-[1050px] text-left text-xs">
-            <thead className="border-b border-white/10 bg-white/[0.03] text-foreground/45">
+            <thead className="border-b border-ui bg-surface-raised text-subtle">
               <tr>
                 <th className="px-3 py-2 font-medium">Feature</th>
                 <th className="px-3 py-2 font-medium">Agent</th>
@@ -196,7 +196,7 @@ export default async function AdminAiPage({
                 <th className="px-3 py-2" />
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/10">
+            <tbody className="divide-y divide-ui">
               {dashboard.routes.map((route) => (
                 <tr key={route.feature}>
                   <td colSpan={8} className="p-0">
@@ -208,7 +208,7 @@ export default async function AdminAiPage({
                       <input name="maxAttempts" type="number" min={1} max={20} defaultValue={route.maxAttempts} className="field min-w-0" />
                       <input name="timeoutMs" type="number" min={1000} max={300000} defaultValue={route.timeoutMs ?? ""} placeholder="inherit" className="field min-w-0" />
                       <input name="enabled" type="checkbox" defaultChecked={route.enabled} className="h-4 w-4 accent-sky-400" />
-                      <button title="Save route" className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 hover:bg-white/5">
+                      <button title="Save route" className="flex h-9 w-9 items-center justify-center rounded-lg border border-ui hover:bg-surface-hover">
                         <Save className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </form>
@@ -226,15 +226,15 @@ export default async function AdminAiPage({
           {dashboard.metrics.providers.map((metric) => {
             const rate = metric.attempts ? Math.round((metric.successes / metric.attempts) * 100) : 0;
             return (
-              <div key={metric.provider_slug} className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
+              <div key={metric.provider_slug} className="rounded-lg border border-ui bg-surface p-4">
                 <div className="flex items-center justify-between gap-3">
                   <p className="font-medium">{metric.provider_slug}</p>
-                  <span className="text-xs text-foreground/45">{rate}% success</span>
+                  <span className="text-xs text-subtle">{rate}% success</span>
                 </div>
-                <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
-                  <div className="h-full bg-emerald-400" style={{ width: `${rate}%` }} />
+                <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-hover">
+                  <div className="h-full bg-success" style={{ width: `${rate}%` }} />
                 </div>
-                <div className="mt-3 grid grid-cols-4 gap-2 text-xs text-foreground/55">
+                <div className="mt-3 grid grid-cols-4 gap-2 text-xs text-muted">
                   <span>{metric.requests} requests</span>
                   <span>{metric.avg_latency_ms ?? 0} ms</span>
                   <span>{metric.tokens_in + metric.tokens_out} tokens</span>
@@ -244,7 +244,7 @@ export default async function AdminAiPage({
             );
           })}
           {!dashboard.metrics.providers.length && (
-            <p className="rounded-lg border border-white/10 p-4 text-sm text-foreground/45">No AI requests in this window.</p>
+            <p className="rounded-lg border border-ui p-4 text-sm text-subtle">No AI requests in this window.</p>
           )}
         </div>
       </section>
@@ -253,7 +253,7 @@ export default async function AdminAiPage({
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h3 className="font-semibold">Recent attempts</h3>
-            <p className="mt-1 text-xs text-foreground/45">{dashboard.recentRequestCount.toLocaleString()} matching provider attempt(s).</p>
+            <p className="mt-1 text-xs text-subtle">{dashboard.recentRequestCount.toLocaleString()} matching provider attempt(s).</p>
           </div>
           <form method="get" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
             <input type="hidden" name="window" value={dashboard.window} />
@@ -261,12 +261,12 @@ export default async function AdminAiPage({
             <FilterSelect name="feature" label="Feature" value={params.feature ?? ""} options={dashboard.routes.map((route) => ({ value: route.feature, label: route.feature.replaceAll("_", " ") }))} />
             <FilterSelect name="provider" label="Provider" value={params.provider ?? ""} options={dashboard.providers.map((provider) => ({ value: provider.slug, label: provider.name }))} />
             <FilterSelect name="status" label="Status" value={params.status ?? ""} options={["running", "success", "failed"].map((value) => ({ value, label: value }))} />
-            <button className="h-9 border border-white/15 px-3 text-xs font-medium hover:bg-white/5">Apply filters</button>
+            <button className="h-9 border border-ui-strong px-3 text-xs font-medium hover:bg-surface-hover">Apply filters</button>
           </form>
         </div>
-        <div className="mt-4 overflow-x-auto rounded-lg border border-white/10">
+        <div className="mt-4 overflow-x-auto rounded-lg border border-ui">
           <table className="w-full min-w-[1280px] text-left text-xs">
-            <thead className="border-b border-white/10 bg-white/[0.03] text-foreground/45">
+            <thead className="border-b border-ui bg-surface-raised text-subtle">
               <tr>
                 <th className="px-3 py-2 font-medium">Time</th>
                 <th className="px-3 py-2 font-medium">Feature / Agent</th>
@@ -281,33 +281,33 @@ export default async function AdminAiPage({
                 <th className="px-3 py-2 font-medium">Error</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/10">
+            <tbody className="divide-y divide-ui">
               {dashboard.recentRequests.map((request) => (
                 <tr key={request.id}>
-                  <td className="whitespace-nowrap px-3 py-2 text-foreground/50">{formatDate(request.createdAt)}</td>
-                  <td className="px-3 py-2"><p>{request.feature}</p><p className="text-foreground/40">{request.agent}</p></td>
-                  <td className="px-3 py-2"><p>{request.providerSlug}</p><p className="text-foreground/40">{request.modelName}</p></td>
+                  <td className="whitespace-nowrap px-3 py-2 text-subtle">{formatDate(request.createdAt)}</td>
+                  <td className="px-3 py-2"><p>{request.feature}</p><p className="text-subtle">{request.agent}</p></td>
+                  <td className="px-3 py-2"><p>{request.providerSlug}</p><p className="text-subtle">{request.modelName}</p></td>
                   <td className="px-3 py-2"><Status status={request.status} /></td>
-                  <td className="px-3 py-2 text-foreground/55">{request.latencyMs == null ? "-" : `${request.latencyMs} ms`}</td>
-                  <td className="px-3 py-2 text-foreground/55">{(request.tokensIn ?? 0).toLocaleString()}</td>
-                  <td className="px-3 py-2 text-foreground/55">{(request.tokensOut ?? 0).toLocaleString()}</td>
-                  <td className="px-3 py-2 text-foreground/55">${(request.estimatedCost ?? 0).toFixed(6)}</td>
-                  <td className="px-3 py-2 text-foreground/55">{request.attemptNumber}{request.fallbackFrom ? " fallback" : ""}</td>
-                  <td className="max-w-48 px-3 py-2 text-[11px]">{request.userId ? <Link href={`/dashboard/admin/users/${encodeURIComponent(request.userId)}`} className="block truncate text-sky-300 hover:underline">{usersById.get(request.userId)?.email ?? usersById.get(request.userId)?.name ?? request.userId}</Link> : <span className="text-foreground/40">System</span>}</td>
-                  <td className="max-w-48 truncate px-3 py-2 text-rose-200/70">{request.errorCode ?? "-"}</td>
+                  <td className="px-3 py-2 text-muted">{request.latencyMs == null ? "-" : `${request.latencyMs} ms`}</td>
+                  <td className="px-3 py-2 text-muted">{(request.tokensIn ?? 0).toLocaleString()}</td>
+                  <td className="px-3 py-2 text-muted">{(request.tokensOut ?? 0).toLocaleString()}</td>
+                  <td className="px-3 py-2 text-muted">${(request.estimatedCost ?? 0).toFixed(6)}</td>
+                  <td className="px-3 py-2 text-muted">{request.attemptNumber}{request.fallbackFrom ? " fallback" : ""}</td>
+                  <td className="max-w-48 px-3 py-2 text-[11px]">{request.userId ? <Link href={`/dashboard/admin/users/${encodeURIComponent(request.userId)}`} className="block truncate text-sky-300 hover:underline">{usersById.get(request.userId)?.email ?? usersById.get(request.userId)?.name ?? request.userId}</Link> : <span className="text-subtle">System</span>}</td>
+                  <td className="max-w-48 truncate px-3 py-2 text-danger-light/70">{request.errorCode ?? "-"}</td>
                 </tr>
               ))}
               {!dashboard.recentRequests.length && (
-                <tr><td colSpan={11} className="px-3 py-8 text-center text-foreground/40">No request metadata recorded yet.</td></tr>
+                <tr><td colSpan={11} className="px-3 py-8 text-center text-subtle">No request metadata recorded yet.</td></tr>
               )}
             </tbody>
           </table>
         </div>
         {totalPages > 1 && (
           <div className="mt-3 flex items-center justify-end gap-2 text-xs">
-            <Link aria-disabled={currentPage <= 1} href={aiUsageHref(params, { page: String(Math.max(1, currentPage - 1)) })} className={`border border-white/10 px-3 py-2 ${currentPage <= 1 ? "pointer-events-none opacity-40" : "hover:bg-white/5"}`}>Previous</Link>
-            <span className="text-foreground/45">Page {currentPage} of {totalPages}</span>
-            <Link aria-disabled={currentPage >= totalPages} href={aiUsageHref(params, { page: String(Math.min(totalPages, currentPage + 1)) })} className={`border border-white/10 px-3 py-2 ${currentPage >= totalPages ? "pointer-events-none opacity-40" : "hover:bg-white/5"}`}>Next</Link>
+            <Link aria-disabled={currentPage <= 1} href={aiUsageHref(params, { page: String(Math.max(1, currentPage - 1)) })} className={`border border-ui px-3 py-2 ${currentPage <= 1 ? "pointer-events-none opacity-40" : "hover:bg-surface-hover"}`}>Previous</Link>
+            <span className="text-subtle">Page {currentPage} of {totalPages}</span>
+            <Link aria-disabled={currentPage >= totalPages} href={aiUsageHref(params, { page: String(Math.min(totalPages, currentPage + 1)) })} className={`border border-ui px-3 py-2 ${currentPage >= totalPages ? "pointer-events-none opacity-40" : "hover:bg-surface-hover"}`}>Next</Link>
           </div>
         )}
       </section>
@@ -319,23 +319,23 @@ function UsageTimeline({ points, maxTokens }: { points: AiAdminDashboard["timeli
   return (
     <section id="timeline">
       <h3 className="font-semibold">Token usage over time</h3>
-      <p className="mt-1 text-xs text-foreground/45">Provider-reported input and output tokens. Short windows use hourly buckets; longer windows use daily buckets.</p>
-      <div className="mt-4 border-y border-white/10">
+      <p className="mt-1 text-xs text-subtle">Provider-reported input and output tokens. Short windows use hourly buckets; longer windows use daily buckets.</p>
+      <div className="mt-4 border-y border-ui">
         {points.map((point) => {
           const tokens = point.tokensIn + point.tokensOut;
           return (
-            <div key={point.bucket} className="grid items-center gap-3 border-b border-white/10 px-3 py-2 last:border-b-0 md:grid-cols-[150px_minmax(180px,1fr)_110px_90px_90px]">
-              <span className="text-xs text-foreground/50">{formatBucket(point.bucket)}</span>
-              <div className="h-2 overflow-hidden bg-white/8" aria-label={`${tokens} tokens`}>
+            <div key={point.bucket} className="grid items-center gap-3 border-b border-ui px-3 py-2 last:border-b-0 md:grid-cols-[150px_minmax(180px,1fr)_110px_90px_90px]">
+              <span className="text-xs text-subtle">{formatBucket(point.bucket)}</span>
+              <div className="h-2 overflow-hidden bg-surface-hover" aria-label={`${tokens} tokens`}>
                 <div className="h-full bg-sky-400" style={{ width: `${Math.max(tokens ? 2 : 0, (tokens / maxTokens) * 100)}%` }} />
               </div>
               <span className="text-right text-xs tabular-nums">{tokens.toLocaleString()} tokens</span>
-              <span className="text-right text-xs text-foreground/45">{point.requests} requests</span>
-              <span className="text-right text-xs text-foreground/45">${point.estimatedCost.toFixed(4)}</span>
+              <span className="text-right text-xs text-subtle">{point.requests} requests</span>
+              <span className="text-right text-xs text-subtle">${point.estimatedCost.toFixed(4)}</span>
             </div>
           );
         })}
-        {!points.length && <p className="px-4 py-8 text-center text-xs text-foreground/40">No AI token activity in this window.</p>}
+        {!points.length && <p className="px-4 py-8 text-center text-xs text-subtle">No AI token activity in this window.</p>}
       </div>
     </section>
   );
@@ -347,26 +347,26 @@ function UserUsageTable({ users }: { users: AiAdminDashboard["users"] }) {
       <div className="flex items-end justify-between gap-3">
         <div>
           <h3 className="font-semibold">Usage by user</h3>
-          <p className="mt-1 text-xs text-foreground/45">AI tokens and product feature events are tied to the same application user ID.</p>
+          <p className="mt-1 text-xs text-subtle">AI tokens and product feature events are tied to the same application user ID.</p>
         </div>
-        <span className="text-xs text-foreground/40">{users.length} user(s)</span>
+        <span className="text-xs text-subtle">{users.length} user(s)</span>
       </div>
-      <div className="mt-4 overflow-x-auto border border-white/10">
+      <div className="mt-4 overflow-x-auto border border-ui">
         <table className="w-full min-w-[1250px] text-left text-xs">
-          <thead className="bg-white/[0.03] text-foreground/45">
+          <thead className="bg-surface-raised text-subtle">
             <tr><th className="px-3 py-2">User</th><th>Plan</th><th>Product events</th><th>AI requests</th><th>Attempts</th><th>Success</th><th>Input tokens</th><th>Output tokens</th><th>Total tokens</th><th>Cost</th><th>Avg. latency</th><th>Last activity</th></tr>
           </thead>
           <tbody>
             {users.map((user) => {
               const rate = user.attempts ? Math.round((user.successes / user.attempts) * 100) : 0;
               return (
-                <tr key={user.userId ?? "system"} className="border-t border-white/10">
-                  <td className="px-3 py-2"><p className="font-medium">{user.userId ? <Link href={`/dashboard/admin/users/${encodeURIComponent(user.userId)}`} className="text-sky-300 hover:underline">{user.name}</Link> : "System"}</p><p className="max-w-64 truncate text-[10px] text-foreground/40">{user.email ?? user.userId ?? "Unattributed server requests"}</p></td>
-                  <td>{user.currentPlan ?? "-"}</td><td>{user.productEvents.toLocaleString()}</td><td>{user.requests.toLocaleString()}</td><td>{user.attempts.toLocaleString()}</td><td>{rate}%</td><td>{user.tokensIn.toLocaleString()}</td><td>{user.tokensOut.toLocaleString()}</td><td className="font-medium">{user.totalTokens.toLocaleString()}</td><td>${user.estimatedCost.toFixed(6)}</td><td>{user.averageLatencyMs == null ? "-" : `${user.averageLatencyMs} ms`}</td><td className="whitespace-nowrap text-foreground/45">{user.lastRequestAt ? formatDate(user.lastRequestAt) : "-"}</td>
+                <tr key={user.userId ?? "system"} className="border-t border-ui">
+                  <td className="px-3 py-2"><p className="font-medium">{user.userId ? <Link href={`/dashboard/admin/users/${encodeURIComponent(user.userId)}`} className="text-sky-300 hover:underline">{user.name}</Link> : "System"}</p><p className="max-w-64 truncate text-[10px] text-subtle">{user.email ?? user.userId ?? "Unattributed server requests"}</p></td>
+                  <td>{user.currentPlan ?? "-"}</td><td>{user.productEvents.toLocaleString()}</td><td>{user.requests.toLocaleString()}</td><td>{user.attempts.toLocaleString()}</td><td>{rate}%</td><td>{user.tokensIn.toLocaleString()}</td><td>{user.tokensOut.toLocaleString()}</td><td className="font-medium">{user.totalTokens.toLocaleString()}</td><td>${user.estimatedCost.toFixed(6)}</td><td>{user.averageLatencyMs == null ? "-" : `${user.averageLatencyMs} ms`}</td><td className="whitespace-nowrap text-subtle">{user.lastRequestAt ? formatDate(user.lastRequestAt) : "-"}</td>
                 </tr>
               );
             })}
-            {!users.length && <tr><td colSpan={12} className="px-3 py-8 text-center text-foreground/40">No user usage recorded in this window.</td></tr>}
+            {!users.length && <tr><td colSpan={12} className="px-3 py-8 text-center text-subtle">No user usage recorded in this window.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -390,17 +390,17 @@ function UsageBreakdowns({ aiFeatures, productFeatures, models }: { aiFeatures: 
 function UsageList({ title, rows }: { title: string; rows: { label: string; primary: string; secondary: string }[] }) {
   return (
     <div>
-      <h4 className="text-xs font-semibold uppercase text-foreground/50">{title}</h4>
-      <div className="mt-2 border-y border-white/10">
-        {rows.map((row) => <div key={row.label} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b border-white/10 px-3 py-2 text-xs last:border-b-0"><span className="truncate">{row.label.replaceAll("_", " ")}</span><span className="text-right text-foreground/45">{row.primary}<br /><span className="text-[10px]">{row.secondary}</span></span></div>)}
-        {!rows.length && <p className="px-3 py-6 text-center text-xs text-foreground/35">No usage.</p>}
+      <h4 className="text-xs font-semibold uppercase text-subtle">{title}</h4>
+      <div className="mt-2 border-y border-ui">
+        {rows.map((row) => <div key={row.label} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b border-ui px-3 py-2 text-xs last:border-b-0"><span className="truncate">{row.label.replaceAll("_", " ")}</span><span className="text-right text-subtle">{row.primary}<br /><span className="text-[10px]">{row.secondary}</span></span></div>)}
+        {!rows.length && <p className="px-3 py-6 text-center text-xs text-subtle">No usage.</p>}
       </div>
     </div>
   );
 }
 
 function FilterSelect({ name, label, value, options }: { name: string; label: string; value: string; options: { value: string; label: string }[] }) {
-  return <label className="text-[10px] uppercase text-foreground/40">{label}<select name={name} defaultValue={value} className="field mt-1 h-9 min-w-36 text-xs normal-case"><option value="">All</option>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>;
+  return <label className="text-[10px] uppercase text-subtle">{label}<select name={name} defaultValue={value} className="field mt-1 h-9 min-w-36 text-xs normal-case"><option value="">All</option>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>;
 }
 
 function aiUsageHref(params: AiPageSearchParams, overrides: Partial<AiPageSearchParams>): string {
@@ -430,17 +430,17 @@ function ProviderPanel({ provider }: { provider: AiProviderAdminView }) {
         : "untested";
 
   return (
-    <details className="rounded-lg border border-white/10 bg-white/[0.02]" open={provider.enabled}>
+    <details className="rounded-lg border border-ui bg-surface" open={provider.enabled}>
       <summary className="cursor-pointer list-none px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className={`h-2.5 w-2.5 rounded-full ${provider.enabled ? "bg-emerald-300" : "bg-white/20"}`} />
+            <span className={`h-2.5 w-2.5 rounded-full ${provider.enabled ? "bg-success-light" : "bg-surface-hover"}`} />
             <div>
               <p className="font-medium">{provider.name}</p>
-              <p className="text-xs text-foreground/40">{provider.slug} · {provider.adapter}</p>
+              <p className="text-xs text-subtle">{provider.slug} · {provider.adapter}</p>
             </div>
           </div>
-          <div className="flex items-center gap-4 text-xs text-foreground/45">
+          <div className="flex items-center gap-4 text-xs text-subtle">
             <span>{provider.keys.length || (local ? "Local" : 0)} keys</span>
             <span>{provider.models.length} models</span>
             <Status status={health} />
@@ -448,9 +448,9 @@ function ProviderPanel({ provider }: { provider: AiProviderAdminView }) {
         </div>
       </summary>
 
-      <div className="border-t border-white/10 p-4">
+      <div className="border-t border-ui p-4">
         {needsAdapter && (
-          <p className="mb-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-100/75">
+          <p className="mb-4 rounded-lg border border-warning/20 bg-warning/[0.06] px-3 py-2 text-xs text-warning-light/75">
             This provider uses cloud-specific credentials. It is listed for configuration but remains outside runtime routing until its dedicated adapter is installed.
           </p>
         )}
@@ -459,28 +459,28 @@ function ProviderPanel({ provider }: { provider: AiProviderAdminView }) {
         <div className="mt-5 grid gap-5 xl:grid-cols-2">
           <div>
             <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-amber-300" aria-hidden="true" />
+              <KeyRound className="h-4 w-4 text-warning-light" aria-hidden="true" />
               <h4 className="text-sm font-medium">API keys</h4>
             </div>
             <div className="mt-3 space-y-2">
               {provider.keys.map((key) => (
-                <div key={key.id} className="flex flex-wrap items-center gap-2 border-b border-white/10 pb-2">
+                <div key={key.id} className="flex flex-wrap items-center gap-2 border-b border-ui pb-2">
                   <form action={updateProviderKeyAction} className="grid flex-1 grid-cols-[1fr_80px_70px_auto] items-center gap-2">
                     <input type="hidden" name="keyId" value={key.id} />
-                    <span className="min-w-0 truncate text-xs">{key.label} <span className="font-mono text-foreground/35">{key.maskedValue}</span></span>
+                    <span className="min-w-0 truncate text-xs">{key.label} <span className="font-mono text-subtle">{key.maskedValue}</span></span>
                     <input name="priority" type="number" min={0} max={10000} defaultValue={key.priority} className="field min-w-0" title="Priority" />
-                    <label className="flex items-center gap-1 text-[11px] text-foreground/50"><input name="enabled" type="checkbox" defaultChecked={key.enabled} className="accent-sky-400" /> Active</label>
-                    <button title="Save key settings" className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 hover:bg-white/5"><Save className="h-4 w-4" /></button>
+                    <label className="flex items-center gap-1 text-[11px] text-subtle"><input name="enabled" type="checkbox" defaultChecked={key.enabled} className="accent-sky-400" /> Active</label>
+                    <button title="Save key settings" className="flex h-9 w-9 items-center justify-center rounded-lg border border-ui hover:bg-surface-hover"><Save className="h-4 w-4" /></button>
                   </form>
                   <form action={deleteProviderKeyAction}>
                     <input type="hidden" name="keyId" value={key.id} />
-                    <ConfirmSubmitButton message={`Remove ${key.label}?`} className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-500/20 text-rose-200 hover:bg-rose-500/10">
+                    <ConfirmSubmitButton message={`Remove ${key.label}?`} className="flex h-9 w-9 items-center justify-center rounded-lg border border-danger/20 text-danger-light hover:bg-danger/10">
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </ConfirmSubmitButton>
                   </form>
                 </div>
               ))}
-              {!provider.keys.length && !local && <p className="text-xs text-foreground/40">No database keys configured.</p>}
+              {!provider.keys.length && !local && <p className="text-xs text-subtle">No database keys configured.</p>}
             </div>
             {!local && (
               <form action={addProviderKeyAction} className="mt-3 grid grid-cols-[1fr_1.5fr_80px_auto] gap-2">
@@ -497,7 +497,7 @@ function ProviderPanel({ provider }: { provider: AiProviderAdminView }) {
             <h4 className="text-sm font-medium">Models</h4>
             <div className="mt-3 space-y-2">
               {provider.models.map((model) => <ModelForm key={model.id} providerId={provider.id} model={model} />)}
-              <details className="border-t border-white/10 pt-2">
+              <details className="border-t border-ui pt-2">
                 <summary className="cursor-pointer text-xs text-sky-300">Add model</summary>
                 <ModelForm providerId={provider.id} />
               </details>
@@ -525,10 +525,10 @@ function ProviderForm({ provider, className = "" }: { provider?: AiProviderAdmin
       <Field label="Circuit threshold"><input name="circuitFailureThreshold" type="number" min={1} max={20} defaultValue={provider?.circuitFailureThreshold ?? 3} className="field" /></Field>
       <Field label="Cooldown (seconds)"><input name="circuitCooldownSeconds" type="number" min={5} max={3600} defaultValue={provider?.circuitCooldownSeconds ?? 60} className="field" /></Field>
       <div className="flex items-end gap-2">
-        <label className="flex h-10 items-center gap-2 text-xs text-foreground/60"><input name="enabled" type="checkbox" defaultChecked={provider?.enabled ?? false} className="accent-emerald-400" /> Enabled</label>
+        <label className="flex h-10 items-center gap-2 text-xs text-muted"><input name="enabled" type="checkbox" defaultChecked={provider?.enabled ?? false} className="accent-success" /> Enabled</label>
         <button className="flex h-10 items-center gap-2 rounded-lg bg-brand px-3 text-sm font-medium text-white hover:bg-brand/90"><Save className="h-4 w-4" /> Save</button>
         {provider && (
-          <button formAction={testProviderAction} className="flex h-10 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm text-foreground/65 hover:bg-white/5"><FlaskConical className="h-4 w-4" /> Test</button>
+          <button formAction={testProviderAction} className="flex h-10 items-center gap-2 rounded-lg border border-ui px-3 text-sm text-muted hover:bg-surface-hover"><FlaskConical className="h-4 w-4" /> Test</button>
         )}
       </div>
     </form>
@@ -538,9 +538,9 @@ function ProviderForm({ provider, className = "" }: { provider?: AiProviderAdmin
 function ModelForm({ providerId, model }: { providerId: string; model?: AiModelAdminView }) {
   const capabilities = model?.capabilities ?? {};
   return (
-    <details className="border-b border-white/10 pb-2" open={!model}>
+    <details className="border-b border-ui pb-2" open={!model}>
       <summary className="cursor-pointer text-xs">
-        {model ? <>{model.name} <span className="font-mono text-foreground/35">{model.modelId}</span>{model.isDefault ? <span className="ml-2 text-emerald-300">default</span> : null}</> : "New model settings"}
+        {model ? <>{model.name} <span className="font-mono text-subtle">{model.modelId}</span>{model.isDefault ? <span className="ml-2 text-success-light">default</span> : null}</> : "New model settings"}
       </summary>
       <form action={saveModelAction} className="mt-3 grid gap-2 sm:grid-cols-2">
         <input type="hidden" name="id" value={model?.id ?? ""} />
@@ -553,8 +553,8 @@ function ModelForm({ providerId, model }: { providerId: string; model?: AiModelA
         <input name="outputCostPerMillion" type="number" min={0} step="0.000001" defaultValue={model?.outputCostPerMillion ?? 0} placeholder="Output $ / 1M" className="field" />
         <input name="qualityScore" type="number" min={0} max={100} defaultValue={model?.qualityScore ?? 50} placeholder="Quality 0-100" className="field" />
         <input name="latencyScore" type="number" min={0} max={100} defaultValue={model?.latencyScore ?? 50} placeholder="Speed 0-100" className="field" />
-        <div className="col-span-full flex flex-wrap items-center gap-4 text-[11px] text-foreground/55">
-          <label><input name="enabled" type="checkbox" defaultChecked={model?.enabled ?? true} className="mr-1 accent-emerald-400" />Enabled</label>
+        <div className="col-span-full flex flex-wrap items-center gap-4 text-[11px] text-muted">
+          <label><input name="enabled" type="checkbox" defaultChecked={model?.enabled ?? true} className="mr-1 accent-success" />Enabled</label>
           <label><input name="isDefault" type="checkbox" defaultChecked={model?.isDefault ?? false} className="mr-1 accent-sky-400" />Default</label>
           <label><input name="supportsJson" type="checkbox" defaultChecked={capabilities.json !== false} className="mr-1 accent-sky-400" />JSON</label>
           <label><input name="supportsStreaming" type="checkbox" defaultChecked={capabilities.stream !== false} className="mr-1 accent-sky-400" />Streaming</label>
@@ -566,7 +566,7 @@ function ModelForm({ providerId, model }: { providerId: string; model?: AiModelA
             <ConfirmSubmitButton
               formAction={deleteModelAction}
               message={`Remove ${model.name}?`}
-              className="flex h-9 items-center gap-2 rounded-lg border border-rose-500/20 px-3 text-xs text-rose-200"
+              className="flex h-9 items-center gap-2 rounded-lg border border-danger/20 px-3 text-xs text-danger-light"
             >
               <Trash2 className="h-3.5 w-3.5" /> Remove
             </ConfirmSubmitButton>
@@ -579,8 +579,8 @@ function ModelForm({ providerId, model }: { providerId: string; model?: AiModelA
 
 function Metric({ label, value, icon }: { label: string; value: string; icon: React.ReactElement<{ className?: string }> }) {
   return (
-    <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
-      <div className="flex items-center justify-between text-foreground/40">
+    <div className="rounded-lg border border-ui bg-surface p-4">
+      <div className="flex items-center justify-between text-subtle">
         <p className="text-xs">{label}</p>
         {icon && <span className="[&>svg]:h-4 [&>svg]:w-4">{icon}</span>}
       </div>
@@ -590,7 +590,7 @@ function Metric({ label, value, icon }: { label: string; value: string; icon: Re
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <label className="block"><span className="mb-1 block text-[11px] text-foreground/45">{label}</span>{children}</label>;
+  return <label className="block"><span className="mb-1 block text-[11px] text-subtle">{label}</span>{children}</label>;
 }
 
 function Select({ name, value, options }: { name: string; value: string; options: string[] }) {
@@ -603,10 +603,10 @@ function Select({ name, value, options }: { name: string; value: string; options
 
 function Status({ status }: { status: string }) {
   const tone = status === "success" || status === "healthy"
-    ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-200"
+    ? "border-success/20 bg-success/10 text-success-light"
     : status === "failed" || status === "degraded" || status === "circuit open"
-      ? "border-rose-400/20 bg-rose-400/10 text-rose-200"
-      : "border-white/10 bg-white/5 text-foreground/50";
+      ? "border-danger/20 bg-danger/10 text-danger-light"
+      : "border-ui bg-surface-raised text-subtle";
   return <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] ${tone}`}>{status}</span>;
 }
 

@@ -786,7 +786,7 @@ export function DocumentEditor({
 
   return (
     <div
-      className="resume-document-editor w-full max-w-full overflow-hidden rounded-lg border border-white/10 bg-[#f4f7fb] p-3"
+      className="resume-document-editor w-full max-w-full overflow-hidden rounded-lg border border-ui bg-[#f4f7fb] p-3"
       data-testid="resume-document-editor"
       aria-busy={busy}
     >

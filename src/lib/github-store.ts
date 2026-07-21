@@ -107,10 +107,10 @@ export async function recordProject(row: {
   adminTemplateId?: string | null;
   commitSha?: string | null;
   mock?: boolean;
-}): Promise<void> {
+}): Promise<string | null> {
   const supabase = getSupabaseAdmin();
-  if (!supabase) return;
-  const { error } = await supabase.from("generated_projects").insert({
+  if (!supabase) return null;
+  const { data, error } = await supabase.from("generated_projects").insert({
     user_id: row.userId,
     repo_name: row.repoName,
     repo_url: row.repoUrl,
@@ -122,6 +122,72 @@ export async function recordProject(row: {
     admin_template_id: row.adminTemplateId ?? null,
     commit_sha: row.commitSha ?? null,
     mock: row.mock ?? false,
-  });
-  if (error) console.error("[github-store] project tracking failed:", error.message);
+  }).select("id").single();
+  if (error) {
+    console.error("[github-store] project tracking failed:", error.message);
+    return null;
+  }
+  return typeof data?.id === "string" ? data.id : null;
+}
+
+export type GeneratedProjectEvidence = {
+  id: string;
+  repoUrl: string;
+  skills: string[];
+  readme: string;
+  files: string[];
+  mock: boolean;
+  createdAt: string;
+};
+
+const GENERATED_PROJECT_EVIDENCE_COLUMNS = "id, repo_url, skills, readme, pushed_files, mock, created_at";
+
+export async function getGeneratedProjectEvidence(
+  userId: string,
+  projectId: string,
+): Promise<GeneratedProjectEvidence | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) throw new Error("GitHub project storage is unavailable.");
+  const { data, error } = await supabase
+    .from("generated_projects")
+    .select(GENERATED_PROJECT_EVIDENCE_COLUMNS)
+    .eq("id", projectId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw new Error(`GitHub project evidence could not be loaded: ${error.message}`);
+  if (!data) return null;
+  return generatedProjectEvidence(data);
+}
+
+export async function findGeneratedProjectEvidenceByTemplate(
+  userId: string,
+  templateRef: string,
+): Promise<GeneratedProjectEvidence | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from("generated_projects")
+    .select(GENERATED_PROJECT_EVIDENCE_COLUMNS)
+    .eq("user_id", userId)
+    .eq("template_ref", templateRef)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    console.error("[github-store] existing project read failed:", error.message);
+    throw new Error("Existing GitHub project evidence could not be checked.");
+  }
+  return data ? generatedProjectEvidence(data) : null;
+}
+
+function generatedProjectEvidence(data: Record<string, unknown>): GeneratedProjectEvidence {
+  return {
+    id: String(data.id),
+    repoUrl: String(data.repo_url),
+    skills: Array.isArray(data.skills) ? data.skills.filter((item): item is string => typeof item === "string") : [],
+    readme: typeof data.readme === "string" ? data.readme : "",
+    files: Array.isArray(data.pushed_files) ? data.pushed_files.filter((item): item is string => typeof item === "string") : [],
+    mock: data.mock === true,
+    createdAt: String(data.created_at),
+  };
 }

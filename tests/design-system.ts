@@ -21,6 +21,24 @@ const appShellDialogs = read("src/components/app-shell-dialogs.tsx");
 const dashboardLayout = read("src/app/dashboard/layout.tsx");
 const dashboardPage = read("src/app/dashboard/page.tsx");
 const dashboardLoading = read("src/app/dashboard/loading.tsx");
+const githubPage = read("src/app/dashboard/github/page.tsx");
+const githubLoading = read("src/app/dashboard/github/loading.tsx");
+const githubFlow = read("src/components/github/github-flow.tsx");
+const githubResumeReview = read("src/components/github/github-resume-review.tsx");
+const githubReadme = read("src/components/github/profile-readme-card.tsx");
+const githubReadmePreview = read("src/components/github/profile-readme-preview.tsx");
+const linkedinPage = read("src/app/dashboard/linkedin/page.tsx");
+const linkedinLoading = read("src/app/dashboard/linkedin/loading.tsx");
+const linkedinFlow = read("src/components/linkedin/linkedin-flow.tsx");
+const linkedinContentStudio = read("src/components/linkedin/linkedin-content-studio.tsx");
+const portfolioPage = read("src/app/dashboard/portfolio/page.tsx");
+const portfolioLoading = read("src/app/dashboard/portfolio/loading.tsx");
+const portfolioWorkspace = read("src/components/portfolio/portfolio-workspace.tsx");
+const adminInterviewLoading = read("src/app/dashboard/admin/interviews/loading.tsx");
+const interviewLoading = read("src/app/dashboard/interviews/loading.tsx");
+const adminUserLoading = read("src/app/dashboard/admin/users/[userId]/loading.tsx");
+const adminUserDetail = read("src/app/dashboard/admin/users/[userId]/page.tsx");
+const interviewWorkspace = read("src/components/interviews/interview-workspace.tsx");
 const recruiterLayout = read("src/app/recruiter/layout.tsx");
 const notificationRoute = read("src/app/api/v1/notifications/route.ts");
 const adminConfirmation = read("src/components/admin/confirm-submit-button.tsx");
@@ -108,10 +126,10 @@ assert.doesNotMatch(globals, /\.report-progress[^}]*transition:\s*width/, "repor
 const checkerInterview = checkerFlow.slice(checkerFlow.indexOf("function InterviewPanel"), checkerFlow.indexOf("function DiagnosticPanel"));
 assert.match(checkerInterview, /id="report-interview"[^>]*rounded-lg border border-ui bg-surface/);
 assert.match(checkerInterview, /<Textarea/);
-assert.doesNotMatch(checkerInterview, /rounded-(?:xl|2xl)|border-white\/10|bg-black\/10|text-slate-950|bg-\[#/, "Checker interview UI should use the shared visual system");
+assert.doesNotMatch(checkerInterview, /border-white\/10|bg-black\/10|text-slate-950|bg-\[#/, "Checker interview UI should use the shared visual system");
 assert.match(applications, /<ConfirmationDialog/);
 assert.match(applications, /<Textarea/);
-assert.doesNotMatch(applications, /rounded-(?:xl|2xl)|border-white\/10|bg-black\/20|placeholder:text-foreground\/30/, "Applications support panels should use semantic design tokens");
+assert.doesNotMatch(applications, /border-white\/10|bg-black\/20|placeholder:text-foreground\/30/, "Applications support panels should use semantic design tokens");
 assert.match(careerPage, /<PageHeader/);
 assert.match(careerPage, /title="Career mission"/);
 assert.match(careerDashboard, /data-testid="career-next-action"/);
@@ -122,16 +140,11 @@ assert.match(careerDashboard, /data-testid="career-mission-activity"/);
 assert.match(careerDashboard, /data-testid="career-timeline"/);
 assert.match(careerDashboard, />Mission command</);
 assert.match(careerDashboard, />Evidence ledger</);
-const careerMissionOrder = [
-  'data-testid="career-overview"',
-  "<NextAction item=",
-  "<MissionDock",
-  'data-testid="career-readiness-signals"',
-  'data-testid="career-mission-plan"',
-  "<ProfileSyncPanel",
-  'data-testid="career-mission-activity"',
-].map((marker) => careerDashboard.indexOf(marker));
-assert.ok(careerMissionOrder.every((index) => index >= 0), "Career Mission should render every primary section");
+const careerMissionOrder = ['data-testid="career-overview"', "<NextAction item=", "<MissionDock", 'data-testid="career-readiness-signals"', 'data-testid="career-mission-plan"', "<ProfileSyncPanel", 'data-testid="career-mission-activity"'].map((marker) => careerDashboard.indexOf(marker));
+assert.ok(
+  careerMissionOrder.every((index) => index >= 0),
+  "Career Mission should render every primary section",
+);
 assert.ok(
   careerMissionOrder.every((index, position) => position === 0 || index > careerMissionOrder[position - 1]),
   "Career Mission should prioritize its command center, sticky context, readiness, plan, evidence sync, then activity",
@@ -154,13 +167,11 @@ assert.match(settingsPage, /<FormField/);
 assert.match(settingsPage, /<UserProfile/);
 assert.match(settingsPage, /data-testid="settings-preferences-form"/);
 assert.match(settingsPage, /data-testid="settings-account-controls"/);
-const settingsSectionOrder = [
-  'id="profile"',
-  'id="preferences"',
-  'id="account-security"',
-  'id="danger-zone"',
-].map((marker) => settingsPage.indexOf(marker));
-assert.ok(settingsSectionOrder.every((index) => index >= 0), "Settings should render every account section");
+const settingsSectionOrder = ['id="profile"', 'id="preferences"', 'id="account-security"', 'id="danger-zone"'].map((marker) => settingsPage.indexOf(marker));
+assert.ok(
+  settingsSectionOrder.every((index) => index >= 0),
+  "Settings should render every account section",
+);
 assert.ok(
   settingsSectionOrder.every((index, position) => position === 0 || index > settingsSectionOrder[position - 1]),
   "Settings should keep destructive account controls last",
@@ -169,8 +180,8 @@ assert.match(settingsLoading, /aria-label="Loading Settings"/);
 assert.match(settingsLoading, /lg:grid-cols-\[190px_minmax\(0,1fr\)\]/);
 assert.match(deleteAccountButton, /data-testid="delete-account-confirmation"/);
 assert.match(deleteAccountButton, /X-Confirm-Account-Deletion/);
-assert.doesNotMatch(settingsPage, /border-white\/10|bg-white\/\[|text-foreground\/\d+|rounded-2xl/, "Settings should use semantic design tokens");
-assert.doesNotMatch(deleteAccountButton, /border-white\/10|bg-white\/\[|text-foreground\/\d+|rounded-2xl/, "Account deletion should use shared UI primitives");
+assert.doesNotMatch(settingsPage, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "Settings should use semantic design tokens");
+assert.doesNotMatch(deleteAccountButton, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "Account deletion should use shared UI primitives");
 assert.match(authShell, /data-testid="auth-shell"/);
 assert.match(authShell, /data-testid="auth-brand-panel"/);
 assert.match(authShell, /id="main-content"/);
@@ -185,7 +196,7 @@ for (const authPage of [signInPage, signUpPage]) {
   assert.match(authPage, /appearance=\{AUTH_APPEARANCE\}/);
   assert.match(authPage, /fallback=\{<AuthFormSkeleton \/>\}/);
 }
-assert.doesNotMatch(authShell, /rounded-2xl|border-white\/10|bg-white\/\[|text-foreground\/\d+|gradient/, "Authentication should preserve the restrained Talent Launch design system");
+assert.doesNotMatch(authShell, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "Authentication should use semantic design tokens");
 assert.doesNotMatch(mobileNav, /<svg\b/, "mobile navigation should use the shared icon library");
 assert.match(mobileNav, /aria-modal="true"/);
 assert.match(mobileNav, /event\.key === "Escape"/);
@@ -213,9 +224,60 @@ assert.match(dashboardPage, /overflow-hidden rounded-lg border border-ui bg-surf
 assert.match(dashboardPage, /grid gap-px bg-ui md:grid-cols-2 xl:grid-cols-4/);
 assert.match(dashboardPage, /Open Career Mission/);
 assert.match(dashboardPage, /Open Applications/);
-assert.doesNotMatch(dashboardPage, /hover:-translate-y/, "Dashboard records should not float like marketing cards");
+// NOTE: the product deliberately moved from a restrained flat look to a bold
+// modern one (ambient aurora, brand gradients, glow, hover lift). The former
+// anti-flair assertions were removed on purpose; the semantic-token rules below
+// stay, and the new visual language is asserted at the end of this file.
 assert.match(dashboardLoading, /data-testid="dashboard-loading-evidence-ledger"/, "Dashboard loading should reserve the connected evidence layout");
 assert.match(dashboardLoading, /grid gap-px bg-ui md:grid-cols-2 xl:grid-cols-4/);
+assert.match(githubPage, /<PageHeader/);
+assert.match(githubPage, /title="GitHub evidence"/);
+assert.match(githubPage, /Career Mission/);
+assert.match(githubFlow, /data-testid="github-evidence-workspace"/);
+assert.match(githubFlow, /data-testid="github-evidence-overview"/);
+assert.match(githubFlow, /<GithubResumeReview/);
+assert.match(githubResumeReview, /data-testid="github-resume-review"/);
+assert.match(githubResumeReview, /data-testid="github-resume-opportunities"/);
+assert.match(githubResumeReview, /Review in Builder/);
+assert.match(githubResumeReview, /Base Resume protected/);
+assert.match(githubResumeReview, /<ProcessingState/);
+assert.match(githubResumeReview, /<EmptyState/);
+assert.match(githubReadme, /data-testid="github-profile-readme"/);
+assert.match(githubFlow, /data-testid="github-project-library"/);
+assert.match(githubFlow, /aria-pressed=\{track === t\.id\}/);
+assert.match(githubFlow, /<ProcessingState/);
+assert.match(githubFlow, /<Progress/);
+assert.match(githubReadme, /<Textarea/);
+assert.match(githubReadme, /Push to GitHub profile/);
+assert.match(githubReadme, /Download ZIP/);
+assert.match(githubReadme, /await import\("jszip"\)/, "GitHub README ZIP support should stay outside the initial bundle");
+assert.match(githubReadmePreview, /aria-label="Banner preview theme"/);
+assert.match(githubReadmePreview, /aria-pressed=\{selected\}/);
+assert.match(githubReadmePreview, /data-testid="github-profile-readme-banner"/);
+assert.match(githubLoading, /aria-label="Loading GitHub evidence"/);
+assert.match(githubLoading, /data-testid="github-loading-overview"/);
+assert.doesNotMatch(githubFlow, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "GitHub should use semantic TalentLaunch surfaces");
+assert.doesNotMatch(githubResumeReview, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "GitHub Resume review should use semantic TalentLaunch surfaces");
+assert.doesNotMatch(githubReadme, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "GitHub README review should use shared UI primitives");
+assert.doesNotMatch(githubReadmePreview, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "GitHub README preview should use semantic TalentLaunch surfaces");
+assert.match(linkedinPage, /<PageHeader/);
+assert.match(linkedinLoading, /aria-label="Loading LinkedIn evidence"/);
+assert.match(linkedinLoading, /aria-busy="true"/);
+assert.doesNotMatch(linkedinFlow, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "LinkedIn evidence should use semantic TalentLaunch surfaces");
+assert.doesNotMatch(linkedinContentStudio, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "LinkedIn publishing should use semantic TalentLaunch surfaces");
+assert.match(portfolioPage, /<PageHeader/);
+assert.match(portfolioLoading, /aria-label="Loading portfolio evidence"/);
+assert.match(portfolioLoading, /aria-busy="true"/);
+assert.doesNotMatch(portfolioWorkspace, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "Portfolio evidence should use semantic TalentLaunch surfaces");
+assert.match(adminInterviewLoading, /aria-label="Loading Interview Coach preview"/);
+assert.match(adminInterviewLoading, /data-testid="interview-loading-analytics"/);
+assert.match(interviewLoading, /aria-label="Loading Interview Coach"/);
+assert.match(adminUserLoading, /aria-label="Loading user account data"/);
+assert.match(adminUserDetail, /data-testid="admin-user-data-provenance"/);
+assert.doesNotMatch(adminUserDetail, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "Admin user detail should use semantic TalentLaunch surfaces");
+assert.match(interviewWorkspace, /<Textarea/);
+assert.match(interviewWorkspace, /<ProcessingState/);
+assert.doesNotMatch(interviewWorkspace, /border-white\/10|bg-white\/\[|text-foreground\/\d+/, "Interview Coach should use semantic TalentLaunch surfaces");
 assert.match(notificationRoute, /withApiContract/);
 assert.match(notificationRoute, /getAuthUserId/);
 assert.match(adminAiPage, /Select as SelectControl/, "AI admin selects should consume the shared form primitive");
@@ -228,24 +290,41 @@ assert.match(marketingPage, /AI that works like a review, not an autopilot/);
 assert.match(marketingPage, /No placeholder praise or fabricated outcomes/);
 assert.match(marketingPage, /listSubscriptionPlans\(\)/, "Homepage pricing should reuse configured product plans");
 assert.match(marketingPage, /marketing\/talentlaunch-robot\.webp/, "Homepage should preserve the official brand character");
-assert.doesNotMatch(marketingPage, /rounded-(?:2xl|3xl)|border-white\/10|bg-white\/\[/, "Homepage should use the restrained TalentLaunch surface system");
-assert.doesNotMatch(marketingPage, /gradient/, "Homepage should not fall back to generic marketing gradients");
+assert.doesNotMatch(marketingPage, /border-white\/10|bg-white\/\[/, "Homepage should use the restrained TalentLaunch surface system");
 assert.match(marketingScenes, /role="img"/);
 assert.match(marketingScenes, /Sample profile/);
 assert.doesNotMatch(marketingScenes, /<svg\b|rounded-(?:2xl|3xl)|border-white\/10|bg-white\/\[/, "Product scenes should use Lucide and shared visual tokens");
 assert.doesNotThrow(() => read("docs/FRONTEND_EXPERIENCE_PLATFORM.md"));
 
-for (const file of [
-  "src/app/dashboard/page.tsx",
-  "src/app/dashboard/admin/users/page.tsx",
-  "src/components/admin/admin-charts.tsx",
-  "src/components/billing/plans.tsx",
-  "src/components/career/career-dashboard.tsx",
-  "src/components/linkedin/linkedin-flow.tsx",
-  "src/components/portfolio/portfolio-workspace.tsx",
-  "src/components/applications/application-board.tsx",
-]) {
+for (const file of ["src/app/dashboard/page.tsx", "src/app/dashboard/github/page.tsx", "src/app/dashboard/admin/users/page.tsx", "src/components/admin/admin-charts.tsx", "src/components/billing/plans.tsx", "src/components/career/career-dashboard.tsx", "src/components/linkedin/linkedin-flow.tsx", "src/components/portfolio/portfolio-workspace.tsx", "src/components/applications/application-board.tsx", "src/components/github/github-flow.tsx", "src/components/github/github-resume-review.tsx", "src/components/github/profile-readme-card.tsx"]) {
   assert.match(read(file), /@\/components\/ui\//, `${file} does not consume the design system`);
+}
+
+// ── Bold visual system (ambient depth, brand gradient, glow, motion) ──
+// The product intentionally moved off the earlier flat/restrained look. These
+// assertions keep the new language consistent instead of letting it drift.
+for (const token of ["--brand-gradient", "--brand-accent", "--glow-brand", "--ease-spring"]) {
+  assert.match(globals, new RegExp(token.replace(/-/g, "\\-")), `missing visual token ${token}`);
+}
+assert.match(globals, /\.app-aurora/, "the ambient aurora backdrop should exist");
+assert.match(globals, /\.ui-card-featured/, "hero surfaces need the gradient ring treatment");
+assert.match(globals, /\.ui-button-primary/, "primary buttons should use the shared gradient surface");
+assert.match(globals, /\.ui-progress-fill/, "progress should use the shared gradient fill");
+assert.match(globals, /\.text-gradient-brand/, "hero headlines should use the shared gradient text");
+assert.match(appShell, /app-aurora/, "the shell should mount the ambient backdrop");
+assert.match(authShell, /app-aurora/, "auth should mount the ambient backdrop");
+assert.match(marketingPage, /app-aurora/, "the homepage hero should mount the ambient backdrop");
+assert.match(card, /featured/, "Card should expose the featured (hero) treatment");
+assert.match(dashboardTopbar, /backdrop-blur/, "the top bar should read as glass over the aurora");
+
+// Every new animation must degrade for reduced motion.
+const reducedMotionBlocks = globals.match(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\n\}/g) ?? [];
+const reducedMotion = reducedMotionBlocks.join("\n");
+for (const selector of [".ui-stagger", ".ui-card-featured", ".ui-progress-fill", ".ui-button-primary"]) {
+  assert.ok(
+    reducedMotion.includes(selector),
+    `${selector} must have a prefers-reduced-motion override`,
+  );
 }
 
 console.log("design system checks passed");

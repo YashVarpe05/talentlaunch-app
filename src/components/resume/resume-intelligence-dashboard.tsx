@@ -211,16 +211,16 @@ function SkillsPanel({ intelligence, report }: { intelligence: ResumeIntelligenc
   const factors = intelligence.factors.filter((factor) => factor.categoryId === "skill_evidence");
   return (
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4">
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4">
         <h4 className="text-sm font-semibold text-white">Detected skills</h4>
-        <p className="mt-1 text-xs text-foreground/40">Skills come from the normalized Resume JSON, not keyword guesses.</p>
-        {skills.length ? <div className="mt-3 flex flex-wrap gap-2">{skills.map((skill) => <span key={skill.id} className={`rounded border px-2 py-1 text-xs ${skill.evidenceCount ? "border-emerald-400/20 bg-emerald-400/[0.06] text-emerald-100" : "border-amber-400/20 bg-amber-400/[0.06] text-amber-100"}`} title={`${skill.category}; ${skill.evidenceCount} evidence references`}>{skill.name}</span>)}</div> : <EmptyAnalysis title="No structured skills detected" detail="Add a clear Skills section and connect important skills to experience or project evidence." />}
-        <div className="mt-4 border-t border-white/8 pt-3">
-          <p className="text-xs font-semibold uppercase tracking-wider text-amber-200/80">Missing evidence</p>
-          <p className="mt-1 text-xs leading-relaxed text-foreground/45">{missingEvidence.length ? missingEvidence.map((skill) => skill.name).join(", ") : "Every detected skill has at least one linked evidence reference."}</p>
+        <p className="mt-1 text-xs text-subtle">Skills come from the normalized Resume JSON, not keyword guesses.</p>
+        {skills.length ? <div className="mt-3 flex flex-wrap gap-2">{skills.map((skill) => <span key={skill.id} className={`rounded border px-2 py-1 text-xs ${skill.evidenceCount ? "border-success/20 bg-success/[0.06] text-success-light" : "border-warning/20 bg-warning/[0.06] text-warning-light"}`} title={`${skill.category}; ${skill.evidenceCount} evidence references`}>{skill.name}</span>)}</div> : <EmptyAnalysis title="No structured skills detected" detail="Add a clear Skills section and connect important skills to experience or project evidence." />}
+        <div className="mt-4 border-t border-ui pt-3">
+          <p className="text-xs font-semibold uppercase tracking-wider text-warning-light/80">Missing evidence</p>
+          <p className="mt-1 text-xs leading-relaxed text-subtle">{missingEvidence.length ? missingEvidence.map((skill) => skill.name).join(", ") : "Every detected skill has at least one linked evidence reference."}</p>
         </div>
       </section>
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Skill evidence analysis</h4><div className="mt-2"><FactorRows factors={factors} empty="No skill factors were available for this report." /></div></section>
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Skill evidence analysis</h4><div className="mt-2"><FactorRows factors={factors} empty="No skill factors were available for this report." /></div></section>
     </div>
   );
 }
@@ -230,8 +230,8 @@ function ExperiencePanel({ intelligence, report }: { intelligence: ResumeIntelli
   const factors = intelligence.factors.filter((factor) => factor.categoryId === "impact_evidence" || factor.categoryId === "career_narrative");
   return (
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Experience coverage</h4><div className="mt-3 divide-y divide-white/6">{entries.length ? entries.map((entry) => <div key={entry.id} className="py-3 first:pt-0"><div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0"><p className="truncate text-sm font-medium text-foreground/82">{entry.role}</p><p className="text-xs text-foreground/45">{[entry.organization, entry.location].filter(Boolean).join(" - ") || "Organization not detected"}</p></div><span className="shrink-0 text-xs text-foreground/40">{entry.period || "Date not detected"}</span></div><p className="mt-1.5 text-[11px] text-foreground/38">{entry.bulletCount} evidence bullets{entry.skills.length ? ` - ${entry.skills.slice(0, 5).join(", ")}` : ""}</p></div>) : <EmptyAnalysis title="No experience entries detected" detail="Use a standard Experience heading and consistent role, organization, date, and bullet structure." />}</div></section>
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Impact and career analysis</h4><div className="mt-2"><FactorRows factors={factors} empty="No experience or career factors were available." /></div></section>
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Experience coverage</h4><div className="mt-3 divide-y divide-ui">{entries.length ? entries.map((entry) => <div key={entry.id} className="py-3 first:pt-0"><div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0"><p className="truncate text-sm font-medium text-muted">{entry.role}</p><p className="text-xs text-subtle">{[entry.organization, entry.location].filter(Boolean).join(" - ") || "Organization not detected"}</p></div><span className="shrink-0 text-xs text-subtle">{entry.period || "Date not detected"}</span></div><p className="mt-1.5 text-[11px] text-subtle">{entry.bulletCount} evidence bullets{entry.skills.length ? ` - ${entry.skills.slice(0, 5).join(", ")}` : ""}</p></div>) : <EmptyAnalysis title="No experience entries detected" detail="Use a standard Experience heading and consistent role, organization, date, and bullet structure." />}</div></section>
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Impact and career analysis</h4><div className="mt-2"><FactorRows factors={factors} empty="No experience or career factors were available." /></div></section>
     </div>
   );
 }
@@ -241,8 +241,8 @@ function ProjectsPanel({ intelligence, report }: { intelligence: ResumeIntellige
   const factors = intelligence.factors.filter((factor) => factor.categoryId === "project_quality");
   return (
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Project inventory</h4><div className="mt-3 divide-y divide-white/6">{projects.length ? projects.map((project) => <div key={project.id} className="py-3 first:pt-0"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-medium text-foreground/82">{project.name}</p><p className="mt-1 text-xs text-foreground/42">{project.technologies.length ? project.technologies.slice(0, 7).join(", ") : "Technologies not linked"}</p></div><span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${project.hasEvidenceLink ? "border-emerald-400/20 text-emerald-200" : "border-amber-400/20 text-amber-200"}`}>{project.hasEvidenceLink ? "Linked" : "No link"}</span></div><p className="mt-1.5 text-[11px] text-foreground/38">{project.bulletCount} evidence bullets{project.period ? ` - ${project.period}` : ""}</p></div>) : <EmptyAnalysis title="No projects detected" detail="Add at least one project with a clear problem, ownership, implementation depth, and outcome." />}</div></section>
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Project quality analysis</h4><div className="mt-2"><FactorRows factors={factors} empty="No project quality factors were available." /></div></section>
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Project inventory</h4><div className="mt-3 divide-y divide-ui">{projects.length ? projects.map((project) => <div key={project.id} className="py-3 first:pt-0"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-medium text-muted">{project.name}</p><p className="mt-1 text-xs text-subtle">{project.technologies.length ? project.technologies.slice(0, 7).join(", ") : "Technologies not linked"}</p></div><span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${project.hasEvidenceLink ? "border-success/20 text-success-light" : "border-warning/20 text-warning-light"}`}>{project.hasEvidenceLink ? "Linked" : "No link"}</span></div><p className="mt-1.5 text-[11px] text-subtle">{project.bulletCount} evidence bullets{project.period ? ` - ${project.period}` : ""}</p></div>) : <EmptyAnalysis title="No projects detected" detail="Add at least one project with a clear problem, ownership, implementation depth, and outcome." />}</div></section>
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Project quality analysis</h4><div className="mt-2"><FactorRows factors={factors} empty="No project quality factors were available." /></div></section>
     </div>
   );
 }
@@ -256,26 +256,26 @@ function EducationPanel({ intelligence, report }: { intelligence: ResumeIntellig
 
   return (
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4">
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4">
         <h4 className="text-sm font-semibold text-white">Education review</h4>
-        <div className="mt-3 divide-y divide-white/6">
+        <div className="mt-3 divide-y divide-ui">
           {entries.length ? entries.map((entry) => (
             <div key={entry.id} className="py-3 first:pt-0">
               <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-foreground/82">{entry.credential || "Education credential"}{entry.fieldOfStudy ? ` in ${entry.fieldOfStudy}` : ""}</p>
-                  <p className="text-xs text-foreground/45">{[entry.institution, entry.location].filter(Boolean).join(" - ") || "Institution not detected"}</p>
+                  <p className="truncate text-sm font-medium text-muted">{entry.credential || "Education credential"}{entry.fieldOfStudy ? ` in ${entry.fieldOfStudy}` : ""}</p>
+                  <p className="text-xs text-subtle">{[entry.institution, entry.location].filter(Boolean).join(" - ") || "Institution not detected"}</p>
                 </div>
-                <span className="shrink-0 text-xs text-foreground/40">{entry.period || "Date not detected"}</span>
+                <span className="shrink-0 text-xs text-subtle">{entry.period || "Date not detected"}</span>
               </div>
-              <p className="mt-1.5 text-[11px] text-foreground/38">
+              <p className="mt-1.5 text-[11px] text-subtle">
                 {[entry.grade && `Grade ${entry.grade}`, entry.honors.length && `${entry.honors.length} honors`, entry.coursework.length && `${entry.coursework.length} coursework items`, entry.bulletCount && `${entry.bulletCount} bullets`].filter(Boolean).join(" - ") || "No additional education evidence detected"}
               </p>
             </div>
           )) : <EmptyAnalysis title="No education entries detected" detail="Add a standard Education heading with credential, institution, and a clear graduation date." />}
         </div>
       </section>
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4">
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4">
         <h4 className="text-sm font-semibold text-white">Education structure</h4>
         <div className="mt-2">
           {sectionScores.map((section) => <ScoreBar key={section.sectionId} label={section.heading || "Education"} score={roundedScore(section.score)} detail={`${section.itemCount} items - ${section.issueCount} issues - ${Math.round(section.confidence * 100)}% confidence`} />)}
@@ -291,23 +291,23 @@ function KeywordsPanel({ intelligence }: { intelligence: ResumeIntelligenceRepor
   const factors = intelligence.factors.filter((factor) => factor.categoryId === "job_match_keywords");
   return (
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4">
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4">
         <h4 className="text-sm font-semibold text-white">Keyword coverage</h4>
-        <p className="mt-1 text-xs text-foreground/40">Keywords never change the fixed Resume Quality score.</p>
+        <p className="mt-1 text-xs text-subtle">Keywords never change the fixed Resume Quality score.</p>
         <div className="mt-4 space-y-4">
           <KeywordGroup label="Matched" terms={analysis.matched} tone="emerald" empty="No role terms matched yet." />
           <KeywordGroup label="Evidence-backed" terms={analysis.evidenced} tone="sky" empty="Matched terms are not yet connected to experience or projects." />
           <KeywordGroup label="Missing skills or terms" terms={analysis.missing} tone="amber" empty="No truthful target terms are currently missing." />
         </div>
       </section>
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Role-language analysis</h4><div className="mt-2"><FactorRows factors={factors} empty="Add a target role or job description to activate keyword analysis." /></div></section>
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Role-language analysis</h4><div className="mt-2"><FactorRows factors={factors} empty="Add a target role or job description to activate keyword analysis." /></div></section>
     </div>
   );
 }
 
 function KeywordGroup({ label, terms, tone, empty }: { label: string; terms: string[]; tone: "emerald" | "sky" | "amber"; empty: string }) {
-  const classes = { emerald: "border-emerald-400/20 text-emerald-100", sky: "border-sky-400/20 text-sky-100", amber: "border-amber-400/20 text-amber-100" } as const;
-  return <div><p className="text-[10px] font-semibold uppercase tracking-wider text-foreground/42">{label}</p>{terms.length ? <div className="mt-2 flex flex-wrap gap-1.5">{terms.map((term) => <span key={term} className={`rounded border px-2 py-1 text-xs ${classes[tone]}`}>{term}</span>)}</div> : <p className="mt-1.5 text-xs text-foreground/38">{empty}</p>}</div>;
+  const classes = { emerald: "border-success/20 text-success-light", sky: "border-sky-400/20 text-sky-100", amber: "border-warning/20 text-warning-light" } as const;
+  return <div><p className="text-[10px] font-semibold uppercase tracking-wider text-subtle">{label}</p>{terms.length ? <div className="mt-2 flex flex-wrap gap-1.5">{terms.map((term) => <span key={term} className={`rounded border px-2 py-1 text-xs ${classes[tone]}`}>{term}</span>)}</div> : <p className="mt-1.5 text-xs text-subtle">{empty}</p>}</div>;
 }
 
 function TimelinePanel({ report, intelligence }: { report: ResumeReport; intelligence: ResumeIntelligenceReport }) {
@@ -315,12 +315,12 @@ function TimelinePanel({ report, intelligence }: { report: ResumeReport; intelli
   const factor = intelligence.factors.find((item) => item.factorId === "career.timeline_clarity");
   return (
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(280px,0.9fr)]">
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4">
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4">
         <h4 className="text-sm font-semibold text-white">Resume timeline</h4>
-        <p className="mt-1 text-xs text-foreground/40">Dates and labels are read from the normalized Resume JSON.</p>
-        {timeline.length ? <ol className="mt-4 border-l border-white/12 pl-4">{timeline.map((item) => <li key={item.id} className="relative pb-5 last:pb-0"><span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-[#0f1720] bg-sky-400" /><div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-sm font-medium text-foreground/82">{item.label}</p><p className="text-[10px] uppercase tracking-wider text-foreground/38">{item.type}</p></div><span className="text-xs text-foreground/45">{item.start || "Unknown"} - {item.isCurrent ? "Present" : item.end || "Unknown"}</span></div><p className="mt-1 text-[10px] text-foreground/32">{Math.round(item.confidence * 100)}% parse confidence</p></li>)}</ol> : <div className="mt-4"><EmptyAnalysis title="No reliable timeline detected" detail="Add consistent year or month-year ranges to experience, education, projects, and certifications." /></div>}
+        <p className="mt-1 text-xs text-subtle">Dates and labels are read from the normalized Resume JSON.</p>
+        {timeline.length ? <ol className="mt-4 border-l border-ui pl-4">{timeline.map((item) => <li key={item.id} className="relative pb-5 last:pb-0"><span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-[#0f1720] bg-sky-400" /><div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-sm font-medium text-muted">{item.label}</p><p className="text-[10px] uppercase tracking-wider text-subtle">{item.type}</p></div><span className="text-xs text-subtle">{item.start || "Unknown"} - {item.isCurrent ? "Present" : item.end || "Unknown"}</span></div><p className="mt-1 text-[10px] text-subtle">{Math.round(item.confidence * 100)}% parse confidence</p></li>)}</ol> : <div className="mt-4"><EmptyAnalysis title="No reliable timeline detected" detail="Add consistent year or month-year ranges to experience, education, projects, and certifications." /></div>}
       </section>
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Timeline health</h4>{factor ? <div className="mt-3"><ScoreBar label={factor.title} score={roundedScore(factor.score)} detail={`${Math.round(factor.confidence * 100)}% confidence`} />{factor.action && <p className="mt-3 text-xs leading-relaxed text-sky-100/70">{factor.action}</p>}</div> : <EmptyAnalysis title="Timeline score unavailable" detail="The analysis did not have enough dated evidence to score chronology." />}</section>
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4"><h4 className="text-sm font-semibold text-white">Timeline health</h4>{factor ? <div className="mt-3"><ScoreBar label={factor.title} score={roundedScore(factor.score)} detail={`${Math.round(factor.confidence * 100)}% confidence`} />{factor.action && <p className="mt-3 text-xs leading-relaxed text-sky-100/70">{factor.action}</p>}</div> : <EmptyAnalysis title="Timeline score unavailable" detail="The analysis did not have enough dated evidence to score chronology." />}</section>
     </div>
   );
 }
@@ -330,43 +330,43 @@ function RoadmapPanel({ intelligence, report, onImprove }: { intelligence: Resum
   const strengths = intelligence.findings.filter((finding) => finding.type === "strength").slice(0, 5);
   return (
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.8fr)]">
-      <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4" data-testid="checker-recommendation-roadmap">
-        <div className="flex items-center justify-between gap-3"><div><h4 className="text-sm font-semibold text-white">Improvement roadmap</h4><p className="mt-1 text-xs text-foreground/40">Prioritized by expected value, effort, and evidence confidence.</p></div><ListChecks className="h-4 w-4 text-emerald-300" /></div>
+      <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4" data-testid="checker-recommendation-roadmap">
+        <div className="flex items-center justify-between gap-3"><div><h4 className="text-sm font-semibold text-white">Improvement roadmap</h4><p className="mt-1 text-xs text-subtle">Prioritized by expected value, effort, and evidence confidence.</p></div><ListChecks className="h-4 w-4 text-success-light" /></div>
         {intelligence.recommendations.length ? (
-          <ol className="mt-3 divide-y divide-white/6">
+          <ol className="mt-3 divide-y divide-ui">
             {intelligence.recommendations.slice(0, 10).map((item, index) => (
               <li key={item.recommendationId} className="grid gap-2 py-3 md:grid-cols-[28px_minmax(0,1fr)_auto]">
-                <span className="flex h-6 w-6 items-center justify-center rounded bg-white/[0.06] text-xs font-semibold text-foreground/60">{index + 1}</span>
+                <span className="flex h-6 w-6 items-center justify-center rounded bg-surface-hover text-xs font-semibold text-muted">{index + 1}</span>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium text-foreground/82">{item.title}</p>
-                    <span className="rounded border border-white/10 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-foreground/38">{item.severity}</span>
-                    <span className="rounded border border-white/10 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-foreground/38">{item.effort.replaceAll("_", " ")}</span>
+                    <p className="text-sm font-medium text-muted">{item.title}</p>
+                    <span className="rounded border border-ui px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-subtle">{item.severity}</span>
+                    <span className="rounded border border-ui px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-subtle">{item.effort.replaceAll("_", " ")}</span>
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-foreground/58">{item.action}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-muted">{item.action}</p>
                   <p className="mt-1 text-xs leading-relaxed text-sky-100/65">Why it matters: {item.expectedUserValue}</p>
-                  {item.evidenceTarget?.quote && <p className="mt-1 truncate text-[10px] text-foreground/34" title={item.evidenceTarget.quote}>Evidence: {item.evidenceTarget.quote}</p>}
-                  <p className="mt-1 text-[10px] text-foreground/34">Done when: {item.resolutionTest}</p>
+                  {item.evidenceTarget?.quote && <p className="mt-1 truncate text-[10px] text-subtle" title={item.evidenceTarget.quote}>Evidence: {item.evidenceTarget.quote}</p>}
+                  <p className="mt-1 text-[10px] text-subtle">Done when: {item.resolutionTest}</p>
                 </div>
-                <div className="text-left md:text-right"><p className="text-xs font-semibold text-emerald-300">+{item.expectedMechanicalDelta.min}-{item.expectedMechanicalDelta.max}</p><p className="mt-1 text-[10px] text-foreground/35">{Math.round(item.confidence * 100)}% confidence</p>{onImprove && <button type="button" data-testid={`improve-recommendation-${index}`} onClick={() => onImprove(item)} className="mt-2 inline-flex items-center gap-1 rounded-md border border-brand/25 bg-brand/10 px-2 py-1 text-[10px] font-medium text-brand-light hover:bg-brand/15"><Sparkles className="h-3 w-3" />Improve</button>}</div>
+                <div className="text-left md:text-right"><p className="text-xs font-semibold text-success-light">+{item.expectedMechanicalDelta.min}-{item.expectedMechanicalDelta.max}</p><p className="mt-1 text-[10px] text-subtle">{Math.round(item.confidence * 100)}% confidence</p>{onImprove && <button type="button" data-testid={`improve-recommendation-${index}`} onClick={() => onImprove(item)} className="mt-2 inline-flex items-center gap-1 rounded-md border border-brand/25 bg-brand/10 px-2 py-1 text-[10px] font-medium text-brand-light hover:bg-brand/15"><Sparkles className="h-3 w-3" />Improve</button>}</div>
               </li>
             ))}
           </ol>
         ) : <EmptyAnalysis title="No roadmap items" detail="The current report did not produce any open recommendations." />}
       </section>
       <div className="space-y-4">
-        <section className="min-w-0 rounded-lg border border-emerald-400/15 bg-emerald-400/[0.035] p-4">
-          <div className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-300" /><h4 className="text-sm font-semibold text-white">Resume strengths</h4></div>
-          {strengths.length ? <div className="mt-3 divide-y divide-white/6">{strengths.map((item) => <div key={item.findingId} className="py-2.5 first:pt-0"><p className="text-sm font-medium text-foreground/80">{item.title}</p><p className="mt-1 text-xs leading-relaxed text-foreground/48">{item.observation}</p></div>)}</div> : <p className="mt-3 text-xs text-foreground/45">Improve the highest-priority evidence issues to establish measurable strengths.</p>}
+        <section className="min-w-0 rounded-lg border border-success/15 bg-success/[0.035] p-4">
+          <div className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-success-light" /><h4 className="text-sm font-semibold text-white">Resume strengths</h4></div>
+          {strengths.length ? <div className="mt-3 divide-y divide-ui">{strengths.map((item) => <div key={item.findingId} className="py-2.5 first:pt-0"><p className="text-sm font-medium text-muted">{item.title}</p><p className="mt-1 text-xs leading-relaxed text-subtle">{item.observation}</p></div>)}</div> : <p className="mt-3 text-xs text-subtle">Improve the highest-priority evidence issues to establish measurable strengths.</p>}
         </section>
-        <section className="min-w-0 rounded-lg border border-white/10 bg-black/10 p-4"><div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-brand-light" /><h4 className="text-sm font-semibold text-white">AI suggestions</h4></div><p className="mt-1 text-xs text-foreground/40">AI-assisted credibility checks are advisory and remain tied to visible evidence.</p>{aiSuggestions.length ? <div className="mt-3 divide-y divide-white/6">{aiSuggestions.map((item) => <AiSuggestion key={`${item.id}-${item.title}`} check={item} />)}</div> : <div className="mt-4"><EmptyAnalysis title="No open AI suggestions" detail="Rule-based recommendations are still available in the roadmap." /></div>}</section>
+        <section className="min-w-0 rounded-lg border border-ui bg-black/10 p-4"><div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-brand-light" /><h4 className="text-sm font-semibold text-white">AI suggestions</h4></div><p className="mt-1 text-xs text-subtle">AI-assisted credibility checks are advisory and remain tied to visible evidence.</p>{aiSuggestions.length ? <div className="mt-3 divide-y divide-ui">{aiSuggestions.map((item) => <AiSuggestion key={`${item.id}-${item.title}`} check={item} />)}</div> : <div className="mt-4"><EmptyAnalysis title="No open AI suggestions" detail="Rule-based recommendations are still available in the roadmap." /></div>}</section>
       </div>
     </div>
   );
 }
 
 function AiSuggestion({ check }: { check: CheckResult }) {
-  return <div className="py-3 first:pt-0"><div className="flex items-center gap-2"><span className="rounded border border-brand/25 bg-brand/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-brand-light">AI</span><p className="text-sm font-medium text-foreground/80">{check.title}</p></div><p className="mt-1 text-xs leading-relaxed text-foreground/48">{check.summary}</p>{check.fix && <p className="mt-1.5 text-xs leading-relaxed text-sky-100/70">Suggestion: {check.fix}</p>}</div>;
+  return <div className="py-3 first:pt-0"><div className="flex items-center gap-2"><span className="rounded border border-brand/25 bg-brand/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-brand-light">AI</span><p className="text-sm font-medium text-muted">{check.title}</p></div><p className="mt-1 text-xs leading-relaxed text-subtle">{check.summary}</p>{check.fix && <p className="mt-1.5 text-xs leading-relaxed text-sky-100/70">Suggestion: {check.fix}</p>}</div>;
 }
 
 function ComparisonPanel({ intelligence, versions }: { intelligence: ResumeIntelligenceReport; versions: ResumeReportVersion[] }) {
@@ -377,8 +377,8 @@ function ComparisonPanel({ intelligence, versions }: { intelligence: ResumeIntel
   if (!comparison || !selected) return <EmptyAnalysis title="No earlier version to compare" detail="Update the Base Resume or reopen and re-analyze a saved draft. The next report will show score deltas without overwriting this version." />;
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-lg border border-white/10 bg-black/10 p-4 md:flex-row md:items-end md:justify-between"><label className="min-w-0"><span className="block text-[10px] font-semibold uppercase tracking-wider text-foreground/42">Compare current report with</span><select value={selected.id} onChange={(event) => setSelectedId(event.target.value)} className="mt-2 h-10 w-full max-w-md rounded-lg border border-white/12 bg-[#0b1219] px-3 text-sm text-foreground/78 outline-none focus:border-brand/55">{candidates.map((item) => <option key={item.id} value={item.id}>{item.label} - {dateLabel(item.updatedAt)}</option>)}</select></label><div className="text-left md:text-right"><p className={`text-3xl font-semibold tabular-nums ${comparison.overallDelta == null ? "text-foreground/45" : comparison.overallDelta >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{comparison.overallDelta == null ? "N/A" : `${comparison.overallDelta >= 0 ? "+" : ""}${comparison.overallDelta}`}</p><p className="text-xs text-foreground/40">overall score change</p></div></div>
-      <section className="overflow-hidden rounded-lg border border-white/10 bg-black/10"><div className="grid grid-cols-[minmax(0,1fr)_60px_60px_58px] gap-2 border-b border-white/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-foreground/38"><span>Category</span><span className="text-right">Before</span><span className="text-right">Now</span><span className="text-right">Delta</span></div>{comparison.categories.map((row) => <div key={row.categoryId} className="grid grid-cols-[minmax(0,1fr)_60px_60px_58px] gap-2 border-b border-white/6 px-3 py-2.5 text-xs last:border-0"><span className="min-w-0 truncate text-foreground/70" title={row.name}>{row.name}</span><span className="text-right tabular-nums text-foreground/45">{row.previous ?? "N/A"}</span><span className={`text-right font-medium tabular-nums ${scoreColor(row.current)}`}>{row.current ?? "N/A"}</span><span className={`text-right font-semibold tabular-nums ${row.delta == null ? "text-foreground/35" : row.delta >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{row.delta == null ? "-" : `${row.delta >= 0 ? "+" : ""}${row.delta}`}</span></div>)}</section>
+      <div className="flex flex-col gap-3 rounded-lg border border-ui bg-black/10 p-4 md:flex-row md:items-end md:justify-between"><label className="min-w-0"><span className="block text-[10px] font-semibold uppercase tracking-wider text-subtle">Compare current report with</span><select value={selected.id} onChange={(event) => setSelectedId(event.target.value)} className="mt-2 h-10 w-full max-w-md rounded-lg border border-ui bg-[#0b1219] px-3 text-sm text-muted outline-none focus:border-brand/55">{candidates.map((item) => <option key={item.id} value={item.id}>{item.label} - {dateLabel(item.updatedAt)}</option>)}</select></label><div className="text-left md:text-right"><p className={`text-3xl font-semibold tabular-nums ${comparison.overallDelta == null ? "text-subtle" : comparison.overallDelta >= 0 ? "text-success-light" : "text-danger-light"}`}>{comparison.overallDelta == null ? "N/A" : `${comparison.overallDelta >= 0 ? "+" : ""}${comparison.overallDelta}`}</p><p className="text-xs text-subtle">overall score change</p></div></div>
+      <section className="overflow-hidden rounded-lg border border-ui bg-black/10"><div className="grid grid-cols-[minmax(0,1fr)_60px_60px_58px] gap-2 border-b border-ui px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-subtle"><span>Category</span><span className="text-right">Before</span><span className="text-right">Now</span><span className="text-right">Delta</span></div>{comparison.categories.map((row) => <div key={row.categoryId} className="grid grid-cols-[minmax(0,1fr)_60px_60px_58px] gap-2 border-b border-ui px-3 py-2.5 text-xs last:border-0"><span className="min-w-0 truncate text-muted" title={row.name}>{row.name}</span><span className="text-right tabular-nums text-subtle">{row.previous ?? "N/A"}</span><span className={`text-right font-medium tabular-nums ${scoreColor(row.current)}`}>{row.current ?? "N/A"}</span><span className={`text-right font-semibold tabular-nums ${row.delta == null ? "text-subtle" : row.delta >= 0 ? "text-success-light" : "text-danger-light"}`}>{row.delta == null ? "-" : `${row.delta >= 0 ? "+" : ""}${row.delta}`}</span></div>)}</section>
     </div>
   );
 }

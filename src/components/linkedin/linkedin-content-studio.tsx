@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarClock, Check, ExternalLink, Link2, PencilLine, Send, Unplug } from "lucide-react";
 
 import { Button, buttonStyles } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Alert } from "@/components/ui/feedback";
-import { Textarea } from "@/components/ui/form";
+import { Input, Label, Textarea } from "@/components/ui/form";
 import type { LinkedInContentPost } from "@/lib/linkedin-publishing";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
@@ -82,31 +83,31 @@ export function LinkedInContentStudio({ ideas, evidence }: { ideas: string[]; ev
   }
 
   return (
-    <section className="rounded-2xl border border-white/10 bg-white/[0.02] p-5" aria-labelledby="linkedin-content-studio">
+    <Card as="section" className="p-5" aria-labelledby="linkedin-content-studio">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h3 id="linkedin-content-studio" className="text-sm font-semibold">Professional post copilot</h3><p className="mt-1 max-w-2xl text-xs leading-5 text-foreground/45">Turn verified work into an editable post. Nothing is published until you explicitly approve it.</p></div>
+        <div><h3 id="linkedin-content-studio" className="text-sm font-semibold text-foreground">Professional post copilot</h3><p className="mt-1 max-w-2xl text-xs leading-5 text-muted">Turn verified work into an editable post. Nothing is published until you explicitly approve it.</p></div>
         {connected ? <Button variant="ghost" size="sm" onClick={disconnect} disabled={busy === "disconnect"}><Unplug className="h-4 w-4" />Disconnect publisher</Button> : <a href="/api/linkedin/connect" className={buttonStyles({ variant: "secondary", size: "sm" })}><Link2 className="h-4 w-4" />Connect publishing</a>}
       </div>
 
-      {ideas.length > 0 && <div className="mt-5 flex gap-2 overflow-x-auto pb-1">{ideas.map((idea, index) => <button key={`${idea}-${index}`} type="button" onClick={() => { setContent(idea); setSelectedPostId(null); }} className="min-w-64 rounded-lg border border-white/10 p-3 text-left text-xs leading-5 text-foreground/65 hover:border-brand/35 hover:bg-brand/[0.05]">{idea}</button>)}</div>}
+      {ideas.length > 0 && <div className="mt-5 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{ideas.map((idea, index) => <button key={`${idea}-${index}`} type="button" onClick={() => { setContent(idea); setSelectedPostId(null); }} className="min-h-11 rounded-lg border border-ui bg-surface-raised p-3 text-left text-xs leading-5 text-muted outline-none transition-colors hover:border-brand/35 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-brand/55 focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none">{idea}</button>)}</div>}
 
       <div className="mt-5">
         <Textarea value={content} onChange={(event) => setContent(event.target.value)} rows={10} maxLength={3_000} aria-label="LinkedIn post draft" />
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap gap-1.5">{visibleEvidence.map((item) => <span key={item} className="rounded-full border border-emerald-400/15 bg-emerald-400/[0.06] px-2 py-1 text-[10px] text-emerald-200">Evidence: {item}</span>)}</div><span className={remaining < 100 ? "text-xs text-warning" : "text-xs text-foreground/35"}>{remaining.toLocaleString()} characters left</span></div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap gap-1.5">{visibleEvidence.map((item) => <span key={item} className="rounded-full border border-success/25 bg-success/8 px-2 py-1 text-xs text-success-light">Evidence: {item}</span>)}</div><span className={remaining < 100 ? "text-xs text-warning-light" : "text-xs text-subtle"}>{remaining.toLocaleString()} characters left</span></div>
       </div>
 
       <div className="mt-4 flex flex-wrap items-end gap-2">
         <Button variant="secondary" size="sm" onClick={() => submit("draft")} disabled={Boolean(busy) || content.trim().length < 20}><PencilLine className="h-4 w-4" />{busy === "draft" ? "Saving..." : selectedPostId ? "Update draft" : "Save draft"}</Button>
         <Button size="sm" onClick={() => submit("publish")} disabled={Boolean(busy) || !connected || content.trim().length < 20}><Send className="h-4 w-4" />{busy === "publish" ? "Publishing..." : "Approve and publish"}</Button>
-        <label className="ml-auto text-xs text-foreground/45">Publish later<input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} className="field mt-1 block" min={minimumScheduleValue()} /></label>
+        <div className="w-full sm:ml-auto sm:w-auto"><Label htmlFor="linkedin-publish-later">Publish later</Label><Input id="linkedin-publish-later" type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} min={minimumScheduleValue()} /></div>
         <Button variant="secondary" size="sm" onClick={() => submit("schedule")} disabled={Boolean(busy) || !connected || !scheduledAt || content.trim().length < 20}><CalendarClock className="h-4 w-4" />{busy === "schedule" ? "Scheduling..." : "Approve and schedule"}</Button>
       </div>
-      {!connected && <p className="mt-3 text-xs text-foreground/40">Drafting works without OAuth. Connect only when you are ready to publish.</p>}
+      {!connected && <p className="mt-3 text-xs text-subtle">Drafting works without OAuth. Connect only when you are ready to publish.</p>}
       {error && <Alert tone="danger" className="mt-4">{error}</Alert>}
       {message && <Alert tone="success" className="mt-4"><Check className="h-4 w-4" />{message}</Alert>}
 
-      {posts.length > 0 && <div className="mt-6 border-t border-white/8 pt-4"><h4 className="text-xs font-semibold uppercase tracking-wider text-foreground/50">Recent posts</h4><div className="mt-3 space-y-2">{posts.slice(0, 6).map((post) => <article key={post.id} className="flex flex-col gap-3 rounded-lg border border-white/8 p-3 sm:flex-row sm:items-start"><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><span className="text-xs font-medium capitalize text-foreground/70">{post.status}</span>{post.scheduledAt && <span className="text-[10px] text-foreground/35">{new Date(post.scheduledAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</span>}</div><p className="mt-1 line-clamp-2 whitespace-pre-line text-xs leading-5 text-foreground/50">{post.content}</p>{post.errorMessage && <p className="mt-1 text-xs text-rose-300">{post.errorMessage}</p>}</div>{["draft", "failed"].includes(post.status) && <Button variant="ghost" size="sm" onClick={() => { setSelectedPostId(post.id); setContent(post.content); }}>Edit</Button>}{post.providerPostUrn?.startsWith("urn:li:") && <a href={`https://www.linkedin.com/feed/update/${encodeURIComponent(post.providerPostUrn)}`} target="_blank" rel="noreferrer" className={buttonStyles({ variant: "ghost", size: "sm" })}>View<ExternalLink className="h-3.5 w-3.5" /></a>}</article>)}</div></div>}
-    </section>
+      {posts.length > 0 && <div className="mt-6 border-t border-ui pt-4"><h4 className="text-xs font-semibold text-foreground">Recent posts</h4><div className="mt-3 divide-y divide-ui border-y border-ui">{posts.slice(0, 6).map((post) => <article key={post.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-start"><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><span className="text-xs font-medium capitalize text-foreground">{post.status}</span>{post.scheduledAt && <span className="text-xs text-subtle">{new Date(post.scheduledAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</span>}</div><p className="mt-1 line-clamp-2 whitespace-pre-line text-xs leading-5 text-muted">{post.content}</p>{post.errorMessage && <p className="mt-1 text-xs text-danger-light">{post.errorMessage}</p>}</div>{["draft", "failed"].includes(post.status) && <Button variant="ghost" size="sm" onClick={() => { setSelectedPostId(post.id); setContent(post.content); }}>Edit</Button>}{post.providerPostUrn?.startsWith("urn:li:") && <a href={`https://www.linkedin.com/feed/update/${encodeURIComponent(post.providerPostUrn)}`} target="_blank" rel="noreferrer" className={buttonStyles({ variant: "ghost", size: "sm" })}>View<ExternalLink className="h-3.5 w-3.5" /></a>}</article>)}</div></div>}
+    </Card>
   );
 }
 

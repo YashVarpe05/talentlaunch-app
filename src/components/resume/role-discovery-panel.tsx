@@ -62,7 +62,7 @@ export function RoleDiscoveryPanel({
           </div>
           <div className="shrink-0 text-right"><p className="text-lg font-semibold tabular-nums">{fit.score}%</p><p className="text-[9px] text-muted">{label}</p></div>
         </div>
-        <div className="mt-2 h-1.5 overflow-hidden rounded bg-white/8" role="progressbar" aria-label={`${selected.roleTitle} Resume fit`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={fit.score}>
+        <div className="mt-2 h-1.5 overflow-hidden rounded bg-surface-raised" role="progressbar" aria-label={`${selected.roleTitle} Resume fit`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={fit.score}>
           <span className="block h-full rounded bg-brand" style={{ width: `${fit.score}%` }} />
         </div>
         <p className="mt-2 text-[10px] leading-4 text-muted">{whyFit}</p>

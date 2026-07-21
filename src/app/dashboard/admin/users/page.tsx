@@ -44,7 +44,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold">User management</h2>
-          <p className="mt-1 text-sm text-foreground/50">
+          <p className="mt-1 text-sm text-subtle">
             {result.total.toLocaleString()} Talent Launch account(s). Open a user to manage profile, resumes, billing, access, sessions, and linked data.
           </p>
         </div>
@@ -52,9 +52,9 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
 
       {message && <Alert tone={params.error ? "danger" : "success"} className="mt-4">{message}</Alert>}
 
-      <form className="mt-5 grid gap-3 border-y border-white/10 py-4 md:grid-cols-2 xl:grid-cols-[2fr_repeat(5,1fr)_auto]">
+      <form className="mt-5 grid gap-3 border-y border-ui py-4 md:grid-cols-2 xl:grid-cols-[2fr_repeat(5,1fr)_auto]">
         <label className="relative">
-          <Search size={14} className="pointer-events-none absolute left-3 top-3 text-foreground/35" />
+          <Search size={14} className="pointer-events-none absolute left-3 top-3 text-subtle" />
           <Input name="q" defaultValue={params.q ?? ""} placeholder="Search email, name, or user ID" className="pl-9" />
         </label>
         <Filter name="status" value={params.status} options={["", "active", "deactivated", "suspended", "banned"]} label="All statuses" />
@@ -80,8 +80,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
                   <Link href={`/dashboard/admin/users/${encodeURIComponent(user.id)}`} className="font-medium hover:text-brand">
                     {user.name ?? user.email ?? user.id}
                   </Link>
-                  <p className="mt-0.5 text-xs text-foreground/45">{user.email ?? "No email"}</p>
-                  <p className="font-mono text-[10px] text-foreground/30">{user.id}</p>
+                  <p className="mt-0.5 text-xs text-subtle">{user.email ?? "No email"}</p>
+                  <p className="font-mono text-[10px] text-subtle">{user.id}</p>
                 </TableCell>
                 <TableCell><Badge value={user.accountStatus} /></TableCell>
                 <TableCell><Badge value={user.role} /></TableCell>
@@ -118,7 +118,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
         </Table>
       </TableShell>
 
-      <div className="mt-4 flex items-center justify-between text-xs text-foreground/45">
+      <div className="mt-4 flex items-center justify-between text-xs text-subtle">
         <p>Page {result.page} of {result.totalPages}</p>
         <div className="flex gap-2">
           {result.page > 1 && <Link className={buttonStyles({ size: "sm" })} href={pageHref(params, result.page - 1)}>Previous</Link>}
@@ -138,7 +138,7 @@ function Filter({ name, value, options, label, labels }: { name: string; value?:
 }
 
 function Badge({ value }: { value: string }) {
-  const color = value === "banned" || value === "suspended" ? "border-rose-500/25 text-rose-200" : value === "active" || value === "admin" ? "border-emerald-400/25 text-emerald-200" : "border-white/10 text-foreground/55";
+  const color = value === "banned" || value === "suspended" ? "border-danger/25 text-danger-light" : value === "active" || value === "admin" ? "border-success/25 text-success-light" : "border-ui text-muted";
   return <span className={`inline-block rounded border px-2 py-1 text-[10px] uppercase ${color}`}>{value.replaceAll("_", " ")}</span>;
 }
 

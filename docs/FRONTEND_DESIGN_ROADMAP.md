@@ -300,6 +300,7 @@ consistency.
 | `/dashboard/builder` | Canonical Base Resume, variants, autosave, ATS analysis, editor, design inspector, review queue | `UX`: too many simultaneous controls. `VIS`: meaningful 9px/10px text and dense right inspector reduce legibility. `LAY`: editor rail, canvas, and inspector need explicit tablet/mobile modes. `PERF`: separate stable rails and derived analysis. | 6 |
 | `/dashboard/resume` | Deterministic JD match and history reuse | `CON`: older heading/badge/notices do not use page primitives. `UX`: relationship to applications and builder variants is not immediately clear. `PERF`: add route-level loading state. Encoding cleanup required. | 7 |
 | `/dashboard/applications` | Real pipeline, follow-ups, company context, variants, kits, interviews, and timeline | `UX`: board, forms, detail, kit, and interview work compete in one component. `LAY`: dense detail requires a desktop panel and dedicated mobile route/view. `PERF`: isolate active record from board rerenders. | 7 |
+| `/dashboard/interviews` | Paid, evidence-grounded practice from a target role or owned application | `UX`: keep one-question focus, explicit evidence boundaries, and clear completion feedback. `LAY`: preserve keyboard and mobile practice flows. `TRUST`: AI may coach but never invent experience or edit the Base Resume. | 7 |
 | `/dashboard/github` | Free audit boundary and pay-at-push model are clear | `CON`: older page header, pills, and local notices. `A11Y`: large flow has little shared semantic-control coverage. `UX`: distinguish profile evidence work from project commerce. `PERF`: keep template file contents server-only. | 8 |
 | `/dashboard/linkedin` | Evidence-grounded scoring, history, profile differences, rewrites, and checklist | `UX`: intake, report, rewrite, history, and content studio need clearer modes. `VIS`: upgrade and dev states use older large cards. `A11Y`: controls need canonical button, tab, and feedback behavior. | 9 |
 | `/dashboard/portfolio` | Honest partial-data warnings, score evidence, runtime metrics, approval queue | `VIS`: ten equal score cards create a wall of competing information. `UX`: primary limitation and next action should precede the score matrix. `LAY`: table and metric grids need compact mobile forms. | 10 |
@@ -308,8 +309,8 @@ consistency.
 | `/dashboard/billing` | Live plan catalog, current subscription, payment history, one-time service | `UX`: recommended action and current entitlement need stronger priority than the full catalog. `LAY`: payment table needs mobile record rows. `CON`: direct table markup and imported card styles. | 12 support route |
 | `/dashboard/settings` | TalentLaunch preferences, Clerk account controls, danger zone | `CON`: older rounded cards, direct form control, and Clerk styling. `UX`: add local section navigation and local save states. `A11Y`: checkbox groups need fieldset/legend semantics. | 2 support route |
 
-Compatibility routes `/dashboard/interviews`, `/dashboard/sharing`,
-`/dashboard/organization`, and `/dashboard/memory` redirect to active product routes. Keep
+Compatibility routes `/dashboard/sharing`, `/dashboard/organization`, and
+`/dashboard/memory` redirect to active product routes. Keep
 them for backward compatibility. Do not design new screens for them.
 
 ### Admin Routes
@@ -387,7 +388,7 @@ sidebar group.
 | `career/profile-sync-panel.tsx` | Keep; it already matches the approval-first product architecture. |
 | `career/candidate-sharing.tsx` | Keep off primary candidate navigation unless the active product flow exposes it. |
 | `career/career-memory-dashboard.tsx` | Compatibility-only while its route redirects. Do not invest in its standalone UI. |
-| `interviews/interview-workspace.tsx` | Preserve code for admin/dev or linked flows; do not reintroduce a primary route without product approval. |
+| `interviews/interview-workspace.tsx` | Keep as the shared paid candidate and admin-QA workspace. Preserve ownership checks, evidence grounding, and one-question focus. |
 | `guidance/career-guidance-checkout.tsx` | Keep; make payment/scheduling/completion states explicit. |
 | `billing/plans.tsx` | Keep; add a clear recommendation and comparison behavior without marketing-card inflation. |
 | `enterprise/enterprise-workspace.tsx` | Compatibility-only while organization routes are retired. No UI investment. |
@@ -789,13 +790,13 @@ The order below is binding unless a production issue changes priority.
 | Priority | Routes |
 | --- | --- |
 | P0 core conversion | `/dashboard`, `/dashboard/checker`, `/dashboard/builder` |
-| P1 career execution | `/dashboard/applications`, `/dashboard/resume`, `/dashboard/github`, `/dashboard/linkedin` |
+| P1 career execution | `/dashboard/applications`, `/dashboard/resume`, `/dashboard/interviews`, `/dashboard/github`, `/dashboard/linkedin` |
 | P1 evidence | `/dashboard/portfolio`, `/dashboard/career` |
 | P1 monetization/support | `/dashboard/billing`, `/dashboard/guidance`, `/dashboard/settings` |
 | P1 operations | All `/dashboard/admin/*` routes |
 | P2 role workspace | `/recruiter` |
 | P2 public/system | `/`, auth, errors, and not-found |
-| Compatibility only | `/dashboard/interviews`, `/dashboard/sharing`, `/dashboard/memory`, `/dashboard/organization` |
+| Compatibility only | `/dashboard/sharing`, `/dashboard/memory`, `/dashboard/organization` |
 
 ## Screen-by-Screen Workflow
 

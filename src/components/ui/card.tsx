@@ -3,10 +3,24 @@ import { cn } from "@/lib/cn";
 
 type CardProps = HTMLAttributes<HTMLElement> & {
   as?: "article" | "aside" | "div" | "section";
+  /** Lifts on hover with a brighter border — for clickable/linked cards. */
+  interactive?: boolean;
+  /** Hero surface: animated brand gradient ring. Use sparingly (1 per view). */
+  featured?: boolean;
 };
 
-export function Card({ as: Component = "div", className, ...props }: CardProps) {
-  return <Component className={cn("ui-card rounded-lg border border-ui bg-surface", className)} {...props} />;
+export function Card({ as: Component = "div", interactive, featured, className, ...props }: CardProps) {
+  return (
+    <Component
+      className={cn(
+        "ui-card rounded-lg border border-ui bg-surface",
+        interactive && "ui-card-interactive",
+        featured && "ui-card-featured",
+        className,
+      )}
+      {...props}
+    />
+  );
 }
 
 export function StatCard({

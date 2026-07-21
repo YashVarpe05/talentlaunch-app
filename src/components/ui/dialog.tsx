@@ -73,18 +73,19 @@ export function Dialog({ open, onClose, title, description, children, footer, in
   if (!open || !canUseDom) return null;
   return createPortal(
     <div
-      className="ui-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-2 backdrop-blur-sm sm:p-4"
+      className="ui-dialog-backdrop fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-black/70 p-0 pt-4 backdrop-blur-sm sm:items-center sm:p-4"
       data-private={privacy ? "" : undefined}
       data-resume-editor={privacy === "resume-editor" ? "" : undefined}
       onMouseDown={(event) => { if (event.currentTarget === event.target) onClose(); }}
     >
-      <section ref={dialogRef} tabIndex={-1} className={`ui-dialog-panel flex max-h-[calc(100dvh-1rem)] w-full flex-col overflow-hidden rounded-lg border border-ui-strong bg-surface-elevated shadow-dialog outline-none sm:max-h-[calc(100dvh-2rem)] ${size === "sm" ? "max-w-md" : size === "lg" ? "max-w-2xl" : "max-w-lg"}`} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}>
-        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-ui bg-surface/45 px-5 py-4">
-          <div><h2 id={titleId} className="text-base font-semibold text-foreground">{title}</h2>{description && <p id={descriptionId} className="mt-1 text-sm leading-6 text-muted">{description}</p>}</div>
-          <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close dialog"><X className="h-4 w-4" /></Button>
+      <section ref={dialogRef} tabIndex={-1} className={`ui-dialog-panel flex max-h-[calc(100dvh-1rem)] w-full flex-col overflow-hidden rounded-t-lg border border-ui-strong bg-surface-elevated shadow-dialog outline-none sm:max-h-[calc(100dvh-2rem)] sm:rounded-lg ${size === "sm" ? "max-w-md" : size === "lg" ? "max-w-2xl" : "max-w-lg"}`} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}>
+        <header className="relative flex shrink-0 items-start justify-between gap-4 border-b border-ui bg-surface/45 px-4 pb-4 pt-5 sm:px-5 sm:py-4">
+          <span className="absolute left-1/2 top-2 h-1 w-9 -translate-x-1/2 rounded-full bg-ui-strong sm:hidden" aria-hidden="true" />
+          <div className="min-w-0"><h2 id={titleId} className="font-brand text-base font-semibold text-foreground">{title}</h2>{description && <p id={descriptionId} className="mt-1 max-w-xl text-sm leading-6 text-muted">{description}</p>}</div>
+          <Button variant="ghost" size="icon" className="-mr-1 -mt-1" onClick={onClose} aria-label="Close dialog"><X className="h-4 w-4" /></Button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
-        {footer && <footer className="flex max-h-[40dvh] shrink-0 flex-wrap justify-end gap-2 overflow-y-auto border-t border-ui bg-surface/45 px-5 py-4">{footer}</footer>}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
+        {footer && <footer className="flex max-h-[40dvh] shrink-0 flex-wrap justify-end gap-2 overflow-y-auto border-t border-ui bg-surface/45 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 max-sm:[&>button]:flex-1 sm:px-5 sm:py-4">{footer}</footer>}
       </section>
     </div>,
     document.body,

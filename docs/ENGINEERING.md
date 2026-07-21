@@ -337,6 +337,19 @@ refunds do not silently downgrade the account.
 Admin revenue uses the normalized payment analytics service. Refunded, failed, cancelled and
 pending rows are excluded from successful revenue.
 
+## Admin user data integrity
+
+The Admin user detail is a read-only operational projection over Clerk and existing product tables;
+it is not another user model. Every database query is scoped by the source table's canonical owner
+column and uses exact counts independently of the bounded rows rendered in the page. Billing totals
+scan the complete payment ledger and use settled `final_amount` values without mixing currencies.
+
+Each source reports live, partial, or unavailable health with a checked time, available record count,
+and latest record time. A missing or inaccessible source is never presented as zero. Interview reads
+fall back to the owned legacy session columns when the current intelligence migration is pending, and
+user audit history uses `affected_user_id` with a legacy `target_id` fallback. Schema migrations and
+provider configuration remain explicit operational actions; opening Admin never applies them.
+
 ## AI architecture
 
 Product prompts call `generateText()` or `generateJSON()` in `src/lib/llm.ts`. The shared

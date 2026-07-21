@@ -1,13 +1,18 @@
 import Link from "next/link";
+import { ArrowRight, ContactRound, Target } from "lucide-react";
 import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
 import { isUsingMockAi } from "@/lib/ai";
 import { LinkedInFlow } from "@/components/linkedin/linkedin-flow";
 import { getCurrentBaseResumeLinkedInUrl } from "@/lib/base-resume";
 import { listLinkedInAnalysisHistory } from "@/lib/linkedin-repository";
+import { buttonStyles } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Alert } from "@/components/ui/feedback";
+import { Page, PageHeader } from "@/components/ui/page";
 
 export const metadata = {
-  title: "LinkedIn Optimization",
-  description: "Get an evidence-based score and prioritized checklist for your LinkedIn profile.",
+  title: "LinkedIn Evidence",
+  description: "Review how your LinkedIn profile communicates your verified career evidence.",
 };
 
 export default async function LinkedInPage() {
@@ -23,41 +28,46 @@ export default async function LinkedInPage() {
   const initialResult = initialHistory[0] ?? null;
 
   return (
-    <div className="mx-auto max-w-5xl">
-      <div className="flex items-center gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">LinkedIn optimization</h1>
-        <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-foreground/40">
-          Paid
-        </span>
-      </div>
-      <p className="mt-1 text-sm text-foreground/55">
-        Automatically score your professional profile using LinkedIn structure, Base Resume consistency, and verified GitHub evidence.
-      </p>
+    <Page className="space-y-8 pb-10">
+      <PageHeader
+        eyebrow="Career evidence"
+        title="LinkedIn evidence"
+        description="See what recruiters can understand from your profile, compare it with your Base Resume and verified GitHub work, then improve one high-impact item at a time."
+        actions={
+          <Link href="/dashboard/career" className={buttonStyles({ variant: "secondary" })}>
+            <Target className="h-4 w-4" aria-hidden="true" />
+            Career Mission
+          </Link>
+        }
+      />
 
       {!canUse ? (
-        <div className="mt-8 rounded-2xl border border-brand/30 bg-brand/10 p-8 text-center">
-          <p className="text-sm text-foreground/80">
-            LinkedIn optimization is part of the <span className="font-semibold text-white">Resume + LinkedIn</span> plan.
+        <Card as="section" className="flex min-h-64 flex-col items-center justify-center p-6 text-center sm:p-10">
+          <span className="flex h-11 w-11 items-center justify-center rounded-lg border border-ui bg-surface-raised text-brand-light" aria-hidden="true">
+            <ContactRound className="h-5 w-5" />
+          </span>
+          <h2 className="mt-4 text-lg font-semibold text-foreground">Unlock LinkedIn evidence</h2>
+          <p className="mt-2 max-w-lg text-sm leading-6 text-muted">
+            Compare your profile with your Base Resume and verified GitHub work, then review grounded improvements without automatic profile edits.
           </p>
           <Link
             href="/dashboard/billing"
-            className="mt-4 inline-block rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
+            className={buttonStyles({ variant: "primary", size: "lg", className: "mt-5" })}
           >
             Unlock LinkedIn
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
-        </div>
+        </Card>
       ) : (
         <>
           {usingMockAi && (
-            <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-300/80">
-              Dev mode - analysis uses the built-in deterministic engine. Configure an enabled provider and model in Admin &gt; AI for generated rewrites.
-            </p>
+            <Alert tone="warning" title="Deterministic development analysis">
+              The profile audit is fully available. Configure an enabled provider and model in Admin &gt; AI to add generated rewrite wording.
+            </Alert>
           )}
-          <div className="mt-8">
-            <LinkedInFlow initialProfileUrl={initialProfileUrl ?? ""} initialResult={initialResult} initialHistory={initialHistory} />
-          </div>
+          <LinkedInFlow initialProfileUrl={initialProfileUrl ?? ""} initialResult={initialResult} initialHistory={initialHistory} />
         </>
       )}
-    </div>
+    </Page>
   );
 }

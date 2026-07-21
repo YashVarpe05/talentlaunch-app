@@ -187,15 +187,15 @@ export function ProjectUploadPanel({
   };
 
   return (
-    <section className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
+    <section className="rounded-2xl border border-ui bg-surface p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold">Upload project template</h2>
-          <p className="mt-1 text-xs text-foreground/45">
+          <p className="mt-1 text-xs text-subtle">
             Import from a GitHub repo URL, a ZIP, a folder, or paste JSON. Secrets, binaries, and build folders are filtered out.
           </p>
         </div>
-        <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] text-foreground/55">
+        <span className="rounded-full border border-ui bg-surface-raised px-3 py-1 text-[11px] text-muted">
           {summary}
         </span>
       </div>
@@ -209,7 +209,7 @@ export function ProjectUploadPanel({
             className={`rounded-full border px-3 py-1.5 text-xs ${
               mode === item
                 ? "border-brand bg-brand/15 text-brand-light"
-                : "border-white/10 text-foreground/55 hover:bg-white/5"
+                : "border-ui text-muted hover:bg-surface-hover"
             }`}
           >
             {item === "github" ? "GitHub URL" : item === "json" ? "JSON" : item.charAt(0).toUpperCase() + item.slice(1)}
@@ -253,26 +253,26 @@ export function ProjectUploadPanel({
         )}
         {mode === "folder" && <input {...folderInputProps} />}
         {mode === "json" && (
-          <p className="rounded-lg border border-white/10 bg-black/15 px-3 py-2 text-xs text-foreground/45">
+          <p className="rounded-lg border border-ui bg-black/15 px-3 py-2 text-xs text-subtle">
             Paste or edit the files JSON below. Each item needs <code>path</code> and <code>content</code>.
           </p>
         )}
       </div>
 
       {suggested && (
-        <p className="mt-3 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.06] px-3 py-2 text-xs text-emerald-200/80">
+        <p className="mt-3 rounded-lg border border-success/20 bg-success/[0.06] px-3 py-2 text-xs text-success-light/80">
           ✨ AI pre-filled the title, description, skills, tags and track from the repo — review and edit below before creating.
         </p>
       )}
       {busy && <p className="mt-3 text-xs text-brand-light">Reading project files...</p>}
       {error && (
-        <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+        <p className="mt-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger-light">
           {error}
         </p>
       )}
       {warnings.length > 0 && (
-        <div className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-200/80">
-          <p className="font-medium text-amber-200">Import notes</p>
+        <div className="mt-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-3 py-2 text-xs text-warning-light/80">
+          <p className="font-medium text-warning-light">Import notes</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-4">
             {warnings.map((warning) => (
               <li key={warning}>{warning}</li>
@@ -312,7 +312,7 @@ export function ProjectUploadPanel({
           </Field>
         </div>
         <input type="hidden" name="requiresUnlock" value="off" />
-        <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/15 px-3 py-2 text-xs text-foreground/60">
+        <label className="flex items-center gap-2 rounded-xl border border-ui bg-black/15 px-3 py-2 text-xs text-muted">
           <input name="requiresUnlock" type="checkbox" defaultChecked className="h-4 w-4 accent-brand" />
           Require project unlock before GitHub push
         </label>
@@ -359,8 +359,8 @@ export function ProjectUploadPanel({
                   key={stage}
                   className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
                     index <= createStage
-                      ? "border-emerald-400/25 bg-emerald-400/[0.08] text-emerald-200"
-                      : "border-white/10 bg-black/15 text-foreground/35"
+                      ? "border-success/25 bg-success/[0.08] text-success-light"
+                      : "border-ui bg-black/15 text-subtle"
                   }`}
                 >
                   {index < createStage ? "✓" : index === createStage ? "•" : "○"} {stage}

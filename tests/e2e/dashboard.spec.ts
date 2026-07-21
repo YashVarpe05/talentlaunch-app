@@ -131,16 +131,17 @@ test("Dashboard keeps the Career Mission journey connected", async ({ page, cont
   await expect(page.getByTestId("dashboard-mission-center")).toBeVisible();
 });
 
-test("Retired modules stay out of navigation and redirect safely", async ({ page, context }) => {
+test("Interview Coach is promoted while retired modules stay out of navigation", async ({ page, context }) => {
   await signInAsMockUser(context);
   await page.goto("/dashboard");
 
   const sidebar = page.getByRole("navigation", { name: "Primary navigation" });
-  for (const label of ["Career Memory", "Organization", "Interviews", "Recruiter Sharing"]) {
+  await expect(sidebar.getByRole("link", { name: "Interview Coach" })).toBeVisible();
+  for (const label of ["Career Memory", "Organization", "Recruiter Sharing"]) {
     await expect(sidebar.getByRole("link", { name: label })).toHaveCount(0);
   }
 
-  for (const route of ["memory", "organization", "interviews", "sharing"]) {
+  for (const route of ["memory", "organization", "sharing"]) {
     await page.goto(`/dashboard/${route}`, { waitUntil: "domcontentloaded" });
     await expect(page).toHaveURL(route === "memory" ? /\/dashboard\/career$/ : /\/dashboard$/, { timeout: 30_000 });
   }

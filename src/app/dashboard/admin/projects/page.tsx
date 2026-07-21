@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { buttonStyles } from "@/components/ui/button";
 import { ProjectUploadPanel } from "@/components/admin/project-upload-panel";
 import { ConfirmSubmitButton } from "@/components/admin/confirm-submit-button";
 import { getCurrentAdmin } from "@/lib/admin";
@@ -63,15 +64,15 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
     return (
       <div className="mx-auto max-w-3xl">
         <h1 className="text-2xl font-semibold tracking-tight">Admin projects</h1>
-        <div className="mt-6 rounded-2xl border border-amber-400/25 bg-amber-400/[0.07] p-6">
-          <p className="text-sm text-amber-200">Admin access required.</p>
-          <p className="mt-2 text-sm text-foreground/55">
+        <div className="mt-6 rounded-2xl border border-warning/25 bg-warning/[0.07] p-6">
+          <p className="text-sm text-warning-light">Admin access required.</p>
+          <p className="mt-2 text-sm text-muted">
             Add your Clerk user id to <code>TALENTLAUNCH_ADMIN_USER_IDS</code>, your email to{" "}
             <code>TALENTLAUNCH_ADMIN_EMAILS</code>, or set <code>app_users.is_admin</code> to true.
           </p>
           <Link
             href="/dashboard"
-            className="mt-4 inline-block rounded-full border border-white/15 px-4 py-2 text-sm text-foreground/70 hover:bg-white/5"
+            className="mt-4 inline-block rounded-full border border-ui-strong px-4 py-2 text-sm text-muted hover:bg-surface-hover"
           >
             Back to dashboard
           </Link>
@@ -109,11 +110,11 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Project library</h1>
-          <p className="mt-1 max-w-2xl text-sm text-foreground/55">
+          <p className="mt-1 max-w-2xl text-sm text-muted">
             Upload portfolio projects once, filter the central library, assign private projects, and track GitHub pushes.
           </p>
         </div>
-        <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-foreground/45">
+        <span className="rounded-full border border-ui bg-surface-raised px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-subtle">
           Central admin dashboard
         </span>
       </div>
@@ -122,8 +123,8 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
         <p
           className={`mt-5 rounded-lg border px-4 py-2.5 text-sm ${
             isError
-              ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
-              : "border-emerald-400/25 bg-emerald-400/[0.07] text-emerald-300"
+              ? "border-danger/30 bg-danger/10 text-danger-light"
+              : "border-success/25 bg-success/[0.07] text-success-light"
           }`}
         >
           {message}
@@ -147,7 +148,7 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
         <Metric label="Total pushes" value={dashboard.summary.totalPushes} />
       </div>
 
-      <form className="mt-6 grid gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-4 lg:grid-cols-4 xl:grid-cols-[1.4fr_repeat(7,minmax(0,1fr))_auto]">
+      <form className="mt-6 grid gap-3 rounded-2xl border border-ui bg-surface p-4 lg:grid-cols-4 xl:grid-cols-[1.4fr_repeat(7,minmax(0,1fr))_auto]">
         <input type="hidden" name="page" value="1" />
         <input name="q" defaultValue={params.q ?? ""} placeholder="Search title, repo, skill, creator" className="field" />
         <select name="category" defaultValue={params.category ?? "all"} className="field">
@@ -197,7 +198,7 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
           <option value="20">20 / page</option>
           <option value="50">50 / page</option>
         </select>
-        <button className="rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90">
+        <button className={buttonStyles({ variant: "primary" })}>
           Filter
         </button>
       </form>
@@ -208,7 +209,7 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
         <section>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-semibold">Central project library</h2>
-            <span className="text-xs text-foreground/40">
+            <span className="text-xs text-subtle">
               {dashboard.pagination.totalItems} matching of {dashboard.summary.totalProjects} project
               {dashboard.summary.totalProjects === 1 ? "" : "s"}
             </span>
@@ -216,12 +217,12 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
 
           <div className="mt-4 space-y-4">
             {dashboard.templates.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-white/12 p-6 text-sm text-foreground/50">
+              <div className="rounded-2xl border border-dashed border-ui p-6 text-sm text-subtle">
                 No projects match these filters. Upload a ZIP or folder to seed the library.
               </div>
             ) : (
               dashboard.templates.map((template) => (
-                <article key={template.id} className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
+                <article key={template.id} className="rounded-2xl border border-ui bg-surface p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -231,8 +232,8 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                         <Badge>{template.requires_unlock ? "Unlock required" : "No unlock"}</Badge>
                         <Badge>{template.is_active ? "Published" : "Draft"}</Badge>
                       </div>
-                      <p className="mt-1 text-sm text-foreground/55">{template.description}</p>
-                      <p className="mt-2 text-xs text-foreground/35">
+                      <p className="mt-1 text-sm text-muted">{template.description}</p>
+                      <p className="mt-2 text-xs text-subtle">
                         Repo: <code>{template.name}</code> | Creator:{" "}
                         {template.owner_email ?? template.owner_name ?? template.owner_user_id}
                       </p>
@@ -243,14 +244,14 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                         <input type="hidden" name="isActive" value={String(!template.is_active)} />
                         <ConfirmSubmitButton
                           message={`${template.is_active ? "Move" : "Publish"} ${template.title}?`}
-                          className="rounded-full border border-white/10 px-3 py-1 text-xs text-foreground/60 hover:bg-white/5"
+                          className="rounded-full border border-ui px-3 py-1 text-xs text-muted hover:bg-surface-hover"
                         >
                           {template.is_active ? "Move to draft" : "Publish"}
                         </ConfirmSubmitButton>
                       </form>
                       <form action={duplicateProjectAction}>
                         <input type="hidden" name="templateId" value={template.id} />
-                        <button className="rounded-full border border-white/10 px-3 py-1 text-xs text-foreground/60 hover:bg-white/5">
+                        <button className="rounded-full border border-ui px-3 py-1 text-xs text-muted hover:bg-surface-hover">
                           Duplicate
                         </button>
                       </form>
@@ -258,7 +259,7 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                         <input type="hidden" name="templateId" value={template.id} />
                         <ConfirmSubmitButton
                           message={`Delete ${template.title}? This removes it from the admin library.`}
-                          className="rounded-full border border-rose-400/25 px-3 py-1 text-xs text-rose-300 hover:bg-rose-500/10"
+                          className="rounded-full border border-danger/25 px-3 py-1 text-xs text-danger-light hover:bg-danger/10"
                         >
                           Delete
                         </ConfirmSubmitButton>
@@ -268,7 +269,7 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
 
                   <div className="mt-3 flex flex-wrap gap-1.5">
                     {template.skills.map((skill) => (
-                      <span key={skill} className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] text-foreground/60">
+                      <span key={skill} className="rounded-full border border-ui bg-surface-raised px-2 py-0.5 text-[11px] text-muted">
                         {skill}
                       </span>
                     ))}
@@ -289,8 +290,8 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                   </div>
 
                   {template.stats.recentRepos.length > 0 && (
-                    <div className="mt-4 rounded-xl border border-white/10 bg-black/15 p-3">
-                      <p className="text-xs font-medium text-foreground/60">Recent GitHub pushes</p>
+                    <div className="mt-4 rounded-xl border border-ui bg-black/15 p-3">
+                      <p className="text-xs font-medium text-muted">Recent GitHub pushes</p>
                       <div className="mt-2 space-y-1.5">
                         {template.stats.recentRepos.map((repo) => (
                           <a
@@ -307,7 +308,7 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                     </div>
                   )}
 
-                  <form action={assignProjectAction} className="mt-4 grid gap-3 rounded-xl border border-white/10 bg-black/15 p-3 sm:grid-cols-[1fr_1fr_auto]">
+                  <form action={assignProjectAction} className="mt-4 grid gap-3 rounded-xl border border-ui bg-black/15 p-3 sm:grid-cols-[1fr_1fr_auto]">
                     <input type="hidden" name="templateId" value={template.id} />
                     <select name="userId" className="field">
                       <option value="">Select signed-in user</option>
@@ -318,28 +319,28 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                       ))}
                     </select>
                     <input name="target" placeholder="or paste user id/email" className="field" />
-                    <button className="rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90">
+                    <button className={buttonStyles({ variant: "primary" })}>
                       Assign
                     </button>
                     <input name="note" placeholder="Optional note for internal context" className="field sm:col-span-3" />
                   </form>
 
                   {template.assignments.length > 0 && (
-                    <div className="mt-4 overflow-hidden rounded-xl border border-white/10">
+                    <div className="mt-4 overflow-hidden rounded-xl border border-ui">
                       {template.assignments.map((assignment) => (
                         <div
                           key={assignment.id}
-                          className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-3 py-2 last:border-b-0"
+                          className="flex flex-wrap items-center justify-between gap-3 border-b border-ui px-3 py-2 last:border-b-0"
                         >
                           <div>
                             <p className="text-sm">
                               {assignment.user_email ?? assignment.user_name ?? assignment.user_id}
                             </p>
-                            {assignment.note && <p className="mt-0.5 text-xs text-foreground/45">{assignment.note}</p>}
+                            {assignment.note && <p className="mt-0.5 text-xs text-subtle">{assignment.note}</p>}
                           </div>
                           <form action={unassignProjectAction}>
                             <input type="hidden" name="assignmentId" value={assignment.id} />
-                            <button className="rounded-full border border-white/10 px-3 py-1 text-xs text-foreground/55 hover:bg-white/5">
+                            <button className="rounded-full border border-ui px-3 py-1 text-xs text-muted hover:bg-surface-hover">
                               Remove
                             </button>
                           </form>
@@ -348,8 +349,8 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                     </div>
                   )}
 
-                  <details className="mt-4 rounded-xl border border-white/10 bg-black/15 p-3">
-                    <summary className="cursor-pointer text-xs font-medium text-foreground/60">Edit project</summary>
+                  <details className="mt-4 rounded-xl border border-ui bg-black/15 p-3">
+                    <summary className="cursor-pointer text-xs font-medium text-muted">Edit project</summary>
                     <form action={updateProjectAction} className="mt-4 space-y-3">
                       <input type="hidden" name="templateId" value={template.id} />
                       <div className="grid gap-3 sm:grid-cols-2">
@@ -378,7 +379,7 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                         </Field>
                       </div>
                       <input type="hidden" name="requiresUnlock" value="off" />
-                      <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/15 px-3 py-2 text-xs text-foreground/60">
+                      <label className="flex items-center gap-2 rounded-xl border border-ui bg-black/15 px-3 py-2 text-xs text-muted">
                         <input name="requiresUnlock" type="checkbox" defaultChecked={template.requires_unlock} className="h-4 w-4 accent-brand" />
                         Require project unlock before GitHub push
                       </label>
@@ -419,8 +420,8 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
                     </form>
                   </details>
 
-                  <details className="mt-3 rounded-xl border border-white/10 bg-black/15 p-3">
-                    <summary className="cursor-pointer text-xs font-medium text-foreground/60">
+                  <details className="mt-3 rounded-xl border border-ui bg-black/15 p-3">
+                    <summary className="cursor-pointer text-xs font-medium text-muted">
                       Preview / export project JSON
                     </summary>
                     <textarea
@@ -436,18 +437,18 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
           </div>
 
           {dashboard.pagination.totalPages > 1 && (
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
-              <p className="text-xs text-foreground/45">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ui bg-surface p-3">
+              <p className="text-xs text-subtle">
                 Page {dashboard.pagination.page} of {dashboard.pagination.totalPages}
               </p>
               <div className="flex gap-2">
                 {dashboard.pagination.page > 1 && (
-                  <Link href={pageHref(dashboard.pagination.page - 1)} className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-foreground/60 hover:bg-white/5">
+                  <Link href={pageHref(dashboard.pagination.page - 1)} className="rounded-full border border-ui px-3 py-1.5 text-xs text-muted hover:bg-surface-hover">
                     Previous
                   </Link>
                 )}
                 {dashboard.pagination.page < dashboard.pagination.totalPages && (
-                  <Link href={pageHref(dashboard.pagination.page + 1)} className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-foreground/60 hover:bg-white/5">
+                  <Link href={pageHref(dashboard.pagination.page + 1)} className="rounded-full border border-ui px-3 py-1.5 text-xs text-muted hover:bg-surface-hover">
                     Next
                   </Link>
                 )}
@@ -462,25 +463,25 @@ export default async function AdminProjectsPage({ searchParams }: PageProps) {
 
 function Metric({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
+    <div className="rounded-xl border border-ui bg-surface p-4">
       <p className="text-2xl font-semibold">{value}</p>
-      <p className="mt-1 text-xs text-foreground/45">{label}</p>
+      <p className="mt-1 text-xs text-subtle">{label}</p>
     </div>
   );
 }
 
 function MiniStat({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2">
+    <div className="rounded-lg border border-ui bg-surface-raised px-3 py-2">
       <p className="text-sm font-semibold">{value}</p>
-      <p className="text-[11px] text-foreground/40">{label}</p>
+      <p className="text-[11px] text-subtle">{label}</p>
     </div>
   );
 }
 
 function Badge({ children }: { children: React.ReactNode }) {
   return (
-    <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-foreground/55">
+    <span className="rounded-full border border-ui bg-surface-raised px-2.5 py-1 text-[11px] text-muted">
       {children}
     </span>
   );
@@ -489,7 +490,7 @@ function Badge({ children }: { children: React.ReactNode }) {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-xs font-medium text-foreground/55">{label}</span>
+      <span className="mb-1.5 block text-xs font-medium text-muted">{label}</span>
       {children}
     </label>
   );

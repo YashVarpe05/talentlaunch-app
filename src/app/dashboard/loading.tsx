@@ -13,14 +13,14 @@ export default function DashboardLoading() {
           <Skeleton className="h-8 w-24" />
         </div>
 
-        <div className="mt-8 overflow-hidden border-y border-ui bg-surface/35 xl:grid xl:grid-cols-[minmax(340px,0.82fr)_minmax(0,1.18fr)]">
-          <div className="p-5 sm:p-6 lg:p-7">
+        <div className="mt-8 overflow-hidden rounded-lg border border-ui bg-surface/35 shadow-card xl:grid xl:grid-cols-[minmax(340px,0.82fr)_minmax(0,1.18fr)]">
+          <div className="bg-surface/55 p-5 sm:p-6 lg:p-7">
             <div className="flex items-center justify-between gap-4">
               <Skeleton className="h-4 w-28" />
               <Skeleton className="h-8 w-20" />
             </div>
             <div className="mt-5 flex items-center gap-5">
-              <Skeleton className="h-20 w-20 rounded-full" />
+              <Skeleton className="h-24 w-24 rounded-full" />
               <div className="min-w-0 flex-1">
                 <Skeleton className="h-5 w-40" />
                 <Skeleton className="mt-2 h-4 w-48" />
@@ -59,7 +59,7 @@ export default function DashboardLoading() {
           </div>
           <div className="grid gap-px bg-ui md:grid-cols-2 xl:grid-cols-4" data-testid="dashboard-loading-evidence-ledger">
             {[0, 1, 2, 3].map((item) => (
-              <div key={item} className="min-h-28 bg-surface/85 p-4 sm:p-5">
+              <div key={item} className="min-h-32 bg-surface/85 p-4 sm:p-5">
                 <div className="flex items-start gap-3">
                   <Skeleton className="h-9 w-9" />
                   <div className="min-w-0 flex-1">

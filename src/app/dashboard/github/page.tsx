@@ -1,13 +1,17 @@
 import Link from "next/link";
+import { ArrowRight, GitBranch, Target } from "lucide-react";
 import { ensureAppUser } from "@/lib/users";
 import { listGithubProjectTemplates } from "@/lib/admin-projects";
 import { listProjectUnlockStatuses } from "@/lib/project-unlocks";
 import { parseCategory } from "@/lib/ai";
 import { GithubFlow, type TemplateMeta } from "@/components/github/github-flow";
+import { buttonStyles } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Page, PageHeader } from "@/components/ui/page";
 
 export const metadata = {
-  title: "GitHub Auto-Setup",
-  description: "Connect GitHub, audit your profile, and push recruiter-ready portfolio projects.",
+  title: "GitHub Evidence",
+  description: "Turn public repositories into inspectable career evidence.",
 };
 
 export default async function GitHubPage({
@@ -42,33 +46,39 @@ export default async function GitHubPage({
   }));
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <div className="flex items-center gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">GitHub auto-setup</h1>
-        <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-foreground/40">
-          Audit free
-        </span>
-      </div>
-      <p className="mt-1 text-sm text-foreground/55">
-        Connect and generate your GitHub report for free. Payment starts only when you choose a
-        project to push to your GitHub.
-      </p>
+    <Page className="space-y-8 pb-8">
+      <PageHeader
+        eyebrow="Career evidence"
+        title="GitHub evidence"
+        description="Turn public repositories into inspectable proof of your skills. The audit is free; payment applies only when you choose a project that requires an unlock."
+        actions={
+          <Link href="/dashboard/career" className={buttonStyles({ variant: "secondary" })}>
+            <Target className="h-4 w-4" aria-hidden="true" />
+            Career Mission
+          </Link>
+        }
+      />
 
       {!user ? (
-        <div className="mt-8 rounded-2xl border border-brand/30 bg-brand/10 p-8 text-center">
-          <p className="text-sm text-foreground/80">Sign in to connect GitHub and unlock projects.</p>
+        <Card as="section" className="flex min-h-64 flex-col items-center justify-center p-6 text-center sm:p-10">
+          <span className="flex h-11 w-11 items-center justify-center rounded-lg border border-ui bg-surface-raised text-brand-light" aria-hidden="true">
+            <GitBranch className="h-5 w-5" />
+          </span>
+          <h2 className="mt-4 text-lg font-semibold text-foreground">Sign in to review your GitHub evidence</h2>
+          <p className="mt-2 max-w-lg text-sm leading-6 text-muted">
+            Connect your public repositories, review the evidence recruiters can inspect, and choose what to improve next.
+          </p>
           <Link
             href="/sign-in"
-            className="mt-4 inline-block rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90"
+            className={buttonStyles({ variant: "primary", size: "lg", className: "mt-5" })}
           >
-            Sign in
+            Sign in to continue
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
-        </div>
+        </Card>
       ) : (
-        <div className="mt-8">
-          <GithubFlow templates={templateMeta} initialError={error} initialTrack={parseCategory(track)} />
-        </div>
+        <GithubFlow templates={templateMeta} initialError={error} initialTrack={parseCategory(track)} />
       )}
-    </div>
+    </Page>
   );
 }

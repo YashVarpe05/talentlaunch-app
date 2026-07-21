@@ -147,6 +147,8 @@ function planStatus(recommendation: IntelligenceRecommendation, evidence: Resume
   if (evidence.some((claim) => claim.status === "conflict")) return "conflict";
   if (recommendation.difficulty === "new_work") return "needs_external_evidence";
   if (recommendation.difficulty === "evidence_gathering" && evidence.some((claim) => claim.status === "needs_evidence")) return "needs_external_evidence";
+  if (recommendation.factorIds.some((factor) => factor.startsWith("github_project_evidence:"))
+    && evidence.some((claim) => claim.status === "supported" || claim.status === "verified")) return "ready";
   const asksForFact = /achiev|evidence|impact|metric|quantif|result|scale|scope|outcome|beneficiar|adoption|improv/i.test(
     `${recommendation.title} ${recommendation.action} ${recommendation.truthConstraints.join(" ")}`,
   );

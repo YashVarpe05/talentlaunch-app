@@ -4,6 +4,10 @@ import { getAuthUserId } from "@/lib/server-auth";
 import { ensureProfileRepo, isGithubConfigured, isGithubDevModeAllowed, listRepos, pushFiles } from "@/lib/github";
 import { getIntegration } from "@/lib/github-store";
 import { AiBusyError, generateProfileReadme } from "@/lib/ai";
+import {
+  buildGithubProfileReadmePackage,
+  GITHUB_PROFILE_README_MAX_MARKDOWN_CHARS,
+} from "@/lib/github-profile-readme";
 import { ensureAppUser } from "@/lib/users";
 import { enforceDailyLimit } from "@/lib/usage";
 import { MAX_TEXT_CHARS } from "@/lib/limits";
@@ -11,8 +15,31 @@ import { withAiRequestContext } from "@/lib/llm";
 
 export const runtime = "nodejs";
 
-// POST { action: "generate" }        → { markdown }
-// POST { action: "push", markdown }  → { repoUrl, commitSha }
+type ProfileReadmeRepo = {
+  name: string;
+  description: string | null;
+  language: string | null;
+  fork: boolean;
+};
+
+const DEV_PROFILE_REPOS: ProfileReadmeRepo[] = [
+  { name: "resume-workbench", description: "Resume analysis workspace", language: "TypeScript", fork: false },
+  { name: "application-tracker", description: "Job application tracker", language: "JavaScript", fork: false },
+];
+
+async function loadProfileReadmeSource(token: string, devMode: boolean) {
+  const repos: ProfileReadmeRepo[] = devMode ? DEV_PROFILE_REPOS : await listRepos(token);
+  const publicRepos = repos.filter((repo) => !repo.fork);
+  const languages = [...new Set(publicRepos.map((repo) => repo.language).filter(Boolean) as string[])]
+    .sort((left, right) => left.localeCompare(right, "en-US"));
+  return {
+    repos: publicRepos.map(({ name, description, language }) => ({ name, description, language })),
+    languages,
+  };
+}
+
+// POST { action: "generate" }        → { markdown, profilePackage }
+// POST { action: "push", markdown }  → { repoUrl, commitSha, pushedFiles }
 // Generates/pushes the special USERNAME/USERNAME profile README from the
 // user's REAL repos. Free connected feature; generation is rate-limited.
 async function POSTHandler(req: Request) {
@@ -37,31 +64,34 @@ async function POSTHandler(req: Request) {
     const limited = await enforceDailyLimit(userId, user?.current_plan ?? "free", "github_readme");
     if (limited) return limited;
     try {
-      const repos = devMode
-        ? [
-            { name: "resume-workbench", description: "Resume analysis workspace", language: "TypeScript", fork: false },
-            { name: "application-tracker", description: "Job application tracker", language: "JavaScript", fork: false },
-          ]
-        : (await listRepos(integration.token)).filter((repo) => !repo.fork);
-      const languages = [...new Set(repos.map((r) => r.language).filter(Boolean) as string[])];
-      const markdown = await withAiRequestContext(userId, () =>
+      const source = await loadProfileReadmeSource(integration.token, devMode);
+      const narrative = await withAiRequestContext(userId, () =>
         generateProfileReadme({
           username: integration.username,
-          repos: repos.map((r) => ({ name: r.name, description: r.description, language: r.language })),
-          languages,
+          repos: source.repos,
+          languages: source.languages,
         }),
       );
-      if (!markdown) {
+      if (!narrative) {
         return NextResponse.json(
           { error: "No AI provider is configured for profile README generation." },
           { status: 503 },
         );
       }
-      return NextResponse.json({ markdown, username: integration.username });
+      const profilePackage = buildGithubProfileReadmePackage({
+        username: integration.username,
+        skills: source.languages,
+        markdownBody: narrative,
+      });
+      return NextResponse.json({
+        markdown: profilePackage.files[0].content,
+        username: integration.username,
+        profilePackage,
+      });
     } catch (error) {
       if (error instanceof AiBusyError) return NextResponse.json({ error: error.message }, { status: 503 });
       apiLogError(req, "github.profile_readme_generate_failed", error);
-      return NextResponse.json({ error: "Couldn't read your repos — try again shortly." }, { status: 502 });
+      return NextResponse.json({ error: "Couldn't prepare your profile README package — try again shortly." }, { status: 502 });
     }
   }
 
@@ -71,27 +101,45 @@ async function POSTHandler(req: Request) {
   }
   const markdown = body.markdown;
   if (!markdown.trim()) return NextResponse.json({ error: "Nothing to push." }, { status: 400 });
-  if (markdown.length > MAX_TEXT_CHARS) return NextResponse.json({ error: "README too large." }, { status: 413 });
-
-  if (!configured) {
-    if (!devMode) {
-      return NextResponse.json({ error: "GitHub OAuth is not configured." }, { status: 503 });
-    }
-    await new Promise((r) => setTimeout(r, 900));
-    return NextResponse.json({ mock: true, repoUrl: `https://github.com/${integration.username}` });
+  if (markdown.length > GITHUB_PROFILE_README_MAX_MARKDOWN_CHARS) {
+    return NextResponse.json({ error: "README too large." }, { status: 413 });
   }
 
   try {
+    const source = await loadProfileReadmeSource(integration.token, devMode);
+    const reviewedPackage = buildGithubProfileReadmePackage({
+      username: integration.username,
+      skills: source.languages,
+      markdownBody: markdown,
+    });
+    reviewedPackage.files[0].content = markdown;
+
+    if (!configured) {
+      if (!devMode) {
+        return NextResponse.json({ error: "GitHub OAuth is not configured." }, { status: 503 });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      return NextResponse.json({
+        mock: true,
+        repoUrl: `https://github.com/${integration.username}`,
+        pushedFiles: reviewedPackage.files.map((file) => file.path),
+      });
+    }
+
     const repo = await ensureProfileRepo(integration.token, integration.username);
     const { commitSha } = await pushFiles(
       integration.token,
       repo.owner.login,
       repo.name,
       repo.default_branch || "main",
-      [{ path: "README.md", content: markdown }],
+      reviewedPackage.files,
       "Update profile README",
     );
-    return NextResponse.json({ repoUrl: repo.html_url, commitSha });
+    return NextResponse.json({
+      repoUrl: repo.html_url,
+      commitSha,
+      pushedFiles: reviewedPackage.files.map((file) => file.path),
+    });
   } catch (e) {
     apiLogError(req, "github.profile_readme_push_failed", e);
     return NextResponse.json({ error: "GitHub push failed — please try again." }, { status: 502 });

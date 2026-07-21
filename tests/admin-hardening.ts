@@ -49,12 +49,15 @@ const razorpay = source("src/lib/razorpay.ts");
 const adminAuth = source("src/lib/admin.ts");
 const dashboardLayout = source("src/app/dashboard/layout.tsx");
 const interviewPage = source("src/app/dashboard/interviews/page.tsx");
+const interviewAccess = source("src/lib/interview-access.ts");
 const sharingPage = source("src/app/dashboard/sharing/page.tsx");
-const interviewRoutes = [
+const candidateInterviewRoutes = [
   source("src/app/api/v1/interviews/route.ts"),
   source("src/app/api/v1/interviews/[sessionId]/route.ts"),
   source("src/app/api/v1/interviews/[sessionId]/answer/route.ts"),
   source("src/app/api/v1/interviews/[sessionId]/finish/route.ts"),
+];
+const legacyInterviewRoutes = [
   source("src/app/api/resume/interview/start/route.ts"),
   source("src/app/api/resume/interview/answer/route.ts"),
   source("src/app/api/resume/interview/finish/route.ts"),
@@ -115,10 +118,13 @@ check("integration clear mutation exists", adminConfig.includes("clearIntegratio
 check("integration clear is audited", adminConfig.includes("integration_config.cleared"));
 check("Razorpay client cache includes key secret", razorpay.includes("keySecret: string") && razorpay.includes("client.keySecret !== config.keySecret"));
 check("development never grants implicit admin access", !adminAuth.includes('process.env.NODE_ENV !== "production" ? user : null'));
-check("retired preview navigation is absent", !dashboardLayout.includes('href: "/dashboard/interviews"') && !dashboardLayout.includes('href: "/dashboard/sharing"') && !dashboardLayout.includes('href: "/dashboard/memory"') && !dashboardLayout.includes('href: "/dashboard/organization"'));
-check("retired interview page redirects", interviewPage.includes('redirect("/dashboard")'));
+check("retired preview navigation is absent", !dashboardLayout.includes('href: "/dashboard/sharing"') && !dashboardLayout.includes('href: "/dashboard/memory"') && !dashboardLayout.includes('href: "/dashboard/organization"'));
+check("Interview Coach is promoted in candidate navigation", dashboardLayout.includes('href: "/dashboard/interviews"'));
+check("candidate Interview Coach uses the paid entitlement", interviewPage.includes('appUserAllowsConfiguredFeature(user, "interview_prep")') && interviewPage.includes("<InterviewWorkspace"));
 check("retired recruiter sharing page redirects", sharingPage.includes('redirect("/dashboard")'));
-for (const route of interviewRoutes) check("every interview API requires admin", route.includes("requireAdminApi"));
+check("shared interview access preserves admin QA and paid entitlement", interviewAccess.includes("requireAdminApi") && interviewAccess.includes('requireFeature("interview_prep"'));
+for (const route of candidateInterviewRoutes) check("candidate interview API uses shared entitlement", route.includes("requireInterviewApiAccess"));
+for (const route of legacyInterviewRoutes) check("legacy interview API remains admin-only", route.includes("requireAdminApi"));
 check("candidate sharing API requires admin", sharingRoute.includes("requireAdminApi"));
 check("server auth test bypass is localhost-only", serverAuth.includes("allowPlaywrightAuthBypass") && serverAuth.includes('headers()') && serverAuth.includes('"localhost"'));
 check("legacy account schema preserves Clerk authentication", serverAuth.includes("if (isMissingSchemaError(error)) return userId"));

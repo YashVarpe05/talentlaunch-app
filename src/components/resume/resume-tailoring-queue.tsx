@@ -62,7 +62,7 @@ export function ResumeTailoringQueue({
               {recommendation.evidenceTarget?.quote && <p className="mt-2 line-clamp-2 border-l border-ui pl-2 text-[10px] leading-4 text-subtle">{recommendation.evidenceTarget.quote}</p>}
               {item?.question && <p className="mt-2 rounded-md border border-warning/20 bg-warning/5 px-2 py-1.5 text-[10px] leading-4 text-warning-light">{item.question}</p>}
               <details className="mt-2 text-[10px] text-muted">
-                <summary className="cursor-pointer font-medium text-foreground/60">Why this matters</summary>
+                <summary className="cursor-pointer font-medium text-muted">Why this matters</summary>
                 <p className="mt-1 leading-4">{recommendation.expectedUserValue}</p>
                 <p className="mt-1 leading-4">Estimated role-fit impact can overlap with other changes. Re-run the selected JD after every accepted edit.</p>
               </details>

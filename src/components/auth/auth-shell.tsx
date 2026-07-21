@@ -68,10 +68,11 @@ export function AuthShell({ mode, children }: { mode: keyof typeof COPY; childre
   const copy = COPY[mode];
 
   return (
-    <main id="main-content" className="min-h-dvh bg-background" data-testid="auth-shell" data-mode={mode}>
-      <div className="mx-auto grid min-h-dvh w-full max-w-[1600px] lg:grid-cols-[minmax(0,1.05fr)_minmax(430px,0.95fr)]">
+    <main id="main-content" className="relative min-h-dvh bg-background" data-testid="auth-shell" data-mode={mode}>
+      <div className="app-aurora" aria-hidden="true" />
+      <div className="relative z-10 mx-auto grid min-h-dvh w-full max-w-[1600px] lg:grid-cols-[minmax(0,1.05fr)_minmax(430px,0.95fr)]">
         <section
-          className="hidden min-h-dvh flex-col justify-between border-r border-ui bg-surface px-10 py-8 lg:flex xl:px-16 xl:py-10"
+          className="hidden min-h-dvh flex-col justify-between border-r border-ui bg-surface/70 px-10 py-8 backdrop-blur-sm lg:flex xl:px-16 xl:py-10"
           aria-labelledby="auth-context-heading"
           data-testid="auth-brand-panel"
         >
@@ -82,7 +83,7 @@ export function AuthShell({ mode, children }: { mode: keyof typeof COPY; childre
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               {copy.label}
             </p>
-            <h2 id="auth-context-heading" className="mt-5 max-w-[17ch] font-brand text-4xl font-semibold leading-tight text-balance text-foreground xl:text-5xl">
+            <h2 id="auth-context-heading" className="text-gradient-brand mt-5 max-w-[17ch] font-brand text-4xl font-semibold leading-tight text-balance xl:text-5xl">
               {copy.heading}
             </h2>
             <p className="mt-5 max-w-xl text-base leading-7 text-muted text-pretty">

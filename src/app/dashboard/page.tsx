@@ -110,20 +110,22 @@ export default async function DashboardOverview() {
   return (
     <Page className="pb-16">
       <PageHeader
+        eyebrow="Career operating system"
         title="Career overview"
         description={firstName
           ? `${firstName}, keep one career mission in focus and move the evidence that matters now.`
           : "Keep one career mission in focus and move the evidence that matters now."}
         actions={
-          <span className="inline-flex min-h-9 items-center gap-2 rounded-md border border-ui bg-surface px-3 text-xs" aria-label={`Current plan: ${planName}`}>
-            <span className="text-muted">Plan</span>
+          <span className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-ui bg-surface-raised px-3 text-xs shadow-[inset_0_1px_0_rgb(255_255_255/0.035)]" aria-label={`Current plan: ${planName}`}>
+            <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
+            <span className="text-muted">Current plan</span>
             <span className="font-medium text-brand-light">{planName}</span>
           </span>
         }
       />
 
       <section
-        className="mt-8 overflow-hidden border-y border-ui bg-surface/35 xl:grid xl:grid-cols-[minmax(340px,0.82fr)_minmax(0,1.18fr)]"
+        className="mt-8 overflow-hidden rounded-lg border border-ui bg-surface/35 shadow-card xl:grid xl:grid-cols-[minmax(340px,0.82fr)_minmax(0,1.18fr)]"
         aria-label="Career Mission and next action"
         data-testid="dashboard-mission-center"
       >
@@ -148,7 +150,7 @@ export default async function DashboardOverview() {
           <div>
             <h2 id="evidence-title" className="text-xl font-semibold text-balance">Career evidence</h2>
             <p className="mt-1 max-w-2xl text-sm leading-6 text-muted text-pretty">
-              Resume, LinkedIn, and GitHub support your profile. Applications add the role context that turns evidence into action.
+              Resume, LinkedIn, and GitHub build one connected profile. Applications add the role context.
             </p>
           </div>
           <span className="inline-flex min-h-8 w-fit items-center gap-2 rounded-md border border-ui bg-surface px-2.5 text-xs text-muted">
@@ -247,7 +249,7 @@ function MissionSummary({ activeSources, coverage, sourceProgressLabel, stronges
         : "Foundation not started";
 
   return (
-    <section className="p-5 sm:p-6 lg:p-7" aria-labelledby="career-mission-title" data-testid="dashboard-career-health">
+    <section className="bg-surface/55 p-5 sm:p-6 lg:p-7" aria-labelledby="career-mission-title" data-testid="dashboard-career-health">
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-2">
           <Target className="h-4 w-4 text-brand-light" aria-hidden="true" />
@@ -258,23 +260,23 @@ function MissionSummary({ activeSources, coverage, sourceProgressLabel, stronges
         </Link>
       </div>
 
-      <div className="mt-5 flex items-center gap-5">
+      <div className="mt-6 flex items-center gap-5">
         <CoverageDial value={coverage} />
         <div className="min-w-0">
-          <p className="text-lg font-semibold text-balance">{status}</p>
+          <p className="text-xl font-semibold leading-7 text-balance">{status}</p>
           <p className="mt-1 text-sm leading-6 text-muted">{sourceProgressLabel}</p>
-          <p className="mt-2 text-xs leading-5 text-subtle">Open the mission for your full readiness score, roadmap, and evidence gaps.</p>
+          <p className="mt-2 max-w-sm text-xs leading-5 text-subtle">Your mission combines readiness, evidence gaps, and the next useful milestone.</p>
         </div>
       </div>
 
-      <dl className="mt-6 grid grid-cols-2 gap-5">
-        <div>
+      <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-md bg-ui">
+        <div className="bg-surface px-3 py-3">
           <dt className="text-[11px] text-subtle">Strongest signal</dt>
           <dd className="mt-1 text-sm font-medium text-foreground">
             {strongestSignal ? `${strongestSignal.label} - ${strongestSignal.score}/100` : "No score yet"}
           </dd>
         </div>
-        <div>
+        <div className="bg-surface px-3 py-3">
           <dt className="text-[11px] text-subtle">Current focus</dt>
           <dd className="mt-1 text-sm font-medium text-foreground">{getPriorityArea(primaryPriority)}</dd>
         </div>
@@ -286,13 +288,16 @@ function MissionSummary({ activeSources, coverage, sourceProgressLabel, stronges
 function CoverageDial({ value }: { value: number }) {
   return (
     <span
-      className="relative grid h-20 w-20 shrink-0 place-items-center rounded-full"
+      className="relative grid h-24 w-24 shrink-0 place-items-center rounded-full shadow-[0_0_0_1px_rgb(255_255_255/0.04)]"
       style={{ background: `conic-gradient(var(--brand) ${value}%, var(--surface-raised) 0)` }}
       role="img"
       aria-label={`Evidence coverage ${value}%`}
     >
-      <span className="absolute inset-[5px] rounded-full bg-surface" aria-hidden="true" />
-      <span className="relative text-lg font-semibold tabular-nums text-foreground">{value}%</span>
+      <span className="absolute inset-1.5 rounded-full bg-surface" aria-hidden="true" />
+      <span className="relative flex flex-col items-center">
+        <span className="text-xl font-semibold tabular-nums text-foreground">{value}%</span>
+        <span className="mt-0.5 text-[10px] text-subtle">coverage</span>
+      </span>
     </span>
   );
 }
@@ -319,10 +324,16 @@ function NextAction({ priority, hasUnavailableSignals, currentScore }: {
 
   return (
     <section
-      className="border-t border-ui bg-surface-elevated/65 p-5 sm:p-6 lg:p-7 xl:border-l xl:border-t-0"
+      className="relative overflow-hidden border-t border-ui bg-surface-elevated/75 p-5 sm:p-6 lg:p-7 xl:border-l xl:border-t-0"
       aria-labelledby="next-action-title"
       data-testid="dashboard-next-action"
     >
+      <span className="absolute inset-y-0 left-0 w-px bg-brand/70 shadow-[0_0_12px_rgb(91_155_230/0.7)]" aria-hidden="true" />
+      {/* Soft brand wash so the primary action reads as the lit focal point. */}
+      <span
+        className="pointer-events-none absolute -left-24 -top-24 h-56 w-56 rounded-full bg-brand/10 blur-3xl"
+        aria-hidden="true"
+      />
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <span className={`inline-flex h-10 w-10 items-center justify-center rounded-md border ${tone}`}>
@@ -339,7 +350,7 @@ function NextAction({ priority, hasUnavailableSignals, currentScore }: {
       </div>
 
       <div className="mt-5 min-w-0">
-        <h2 id="next-action-title" className="text-xl font-semibold text-balance sm:text-[22px]">{title}</h2>
+        <h2 id="next-action-title" className="max-w-2xl text-2xl font-semibold leading-8 text-balance">{title}</h2>
         <p className="mt-1.5 max-w-3xl text-sm leading-6 text-muted text-pretty">{why}</p>
       </div>
 
@@ -360,7 +371,7 @@ function NextAction({ priority, hasUnavailableSignals, currentScore }: {
             <dd className="mt-1 text-sm font-semibold text-foreground">{getPriorityArea(priority)}</dd>
           </div>
         </dl>
-        <Link href={href} prefetch={!blocked} className={buttonStyles({ variant: blocked ? "secondary" : "primary", size: "lg", className: "group order-1 w-fit shrink-0 sm:order-2" })}>
+        <Link href={href} prefetch={!blocked} className={buttonStyles({ variant: blocked ? "secondary" : "primary", size: "lg", className: "group order-1 w-full shrink-0 sm:order-2 sm:w-fit" })}>
           {action}<ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
         </Link>
       </div>
@@ -392,20 +403,20 @@ function EvidenceSource({ source }: { source: DashboardEvidenceSource }) {
   return (
     <Link
       href={source.href}
-      className="group min-w-0 bg-surface/85 p-4 transition-colors duration-150 hover:bg-surface-elevated focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/45 motion-reduce:transition-none sm:p-5"
+      className="group min-w-0 bg-surface/85 p-4 transition-[background-color,box-shadow] duration-150 hover:bg-surface-elevated hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.035)] focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/45 motion-reduce:transition-none sm:p-5"
       aria-label={`${source.destination}. ${source.status}. ${source.value}.`}
     >
-      <article className="flex h-full min-h-28 flex-col">
+      <article className="flex h-full min-h-32 flex-col">
         <div className="flex items-start gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light" aria-hidden="true"><Icon className="h-4.5 w-4.5" /></span>
           <div className="min-w-0 flex-1">
             <h3 className="text-sm font-semibold">{source.title}</h3>
-            <p className="mt-1 truncate text-xs text-subtle">{source.detail}</p>
+            <p className="mt-1 line-clamp-2 text-xs leading-5 text-subtle">{source.detail}</p>
           </div>
           <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-subtle transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-brand-light motion-reduce:transition-none" aria-hidden="true" />
         </div>
-        <div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-4">
-          <span className="text-sm font-semibold tabular-nums text-foreground">{source.value}</span>
+        <div className="mt-auto flex flex-wrap items-end justify-between gap-3 pt-5">
+          <span className="text-base font-semibold tabular-nums text-foreground">{source.value}</span>
           <span className={`inline-flex min-h-7 items-center rounded-md border px-2 text-xs ${tone}`}>{source.status}</span>
         </div>
       </article>

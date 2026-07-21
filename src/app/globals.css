@@ -15,6 +15,15 @@
   --brand: #5b9be6;
   --brand-strong: #4e85bf;
   --brand-light: #bbd4f0;
+  /* Bold visual system — gradient/glow language used by primary CTAs, active
+     nav, gauges and hero surfaces. Accent pairs with the brand blue. */
+  --brand-accent: #7c6cf0;
+  --brand-gradient: linear-gradient(135deg, #5b9be6 0%, #6f86ea 50%, #7c6cf0 100%);
+  --brand-gradient-soft: linear-gradient(135deg, rgb(91 155 230 / 0.16) 0%, rgb(124 108 240 / 0.14) 100%);
+  --glow-brand: 0 8px 28px rgb(91 155 230 / 0.32), 0 2px 8px rgb(124 108 240 / 0.24);
+  --glow-brand-strong: 0 12px 40px rgb(91 155 230 / 0.45), 0 4px 14px rgb(124 108 240 / 0.32);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
   --success: #10b981;
   --success-light: #34d399;
   --warning: #eab308;
@@ -179,8 +188,127 @@ textarea,
   animation: shell-page-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* ── Ambient aurora ────────────────────────────────────────────────
+   A fixed, non-interactive wash of low-opacity radial gradients so the
+   backdrop reads as lit space instead of uniform black. Mounted once per
+   surface (app shell, marketing, auth). */
+.app-aurora {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(60rem 40rem at 12% -8%, rgb(91 155 230 / 0.13), transparent 60%),
+    radial-gradient(48rem 34rem at 92% 4%, rgb(124 108 240 / 0.11), transparent 62%),
+    radial-gradient(52rem 38rem at 50% 108%, rgb(34 211 238 / 0.055), transparent 64%);
+}
+
+/* Cards are top-lit: a soft highlight down the first 40% gives real depth
+   over the flat surface fill, with no extra markup at the call site. */
 .ui-card {
-  box-shadow: var(--shadow-card), 0 1px 0 rgb(255 255 255 / 0.025) inset;
+  position: relative;
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.042), rgb(255 255 255 / 0) 40%);
+  box-shadow: var(--shadow-card), 0 1px 0 rgb(255 255 255 / 0.05) inset;
+}
+
+/* Hero surfaces: a slowly rotating conic ring that reads as a lit edge. */
+.ui-card-featured {
+  position: relative;
+  isolation: isolate;
+  border-color: transparent;
+}
+
+.ui-card-featured::before {
+  position: absolute;
+  z-index: -1;
+  inset: -1px;
+  content: "";
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(
+    from var(--ring-angle, 0deg),
+    rgb(91 155 230 / 0.65),
+    rgb(124 108 240 / 0.55),
+    rgb(34 211 238 / 0.4),
+    rgb(91 155 230 / 0.65)
+  );
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  animation: ui-ring-spin 7s linear infinite;
+}
+
+@property --ring-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes ui-ring-spin {
+  to { --ring-angle: 360deg; }
+}
+
+/* Active sidebar item: soft brand gradient pill with an inner lit edge. */
+.ui-nav-active {
+  background-image: var(--brand-gradient-soft);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 2px 12px -6px rgb(91 155 230 / 0.5);
+}
+
+/* Progress fill: brand gradient + a slow shimmer sweep. The width animation
+   stays a compositor-only scaleX on the element itself (see feedback.tsx). */
+.ui-progress-fill {
+  position: relative;
+  overflow: hidden;
+  background-image: var(--brand-gradient);
+  box-shadow: 0 0 12px rgb(91 155 230 / 0.35);
+}
+
+.ui-progress-fill::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.28), transparent);
+  transform: translateX(-100%);
+  animation: ui-progress-shimmer 2.2s ease-in-out infinite;
+}
+
+@keyframes ui-progress-shimmer {
+  to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-progress-fill::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+/* Primary button surface: brand gradient + glow that deepens on hover. */
+.ui-button-primary {
+  background-image: var(--brand-gradient);
+  background-color: var(--brand);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 1px 2px rgb(0 0 0 / 0.28), var(--glow-brand);
+  transition: box-shadow 180ms var(--ease-out-soft), filter 180ms var(--ease-out-soft), transform 150ms var(--ease-spring);
+}
+
+.ui-button-primary:hover:not(:disabled) {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.26), 0 1px 2px rgb(0 0 0 / 0.3), var(--glow-brand-strong);
+  filter: saturate(1.08) brightness(1.04);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-button-primary {
+    transition: none;
+  }
+}
+
+/* Gradient text for hero headlines. */
+.text-gradient-brand {
+  background: linear-gradient(135deg, #eef3f9 0%, #bbd4f0 42%, #9db8ea 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .ui-skeleton {
@@ -253,6 +381,69 @@ textarea,
 @keyframes journey-score-pop {
   from { color: var(--success-light); opacity: 0.45; transform: translateY(3px) scale(0.96); }
   to { color: var(--foreground); opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ── Stagger reveal ─────────────────────────────────────────────────
+   Wrap a list/grid in .ui-stagger: children rise in one after another.
+   Static lists need no JS (nth-child delays cover the first 8); longer
+   lists can set style={{ "--stagger-i": i }} per child. */
+.ui-stagger > * {
+  animation: ui-rise 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger-i, 0) * 45ms);
+}
+
+.ui-stagger > *:nth-child(2) { animation-delay: calc((var(--stagger-i, 1)) * 45ms); }
+.ui-stagger > *:nth-child(3) { animation-delay: calc((var(--stagger-i, 2)) * 45ms); }
+.ui-stagger > *:nth-child(4) { animation-delay: calc((var(--stagger-i, 3)) * 45ms); }
+.ui-stagger > *:nth-child(5) { animation-delay: calc((var(--stagger-i, 4)) * 45ms); }
+.ui-stagger > *:nth-child(6) { animation-delay: calc((var(--stagger-i, 5)) * 45ms); }
+.ui-stagger > *:nth-child(7) { animation-delay: calc((var(--stagger-i, 6)) * 45ms); }
+.ui-stagger > *:nth-child(n + 8) { animation-delay: calc((var(--stagger-i, 7)) * 45ms); }
+
+@keyframes ui-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Generic single-section reveal (same curve as report-section-enter). */
+.ui-section-enter {
+  animation: ui-rise 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ── Interactive card elevation ─────────────────────────────────────
+   Opt-in via <Card interactive>: lifts on hover, border brightens. */
+.ui-card-interactive {
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.ui-card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-dialog), 0 1px 0 rgb(255 255 255 / 0.04) inset;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-stagger > *,
+  .ui-section-enter {
+    animation: none;
+  }
+
+  .ui-card-interactive {
+    transition: none;
+  }
+
+  .ui-card-interactive:hover {
+    transform: none;
+  }
+
+  /* Keep the lit ring, drop the rotation. */
+  .ui-card-featured::before {
+    animation: none;
+  }
+
+  .ui-glow-pulse {
+    animation: none;
+  }
 }
 
 .report-card {
@@ -1183,9 +1374,13 @@ textarea,
 }
 
 /* Live document editor — empty-bullet placeholder + serif resume look */
+/* Legacy form class used across the admin pages. Kept as a class (rather
+   than rewriting ~136 call sites) but styled to match the ui/form.tsx
+   `control` primitive exactly, so admin inputs look identical to the rest
+   of the product. */
 .field {
   width: 100%;
-  min-height: 2.25rem;
+  min-height: 2.5rem;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--control);
@@ -1193,17 +1388,33 @@ textarea,
   font-size: 0.875rem;
   color: var(--foreground);
   outline: none;
-  transition: border-color 150ms ease, background-color 150ms ease;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.02);
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
 
 .field::placeholder {
-  color: rgb(231 233 238 / 0.32);
+  color: var(--subtle);
+}
+
+.field:hover:not(:disabled):not(:focus) {
+  border-color: var(--border-strong);
+  background: var(--surface);
 }
 
 .field:focus {
   border-color: rgb(91 155 230 / 0.7);
-  background: var(--surface);
-  box-shadow: 0 0 0 2px rgb(91 155 230 / 0.18);
+  background: var(--control);
+  box-shadow: 0 0 0 2px rgb(91 155 230 / 0.2);
+}
+
+.field[aria-invalid="true"] {
+  border-color: rgb(239 68 68 / 0.6);
+  box-shadow: 0 0 0 2px rgb(239 68 68 / 0.15);
+}
+
+.field:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .field option {

@@ -9,9 +9,9 @@ const ROUTES = [
   ["/dashboard/resume", /^Applications$/],
   ["/dashboard/builder", /^(Build the first draft through a conversation\.|Resume Builder is unavailable)$/],
   ["/dashboard/career", /^(Start with your Base Resume|Career Intelligence is unavailable)$/],
-  ["/dashboard/github", /^GitHub auto-setup$/],
-  ["/dashboard/linkedin", /LinkedIn/],
-  ["/dashboard/portfolio", /^Portfolio Intelligence$/],
+  ["/dashboard/github", /^GitHub evidence$/],
+  ["/dashboard/linkedin", /^LinkedIn evidence$/],
+  ["/dashboard/portfolio", /^Portfolio evidence$/],
   ["/dashboard/applications", /^Applications$/],
   ["/dashboard/billing", /^Billing$/],
   ["/dashboard/settings", /^Settings$/],
@@ -19,6 +19,7 @@ const ROUTES = [
   ["/dashboard/admin/projects", /^Admin console$/],
   ["/dashboard/admin/users", /^Admin console$/],
   ["/dashboard/admin/ai", /^Admin console$/],
+  ["/dashboard/admin/interviews", /^Admin console$/],
   ["/dashboard/admin/integrations", /^Admin console$/],
   ["/dashboard/admin/pricing", /^Admin console$/],
   ["/dashboard/admin/payments", /^Admin console$/],
@@ -52,23 +53,26 @@ test("primary workspaces do not overflow on mobile", async ({ page, context }) =
 
   for (const route of ["/dashboard", "/dashboard/checker", "/dashboard/resume", "/dashboard/builder", "/dashboard/portfolio", "/dashboard/applications", "/dashboard/billing", "/dashboard/admin"]) {
     await gotoWithDevRetry(page, route);
+    await page.waitForLoadState("load");
     await expect(page.locator("main")).toBeVisible();
-    const overflow = await page.evaluate(() => ({
-      overflowing: document.documentElement.scrollWidth > window.innerWidth + 2,
-      width: document.documentElement.scrollWidth,
-      elements: [...document.querySelectorAll<HTMLElement>("body *")]
-        .map((element) => ({ element, rect: element.getBoundingClientRect() }))
-        .filter(({ rect }) => rect.right > window.innerWidth + 2 || rect.left < -2)
-        .slice(0, 8)
-        .map(({ element, rect }) => ({ tag: element.tagName, className: element.className, left: Math.round(rect.left), right: Math.round(rect.right) })),
-    }));
-    expect(overflow.overflowing, `${route} should not overflow horizontally: ${JSON.stringify(overflow)}`).toBe(false);
+    await expect(async () => {
+      const overflow = await page.evaluate(() => ({
+        overflowing: document.documentElement.scrollWidth > window.innerWidth + 2,
+        width: document.documentElement.scrollWidth,
+        elements: [...document.querySelectorAll<HTMLElement>("body *")]
+          .map((element) => ({ element, rect: element.getBoundingClientRect() }))
+          .filter(({ rect }) => rect.right > window.innerWidth + 2 || rect.left < -2)
+          .slice(0, 8)
+          .map(({ element, rect }) => ({ tag: element.tagName, className: element.className, left: Math.round(rect.left), right: Math.round(rect.right) })),
+      }));
+      expect(overflow.overflowing, `${route} should not overflow horizontally: ${JSON.stringify(overflow)}`).toBe(false);
+    }).toPass({ timeout: 10_000 });
   }
 });
 
 test("polished journeys remain structurally consistent across supported breakpoints", async ({ page, context }) => {
   await signInAsMockUser(context, "test_playwright_responsive_consistency");
-  const routes = ["/dashboard", "/dashboard/checker", "/dashboard/builder", "/dashboard/applications", "/dashboard/career", "/dashboard/settings"];
+  const routes = ["/dashboard", "/dashboard/checker", "/dashboard/builder", "/dashboard/portfolio", "/dashboard/applications", "/dashboard/career", "/dashboard/settings", "/dashboard/admin/interviews"];
   const breakpoints = [
     { width: 390, height: 844 },
     { width: 768, height: 1024 },

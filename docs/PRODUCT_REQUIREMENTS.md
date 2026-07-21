@@ -159,7 +159,7 @@ by user or operational evidence.
 | Admin | Internal core | Users, AI, integrations, pricing, payments, projects, guidance, audit. |
 | Career Memory | Compatibility/hidden | No primary navigation or new frontend work until a validated user job exists. |
 | Recruiter sharing | Conditional/admin-controlled | Candidate consent and admin/recruiter readiness required. |
-| Interviews workspace | Conditional/admin-controlled | Keep code, but do not promote until paid gate, persistence, and QA are ready. |
+| Interview Coach | Core paid capability | Evidence-grounded practice from a target role or owned application; paid entitlement required, with admin access retained for QA. |
 | Enterprise organization | Compatibility/hidden | No primary candidate navigation; require a separate enterprise release decision. |
 
 ## 7. End-to-end candidate journey
@@ -847,13 +847,15 @@ Production releases additionally run relevant production E2E and Promptfoo evalu
 
 ### Phase D: validate expansion
 
-Promote interview workspace, recruiter sharing, Career Memory, or enterprise organization only after:
+Promote recruiter sharing, Career Memory, or enterprise organization only after:
 
 - A validated user and buyer problem exists.
 - The module reuses canonical permissions, API, profile, Resume, AI, and audit contracts.
 - Required migrations and operational ownership are complete.
 - Independent security, privacy, accessibility, and E2E acceptance passes.
 - The feature does not distract from the core candidate funnel.
+
+Interview Coach was promoted to paid candidate navigation after explicit product approval. Its APIs reuse the existing `interview_prep` entitlement, preserve user ownership checks, and retain admin access for deterministic QA.
 
 ## 19. Risks and mitigations
 

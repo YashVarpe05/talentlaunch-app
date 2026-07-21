@@ -7,7 +7,6 @@ import { PanelLeftClose, PanelLeftOpen, Sparkles } from "lucide-react";
 import { AppShellDialogs, type ShellOverlay } from "@/components/app-shell-dialogs";
 import { DashboardTopbar, type WorkspaceOption } from "@/components/dashboard-topbar";
 import { Logo } from "@/components/logo";
-import { PoweredByDorkLab } from "@/components/powered-by-dorklab";
 import { SidebarNav, findActiveNavItem, type NavItem } from "@/components/sidebar-nav";
 import { ToastProvider, useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
@@ -131,8 +130,10 @@ function AppShellFrame({ children, items, homeHref, workspaceName, workspaceOpti
 
   return (
     <AppShellContext.Provider value={actions}>
-      <div ref={rootRef} className="flex min-h-dvh overflow-x-clip bg-background" data-theme="talentlaunch-dark" data-shell-ready="false">
-        <aside className={cn("sticky top-0 hidden h-dvh w-[72px] shrink-0 flex-col border-r border-ui bg-surface/55 px-3 py-4 transition-[width] duration-200 md:flex xl:w-64", collapsed && "xl:w-[72px]")}>
+      <div ref={rootRef} className="relative flex min-h-dvh overflow-x-clip bg-background" data-theme="talentlaunch-dark" data-shell-ready="false">
+        {/* Ambient lit backdrop — see .app-aurora in globals.css. */}
+        <div className="app-aurora" aria-hidden="true" />
+        <aside className={cn("sticky top-0 z-10 hidden h-dvh w-[72px] shrink-0 flex-col border-r border-ui bg-surface/55 px-3 py-4 backdrop-blur-xl transition-[width] duration-200 md:flex xl:w-64", collapsed && "xl:w-[72px]")}>
           <div className="flex min-h-12 items-center border-b border-ui px-2 pb-4">
             <div className={cn("hidden xl:block", collapsed && "xl:hidden")}><Logo href={homeHref} variant="signal" /></div>
             <Link href={homeHref} className={cn("mx-auto flex h-10 w-10 items-center justify-center", collapsed ? "xl:flex" : "xl:hidden")} aria-label="Talent Launch home">
@@ -140,22 +141,21 @@ function AppShellFrame({ children, items, homeHref, workspaceName, workspaceOpti
             </Link>
           </div>
           <SidebarNav items={items} recentItems={recentItems} collapsed={collapsed} compactAtTablet className="mt-4" />
-          <div className="mt-4 border-t border-ui pt-3">
-            <div className={cn("hidden px-2 xl:block", collapsed && "xl:hidden")}><PoweredByDorkLab compact /></div>
+          <div className="mt-4 flex justify-center border-t border-ui pt-3">
             <button type="button" onClick={setSidebarCollapsed} className="mx-auto hidden h-10 w-10 items-center justify-center rounded-md border border-transparent text-subtle transition-[background-color,border-color,color] hover:border-ui hover:bg-surface-hover hover:text-foreground xl:flex" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
               {collapsed ? <PanelLeftOpen className="h-4 w-4" aria-hidden="true" /> : <PanelLeftClose className="h-4 w-4" aria-hidden="true" />}
             </button>
           </div>
         </aside>
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="relative z-10 flex min-w-0 flex-1 flex-col">
           <DashboardTopbar items={items} workspaceName={workspaceName} workspaceOptions={workspaceOptions} plan={plan} aiMode={aiMode} unreadCount={unreadCount} onOpenCommand={openCommand} onOpenNotifications={() => setOverlay("notifications")} onOpenAi={openAi} onOpenWorkspace={() => setOverlay("workspace")} />
-          <main id="main-content" className="min-w-0 flex-1 px-4 pb-20 pt-5 sm:px-6 sm:pt-7 lg:px-8 lg:pt-8 xl:px-10">
+          <main id="main-content" className="min-w-0 flex-1 px-4 pb-28 pt-5 sm:px-6 sm:pt-7 md:pb-20 lg:px-8 lg:pt-8 xl:px-10">
             <div key={pathname} className="shell-page-enter">{children}</div>
           </main>
         </div>
 
-        <button type="button" onClick={openAi} className="fixed bottom-5 right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full border border-brand-light/35 bg-brand text-white shadow-[0_16px_36px_rgb(0_0_0/0.4),inset_0_1px_0_rgb(255_255_255/0.2)] transition-[transform,background-color] duration-150 active:scale-95 motion-reduce:transform-none md:hidden" aria-label="Open AI workspace">
+        <button type="button" onClick={openAi} className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full border border-brand-light/35 bg-brand text-white shadow-[0_16px_36px_rgb(0_0_0/0.4),inset_0_1px_0_rgb(255_255_255/0.2)] transition-[transform,background-color] duration-150 active:scale-95 motion-reduce:transform-none md:hidden" aria-label="Open AI workspace">
           <Sparkles className="h-5 w-5" aria-hidden="true" />
         </button>
 

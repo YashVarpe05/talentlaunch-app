@@ -4,6 +4,7 @@ import { clerkClient } from "@clerk/nextjs/server";
 import type { AdminUser } from "./admin";
 import { hasBootstrapAdminAccess } from "./admin";
 import { getAiUserUsage, type AiUserUsageDetail } from "./admin-ai";
+import { classifyPaymentStatus } from "./admin-payments";
 import { recordAdminAudit } from "./admin-config";
 import { saveBaseResume, validateLinkedInUrl } from "./base-resume";
 import { normalizeLinkedInIntelligenceProjection } from "./linkedin-intelligence";
@@ -179,16 +180,241 @@ export type AdminUserDetail = {
   projectTemplates: Record<string, unknown>[];
   projectUnlocks: Record<string, unknown>[];
   payments: Record<string, unknown>[];
+  paymentSummary: AdminUserPaymentSummary;
   usageEvents: Record<string, unknown>[];
   aiUsage: AiUserUsageDetail;
   auditLogs: Record<string, unknown>[];
+  dataSources: AdminUserDataSource[];
+  availability: Record<string, boolean>;
+  loadedAt: string;
+};
+
+export type AdminUserPaymentSummary = {
+  totalPayments: number;
+  successfulPayments: number;
+  pendingPayments: number;
+  failedPayments: number;
+  cancelledPayments: number;
+  refundedPayments: number;
+  revenueByCurrency: Record<string, number>;
+};
+
+export type AdminUserDataSource = {
+  id: string;
+  label: string;
+  status: "live" | "partial" | "unavailable";
+  detail: string;
+  issue: "schema_missing" | "schema_outdated" | "permission_denied" | "query_failed" | "provider_unavailable" | null;
+  availableDatasets: number;
+  totalDatasets: number;
+  recordCount: number | null;
+  latestRecordAt: string | null;
 };
 
 type QueryResult = {
   data: Record<string, unknown>[] | null;
   error: { code?: string; message?: string } | null;
   count?: number | null;
+  compatibility?: boolean;
 };
+
+type QueryHealth = {
+  data?: unknown;
+  error?: { code?: string; message?: string } | null;
+  count?: number | null;
+  compatibility?: boolean;
+};
+
+export function buildAdminUserPaymentSummary(rows: Record<string, unknown>[]): AdminUserPaymentSummary {
+  const summary: AdminUserPaymentSummary = {
+    totalPayments: rows.length,
+    successfulPayments: 0,
+    pendingPayments: 0,
+    failedPayments: 0,
+    cancelledPayments: 0,
+    refundedPayments: 0,
+    revenueByCurrency: {},
+  };
+
+  for (const row of rows) {
+    const lifecycle = classifyPaymentStatus(
+      String(row.status ?? "created"),
+      row.refund_id ? String(row.refund_id) : null,
+      row.refunded_at ? String(row.refunded_at) : null,
+    );
+    if (lifecycle === "successful") {
+      summary.successfulPayments += 1;
+      const currency = String(row.currency ?? "INR").toUpperCase();
+      summary.revenueByCurrency[currency] = (summary.revenueByCurrency[currency] ?? 0) + (Number(row.final_amount ?? row.amount ?? 0) || 0);
+    } else if (lifecycle === "refunded") {
+      summary.refundedPayments += 1;
+    } else if (lifecycle === "failed") {
+      summary.failedPayments += 1;
+    } else if (lifecycle === "cancelled") {
+      summary.cancelledPayments += 1;
+    } else {
+      summary.pendingPayments += 1;
+    }
+  }
+
+  return summary;
+}
+
+async function loadUserPayments(
+  supabase: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  userId: string,
+) {
+  const paymentRows: Record<string, unknown>[] = [];
+  const pageSize = 1_000;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from("payments")
+      .select("id, plan_id, item_type, item_id, amount, final_amount, tax_amount, discount_amount, currency, status, provider, razorpay_order_id, razorpay_payment_id, refund_id, refunded_at, metadata, created_at")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .range(from, from + pageSize - 1);
+    if (error) {
+      if (!isMissingSchemaError(error)) console.error("[admin-user-management] payment detail failed:", error.message);
+      return {
+        rows: [],
+        summary: buildAdminUserPaymentSummary([]),
+        error,
+      };
+    }
+    const page = (data ?? []) as Record<string, unknown>[];
+    paymentRows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return {
+    rows: paymentRows.slice(0, 50),
+    summary: buildAdminUserPaymentSummary(paymentRows),
+    error: null,
+  };
+}
+
+const SOURCE_TIMESTAMP_FIELDS = [
+  "updated_at",
+  "generated_at",
+  "occurred_at",
+  "audited_at",
+  "completed_at",
+  "created_at",
+  "uploaded_at",
+  "due_at",
+  "decided_at",
+  "granted_at",
+  "last_active_at",
+] as const;
+
+function sourceRecordCount(result: QueryHealth): number {
+  if (typeof result.count === "number") return result.count;
+  if (Array.isArray(result.data)) return result.data.length;
+  return result.data ? 1 : 0;
+}
+
+function sourceLatestRecordAt(results: QueryHealth[]): string | null {
+  let latest: { iso: string; time: number } | null = null;
+  for (const result of results) {
+    const records = Array.isArray(result.data) ? result.data : result.data ? [result.data] : [];
+    for (const value of records) {
+      if (!value || typeof value !== "object") continue;
+      const record = value as Record<string, unknown>;
+      for (const field of SOURCE_TIMESTAMP_FIELDS) {
+        if (typeof record[field] !== "string") continue;
+        const time = Date.parse(record[field]);
+        if (Number.isFinite(time) && (!latest || time > latest.time)) {
+          latest = { iso: new Date(time).toISOString(), time };
+        }
+      }
+    }
+  }
+  return latest?.iso ?? null;
+}
+
+function sourceIssue(results: QueryHealth[]): AdminUserDataSource["issue"] {
+  const errors = results.flatMap((result) => result.error ? [result.error] : []);
+  if (errors.some((error) => error.code === "42501")) return "permission_denied";
+  if (errors.some((error) => isMissingSchemaError(error))) return "schema_missing";
+  if (errors.length) return "query_failed";
+  if (results.some((result) => result.compatibility)) return "schema_outdated";
+  return null;
+}
+
+export function buildAdminUserDataSource(
+  id: string,
+  label: string,
+  results: QueryHealth[],
+  liveDetail: string,
+): AdminUserDataSource {
+  const available = results.filter((result) => !result.error);
+  const issue = sourceIssue(results);
+  const status = available.length === 0
+    ? "unavailable"
+    : available.length < results.length || results.some((result) => result.compatibility)
+      ? "partial"
+      : "live";
+  const recordCount = available.reduce((total, result) => total + sourceRecordCount(result), 0);
+  const detail = status === "live"
+    ? `${liveDetail} ${recordCount.toLocaleString()} record(s) available.`
+    : status === "partial"
+      ? issue === "schema_outdated"
+        ? `${liveDetail} Compatibility schema is active; newer fields require the current migration.`
+        : `${available.length} of ${results.length} datasets loaded with ${recordCount.toLocaleString()} available record(s). Missing values are not inferred.`
+      : `No datasets loaded. Missing values are not presented as zero.`;
+  return {
+    id,
+    label,
+    status,
+    detail,
+    issue,
+    availableDatasets: available.length,
+    totalDatasets: results.length,
+    recordCount,
+    latestRecordAt: sourceLatestRecordAt(available),
+  };
+}
+
+async function loadUserInterviewSessions(
+  supabase: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  userId: string,
+): Promise<QueryResult> {
+  const current = await supabase
+    .from("resume_interview_sessions")
+    .select("id, checker_report_id, application_id, resume_version_id, resume_variant_id, profile_version_id, memory_snapshot_id, target_role, company, interview_type, difficulty, status, resume_snapshot, report_snapshot, questions, answers, context_snapshot, plan, readiness, metrics, final_report, source_fingerprint, metadata, completed_at, created_at, updated_at", { count: "exact" })
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(50);
+  if (!current.error || !isMissingSchemaError(current.error)) return current as QueryResult;
+
+  const compatibility = await supabase
+    .from("resume_interview_sessions")
+    .select("id, checker_report_id, target_role, status, resume_snapshot, report_snapshot, questions, answers, final_report, metadata, completed_at, created_at, updated_at", { count: "exact" })
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(50);
+  return { ...(compatibility as QueryResult), compatibility: !compatibility.error };
+}
+
+async function loadUserAuditLogs(
+  supabase: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  userId: string,
+): Promise<QueryResult> {
+  const current = await supabase
+    .from("admin_audit_logs")
+    .select("id, admin_user_id, affected_user_id, action, module, target_type, target_id, reason, previous_value, new_value, ip_address, browser, device, session_id, request_id, success, severity, method, feature, metadata, created_at", { count: "exact" })
+    .eq("affected_user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(100);
+  if (!current.error || !isMissingSchemaError(current.error)) return current as QueryResult;
+
+  const compatibility = await supabase
+    .from("admin_audit_logs")
+    .select("id, admin_user_id, action, target_type, target_id, metadata, created_at", { count: "exact" })
+    .eq("target_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(100);
+  return { ...(compatibility as QueryResult), compatibility: !compatibility.error };
+}
 
 function textValue(value: unknown, max: number): string | null {
   const result = String(value ?? "").replace(/\s+/g, " ").trim();
@@ -378,7 +604,7 @@ export async function getAdminUserDetail(
     };
   }
 
-  const [clerk, base, checker, legacy, applications, applicationIntelligence, applicationEvents, applicationFollowUps, applicationAttachments, jds, github, linkedin, portfolioAnalyses, portfolioRecommendations, unifiedProfiles, profileSuggestions, careerMemorySnapshots, careerGoals, careerLearning, interviewSessions, recruiterShareRequests, candidateSharingGrants, projects, templates, unlocks, payments, usage, aiUsage, audits] =
+  const [clerk, base, checker, legacy, applications, applicationIntelligence, applicationEvents, applicationFollowUps, applicationAttachments, jds, github, linkedin, portfolioAnalyses, portfolioRecommendations, unifiedProfiles, profileSuggestions, careerMemorySnapshots, careerGoals, careerLearning, interviewSessions, recruiterShareRequests, candidateSharingGrants, projects, templates, unlocks, paymentData, usage, aiUsage, audits] =
     await Promise.all([
       loadClerkUser(userId),
       supabase.from("base_resumes").select("id, version, original_name, file_path, file_mime, file_size, parsed_data, report, overall_score, target_role, links, github_scan, linkedin_scan, is_current, uploaded_at, updated_at", { count: "exact" }).eq("user_id", userId).order("version", { ascending: false }).limit(50),
@@ -399,16 +625,16 @@ export async function getAdminUserDetail(
       supabase.from("career_memory_snapshots").select("id, version_number, graph_health, career_growth, memory_json, generated_at", { count: "exact" }).eq("user_id", userId).order("version_number", { ascending: false }).limit(30),
       supabase.from("career_goal_versions").select("id, goal_id, version_number, goal_json, is_current, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
       supabase.from("career_learning_versions").select("id, learning_id, version_number, learning_json, is_current, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
-      supabase.from("resume_interview_sessions").select("id, application_id, resume_version_id, target_role, company, interview_type, difficulty, status, readiness, metrics, final_report, completed_at, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
+      loadUserInterviewSessions(supabase, userId),
       supabase.from("recruiter_share_requests").select("id, workspace_id, job_id, requested_scopes, message, status, decided_at, expires_at, created_at", { count: "exact" }).eq("candidate_user_id", userId).order("created_at", { ascending: false }).limit(50),
       supabase.from("candidate_sharing_grants").select("id, workspace_id, request_id, scopes, status, consent_version, granted_at, revoked_at, expires_at, updated_at", { count: "exact" }).eq("candidate_user_id", userId).order("updated_at", { ascending: false }).limit(50),
       supabase.from("generated_projects").select("id, template_ref, admin_template_id, repo_name, repo_url, category, skills, pushed_files, commit_sha, mock, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
       supabase.from("admin_project_templates").select("id, name, title, category, tags, visibility, is_active, created_at, updated_at", { count: "exact" }).eq("owner_user_id", userId).order("created_at", { ascending: false }).limit(50),
       supabase.from("project_unlocks").select("id, template_ref, admin_template_id, payment_id, amount, currency, source, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
-      supabase.from("payments").select("id, plan_id, item_type, item_id, amount, currency, status, provider, razorpay_order_id, razorpay_payment_id, refund_id, refunded_at, metadata, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
+      loadUserPayments(supabase, userId),
       supabase.from("usage_events").select("id, feature, created_at", { count: "exact" }).eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
       getAiUserUsage(userId, "30d"),
-      supabase.from("admin_audit_logs").select("id, admin_user_id, action, target_type, target_id, metadata, created_at", { count: "exact" }).eq("target_id", userId).order("created_at", { ascending: false }).limit(100),
+      loadUserAuditLogs(supabase, userId),
     ]);
 
   const rawBaseRows = rows(base as QueryResult);
@@ -426,6 +652,14 @@ export async function getAdminUserDetail(
       original_url: typeof row.storage_path === "string" ? signedUrls.get(row.storage_path) ?? null : null,
       optimized_url: typeof row.optimized_path === "string" ? signedUrls.get(row.optimized_path) ?? null : null,
     }));
+  const loadedAt = new Date().toISOString();
+  const identityLatest = sourceLatestRecordAt([{
+    data: [
+      { updated_at: clerk.identity.updatedAt, last_active_at: clerk.identity.lastActiveAt },
+      ...clerk.sessions.map((session) => ({ created_at: session.createdAt, last_active_at: session.lastActiveAt })),
+    ],
+  }]);
+  const aiLatest = sourceLatestRecordAt([{ data: aiUsage.recentRequests.map((request) => ({ created_at: request.createdAt })) }]);
 
   return {
     error: null,
@@ -457,7 +691,7 @@ export async function getAdminUserDetail(
         generatedProjects: projects.count ?? projects.data?.length ?? 0,
         projectTemplates: templates.count ?? templates.data?.length ?? 0,
         projectUnlocks: unlocks.count ?? unlocks.data?.length ?? 0,
-        payments: payments.count ?? payments.data?.length ?? 0,
+        payments: paymentData.summary.totalPayments,
         usageEvents: usage.count ?? usage.data?.length ?? 0,
         auditLogs: audits.count ?? audits.data?.length ?? 0,
       },
@@ -485,10 +719,73 @@ export async function getAdminUserDetail(
       generatedProjects: rows(projects as QueryResult),
       projectTemplates: rows(templates as QueryResult),
       projectUnlocks: rows(unlocks as QueryResult),
-      payments: rows(payments as QueryResult),
+      payments: paymentData.rows,
+      paymentSummary: paymentData.summary,
       usageEvents: rows(usage as QueryResult),
       aiUsage,
       auditLogs: rows(audits as QueryResult),
+      dataSources: [
+        {
+          id: "identity",
+          label: "Clerk identity",
+          status: clerk.identity.available ? "live" : "unavailable",
+          detail: clerk.identity.available ? "Identity and recent sessions loaded from Clerk." : "Clerk identity or session data is unavailable.",
+          issue: clerk.identity.available ? null : "provider_unavailable",
+          availableDatasets: clerk.identity.available ? 1 : 0,
+          totalDatasets: 1,
+          recordCount: null,
+          latestRecordAt: identityLatest,
+        },
+        buildAdminUserDataSource("resume", "Resume records", [base, checker, legacy], "Base Resume, reports, and legacy records loaded."),
+        buildAdminUserDataSource("applications", "Application records", [applications, applicationIntelligence, applicationEvents, applicationFollowUps, applicationAttachments, jds], "Applications, evidence, events, and job descriptions loaded."),
+        buildAdminUserDataSource("career", "Career evidence", [github, linkedin, portfolioAnalyses, portfolioRecommendations, unifiedProfiles, profileSuggestions, careerMemorySnapshots, careerGoals, careerLearning], "Connected evidence and Career OS records loaded."),
+        buildAdminUserDataSource("interviews", "Interview records", [interviewSessions], "Interview sessions loaded."),
+        buildAdminUserDataSource("billing", "Billing records", [{ data: paymentData.rows, count: paymentData.summary.totalPayments, error: paymentData.error }], "Lifetime payment totals loaded from the complete user ledger."),
+        {
+          id: "ai",
+          label: "AI usage",
+          status: aiUsage.ready ? "live" : "unavailable",
+          detail: aiUsage.ready ? "Thirty-day request, token, cost, and latency metrics loaded." : (aiUsage.error ?? "AI usage is unavailable."),
+          issue: aiUsage.ready ? null : "provider_unavailable",
+          availableDatasets: aiUsage.ready ? 1 : 0,
+          totalDatasets: 1,
+          recordCount: aiUsage.ready ? aiUsage.metrics.requests : null,
+          latestRecordAt: aiLatest,
+        },
+        buildAdminUserDataSource("audit", "Admin audit", [audits], "Immutable admin actions targeting this user loaded."),
+      ],
+      availability: {
+        clerk: clerk.identity.available,
+        baseResumes: !base.error,
+        checkerReports: !checker.error,
+        resumes: !legacy.error,
+        applications: !applications.error,
+        applicationIntelligence: !applicationIntelligence.error,
+        applicationEvents: !applicationEvents.error,
+        applicationFollowUps: !applicationFollowUps.error,
+        applicationAttachments: !applicationAttachments.error,
+        jobDescriptions: !jds.error,
+        githubIntegration: !github.error,
+        linkedinAudits: !linkedin.error,
+        portfolioAnalyses: !portfolioAnalyses.error,
+        portfolioRecommendations: !portfolioRecommendations.error,
+        unifiedProfiles: !unifiedProfiles.error,
+        profileSyncSuggestions: !profileSuggestions.error,
+        careerMemorySnapshots: !careerMemorySnapshots.error,
+        careerGoals: !careerGoals.error,
+        careerLearning: !careerLearning.error,
+        interviewSessions: !interviewSessions.error,
+        recruiterShareRequests: !recruiterShareRequests.error,
+        candidateSharingGrants: !candidateSharingGrants.error,
+        generatedProjects: !projects.error,
+        projectTemplates: !templates.error,
+        projectUnlocks: !unlocks.error,
+        payments: !paymentData.error,
+        usageEvents: !usage.error,
+        aiUsage: aiUsage.ready,
+        auditLogs: !audits.error,
+      },
+      loadedAt,
     },
   };
 }

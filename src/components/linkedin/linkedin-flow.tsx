@@ -1,17 +1,45 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useRef, useState } from "react";
-import { Archive, ArrowRight, Check, CircleHelp, ClipboardPaste, FileText, History, ShieldCheck, ThumbsDown, ThumbsUp, TrendingUp, X } from "lucide-react";
+import {
+  Archive,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  CircleHelp,
+  ClipboardCopy,
+  ClipboardPaste,
+  ContactRound,
+  FileCheck2,
+  FileText,
+  History,
+  PencilLine,
+  RefreshCw,
+  SearchCheck,
+  ShieldCheck,
+  ThumbsDown,
+  ThumbsUp,
+  TrendingUp,
+  X,
+} from "lucide-react";
 import type { LinkedInResult, LinkedInChecklistItem } from "@/lib/ai";
-import type { LinkedInIntelligence, LinkedInImportSource } from "@/lib/linkedin-intelligence";
+import type { LinkedInIntelligence, LinkedInImportSource, LinkedInRecommendation } from "@/lib/linkedin-intelligence";
 import { ScoreGauge } from "@/components/score-gauge";
-import { Button } from "@/components/ui/button";
-import { Alert } from "@/components/ui/feedback";
-import { Input, Label } from "@/components/ui/form";
+import { Button, buttonStyles } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Alert, ProcessingState, Progress } from "@/components/ui/feedback";
+import { Input, Label, Textarea } from "@/components/ui/form";
+import { cn } from "@/lib/cn";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
-import { LinkedInContentStudio } from "./linkedin-content-studio";
+
+const LinkedInContentStudio = dynamic(
+  () => import("./linkedin-content-studio").then((module) => module.LinkedInContentStudio),
+  { loading: () => <p className="text-sm text-muted" role="status">Loading publishing tools...</p> },
+);
 
 type Status = "idle" | "loading" | "done" | "error";
+type RecommendationStatus = "pending" | "applied" | "needs_clarification" | "dismissed";
 
 type LinkedInAnalysisResult = LinkedInResult & {
   analysisId?: string;
@@ -27,8 +55,6 @@ type LinkedInAnalysisResult = LinkedInResult & {
     certifications: number;
   } | null;
 };
-
-type RecommendationStatus = "pending" | "applied" | "needs_clarification" | "dismissed";
 
 export function LinkedInFlow({
   initialProfileUrl = "",
@@ -51,22 +77,25 @@ export function LinkedInFlow({
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const canSubmit = (sourceMode === "file" ? Boolean(file) : manualProfileText.trim().length >= 50) && status !== "loading";
+  const hasProfileEvidence = sourceMode === "file" ? Boolean(file) : manualProfileText.trim().length >= 50;
+  const canSubmit = hasProfileEvidence && status !== "loading";
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function onSubmit(event: React.FormEvent) {
+    event.preventDefault();
     if (!canSubmit) return;
+
     setStatus("loading");
     setError("");
-    const fd = new FormData();
-    if (sourceMode === "file" && file) fd.append("profile", file);
-    if (sourceMode === "manual") fd.append("manualProfileText", manualProfileText.trim());
-    if (profileUrl.trim()) fd.append("profileUrl", profileUrl.trim());
+    const form = new FormData();
+    if (sourceMode === "file" && file) form.append("profile", file);
+    if (sourceMode === "manual") form.append("manualProfileText", manualProfileText.trim());
+    if (profileUrl.trim()) form.append("profileUrl", profileUrl.trim());
+
     try {
-      const res = await authenticatedFetch("/api/linkedin/analyze", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Something went wrong.");
+      const response = await authenticatedFetch("/api/linkedin/analyze", { method: "POST", body: form });
+      const data = await response.json();
+      if (!response.ok) {
+        setError(data.error ?? "We could not analyze this profile evidence.");
         setStatus("error");
         return;
       }
@@ -74,7 +103,7 @@ export function LinkedInFlow({
       setHistory((current) => [data, ...current.filter((item) => item.analysisId !== data.analysisId)].slice(0, 6));
       setStatus("done");
     } catch {
-      setError("Network error — please try again.");
+      setError("The analysis could not reach TalentLaunch. Check your connection and try again.");
       setStatus("error");
     }
   }
@@ -115,7 +144,7 @@ export function LinkedInFlow({
       <Results
         result={result}
         history={history}
-        onSelectHistory={(analysis) => setResult(analysis)}
+        onSelectHistory={setResult}
         onUpdateRecommendation={updateRecommendation}
         onReset={reset}
         onClear={clearSavedAnalysis}
@@ -124,139 +153,217 @@ export function LinkedInFlow({
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-6">
-      <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-white/[0.02] px-4 py-3 text-xs text-foreground/55 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-3">
-          <Archive className="mt-0.5 h-4 w-4 shrink-0 text-brand-light" />
-          <p>
-            For the strongest scan, upload your LinkedIn data-export ZIP with Profile, Positions, Skills, Education,
-            Projects, and Certifications. A saved profile PDF also works.
-          </p>
-        </div>
-        <a
-          href="https://www.linkedin.com/help/linkedin/answer/a1339364/downloading-your-account-data"
-          target="_blank"
-          rel="noreferrer"
-          className="shrink-0 text-brand-light hover:text-white"
-        >
-          Export instructions
-        </a>
-      </div>
+    <form onSubmit={onSubmit} className="space-y-6" aria-busy={status === "loading" || undefined}>
+      <JourneySteps activeStep={status === "loading" ? 2 : 1} />
 
-      <div>
-        <Label>Profile source</Label>
-        <div className="grid grid-cols-2 gap-2" role="group" aria-label="LinkedIn profile source">
-          <Button type="button" variant={sourceMode === "file" ? "primary" : "secondary"} onClick={() => setSourceMode("file")}>
-            <Archive className="h-4 w-4" />
-            Export or PDF
-          </Button>
-          <Button type="button" variant={sourceMode === "manual" ? "primary" : "secondary"} onClick={() => setSourceMode("manual")}>
-            <ClipboardPaste className="h-4 w-4" />
-            Manual paste
-          </Button>
-        </div>
-      </div>
-
-      <div>
-        <Label htmlFor="linkedin-profile-url">
-          LinkedIn profile URL <span className="text-foreground/35">(optional)</span>
-        </Label>
-        <Input
-          id="linkedin-profile-url"
-          value={profileUrl}
-          onChange={(event) => setProfileUrl(event.target.value)}
-          placeholder="linkedin.com/in/your-name"
+      {status === "loading" && (
+        <ProcessingState
+          title="Reading your profile evidence"
+          description="TalentLaunch is separating profile sections, comparing supported claims with your Base Resume and public GitHub evidence, and preparing reviewable improvements."
+          detail="No LinkedIn or Resume field is changed during analysis."
+          ariaLabel="Analyzing LinkedIn profile evidence"
         />
-        {initialProfileUrl && profileUrl === initialProfileUrl && (
-          <span className="mt-1.5 block text-xs text-emerald-200/70">Detected from your Base Resume.</span>
-        )}
-      </div>
-
-      {sourceMode === "file" ? <div>
-        <label className="mb-2 block text-sm font-medium text-foreground/70">LinkedIn profile source</label>
-        <div
-          data-testid="linkedin-upload-dropzone"
-          role="button"
-          tabIndex={0}
-          aria-label="Choose LinkedIn data export or profile PDF"
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            const f = e.dataTransfer.files?.[0];
-            if (f) setFile(f);
-          }}
-          onClick={() => inputRef.current?.click()}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              inputRef.current?.click();
-            }
-          }}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-6 py-8 text-center transition-colors ${
-            dragging ? "border-brand bg-brand/5" : "border-ui-strong hover:border-brand/45"
-          }`}
-        >
-          <input
-            ref={inputRef}
-            type="file"
-            data-testid="linkedin-upload-input"
-            accept=".zip,.pdf,application/zip,application/pdf"
-            className="hidden"
-            onInput={(e) => setFile(e.currentTarget.files?.[0] ?? null)}
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          />
-          {file ? (
-            <p className="text-sm">
-              <span className="font-medium text-brand-light">{file.name}</span>
-              <span className="text-foreground/40"> · click to replace</span>
-            </p>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-foreground/70">
-                <Archive className="h-4 w-4 text-brand-light" />
-                Data-export ZIP
-                <span className="text-foreground/30">or</span>
-                <FileText className="h-4 w-4" />
-                profile PDF
-              </div>
-              <p className="mt-1 text-xs text-foreground/40">ZIP up to 20 MB · PDF up to 5 MB</p>
-            </>
-          )}
-        </div>
-      </div> : (
-        <div>
-          <Label htmlFor="linkedin-manual-profile">Your LinkedIn profile details</Label>
-          <textarea
-            id="linkedin-manual-profile"
-            value={manualProfileText}
-            onChange={(event) => setManualProfileText(event.target.value)}
-            maxLength={20_000}
-            rows={14}
-            placeholder={"Full Name\nHeadline\nLocation\n\nSummary\n...\n\nExperience\n...\n\nSkills\n...\n\nProjects\n..."}
-            className="w-full resize-y rounded-lg border border-ui bg-control px-3 py-2 text-sm text-foreground outline-none placeholder:text-subtle focus:border-brand/70 focus:ring-2 focus:ring-brand/20"
-          />
-          <p className="mt-1.5 text-xs text-foreground/40">
-            Paste only your own profile information. Include section headings so the analysis can separate evidence accurately.
-          </p>
-        </div>
       )}
 
-      {error && status === "error" && <Alert tone="danger">{error}</Alert>}
+      <Card as="section" className="grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_20rem]" aria-labelledby="linkedin-import-heading">
+        <div className="p-5 sm:p-6">
+          <div>
+            <h2 id="linkedin-import-heading" className="text-lg font-semibold text-foreground">Provide your current profile</h2>
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
+              Use a LinkedIn data export, saved profile PDF, or a manual paste. TalentLaunch never scrapes your profile.
+            </p>
+          </div>
 
-      <Button
-        type="submit"
-        variant="primary"
-        size="lg"
-        disabled={!canSubmit}
-      >
-        {status === "loading" ? "Analyzing…" : "Analyze my profile"}
-      </Button>
+          <div className="mt-6">
+            <Label>Profile source</Label>
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="LinkedIn profile source">
+              <Button
+                type="button"
+                variant={sourceMode === "file" ? "primary" : "secondary"}
+                aria-pressed={sourceMode === "file"}
+                onClick={() => setSourceMode("file")}
+              >
+                <Archive className="h-4 w-4" aria-hidden="true" />
+                Export or PDF
+              </Button>
+              <Button
+                type="button"
+                variant={sourceMode === "manual" ? "primary" : "secondary"}
+                aria-pressed={sourceMode === "manual"}
+                onClick={() => setSourceMode("manual")}
+              >
+                <ClipboardPaste className="h-4 w-4" aria-hidden="true" />
+                Manual paste
+              </Button>
+            </div>
+          </div>
+
+          <div className="mt-5">
+            <Label htmlFor="linkedin-profile-url">
+              LinkedIn profile URL <span className="font-normal text-subtle">(optional)</span>
+            </Label>
+            <Input
+              id="linkedin-profile-url"
+              value={profileUrl}
+              onChange={(event) => setProfileUrl(event.target.value)}
+              placeholder="linkedin.com/in/your-name"
+              autoComplete="url"
+            />
+            {initialProfileUrl && profileUrl === initialProfileUrl && (
+              <span className="mt-1.5 block text-xs text-success-light">Detected from your Base Resume.</span>
+            )}
+          </div>
+
+          {sourceMode === "file" ? (
+            <div className="mt-5">
+              <Label>LinkedIn profile evidence</Label>
+              <div
+                data-testid="linkedin-upload-dropzone"
+                role="button"
+                tabIndex={0}
+                aria-label="Choose LinkedIn data export or profile PDF"
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setDragging(false);
+                  const nextFile = event.dataTransfer.files?.[0];
+                  if (nextFile) setFile(nextFile);
+                }}
+                onClick={() => inputRef.current?.click()}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    inputRef.current?.click();
+                  }
+                }}
+                className={cn(
+                  "flex min-h-44 cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-6 py-8 text-center outline-none transition-[border-color,background-color] duration-150 focus-visible:ring-2 focus-visible:ring-brand/55 focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none",
+                  dragging ? "border-brand bg-brand/8" : "border-ui-strong bg-surface-raised hover:border-brand/55 hover:bg-surface-hover",
+                )}
+              >
+                <input
+                  ref={inputRef}
+                  type="file"
+                  data-testid="linkedin-upload-input"
+                  accept=".zip,.pdf,application/zip,application/pdf"
+                  className="hidden"
+                  onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                />
+                {file ? (
+                  <>
+                    <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-success/25 bg-success/8 text-success-light" aria-hidden="true">
+                      <FileCheck2 className="h-5 w-5" />
+                    </span>
+                    <p className="mt-3 max-w-full break-all text-sm font-medium text-foreground">{file.name}</p>
+                    <p className="mt-1 text-xs text-subtle">Selected. Click or drop another file to replace it.</p>
+                  </>
+                ) : (
+                  <>
+                    <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-ui bg-surface text-brand-light" aria-hidden="true">
+                      <Archive className="h-5 w-5" />
+                    </span>
+                    <p className="mt-3 text-sm font-medium text-foreground">Drop your export or profile PDF</p>
+                    <p className="mt-1 text-xs text-muted">ZIP up to 20 MB or PDF up to 5 MB</p>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="mt-5">
+              <Label htmlFor="linkedin-manual-profile">Your LinkedIn profile details</Label>
+              <Textarea
+                id="linkedin-manual-profile"
+                value={manualProfileText}
+                onChange={(event) => setManualProfileText(event.target.value)}
+                maxLength={20_000}
+                rows={14}
+                placeholder={"Full Name\nHeadline\nLocation\n\nAbout\n...\n\nExperience\n...\n\nSkills\n...\n\nProjects\n..."}
+                className="min-h-72 resize-y"
+              />
+              <p className="mt-1.5 text-xs leading-5 text-subtle">
+                Paste only your own profile information. Keep section headings so evidence can be separated accurately.
+              </p>
+            </div>
+          )}
+
+          {error && status === "error" && <Alert tone="danger" className="mt-5">{error}</Alert>}
+
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              disabled={!canSubmit}
+              pending={status === "loading"}
+              pendingLabel="Analyzing evidence"
+            >
+              Analyze profile evidence
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
+            {!hasProfileEvidence && <p className="text-xs text-subtle">Choose a file or paste at least 50 characters to continue.</p>}
+          </div>
+        </div>
+
+        <aside className="border-t border-ui bg-surface-raised p-5 lg:border-l lg:border-t-0" aria-label="LinkedIn analysis inputs">
+          <h3 className="text-sm font-semibold text-foreground">What gets compared</h3>
+          <ol className="mt-4 divide-y divide-ui">
+            <EvidenceInputRow icon={<ContactRound className="h-4 w-4" />} title="Your LinkedIn profile" description="The profile evidence you provide in this session." />
+            <EvidenceInputRow icon={<FileText className="h-4 w-4" />} title="Base Resume" description="Canonical career facts and wording consistency." />
+            <EvidenceInputRow icon={<SearchCheck className="h-4 w-4" />} title="Verified GitHub evidence" description="Public projects and supported technical skills, when available." />
+          </ol>
+          <div className="mt-5 border-t border-ui pt-4">
+            <p className="text-xs font-medium text-foreground">You stay in control</p>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              TalentLaunch proposes changes for review. It does not update LinkedIn or your Base Resume automatically.
+            </p>
+          </div>
+          <a
+            href="https://www.linkedin.com/help/linkedin/answer/a1339364/downloading-your-account-data"
+            target="_blank"
+            rel="noreferrer"
+            className={buttonStyles({ variant: "ghost", size: "sm", className: "mt-4" })}
+          >
+            Export instructions
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </aside>
+      </Card>
     </form>
+  );
+}
+
+function JourneySteps({ activeStep }: { activeStep: 1 | 2 | 3 }) {
+  const steps = ["Provide profile", "Review evidence", "Apply and verify"];
+  return (
+    <ol className="grid border-y border-ui sm:grid-cols-3" aria-label="LinkedIn evidence journey">
+      {steps.map((step, index) => {
+        const number = index + 1;
+        const active = number === activeStep;
+        const complete = number < activeStep;
+        return (
+          <li key={step} className={cn("flex items-center gap-3 px-3 py-3 sm:px-4", index > 0 && "border-t border-ui sm:border-l sm:border-t-0")} aria-current={active ? "step" : undefined}>
+            <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-xs font-medium tabular-nums", active ? "border-brand/55 bg-brand/12 text-brand-light" : complete ? "border-success/35 bg-success/8 text-success-light" : "border-ui bg-surface text-subtle")}>{complete ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : number}</span>
+            <span className={cn("text-xs font-medium", active ? "text-foreground" : "text-muted")}>{step}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function EvidenceInputRow({ icon, title, description }: { icon: React.ReactNode; title: string; description: string }) {
+  return (
+    <li className="flex gap-3 py-3 first:pt-0 last:pb-0">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-ui bg-surface text-subtle" aria-hidden="true">{icon}</span>
+      <div>
+        <p className="text-xs font-medium text-foreground">{title}</p>
+        <p className="mt-0.5 text-xs leading-5 text-muted">{description}</p>
+      </div>
+    </li>
   );
 }
 
@@ -278,210 +385,411 @@ function Results({
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearError, setClearError] = useState("");
   const summary = result.intelligence.reportSummary;
+  const progress = result.recommendationProgress ?? {};
+  const unresolvedIndex = result.intelligence.recommendations.findIndex((item) => (progress[item.id]?.status ?? "pending") === "pending");
+  const primaryIndex = unresolvedIndex >= 0 ? unresolvedIndex : 0;
+  const primaryRecommendation = result.intelligence.recommendations[primaryIndex] ?? null;
+  const remainingRecommendations = result.intelligence.recommendations.filter((_, index) => index !== primaryIndex);
+  const appliedCount = Object.values(progress).filter((item) => item.status === "applied").length;
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col items-center gap-6 rounded-2xl border border-white/10 bg-white/[0.02] p-6 sm:flex-row">
-        <ScoreGauge value={result.score} />
-        <div className="flex-1 text-center sm:text-left">
-          <p className="text-xs uppercase tracking-wider text-foreground/40">LinkedIn profile score</p>
-          <h2 className="mt-1 text-2xl font-semibold">{summary?.label ?? result.verdict}</h2>
-          {summary && <p className="mt-1 max-w-xl text-sm text-foreground/55">{summary.explanation}</p>}
-          <div className="mt-2 flex flex-wrap justify-center gap-2 text-xs sm:justify-start">
-            <span className="rounded-full border border-brand/20 bg-brand/10 px-2.5 py-1 text-brand-light">
-              {result.source === "data_export" ? "LinkedIn data export" : sourceLabel(result.source)}
-            </span>
-            <span className="rounded-full border border-white/10 px-2.5 py-1 text-foreground/55">
-              {Math.round(result.intelligence.confidence * 100)}% confidence
-            </span>
-          </div>
-          {result.sourceDetails && (
-            <p className="mt-2 text-xs text-foreground/45">
-              {result.sourceDetails.positions} positions · {result.sourceDetails.skills} skills · {result.sourceDetails.projects} projects
-            </p>
-          )}
-          {result.breakdown ? (
-            <div className="mt-4 space-y-1.5">
-              {result.breakdown.map((b) => (
-                <div key={b.section}>
-                  <div className="flex items-center justify-between text-xs text-foreground/55">
-                    <span>{b.section}</span>
-                    <span className="tabular-nums">
-                      {b.score} / {b.max}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-white/8">
-                    <div
-                      className="h-full rounded-full bg-brand"
-                      style={{ width: `${(b.score / b.max) * 100}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="mt-2 text-sm text-foreground/55">
-              Copy the suggestions below into LinkedIn — highest-impact changes first.
-            </p>
-          )}
+    <div className="space-y-10">
+      <JourneySteps activeStep={3} />
+
+      <section data-testid="linkedin-result-overview" className="grid gap-6 border-y border-ui bg-surface py-6 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(17rem,0.55fr)] lg:items-center" aria-labelledby="linkedin-result-heading">
+        <div className="flex justify-center lg:justify-start">
+          <ScoreGauge value={result.score} />
         </div>
-      </div>
+        <div className="min-w-0 text-center lg:text-left">
+          <p className="text-xs font-medium text-brand-light">LinkedIn profile score</p>
+          <h2 id="linkedin-result-heading" className="mt-1 text-xl font-semibold text-foreground sm:text-2xl">{summary?.label ?? result.verdict}</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">{summary?.explanation ?? "Review the grounded improvements below, starting with the highest-impact unresolved item."}</p>
+          <div className="mt-3 flex flex-wrap justify-center gap-2 lg:justify-start">
+            <StatusBadge tone="info">{sourceLabel(result.source)}</StatusBadge>
+            <StatusBadge>{Math.round(result.intelligence.confidence * 100)}% evidence coverage</StatusBadge>
+            {appliedCount > 0 && <StatusBadge tone="success">{appliedCount} marked applied</StatusBadge>}
+          </div>
+          <p className="mt-3 text-xs text-subtle">TalentLaunch diagnostic, not an official LinkedIn score or a guarantee of search position.</p>
+        </div>
+        <div className="border-t border-ui pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+          <p className="text-xs font-medium text-subtle">Strongest next move</p>
+          <p className="mt-1 text-sm font-semibold text-foreground">{primaryRecommendation?.title ?? "Verify your current profile"}</p>
+          <p className="mt-1 text-xs leading-5 text-muted">{primaryRecommendation?.why ?? "Run a fresh import after meaningful changes to keep the evidence current."}</p>
+          <a href={primaryRecommendation ? "#linkedin-primary-improvement" : "#linkedin-verify"} className={buttonStyles({ variant: "primary", className: "mt-4 w-full sm:w-auto lg:w-full" })}>
+            {primaryRecommendation ? "Review this improvement" : "Verify profile"}
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </a>
+        </div>
+      </section>
 
       {result.generation?.warning && <Alert tone="warning">{result.generation.warning}</Alert>}
 
-      {summary && <ReportSummary summary={summary} confidence={result.intelligence.confidence} />}
-      {summary && <PathToTarget summary={summary} currentScore={result.score} />}
+      <ProfileUnderstanding result={result} />
 
-      <Recommendations
-        recommendations={result.intelligence.recommendations}
-        progress={result.recommendationProgress ?? {}}
-        canUpdate={Boolean(result.analysisId)}
-        onUpdate={onUpdateRecommendation}
-      />
+      {primaryRecommendation && (
+        <PrimaryRecommendation
+          recommendation={primaryRecommendation}
+          position={primaryIndex + 1}
+          status={progress[primaryRecommendation.id]?.status ?? "pending"}
+          canUpdate={Boolean(result.analysisId)}
+          onUpdate={onUpdateRecommendation}
+        />
+      )}
 
-      <div className="space-y-3">
+      <RewriteWorkspace result={result} />
+
+      <section id="linkedin-verify" className="grid gap-5 border-y border-ui bg-surface py-6 md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-center" aria-labelledby="linkedin-verify-heading">
+        <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-ui bg-surface-raised text-brand-light" aria-hidden="true">
+          <RefreshCw className="h-5 w-5" />
+        </span>
         <div>
-          <h3 className="text-sm font-semibold">Paste-ready profile improvements</h3>
-          <p className="mt-1 text-xs text-foreground/45">Compare the imported wording with grounded copy that preserves your verified career facts.</p>
+          <h2 id="linkedin-verify-heading" className="text-base font-semibold text-foreground">Verify the improvement</h2>
+          <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
+            Apply approved wording on LinkedIn yourself, then provide a fresh PDF or data export. The verified score changes only after a fresh LinkedIn PDF or data-export ZIP proves the improvement.
+          </p>
         </div>
-        <RewriteComparison label="Headline" before={result.intelligence.profile.headline ?? "No headline detected"} after={result.suggested_headline} limit={220} analysisId={result.analysisId} suggestionId={result.analysisId ? `${result.analysisId}:headline` : undefined} />
-        <RewriteComparison label="About" before={result.intelligence.profile.about ?? "No About section detected"} after={result.suggested_about} analysisId={result.analysisId} suggestionId={result.analysisId ? `${result.analysisId}:about` : undefined} multiline />
-        {result.experience_rewrites?.map((item, index) => (
-          <RewriteComparison key={`${item.source}-${index}`} label={`Experience rewrite ${index + 1}`} before={item.source} after={item.rewrite} note={item.reason} analysisId={result.analysisId} suggestionId={result.analysisId ? `${result.analysisId}:experience:${index}` : undefined} multiline />
-        ))}
-      </div>
+        <Button variant="primary" onClick={onReset} className="w-full md:w-auto">
+          Re-analyze profile
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </section>
 
-      <IntelligenceScores intelligence={result.intelligence} />
-      <ProfileSignals intelligence={result.intelligence} />
+      <section aria-labelledby="linkedin-supporting-heading">
+        <div>
+          <h2 id="linkedin-supporting-heading" className="text-lg font-semibold text-foreground">Supporting detail</h2>
+          <p className="mt-1 text-sm leading-6 text-muted">Open deeper diagnostics only when you need to understand or verify a recommendation.</p>
+        </div>
+        <div className="mt-4 border-y border-ui">
+          <Disclosure title="Priority improvement roadmap" description={`${result.intelligence.recommendations.length} recommendations ranked by available score impact`}>
+            {summary && <ReportSummary summary={summary} confidence={result.intelligence.confidence} />}
+            {summary && <PathToTarget summary={summary} currentScore={result.score} />}
+            <Recommendations
+              recommendations={remainingRecommendations}
+              progress={progress}
+              canUpdate={Boolean(result.analysisId)}
+              onUpdate={onUpdateRecommendation}
+              startIndex={primaryIndex === 0 ? 2 : 1}
+            />
+          </Disclosure>
 
-      {result.intelligence.comparison.length > 0 && (
-        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-          <h3 className="text-sm font-semibold">Resume and LinkedIn differences</h3>
-          <p className="mt-1 text-xs text-foreground/45">Review every difference before changing either source.</p>
-          <div className="mt-4 space-y-3">
-            {result.intelligence.comparison.slice(0, 10).map((item) => (
-              <div key={item.id} className="rounded-lg border border-white/8 bg-white/[0.02] p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-medium">{comparisonLabel(item.kind)}</span>
-                  <span className={`rounded border px-2 py-0.5 text-[10px] uppercase ${item.severity === "high" ? "border-rose-400/30 text-rose-200" : item.severity === "medium" ? "border-amber-400/30 text-amber-200" : "border-white/15 text-foreground/55"}`}>
-                    {item.severity}
-                  </span>
-                </div>
-                <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-                  <p className="rounded border border-white/8 p-2 text-foreground/65"><span className="block text-[10px] uppercase text-foreground/35">Base Resume</span>{item.resumeValue}</p>
-                  <p className="rounded border border-white/8 p-2 text-foreground/65"><span className="block text-[10px] uppercase text-foreground/35">LinkedIn</span>{item.linkedinValue ?? "Not detected"}</p>
-                </div>
-                <p className="mt-2 text-xs text-foreground/55">{item.explanation}</p>
-                <p className="mt-1 text-xs text-brand-light">{item.suggestedAction}</p>
+          <Disclosure title="Diagnostics and supporting evidence" description="Score dimensions, profile differences, skills, structure, and optimization checklist">
+            <IntelligenceScores intelligence={result.intelligence} />
+            <ProfileSignals intelligence={result.intelligence} />
+
+            {result.intelligence.comparison.length > 0 && <ProfileDifferences intelligence={result.intelligence} />}
+            <SkillVerification intelligence={result.intelligence} />
+            {result.checks && result.checks.length > 0 && <ProfileStructure checks={result.checks} />}
+
+            <section aria-labelledby="linkedin-checklist-heading">
+              <h3 id="linkedin-checklist-heading" className="text-sm font-semibold text-foreground">Optimization checklist</h3>
+              <div className="mt-3 divide-y divide-ui border-y border-ui">
+                {result.checklist.map((item, index) => <ChecklistRow key={`${item.section}-${index}`} item={item} />)}
               </div>
-            ))}
-          </div>
+            </section>
+          </Disclosure>
+
+          <Disclosure title="Analysis history" description="Compare fresh imports and confirm which measured signals changed">
+            <AnalysisHistory history={history} current={result} onSelect={onSelectHistory} />
+          </Disclosure>
+
+          <Disclosure lazy title="Optional publishing tools" description="Draft a professional post from verified work after the profile review is complete">
+            <LinkedInContentStudio
+              ideas={result.post_ideas ?? []}
+              evidence={[
+                ...result.intelligence.skills.verified,
+                ...result.intelligence.skills.githubSupported,
+                ...result.intelligence.profile.sections.projects.evidence.slice(0, 3),
+              ]}
+            />
+          </Disclosure>
+
+          <Disclosure title="Saved analysis controls" description="Clear stored LinkedIn analysis history from TalentLaunch">
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                variant="danger"
+                onClick={async () => {
+                  if (!confirmClear) {
+                    setConfirmClear(true);
+                    return;
+                  }
+                  try {
+                    await onClear();
+                  } catch (clearActionError) {
+                    setClearError(clearActionError instanceof Error ? clearActionError.message : "Could not clear the saved analysis.");
+                  }
+                }}
+              >
+                {confirmClear ? "Confirm clear" : "Clear saved analysis"}
+              </Button>
+              {confirmClear && <Button variant="ghost" onClick={() => setConfirmClear(false)}>Cancel</Button>}
+              <span className="sr-only" role="status" aria-live="polite">{confirmClear ? "Confirm clearing saved LinkedIn analysis or cancel." : ""}</span>
+            </div>
+            {clearError && <Alert tone="danger" className="mt-3">{clearError}</Alert>}
+          </Disclosure>
         </div>
-      )}
+      </section>
 
-      <SkillVerification intelligence={result.intelligence} />
-
-      {result.checks && result.checks.length > 0 && (
-        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-          <h3 className="text-sm font-semibold">Profile structure</h3>
-          <ul className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2">
-            {result.checks.map((c) => (
-              <li key={c.id} className="text-sm">
-                {c.passed ? (
-                  <span className="flex items-start gap-2 text-foreground/65">
-                    <span className="mt-0.5 text-emerald-300">✓</span>
-                    {c.label}
-                  </span>
-                ) : (
-                  <span className="flex items-start gap-2 text-amber-300/90">
-                    <span className="mt-0.5">⚠</span>
-                    <span>
-                      {c.label}
-                      {typeof c.earned === "number" && typeof c.max === "number" && (
-                        <span className="ml-1 text-[11px] text-foreground/35">{c.earned}/{c.max} pts</span>
-                      )}
-                      {c.evidence && <span className="block text-xs text-foreground/40">Evidence: {c.evidence}</span>}
-                      {c.detail && <span className="block text-xs text-foreground/50">{c.detail}</span>}
-                    </span>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <div className="space-y-3">
-        <h3 className="text-sm font-semibold">Optimization checklist</h3>
-        {result.checklist.map((item, i) => (
-          <ChecklistRow key={i} item={item} />
-        ))}
-      </div>
-
-      <LinkedInContentStudio
-        ideas={result.post_ideas ?? []}
-        evidence={[
-          ...result.intelligence.skills.verified,
-          ...result.intelligence.skills.githubSupported,
-          ...result.intelligence.profile.sections.projects.evidence.slice(0, 3),
-        ]}
-      />
-
-      <AnalysisHistory history={history} current={result} onSelect={onSelectHistory} />
-
-      <button
-        onClick={onReset}
-        className="rounded-full border border-white/15 px-5 py-2.5 text-sm text-foreground/70 hover:bg-white/5"
-      >
-        Update profile analysis
-      </button>
-      <button
-        type="button"
-        onClick={async () => {
-          if (!confirmClear) {
-            setConfirmClear(true);
-            return;
-          }
-          try {
-            await onClear();
-          } catch (error) {
-            setClearError(error instanceof Error ? error.message : "Could not clear the saved analysis.");
-          }
-        }}
-        className="ml-2 rounded-full border border-rose-400/25 px-5 py-2.5 text-sm text-rose-200 hover:bg-rose-400/10"
-      >
-        {confirmClear ? "Confirm clear" : "Clear saved analysis"}
-      </button>
-      {clearError && <Alert tone="danger">{clearError}</Alert>}
-      <p className="text-xs text-foreground/40">
-        Sync policy: review required. Talent Launch never overwrites your Base Resume or LinkedIn profile automatically. This analysis does not predict or guarantee LinkedIn search placement.
+      <p className="text-xs leading-5 text-subtle">
+        Sync policy: review required. TalentLaunch never overwrites your Base Resume or LinkedIn profile automatically. Recommendation progress records your review state only; it does not confirm that LinkedIn was changed.
       </p>
     </div>
   );
 }
 
-function ReportSummary({ summary, confidence }: { summary: NonNullable<LinkedInIntelligence["reportSummary"]>; confidence: number }) {
+function ProfileUnderstanding({ result }: { result: LinkedInAnalysisResult }) {
+  const profile = result.intelligence.profile;
+  const positions = result.sourceDetails?.positions ?? profile.sections.experience.count;
+  const skills = result.sourceDetails?.skills ?? profile.skills.length;
+  const projects = result.sourceDetails?.projects ?? profile.sections.projects.count;
   return (
-    <section aria-label="LinkedIn score summary" className="border-y border-white/10 py-4">
-      <div className="grid gap-4 sm:grid-cols-3">
+    <section aria-labelledby="linkedin-understood-heading">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 text-xs text-foreground/45"><TrendingUp className="h-4 w-4 text-emerald-300" />Attainable after top fixes</div>
-          <p className="mt-1 text-xl font-semibold tabular-nums">{summary.projectedScore}<span className="text-sm font-normal text-foreground/35">/100</span></p>
-          <p className="text-xs text-emerald-200/70">Up to +{summary.projectedGain} available points</p>
+          <h2 id="linkedin-understood-heading" className="text-lg font-semibold text-foreground">What TalentLaunch understood</h2>
+          <p className="mt-1 text-sm leading-6 text-muted">Confirm the imported profile before relying on its recommendations.</p>
         </div>
-        <div>
-          <div className="flex items-center gap-2 text-xs text-foreground/45"><ShieldCheck className="h-4 w-4 text-brand-light" />Scoring signals passed</div>
-          <p className="mt-1 text-xl font-semibold tabular-nums">{summary.passedSignals}<span className="text-sm font-normal text-foreground/35">/{summary.totalSignals}</span></p>
-          <p className="text-xs text-foreground/45">Quality checks passed</p>
+        <p className="text-xs text-subtle">Analyzed {formatAnalysisDate(result.analyzedAt ?? result.intelligence.generatedAt)}</p>
+      </div>
+
+      <Card className="mt-4 grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="p-5 sm:p-6">
+          <div className="flex items-start gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ui bg-surface-raised text-brand-light" aria-hidden="true"><ContactRound className="h-4 w-4" /></span>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-subtle">Imported identity</p>
+              <p className="mt-1 truncate text-sm font-semibold text-foreground">{profile.name ?? "Name not detected"}</p>
+              <p className="mt-1 text-sm leading-6 text-muted">{profile.headline ?? "No headline detected"}</p>
+            </div>
+          </div>
+          <div className="mt-5 border-t border-ui pt-4">
+            <p className="text-xs font-medium text-subtle">About section</p>
+            <p className="mt-2 line-clamp-3 text-sm leading-6 text-muted">{profile.about ?? "No About section was detected in the imported evidence."}</p>
+          </div>
         </div>
+        <dl className="grid grid-cols-3 border-t border-ui bg-surface-raised lg:grid-cols-1 lg:border-l lg:border-t-0">
+          <EvidenceCount label="Experience" value={positions} detail="roles detected" />
+          <EvidenceCount label="Skills" value={skills} detail="skills detected" />
+          <EvidenceCount label="Projects" value={projects} detail="projects detected" />
+        </dl>
+      </Card>
+      <p className="mt-2 text-xs leading-5 text-subtle">Evidence coverage reflects available import and cross-source data. It does not certify that every imported statement is accurate.</p>
+    </section>
+  );
+}
+
+function EvidenceCount({ label, value, detail }: { label: string; value: number; detail: string }) {
+  return (
+    <div className="min-w-0 border-r border-ui p-4 last:border-r-0 lg:border-b lg:border-r-0 lg:last:border-b-0">
+      <dt className="text-xs text-subtle">{label}</dt>
+      <dd className="mt-1 text-xl font-semibold tabular-nums text-foreground">{value}</dd>
+      <dd className="mt-0.5 text-xs text-muted">{detail}</dd>
+    </div>
+  );
+}
+
+function PrimaryRecommendation({
+  recommendation,
+  position,
+  status,
+  canUpdate,
+  onUpdate,
+}: {
+  recommendation: LinkedInRecommendation;
+  position: number;
+  status: RecommendationStatus;
+  canUpdate: boolean;
+  onUpdate: (recommendationId: string, status: RecommendationStatus) => Promise<void>;
+}) {
+  return (
+    <section id="linkedin-primary-improvement" className="scroll-mt-24" aria-labelledby="linkedin-primary-heading">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs text-foreground/45">Evidence confidence</p>
-          <p className="mt-1 text-xl font-semibold tabular-nums">{Math.round(confidence * 100)}%</p>
-          <p className="text-xs text-foreground/45">Import and cross-platform coverage</p>
+          <h2 id="linkedin-primary-heading" className="text-lg font-semibold text-foreground">Highest-impact improvement</h2>
+          <p className="mt-1 text-sm leading-6 text-muted">Start here, then verify the result with a fresh import.</p>
+        </div>
+        <StatusBadge tone={recommendation.priority === "high" ? "danger" : recommendation.priority === "medium" ? "warning" : "neutral"}>{recommendation.priority} priority</StatusBadge>
+      </div>
+
+      <Card as="article" className="mt-4 overflow-hidden">
+        <div className="flex flex-col gap-4 border-b border-ui p-5 sm:flex-row sm:items-start sm:justify-between sm:p-6">
+          <div className="flex min-w-0 gap-3">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-brand/35 bg-brand/10 text-xs font-semibold tabular-nums text-brand-light">{position}</span>
+            <div>
+              <h3 className="text-base font-semibold text-foreground">{recommendation.title}</h3>
+              <p className="mt-1 text-sm leading-6 text-muted">{recommendation.what}</p>
+            </div>
+          </div>
+          <div className="shrink-0 text-left sm:text-right">
+            <p className="text-lg font-semibold tabular-nums text-success-light">Up to +{recommendation.scoreImpact}</p>
+            <p className="text-xs text-subtle">available points</p>
+          </div>
+        </div>
+        <dl className="grid md:grid-cols-3">
+          <RecommendationDetail label="Why it matters" value={recommendation.why} />
+          <RecommendationDetail label="Evidence" value={recommendation.evidence} />
+          <RecommendationDetail label="How to act" value={recommendation.how} />
+        </dl>
+        {recommendation.requiresClarification && (
+          <Alert tone="warning" className="m-5 sm:m-6">Confirm the missing fact before applying this suggestion.</Alert>
+        )}
+        <div className="border-t border-ui bg-surface-raised p-4 sm:px-6">
+          <RecommendationActions recommendationId={recommendation.id} status={status} canUpdate={canUpdate} onUpdate={onUpdate} />
+        </div>
+      </Card>
+    </section>
+  );
+}
+
+function RecommendationDetail({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="border-b border-ui p-5 last:border-b-0 md:border-b-0 md:border-r md:last:border-r-0">
+      <dt className="text-xs font-medium text-subtle">{label}</dt>
+      <dd className="mt-2 text-sm leading-6 text-muted">{value}</dd>
+    </div>
+  );
+}
+
+type RewriteItem = {
+  id: string;
+  label: string;
+  before: string;
+  after: string;
+  note?: string;
+  limit?: number;
+  multiline?: boolean;
+  suggestionId?: string;
+};
+
+function RewriteWorkspace({ result }: { result: LinkedInAnalysisResult }) {
+  const rewrites: RewriteItem[] = [
+    {
+      id: "headline",
+      label: "Headline",
+      before: result.intelligence.profile.headline ?? "No headline detected",
+      after: result.suggested_headline,
+      limit: 220,
+      suggestionId: result.analysisId ? `${result.analysisId}:headline` : undefined,
+    },
+    {
+      id: "about",
+      label: "About",
+      before: result.intelligence.profile.about ?? "No About section detected",
+      after: result.suggested_about,
+      multiline: true,
+      suggestionId: result.analysisId ? `${result.analysisId}:about` : undefined,
+    },
+    ...(result.experience_rewrites ?? []).map((item, index) => ({
+      id: `experience-${index}`,
+      label: `Experience ${index + 1}`,
+      before: item.source,
+      after: item.rewrite,
+      note: item.reason,
+      multiline: true,
+      suggestionId: result.analysisId ? `${result.analysisId}:experience:${index}` : undefined,
+    })),
+  ].filter((item) => item.after.trim().length > 0);
+  const [activeId, setActiveId] = useState(rewrites[0]?.id ?? "");
+  const active = rewrites.find((item) => item.id === activeId) ?? rewrites[0];
+
+  if (!active) return null;
+
+  return (
+    <section aria-labelledby="linkedin-rewrites-heading">
+      <div>
+        <h2 id="linkedin-rewrites-heading" className="text-lg font-semibold text-foreground">Paste-ready profile improvements</h2>
+        <p className="mt-1 text-sm leading-6 text-muted">Review one section at a time. Edit the wording before copying it to LinkedIn.</p>
+      </div>
+
+      <div className="mt-4 border-b border-ui" role="tablist" aria-label="Profile rewrite sections">
+        <div className="flex gap-5 overflow-x-auto">
+          {rewrites.map((item) => {
+            const selected = item.id === active.id;
+            return (
+              <button
+                key={item.id}
+                id={`linkedin-rewrite-tab-${item.id}`}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-controls={`linkedin-rewrite-panel-${item.id}`}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => setActiveId(item.id)}
+                className={cn("min-h-11 shrink-0 border-b-2 px-0.5 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/55 focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none", selected ? "border-brand text-foreground" : "border-transparent text-muted hover:text-foreground")}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
       </div>
-      {summary.strengths.length > 0 && <p className="mt-4 text-xs text-foreground/55">Strongest sections: <span className="text-foreground/80">{summary.strengths.join(", ")}</span></p>}
-      <p className="mt-2 text-xs text-foreground/40">{summary.methodology} {summary.disclaimer}</p>
+
+      <div id={`linkedin-rewrite-panel-${active.id}`} role="tabpanel" aria-labelledby={`linkedin-rewrite-tab-${active.id}`} className="mt-4">
+        <RewriteComparison
+          key={`${result.analysisId ?? result.intelligence.generatedAt}-${active.id}`}
+          label={active.label}
+          before={active.before}
+          after={active.after}
+          note={active.note}
+          limit={active.limit}
+          analysisId={result.analysisId}
+          suggestionId={active.suggestionId}
+          multiline={active.multiline}
+        />
+      </div>
     </section>
+  );
+}
+
+function Disclosure({ title, description, children, lazy = false }: { title: string; description: string; children: React.ReactNode; lazy?: boolean }) {
+  const [hasOpened, setHasOpened] = useState(!lazy);
+  return (
+    <details className="group border-b border-ui last:border-b-0" onToggle={(event) => {
+      if (event.currentTarget.open) setHasOpened(true);
+    }}>
+      <summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/55 [&::-webkit-details-marker]:hidden">
+        <span>
+          <span className="block text-sm font-medium text-foreground">{title}</span>
+          <span className="mt-1 block text-xs leading-5 text-muted">{description}</span>
+        </span>
+        <ChevronDown className="h-4 w-4 shrink-0 text-subtle transition-transform duration-150 group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
+      </summary>
+      {hasOpened && <div className="space-y-8 pb-6">{children}</div>}
+    </details>
+  );
+}
+
+function StatusBadge({ children, tone = "neutral" }: { children: React.ReactNode; tone?: "neutral" | "info" | "success" | "warning" | "danger" }) {
+  const styles = {
+    neutral: "border-ui bg-surface-raised text-muted",
+    info: "border-info/30 bg-info/8 text-info-light",
+    success: "border-success/30 bg-success/8 text-success-light",
+    warning: "border-warning/30 bg-warning/8 text-warning-light",
+    danger: "border-danger/30 bg-danger/8 text-danger-light",
+  };
+  return <span className={cn("inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium", styles[tone])}>{children}</span>;
+}
+
+function ReportSummary({ summary, confidence }: { summary: NonNullable<LinkedInIntelligence["reportSummary"]>; confidence: number }) {
+  return (
+    <section aria-label="LinkedIn score summary" className="border-y border-ui py-4">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <SummaryMetric icon={<TrendingUp className="h-4 w-4" />} label="Attainable after top fixes" value={`${summary.projectedScore}/100`} detail={`Up to +${summary.projectedGain} available points`} />
+        <SummaryMetric icon={<ShieldCheck className="h-4 w-4" />} label="Scoring signals passed" value={`${summary.passedSignals}/${summary.totalSignals}`} detail="Quality checks passed" />
+        <SummaryMetric icon={<SearchCheck className="h-4 w-4" />} label="Evidence coverage" value={`${Math.round(confidence * 100)}%`} detail="Import and cross-source coverage" />
+      </div>
+      {summary.strengths.length > 0 && <p className="mt-4 text-xs text-muted">Strongest sections: <span className="text-foreground">{summary.strengths.join(", ")}</span></p>}
+      <p className="mt-2 text-xs leading-5 text-subtle">{summary.methodology} {summary.disclaimer}</p>
+    </section>
+  );
+}
+
+function SummaryMetric({ icon, label, value, detail }: { icon: React.ReactNode; label: string; value: string; detail: string }) {
+  return (
+    <div>
+      <div className="flex items-center gap-2 text-xs text-muted"><span className="text-brand-light" aria-hidden="true">{icon}</span>{label}</div>
+      <p className="mt-1 text-xl font-semibold tabular-nums text-foreground">{value}</p>
+      <p className="text-xs text-subtle">{detail}</p>
+    </div>
   );
 }
 
@@ -490,54 +798,46 @@ function PathToTarget({ summary, currentScore }: { summary: NonNullable<LinkedIn
   const pointsNeeded = summary.pointsNeeded ?? Math.max(0, targetScore - currentScore);
   const targetReached = summary.targetReached ?? currentScore >= targetScore;
   const targetPlan = summary.targetPlan ?? [];
-  const progress = Math.min(100, Math.round(currentScore / targetScore * 100));
 
   return (
-    <section aria-labelledby="linkedin-target-heading" className="border-b border-white/10 pb-6">
+    <section aria-labelledby="linkedin-target-heading">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <h3 id="linkedin-target-heading" className="flex items-center gap-2 text-sm font-semibold">
-            <TrendingUp className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+          <h3 id="linkedin-target-heading" className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            <TrendingUp className="h-4 w-4 text-success-light" aria-hidden="true" />
             Path to 90+
           </h3>
-          <p className="mt-1 max-w-2xl text-xs text-foreground/50">
-            The verified score changes only after a fresh LinkedIn PDF or data-export ZIP proves the improvement.
-          </p>
+          <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">The verified score changes only after a fresh LinkedIn PDF or data-export ZIP proves the improvement.</p>
         </div>
-        <p className="text-sm tabular-nums text-foreground/70">
-          <span className="font-semibold text-foreground">{currentScore}</span> / {targetScore}
-          <span className="ml-2 text-xs text-foreground/45">{targetReached ? "Target verified" : `${pointsNeeded} points remaining`}</span>
-        </p>
+        <p className="text-sm tabular-nums text-muted"><span className="font-semibold text-foreground">{currentScore}</span> / {targetScore}<span className="ml-2 text-xs text-subtle">{targetReached ? "Target verified" : `${pointsNeeded} points remaining`}</span></p>
       </div>
-      <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/8" role="progressbar" aria-label="Progress toward a 90 point LinkedIn score" aria-valuemin={0} aria-valuemax={targetScore} aria-valuenow={Math.min(currentScore, targetScore)}>
-        <div className="report-progress h-full w-full rounded-full bg-emerald-400" style={{ transform: `scaleX(${progress / 100})` }} />
-      </div>
+      <Progress value={Math.min(currentScore, targetScore)} max={targetScore} ariaLabel="Progress toward a 90 point LinkedIn score" className="mt-3" />
 
       {targetReached ? (
-        <div className="mt-4 flex items-start gap-2 text-sm text-emerald-200">
+        <div className="mt-4 flex items-start gap-2 text-sm text-success-light">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <p>90+ is verified. Keep the profile current and reanalyze after meaningful career changes.</p>
+          <p>90+ is verified. Keep the profile current and re-analyze after meaningful career changes.</p>
         </div>
       ) : targetPlan.length ? (
-        <ol className="mt-4 divide-y divide-white/8 border-y border-white/8">
+        <ol className="mt-4 divide-y divide-ui border-y border-ui">
           {targetPlan.map((step, index) => (
             <li key={step.checkId} className="grid gap-3 py-4 sm:grid-cols-[2rem_minmax(0,1fr)_auto]">
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/8 text-xs tabular-nums text-foreground/65">{index + 1}</span>
+              <span className="flex h-6 w-6 items-center justify-center rounded-md border border-ui bg-surface-raised text-xs tabular-nums text-muted">{index + 1}</span>
               <div className="min-w-0">
-                <p className="text-sm font-medium">{step.title}</p>
-                <p className="mt-1 text-xs text-foreground/60">{step.action}</p>
-                <p className="mt-2 text-[11px] text-foreground/40">Evidence: {step.evidence}</p>
-                <p className="mt-1 text-[11px] text-brand-light">Verify: {step.verification}</p>
+                <p className="text-sm font-medium text-foreground">{step.title}</p>
+                <p className="mt-1 text-xs leading-5 text-muted">{step.action}</p>
+                <p className="mt-2 text-xs text-subtle">Evidence: {step.evidence}</p>
+                <p className="mt-1 text-xs text-brand-light">Verify: {step.verification}</p>
               </div>
               <div className="text-left sm:text-right">
-                <p className="text-xs font-medium tabular-nums text-emerald-200">Up to +{step.points}</p>
-                <p className="mt-1 text-[11px] tabular-nums text-foreground/40">Projects to {step.projectedScore}/100</p>
+                <p className="text-xs font-medium tabular-nums text-success-light">Up to +{step.points}</p>
+                <p className="mt-1 text-xs tabular-nums text-subtle">Projects to {step.projectedScore}/100</p>
               </div>
             </li>
           ))}
         </ol>
       ) : (
-        <p className="mt-4 text-sm text-foreground/55">Run a fresh analysis to generate the shortest verified path to 90+.</p>
+        <p className="mt-4 text-sm text-muted">Run a fresh analysis to generate the shortest verified path to 90+.</p>
       )}
     </section>
   );
@@ -548,127 +848,151 @@ function Recommendations({
   progress,
   canUpdate,
   onUpdate,
+  startIndex,
 }: {
   recommendations: LinkedInIntelligence["recommendations"];
   progress: NonNullable<LinkedInAnalysisResult["recommendationProgress"]>;
   canUpdate: boolean;
   onUpdate: (recommendationId: string, status: RecommendationStatus) => Promise<void>;
+  startIndex: number;
 }) {
-  const [updating, setUpdating] = useState<string | null>(null);
-  const [progressError, setProgressError] = useState("");
-  if (!recommendations.length) return null;
+  if (!recommendations.length) return <p className="text-sm text-muted">No additional recommendations are waiting for review.</p>;
   return (
-    <section className="space-y-3">
-      <div>
-        <h3 className="text-sm font-semibold">Priority improvement roadmap</h3>
-        <p className="mt-1 text-xs text-foreground/45">Start at the top. Estimated impact reflects related scoring gaps and updates when you run the analysis again.</p>
+    <section aria-labelledby="linkedin-remaining-recommendations">
+      <h3 id="linkedin-remaining-recommendations" className="text-sm font-semibold text-foreground">Remaining recommendations</h3>
+      <p className="mt-1 text-xs leading-5 text-muted">Estimated impact updates only after a fresh analysis verifies the change.</p>
+      <div className="mt-3 divide-y divide-ui border-y border-ui">
+        {recommendations.map((item, index) => {
+          const status = progress[item.id]?.status ?? "pending";
+          return (
+            <article key={item.id} className="py-5">
+              <div className="flex flex-wrap items-start gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-md border border-ui bg-surface-raised text-xs tabular-nums text-muted">{startIndex + index}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-sm font-medium text-foreground">{item.title}</h4>
+                    <StatusBadge tone={item.priority === "high" ? "danger" : item.priority === "medium" ? "warning" : "neutral"}>{item.priority}</StatusBadge>
+                    {status !== "pending" && <StatusBadge tone={status === "applied" ? "success" : "neutral"}>{status.replaceAll("_", " ")}</StatusBadge>}
+                  </div>
+                  <p className="mt-2 text-sm leading-6 text-muted">{item.what}</p>
+                </div>
+                <p className="text-xs font-medium tabular-nums text-success-light">Up to +{item.scoreImpact} pts</p>
+              </div>
+              <dl className="mt-4 grid gap-4 text-xs sm:grid-cols-3">
+                <div><dt className="font-medium text-subtle">Why</dt><dd className="mt-1 leading-5 text-muted">{item.why}</dd></div>
+                <div><dt className="font-medium text-subtle">Evidence</dt><dd className="mt-1 leading-5 text-muted">{item.evidence}</dd></div>
+                <div><dt className="font-medium text-subtle">How</dt><dd className="mt-1 leading-5 text-muted">{item.how}</dd></div>
+              </dl>
+              {item.requiresClarification && <Alert tone="warning" className="mt-4">Confirm the missing fact before applying this suggestion.</Alert>}
+              <div className="mt-4 border-t border-ui pt-3"><RecommendationActions recommendationId={item.id} status={status} canUpdate={canUpdate} onUpdate={onUpdate} /></div>
+            </article>
+          );
+        })}
       </div>
-      {recommendations.map((item, index) => {
-        const status = progress[item.id]?.status ?? "pending";
-        return <article key={item.id} className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/8 text-xs tabular-nums text-foreground/70">{index + 1}</span>
-            <span className="text-sm font-medium">{item.title}</span>
-            <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase ${priorityStyle[item.priority]}`}>{item.priority}</span>
-            {status !== "pending" && <span className="rounded-full border border-brand/20 bg-brand/10 px-2 py-0.5 text-[10px] uppercase text-brand-light">{status.replaceAll("_", " ")}</span>}
-            <span className="ml-auto text-xs text-emerald-200/70">Up to +{item.scoreImpact} pts</span>
-          </div>
-          <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
-            <div><dt className="text-foreground/35">What</dt><dd className="mt-1 text-foreground/70">{item.what}</dd></div>
-            <div><dt className="text-foreground/35">Why</dt><dd className="mt-1 text-foreground/70">{item.why}</dd></div>
-            <div><dt className="text-foreground/35">How</dt><dd className="mt-1 text-foreground/70">{item.how}</dd></div>
-            <div><dt className="text-foreground/35">Evidence</dt><dd className="mt-1 text-foreground/70">{item.evidence}</dd></div>
-          </dl>
-          {item.requiresClarification && <p className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-2 text-xs text-amber-200">Confirm the missing fact before applying this suggestion.</p>}
-          {canUpdate && <div className="mt-3 flex flex-wrap gap-2 border-t border-white/8 pt-3">
-            {([
-              ["applied", Check, "Mark applied"],
-              ["needs_clarification", CircleHelp, "Needs clarification"],
-              ["dismissed", X, "Dismiss"],
-            ] as const).map(([nextStatus, Icon, label]) => (
-              <button
-                key={nextStatus}
-                type="button"
-                disabled={updating === item.id}
-                aria-pressed={status === nextStatus}
-                onClick={async () => {
-                  setUpdating(item.id);
-                  setProgressError("");
-                  try {
-                    await onUpdate(item.id, status === nextStatus ? "pending" : nextStatus);
-                  } catch (error) {
-                    setProgressError(error instanceof Error ? error.message : "Could not update progress.");
-                  } finally {
-                    setUpdating(null);
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50 ${status === nextStatus ? "border-brand/40 bg-brand/15 text-white" : "border-white/10 text-foreground/55 hover:bg-white/5 hover:text-foreground"}`}
-              >
-                <Icon className="h-3.5 w-3.5" />{label}
-              </button>
-            ))}
-          </div>}
-        </article>
-      })}
-      {progressError && <Alert tone="danger">{progressError}</Alert>}
     </section>
+  );
+}
+
+function RecommendationActions({ recommendationId, status, canUpdate, onUpdate }: {
+  recommendationId: string;
+  status: RecommendationStatus;
+  canUpdate: boolean;
+  onUpdate: (recommendationId: string, status: RecommendationStatus) => Promise<void>;
+}) {
+  const [updating, setUpdating] = useState<RecommendationStatus | null>(null);
+  const [error, setError] = useState("");
+  if (!canUpdate) return <p className="text-xs text-subtle">Progress is available after this analysis is saved.</p>;
+
+  const actions = [
+    ["applied", Check, "Mark applied"],
+    ["needs_clarification", CircleHelp, "Needs clarification"],
+    ["dismissed", X, "Dismiss"],
+  ] as const;
+  return (
+    <div>
+      <div className="flex flex-wrap gap-2">
+        {actions.map(([nextStatus, Icon, label]) => (
+          <Button
+            key={nextStatus}
+            type="button"
+            variant={nextStatus === "applied" ? "primary" : "secondary"}
+            size="sm"
+            pending={updating === nextStatus}
+            aria-pressed={status === nextStatus}
+            onClick={async () => {
+              setUpdating(nextStatus);
+              setError("");
+              try {
+                await onUpdate(recommendationId, status === nextStatus ? "pending" : nextStatus);
+              } catch (updateError) {
+                setError(updateError instanceof Error ? updateError.message : "Could not update progress.");
+              } finally {
+                setUpdating(null);
+              }
+            }}
+          >
+            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+            {status === nextStatus ? `${label}: selected` : label}
+          </Button>
+        ))}
+      </div>
+      <span className="sr-only" role="status" aria-live="polite">{status === "pending" ? "" : `Recommendation status: ${status.replaceAll("_", " ")}.`}</span>
+      {error && <Alert tone="danger" className="mt-3">{error}</Alert>}
+    </div>
   );
 }
 
 function IntelligenceScores({ intelligence }: { intelligence: LinkedInIntelligence }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-      {intelligence.scores.map((score) => (
-        <article key={score.id} className="rounded-xl border border-white/10 bg-white/[0.02] p-4" title={score.why}>
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="text-xs font-medium text-foreground/60">{score.label}</h3>
-            <span className="text-lg font-semibold tabular-nums">{score.score}</span>
-          </div>
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/8">
-            <div className="h-full rounded-full bg-brand" style={{ width: `${score.score}%` }} />
-          </div>
-          <p className="mt-3 text-xs text-foreground/65">{score.what}</p>
-          <p className="mt-2 text-[11px] text-foreground/40">Evidence: {score.evidence}</p>
-          <p className="mt-1 text-[11px] text-emerald-200/60">{score.expectedImprovement}</p>
-        </article>
-      ))}
-    </div>
+    <section aria-labelledby="linkedin-score-dimensions">
+      <h3 id="linkedin-score-dimensions" className="text-sm font-semibold text-foreground">Score dimensions</h3>
+      <div className="mt-3 divide-y divide-ui border-y border-ui">
+        {intelligence.scores.map((score) => (
+          <article key={score.id} className="grid gap-3 py-4 sm:grid-cols-[12rem_minmax(0,1fr)_5rem] sm:items-center" title={score.why}>
+            <div>
+              <h3 className="text-sm font-medium text-foreground">{score.label}</h3>
+              <p className="mt-1 text-xs text-subtle">{score.what}</p>
+            </div>
+            <div>
+              <Progress value={score.score} ariaLabel={`${score.label} score`} />
+              <p className="mt-2 text-xs leading-5 text-muted">Evidence: {score.evidence}</p>
+              <p className="mt-1 text-xs text-success-light">{score.expectedImprovement}</p>
+            </div>
+            <span className="text-left text-xl font-semibold tabular-nums text-foreground sm:text-right">{score.score}</span>
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 
 function SkillVerification({ intelligence }: { intelligence: LinkedInIntelligence }) {
   const groups = [
-    ["Verified across Resume, LinkedIn, and GitHub", intelligence.skills.verified, "text-emerald-200"],
-    ["Partially verified", intelligence.skills.partiallyVerified, "text-sky-200"],
-    ["Resume only", intelligence.skills.resumeOnly, "text-amber-200"],
-    ["LinkedIn only", intelligence.skills.linkedinOnly, "text-foreground/65"],
+    ["Verified across Resume, LinkedIn, and GitHub", intelligence.skills.verified, "success"],
+    ["Partially verified", intelligence.skills.partiallyVerified, "info"],
+    ["Resume only", intelligence.skills.resumeOnly, "warning"],
+    ["LinkedIn only", intelligence.skills.linkedinOnly, "neutral"],
   ] as const;
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-      <h3 className="text-sm font-semibold">Skill verification</h3>
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+    <section aria-labelledby="linkedin-skill-verification">
+      <h3 id="linkedin-skill-verification" className="text-sm font-semibold text-foreground">Skill verification</h3>
+      <div className="mt-3 grid gap-5 sm:grid-cols-2">
         {groups.map(([label, values, tone]) => (
           <div key={label}>
-            <p className="text-xs text-foreground/40">{label}</p>
+            <p className="text-xs text-subtle">{label}</p>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {values.length ? values.slice(0, 12).map((value) => <span key={value} className={`rounded border border-white/10 px-2 py-1 text-xs ${tone}`}>{value}</span>) : <span className="text-xs text-foreground/30">None detected</span>}
+              {values.length ? values.slice(0, 12).map((value) => <StatusBadge key={value} tone={tone}>{value}</StatusBadge>) : <span className="text-xs text-subtle">None detected</span>}
             </div>
           </div>
         ))}
       </div>
-    </div>
+    </section>
   );
 }
 
 function ProfileSignals({ intelligence }: { intelligence: LinkedInIntelligence }) {
   const profile = intelligence.profile;
-  const values = [
-    ["Profile picture", profile.signals.profilePicture],
-    ["Banner", profile.signals.banner],
-  ];
-  const relevantMissing = intelligence.missingSections.filter((section) =>
-    ["experience", "education", "skills", "projects", "featured", "certifications", "recommendations"].includes(section),
-  );
+  const relevantMissing = intelligence.missingSections.filter((section) => ["experience", "education", "skills", "projects", "featured", "certifications", "recommendations"].includes(section));
   const coreGapCount = [
     !profile.sections.experience.present,
     !profile.sections.education.present,
@@ -676,139 +1000,155 @@ function ProfileSignals({ intelligence }: { intelligence: LinkedInIntelligence }
     !profile.sections.projects.present && !profile.sections.featured.present,
   ].filter(Boolean).length;
   return (
-    <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h3 className="text-sm font-semibold">Profile completeness signals</h3><p className="mt-1 text-xs text-foreground/40">Visual settings are reported as unknown and are not scored when the user-provided export cannot verify them.</p></div>
-        <span className="text-xs text-foreground/45">{coreGapCount} core gap(s)</span>
+    <section aria-labelledby="linkedin-profile-signals">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h3 id="linkedin-profile-signals" className="text-sm font-semibold text-foreground">Profile completeness signals</h3>
+          <p className="mt-1 text-xs leading-5 text-muted">Visual settings remain unknown when the user-provided export cannot verify them.</p>
+        </div>
+        <StatusBadge tone={coreGapCount ? "warning" : "success"}>{coreGapCount} core gap(s)</StatusBadge>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        {values.map(([label, value]) => <span key={label} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-foreground/60">{label}: <span className="text-foreground/85">{value}</span></span>)}
-        {relevantMissing.map((section) => <span key={section} className="rounded-lg border border-amber-400/20 px-2.5 py-1.5 text-xs text-amber-200/80">Not detected: {section.replaceAll("_", " ")}</span>)}
+        <StatusBadge>Profile picture: {profile.signals.profilePicture}</StatusBadge>
+        <StatusBadge>Banner: {profile.signals.banner}</StatusBadge>
+        {relevantMissing.map((section) => <StatusBadge key={section} tone="warning">Not detected: {section.replaceAll("_", " ")}</StatusBadge>)}
       </div>
       {(intelligence.targetKeywords.present.length > 0 || intelligence.targetKeywords.missing.length > 0) && (
-        <div className="mt-4 border-t border-white/8 pt-3">
-          <p className="text-xs text-foreground/40">Evidence-backed skill coverage</p>
+        <div className="mt-4 border-t border-ui pt-3">
+          <p className="text-xs font-medium text-subtle">Evidence-backed skill coverage</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {intelligence.targetKeywords.present.slice(0, 10).map((keyword) => <span key={`present-${keyword}`} className="rounded border border-emerald-400/20 px-2 py-1 text-xs text-emerald-200">{keyword}</span>)}
-            {intelligence.targetKeywords.missing.slice(0, 10).map((keyword) => <span key={`missing-${keyword}`} className="rounded border border-amber-400/20 px-2 py-1 text-xs text-amber-200">Missing {keyword}</span>)}
+            {intelligence.targetKeywords.present.slice(0, 10).map((keyword) => <StatusBadge key={`present-${keyword}`} tone="success">{keyword}</StatusBadge>)}
+            {intelligence.targetKeywords.missing.slice(0, 10).map((keyword) => <StatusBadge key={`missing-${keyword}`} tone="warning">Missing {keyword}</StatusBadge>)}
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }
 
-function AnalysisHistory({
-  history,
-  current,
-  onSelect,
-}: {
-  history: LinkedInAnalysisResult[];
-  current: LinkedInAnalysisResult;
-  onSelect: (analysis: LinkedInAnalysisResult) => void;
-}) {
-  if (!history.length) return null;
+function ProfileDifferences({ intelligence }: { intelligence: LinkedInIntelligence }) {
+  return (
+    <section aria-labelledby="linkedin-profile-differences">
+      <h3 id="linkedin-profile-differences" className="text-sm font-semibold text-foreground">Resume and LinkedIn differences</h3>
+      <p className="mt-1 text-xs leading-5 text-muted">Review every difference before changing either source.</p>
+      <div className="mt-3 divide-y divide-ui border-y border-ui">
+        {intelligence.comparison.slice(0, 10).map((item) => (
+          <article key={item.id} className="py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium text-foreground">{comparisonLabel(item.kind)}</span>
+              <StatusBadge tone={item.severity === "high" ? "danger" : item.severity === "medium" ? "warning" : "neutral"}>{item.severity}</StatusBadge>
+            </div>
+            <div className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
+              <div><p className="font-medium text-subtle">Base Resume</p><p className="mt-1 leading-5 text-muted">{item.resumeValue}</p></div>
+              <div><p className="font-medium text-subtle">LinkedIn</p><p className="mt-1 leading-5 text-muted">{item.linkedinValue ?? "Not detected"}</p></div>
+            </div>
+            <p className="mt-3 text-xs leading-5 text-muted">{item.explanation}</p>
+            <p className="mt-1 text-xs text-brand-light">{item.suggestedAction}</p>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function ProfileStructure({ checks }: { checks: NonNullable<LinkedInAnalysisResult["checks"]> }) {
+  return (
+    <section aria-labelledby="linkedin-profile-structure">
+      <h3 id="linkedin-profile-structure" className="text-sm font-semibold text-foreground">Profile structure</h3>
+      <ul className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+        {checks.map((check) => (
+          <li key={check.id} className="flex items-start gap-2 text-sm">
+            {check.passed ? <Check className="mt-0.5 h-4 w-4 shrink-0 text-success-light" aria-hidden="true" /> : <CircleHelp className="mt-0.5 h-4 w-4 shrink-0 text-warning-light" aria-hidden="true" />}
+            <span className={check.passed ? "text-muted" : "text-warning-light"}>
+              {check.label}
+              {typeof check.earned === "number" && typeof check.max === "number" && <span className="ml-1 text-xs text-subtle">{check.earned}/{check.max} pts</span>}
+              {check.evidence && <span className="mt-1 block text-xs leading-5 text-subtle">Evidence: {check.evidence}</span>}
+              {check.detail && <span className="mt-1 block text-xs leading-5 text-muted">{check.detail}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function AnalysisHistory({ history, current, onSelect }: { history: LinkedInAnalysisResult[]; current: LinkedInAnalysisResult; onSelect: (analysis: LinkedInAnalysisResult) => void }) {
+  if (!history.length) return <p className="text-sm text-muted">No saved analyses are available yet.</p>;
   const currentIndex = Math.max(0, history.findIndex((item) => item.analysisId === current.analysisId));
   const previous = history[currentIndex + 1] ?? null;
   const previousSections = new Map((previous?.intelligence.sectionScores ?? []).map((section) => [section.section, section.score]));
 
   return (
-    <section className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <section aria-labelledby="linkedin-analysis-history">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h3 className="flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-brand-light" />Analysis history</h3>
-          <p className="mt-1 text-xs text-foreground/40">Re-analyze after editing LinkedIn to verify which section scores changed.</p>
+          <h3 id="linkedin-analysis-history" className="flex items-center gap-2 text-sm font-semibold text-foreground"><History className="h-4 w-4 text-brand-light" aria-hidden="true" />Analysis history</h3>
+          <p className="mt-1 text-xs leading-5 text-muted">Re-analyze after editing LinkedIn to verify which section scores changed.</p>
         </div>
-        {previous && <span className={`text-sm font-medium tabular-nums ${current.score >= previous.score ? "text-emerald-300" : "text-rose-300"}`}>{formatDelta(current.score - previous.score)} points since previous</span>}
+        {previous && <span className={cn("text-sm font-medium tabular-nums", current.score >= previous.score ? "text-success-light" : "text-danger-light")}>{formatDelta(current.score - previous.score)} points since previous</span>}
       </div>
 
       {previous && current.intelligence.sectionScores?.length ? (
-        <div className="mt-4 grid gap-x-5 gap-y-2 border-y border-white/8 py-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-4 grid gap-x-5 gap-y-2 border-y border-ui py-3 sm:grid-cols-2 lg:grid-cols-3">
           {current.intelligence.sectionScores.map((section) => {
             const oldScore = previousSections.get(section.section);
             const delta = oldScore == null ? null : section.score - oldScore;
-            return <div key={section.section} className="flex items-center justify-between gap-3 text-xs">
-              <span className="text-foreground/55">{section.section}</span>
-              <span className="tabular-nums text-foreground/80">{section.score}/{section.max}{delta != null && delta !== 0 ? <span className={delta > 0 ? "ml-1 text-emerald-300" : "ml-1 text-rose-300"}>{formatDelta(delta)}</span> : null}</span>
-            </div>;
+            return (
+              <div key={section.section} className="flex items-center justify-between gap-3 text-xs">
+                <span className="text-muted">{section.section}</span>
+                <span className="tabular-nums text-foreground">{section.score}/{section.max}{delta != null && delta !== 0 ? <span className={cn("ml-1", delta > 0 ? "text-success-light" : "text-danger-light")}>{formatDelta(delta)}</span> : null}</span>
+              </div>
+            );
           })}
         </div>
       ) : null}
 
-      <div className="mt-3 divide-y divide-white/8">
+      <div className="mt-3 divide-y divide-ui border-y border-ui">
         {history.map((analysis, index) => {
           const older = history[index + 1];
           const delta = older ? analysis.score - older.score : null;
           const applied = Object.values(analysis.recommendationProgress ?? {}).filter((entry) => entry.status === "applied").length;
           const selected = analysis.analysisId === current.analysisId;
-          return <div key={analysis.analysisId ?? `${analysis.intelligence.generatedAt}-${index}`} className="flex flex-wrap items-center gap-3 py-3 text-xs">
-            <div className="min-w-0 flex-1">
-              <p className="font-medium text-foreground/80">{formatAnalysisDate(analysis.analyzedAt ?? analysis.intelligence.generatedAt)}</p>
-              <p className="mt-0.5 text-foreground/40">{sourceLabel(analysis.source)}{applied ? ` · ${applied} applied` : ""}</p>
+          return (
+            <div key={analysis.analysisId ?? `${analysis.intelligence.generatedAt}-${index}`} className="flex flex-wrap items-center gap-3 py-3 text-xs">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-foreground">{formatAnalysisDate(analysis.analyzedAt ?? analysis.intelligence.generatedAt)}</p>
+                <p className="mt-0.5 text-subtle">{sourceLabel(analysis.source)}{applied ? ` - ${applied} applied` : ""}</p>
+              </div>
+              <span className="text-base font-semibold tabular-nums text-foreground">{analysis.score}</span>
+              {delta != null && delta !== 0 && <span className={cn("min-w-10 tabular-nums", delta > 0 ? "text-success-light" : "text-danger-light")}>{formatDelta(delta)}</span>}
+              <Button type="button" variant="secondary" size="sm" disabled={selected} onClick={() => onSelect(analysis)}>{selected ? "Viewing" : "Open"}</Button>
             </div>
-            <span className="text-base font-semibold tabular-nums">{analysis.score}</span>
-            {delta != null && delta !== 0 && <span className={`min-w-10 tabular-nums ${delta > 0 ? "text-emerald-300" : "text-rose-300"}`}>{formatDelta(delta)}</span>}
-            <button type="button" disabled={selected} onClick={() => onSelect(analysis)} className="rounded-md border border-white/10 px-2.5 py-1.5 text-foreground/60 hover:bg-white/5 disabled:cursor-default disabled:border-brand/20 disabled:bg-brand/10 disabled:text-brand-light">{selected ? "Viewing" : "Open"}</button>
-          </div>;
+          );
         })}
       </div>
     </section>
   );
 }
 
-function formatAnalysisDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Saved analysis" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
-}
-
-function formatDelta(value: number): string {
-  return value > 0 ? `+${value}` : String(value);
-}
-
-function sourceLabel(source: LinkedInImportSource): string {
-  return source === "data_export" ? "Data export" : source === "pdf" ? "Profile PDF" : source === "manual" ? "Manual profile" : "Official API";
-}
-
-function comparisonLabel(kind: LinkedInIntelligence["comparison"][number]["kind"]): string {
-  return kind.split("_").map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
-}
-
-const priorityStyle: Record<LinkedInChecklistItem["priority"], string> = {
-  high: "border-rose-400/30 bg-rose-400/10 text-rose-200",
-  medium: "border-amber-400/30 bg-amber-400/10 text-amber-200",
-  low: "border-white/15 bg-white/5 text-foreground/60",
+const priorityTone: Record<LinkedInChecklistItem["priority"], "danger" | "warning" | "neutral"> = {
+  high: "danger",
+  medium: "warning",
+  low: "neutral",
 };
 
 function ChecklistRow({ item }: { item: LinkedInChecklistItem }) {
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-4">
+    <article className="py-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-medium">{item.section}</span>
-        <span
-          className={`rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${priorityStyle[item.priority]}`}
-        >
-          {item.priority}
-        </span>
+        <span className="text-sm font-medium text-foreground">{item.section}</span>
+        <StatusBadge tone={priorityTone[item.priority]}>{item.priority}</StatusBadge>
       </div>
-      <p className="mt-1.5 text-sm text-foreground/60">{item.issue}</p>
-      <div className="mt-2 flex items-start justify-between gap-3 rounded-lg border border-white/8 bg-white/[0.02] p-3">
-        <p className="text-sm text-foreground/80">{item.suggestion}</p>
-        <CopyButton value={item.suggestion} />
+      <p className="mt-2 text-sm leading-6 text-muted">{item.issue}</p>
+      <div className="mt-3 flex flex-col gap-3 border-t border-ui pt-3 sm:flex-row sm:items-start sm:justify-between">
+        <p className="text-sm leading-6 text-foreground">{item.suggestion}</p>
+        <CopyButton value={item.suggestion} label="Copy checklist suggestion" />
       </div>
-    </div>
+    </article>
   );
 }
 
-function RewriteComparison({
-  label,
-  before,
-  after,
-  note,
-  limit,
-  analysisId,
-  suggestionId,
-  multiline,
-}: {
+function RewriteComparison({ label, before, after, note, limit, analysisId, suggestionId, multiline }: {
   label: string;
   before: string;
   after: string;
@@ -818,29 +1158,49 @@ function RewriteComparison({
   suggestionId?: string;
   multiline?: boolean;
 }) {
+  const [draft, setDraft] = useState(after);
+  const [editing, setEditing] = useState(false);
   return (
-    <article className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold">{label}</h3>
-        <div className="flex items-center gap-3">
-          {limit && <span className={`text-xs tabular-nums ${after.length > limit ? "text-rose-200" : "text-foreground/40"}`}>{after.length}/{limit}</span>}
-          <CopyButton value={after} />
+    <Card as="article" className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ui px-4 py-3 sm:px-5">
+        <div>
+          <h3 className="text-sm font-semibold text-foreground">{label}</h3>
+          <p className="mt-0.5 text-xs text-subtle">Reviewable wording based on imported evidence</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {limit && <span className={cn("text-xs tabular-nums", draft.length > limit ? "text-danger-light" : "text-subtle")}>{draft.length}/{limit}</span>}
+          <Button variant="secondary" size="sm" onClick={() => setEditing((current) => !current)}>
+            <PencilLine className="h-3.5 w-3.5" aria-hidden="true" />
+            {editing ? "Done editing" : "Edit suggestion"}
+          </Button>
+          <CopyButton value={draft} label={`Copy ${label} suggestion`} />
         </div>
       </div>
-      <div className="mt-3 grid items-stretch gap-2 sm:grid-cols-[1fr_auto_1fr]">
-        <div className="rounded-lg border border-white/8 bg-black/10 p-3">
-          <p className="text-[10px] uppercase text-foreground/35">Current</p>
-          <p className={`mt-1 text-sm text-foreground/55 ${multiline ? "leading-relaxed" : ""}`}>{before}</p>
+
+      <div className="grid items-stretch md:grid-cols-[1fr_auto_1fr]">
+        <div className="p-4 sm:p-5">
+          <p className="text-xs font-medium text-subtle">Current LinkedIn wording</p>
+          <p className={cn("mt-2 text-sm text-muted", multiline && "leading-6")}>{before}</p>
         </div>
-        <ArrowRight className="mx-auto h-4 w-4 self-center rotate-90 text-foreground/30 sm:rotate-0" aria-hidden="true" />
-        <div className="rounded-lg border border-brand/20 bg-brand/[0.05] p-3">
-          <p className="text-[10px] uppercase text-brand-light">Suggested</p>
-          <p className={`mt-1 text-sm text-foreground/85 ${multiline ? "leading-relaxed" : ""}`}>{after}</p>
+        <div className="flex items-center justify-center border-y border-ui px-3 py-2 md:border-x md:border-y-0" aria-hidden="true">
+          <ArrowRight className="h-4 w-4 rotate-90 text-subtle md:rotate-0" />
+        </div>
+        <div className="bg-brand/5 p-4 sm:p-5">
+          <p className="text-xs font-medium text-brand-light">Suggested wording</p>
+          {editing ? (
+            <Textarea value={draft} onChange={(event) => setDraft(event.target.value)} rows={multiline ? 10 : 4} maxLength={limit} className="mt-2 resize-y bg-control" aria-label={`Edit ${label} suggestion`} />
+          ) : (
+            <p className={cn("mt-2 text-sm text-foreground", multiline && "whitespace-pre-line leading-6")}>{draft}</p>
+          )}
         </div>
       </div>
-      {note && <p className="mt-2 text-xs text-foreground/45">Why this is stronger: {note}</p>}
-      {analysisId && suggestionId && <RewriteFeedback analysisId={analysisId} suggestionId={suggestionId} label={label} />}
-    </article>
+
+      <div className="border-t border-ui bg-surface-raised px-4 py-3 sm:px-5">
+        {note && <p className="text-xs leading-5 text-muted">Why this is stronger: {note}</p>}
+        <p className={cn("text-xs leading-5 text-subtle", note && "mt-1")}>Copying does not publish or change LinkedIn. Review the final wording in LinkedIn before saving it there.</p>
+        {analysisId && suggestionId && <RewriteFeedback analysisId={analysisId} suggestionId={suggestionId} label={label} />}
+      </div>
+    </Card>
   );
 }
 
@@ -867,26 +1227,60 @@ function RewriteFeedback({ analysisId, suggestionId, label }: { analysisId: stri
   }
 
   return (
-    <div className="mt-3 flex items-center gap-2 text-xs text-foreground/40">
-      <span>{outcome ? "Feedback saved" : "Was this rewrite useful?"}</span>
-      <button type="button" aria-label={`Mark ${label} rewrite helpful`} aria-pressed={outcome === "accepted"} disabled={saving} onClick={() => submit("accepted")} className={`rounded-md p-1.5 hover:bg-white/5 ${outcome === "accepted" ? "text-emerald-300" : "text-foreground/45"}`}><ThumbsUp className="h-3.5 w-3.5" /></button>
-      <button type="button" aria-label={`Mark ${label} rewrite not useful`} aria-pressed={outcome === "rejected"} disabled={saving} onClick={() => submit("rejected")} className={`rounded-md p-1.5 hover:bg-white/5 ${outcome === "rejected" ? "text-rose-300" : "text-foreground/45"}`}><ThumbsDown className="h-3.5 w-3.5" /></button>
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-subtle">
+      <span role="status" aria-live="polite">{outcome ? "Feedback saved" : "Was this rewrite useful?"}</span>
+      <Button type="button" variant="ghost" size="icon" aria-label={`Mark ${label} rewrite helpful`} aria-pressed={outcome === "accepted"} disabled={saving} onClick={() => submit("accepted")} className={outcome === "accepted" ? "text-success-light" : undefined}><ThumbsUp className="h-3.5 w-3.5" aria-hidden="true" /></Button>
+      <Button type="button" variant="ghost" size="icon" aria-label={`Mark ${label} rewrite not useful`} aria-pressed={outcome === "rejected"} disabled={saving} onClick={() => submit("rejected")} className={outcome === "rejected" ? "text-danger-light" : undefined}><ThumbsDown className="h-3.5 w-3.5" aria-hidden="true" /></Button>
     </div>
   );
 }
 
-function CopyButton({ value }: { value: string }) {
+function CopyButton({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <button
-      onClick={async () => {
-        await navigator.clipboard.writeText(value);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      }}
-      className="flex-shrink-0 rounded-full border border-white/15 px-3 py-1 text-xs text-foreground/70 hover:bg-white/5"
-    >
-      {copied ? "Copied!" : "Copy"}
-    </button>
+    <>
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        onClick={async () => {
+          await navigator.clipboard.writeText(value);
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1500);
+        }}
+        aria-label={label}
+      >
+        {copied ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />}
+        {copied ? "Copied" : "Copy"}
+      </Button>
+      <span className="sr-only" role="status" aria-live="polite">{copied ? `${label} copied.` : ""}</span>
+    </>
   );
+}
+
+function formatAnalysisDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "Saved analysis"
+    : new Intl.DateTimeFormat("en-US", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZone: "UTC",
+        timeZoneName: "short",
+      }).format(date);
+}
+
+function formatDelta(value: number): string {
+  return value > 0 ? `+${value}` : String(value);
+}
+
+function sourceLabel(source: LinkedInImportSource): string {
+  return source === "data_export" ? "LinkedIn data export" : source === "pdf" ? "Profile PDF" : source === "manual" ? "Manual profile" : "Official API";
+}
+
+function comparisonLabel(kind: LinkedInIntelligence["comparison"][number]["kind"]): string {
+  return kind.split("_").map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
 }

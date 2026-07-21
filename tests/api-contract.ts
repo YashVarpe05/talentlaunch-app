@@ -169,7 +169,7 @@ function verifyRouteArchitecture(): void {
     if (exceptionSignal) {
       assert.ok(source.includes(exceptionSignal), `${relative} verifies its non-user credential`);
     } else {
-      assert.match(source, /getAuthUserId|requiredFeature|requireFeature|requireAdminApi|recruiterApiUser|enterpriseApiUser/, `${relative} declares authentication or authorization`);
+      assert.match(source, /getAuthUserId|requiredFeature|requireFeature|requireAdminApi|requireInterviewApiAccess|recruiterApiUser|enterpriseApiUser/, `${relative} declares authentication or authorization`);
     }
   }
 }

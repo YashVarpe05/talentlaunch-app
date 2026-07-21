@@ -14,5 +14,5 @@ export function TableHead({ className, ...props }: ThHTMLAttributes<HTMLTableCel
 }
 
 export function TableCell({ className, ...props }: TdHTMLAttributes<HTMLTableCellElement>) {
-  return <td className={cn("border-b border-ui px-4 py-3 align-top text-foreground/80", className)} {...props} />;
+  return <td className={cn("border-b border-ui px-4 py-3 align-top text-muted", className)} {...props} />;
 }

@@ -71,7 +71,7 @@ import type { ResumeExportVerification, ResumeExportVerificationBundle } from "@
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import type { BuilderJobTarget } from "@/lib/role-discovery-contract";
 import type { JobMatchIntelligence } from "@/lib/resume-job-intelligence";
-import { MAX_RESUME_BUILDER_HIDDEN_SECTIONS, resolveResumeBuilderJourneyRecommendation, type ResumeBuilderDraft, type ResumeBuilderIdentitySection, type ResumeBuilderIdentitySnapshot, type ResumeBuilderJourneyContext, type ResumeBuilderProfileSuggestionSummary, type ResumeBuilderState, type ResumeBuilderVersionSummary as Version, type ResumeVariantSummary as Variant } from "@/lib/resume-builder-contract";
+import { MAX_RESUME_BUILDER_HIDDEN_SECTIONS, resolveResumeBuilderJourneyRecommendation, type GithubResumeReviewDecision, type ResumeBuilderDraft, type ResumeBuilderIdentitySection, type ResumeBuilderIdentitySnapshot, type ResumeBuilderJourneyContext, type ResumeBuilderProfileSuggestionSummary, type ResumeBuilderState, type ResumeBuilderVersionSummary as Version, type ResumeVariantSummary as Variant } from "@/lib/resume-builder-contract";
 import { createResumeBuilderEditorState, createResumeBuilderTransaction, resumeBuilderEditorReducer, shouldRedoBuilderStructure, shouldUndoBuilderStructure, type ResumeBuilderCommand, type ResumeBuilderContentReason, type ResumeBuilderInspector, type ResumeBuilderSelection } from "@/lib/resume-builder-state";
 import { createResumeEditorIdentitySnapshot } from "@/lib/resume-editor-doc";
 import {
@@ -301,6 +301,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   const [journeyDismissed, setJourneyDismissed] = useState(false);
   const [tailoringDecisions, setTailoringDecisions] = useState<TailoringReviewDecision[]>(journeyContext?.tailoring?.decisions ?? []);
   const [activeTailoringRecommendationId, setActiveTailoringRecommendationId] = useState(journeyContext?.tailoring ? journeyContext.recommendation.recommendationId : null);
+  const [githubDecision, setGithubDecision] = useState<GithubResumeReviewDecision | null>(journeyContext?.github?.decision ?? null);
   const [lastAppliedImprovement, setLastAppliedImprovement] = useState<AppliedImprovementSnapshot | null>(null);
   const [focusRequest, setFocusRequest] = useState<DocumentFocusRequest | null>(null);
   const [activeJobTargetId, setActiveJobTargetId] = useState<string | null>(initialJobTargetId);
@@ -372,9 +373,18 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   const selectedSection = useMemo(() => editorSections.find((section) => section.id === selection.sectionId) ?? null, [editorSections, selection.sectionId]);
   const wordCount = useMemo(() => markdown.replace(/[#*_`>|-]/g, " ").trim().split(/\s+/).filter(Boolean).length, [markdown]);
   const hasDraftChanges = isResumeBuilderDraftDirtyState(saveState);
-  const allRecommendations = useMemo(() => analysis
-    ? [...analysis.recommendations, ...(analysis.tailoringRecommendations ?? [])]
-    : [], [analysis]);
+  const allRecommendations = useMemo(() => {
+    const current = analysis
+      ? [...analysis.recommendations, ...(analysis.tailoringRecommendations ?? [])]
+      : [];
+    const githubRecommendation = journeyContext?.source === "github"
+      ? journeyContext.recommendation
+      : null;
+    if (!githubRecommendation || current.some((item) => item.recommendationId === githubRecommendation.recommendationId)) {
+      return current;
+    }
+    return [...current, githubRecommendation];
+  }, [analysis, journeyContext]);
   const tailoringProgress = useMemo(() => journeyContext?.tailoring
     ? summarizeTailoringReview(journeyContext.tailoring.plan, tailoringDecisions)
     : null, [journeyContext, tailoringDecisions]);
@@ -384,21 +394,27 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     const requested = journeyContext.tailoring.plan.items.find((item) => item.recommendation.recommendationId === activeTailoringRecommendationId);
     return requested && !decided.has(requested.recommendation.recommendationId) ? requested : tailoringProgress.nextItem;
   }, [activeTailoringRecommendationId, journeyContext, tailoringDecisions, tailoringProgress]);
-  const activeJourneyContext = useMemo(() => journeyContext && activeTailoringItem
-    ? { ...journeyContext, recommendation: activeTailoringItem.recommendation }
-    : journeyContext, [activeTailoringItem, journeyContext]);
+  const activeJourneyContext = useMemo(() => {
+    const context = journeyContext && activeTailoringItem
+      ? { ...journeyContext, recommendation: activeTailoringItem.recommendation }
+      : journeyContext;
+    return context?.source === "github" && context.github
+      ? { ...context, github: { ...context.github, decision: githubDecision } }
+      : context;
+  }, [activeTailoringItem, githubDecision, journeyContext]);
   const journeyVersionMismatch = Boolean(activeJourneyContext?.baseVersionId && activeJourneyContext.baseVersionId !== baseVersionId);
+  const githubReviewComplete = Boolean(activeJourneyContext?.source === "github" && activeJourneyContext.github?.decision);
   const journeyRecommendation = useMemo(
-    () => activeJourneyContext && !journeyVersionMismatch && (!tailoringProgress || tailoringProgress.remaining > 0)
+    () => activeJourneyContext && !journeyVersionMismatch && !githubReviewComplete && (!tailoringProgress || tailoringProgress.remaining > 0)
       ? resolveResumeBuilderJourneyRecommendation(activeJourneyContext, allRecommendations)
       : null,
-    [activeJourneyContext, allRecommendations, journeyVersionMismatch, tailoringProgress],
+    [activeJourneyContext, allRecommendations, githubReviewComplete, journeyVersionMismatch, tailoringProgress],
   );
-  const improvementPlan = useMemo(() => analysis ? buildResumeImprovementPlan({
+  const improvementPlan = useMemo(() => allRecommendations.length ? buildResumeImprovementPlan({
     document: resumeDocument,
     recommendations: allRecommendations,
     evidenceContext: initialState.evidenceContext?.resumeVersionId === baseVersionId ? initialState.evidenceContext : null,
-  }) : null, [allRecommendations, analysis, baseVersionId, initialState.evidenceContext, resumeDocument]);
+  }) : null, [allRecommendations, baseVersionId, initialState.evidenceContext, resumeDocument]);
   const documentQualityMarkers = useMemo(() => buildResumeDocumentQualityMarkers(analysis), [analysis]);
   const activeJobTarget = useMemo(() => initialState.jobTargets.find((target) => target.id === activeJobTargetId) ?? null, [activeJobTargetId, initialState.jobTargets]);
   const jobDescription = activeJobTarget?.jobDescription ?? "";
@@ -955,10 +971,15 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
         const payload = await response.json().catch(() => ({})) as ApiEnvelope<BuilderAnalysis>;
         if (!response.ok || !payload.data) throw new Error(payload.detail ?? payload.error ?? "Draft analysis failed.");
         setAnalysis(payload.data);
-        setSelectedRecommendation((current) => current
-          ? [...(payload.data?.recommendations ?? []), ...(payload.data?.tailoringRecommendations ?? [])]
-            .find((item) => item.recommendationId === current.recommendationId) ?? null
-          : null);
+        setSelectedRecommendation((current) => {
+          if (!current) return null;
+          const refreshed = [...(payload.data?.recommendations ?? []), ...(payload.data?.tailoringRecommendations ?? [])]
+            .find((item) => item.recommendationId === current.recommendationId);
+          if (refreshed) return refreshed;
+          return journeyContext?.source === "github" && journeyContext.recommendation.recommendationId === current.recommendationId
+            ? journeyContext.recommendation
+            : null;
+        });
         setLastAppliedImprovement((current) => current && current.scoreAfter == null
           ? {
             ...current,
@@ -983,7 +1004,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [authenticatedFetch, jobDescription, markdown, targetRole, verifyCurrentExport]);
+  }, [authenticatedFetch, jobDescription, journeyContext, markdown, targetRole, verifyCurrentExport]);
 
   function replaceMarkdown(next: string, note?: string, reason: ResumeBuilderContentReason = "structured_edit", sectionId?: string) {
     autoVerifyAfterAnalysisRef.current = null;
@@ -1129,6 +1150,56 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
       return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "The tailoring decision could not be saved.");
+      return false;
+    }
+  }
+
+  async function recordGithubDecision(decision: ResumeImprovementReviewDecision): Promise<boolean> {
+    const github = activeJourneyContext?.source === "github" ? activeJourneyContext.github : null;
+    const recommendation = activeJourneyContext?.source === "github" ? activeJourneyContext.recommendation : null;
+    if (!github || !recommendation || !activeJourneyContext?.baseVersionId) {
+      setMessage("The GitHub evidence context changed. Reopen the latest review before deciding.");
+      return false;
+    }
+    try {
+      if (decision.outcome === "accepted" || decision.outcome === "edited") {
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+        await queueDraftSaveRef.current();
+      }
+      const response = await authenticatedFetch("/api/github/resume-review/decision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseVersionId: activeJourneyContext.baseVersionId,
+          profileVersionId: github.profileVersionId,
+          recommendationId: recommendation.recommendationId,
+          suggestionId: decision.suggestion?.id ?? null,
+          outcome: decision.outcome,
+          reasonCode: decision.reasonCode,
+          expectedDraftRevision: draftRevisionRef.current,
+        }),
+      });
+      const payload = await response.json().catch(() => ({})) as ApiEnvelope<GithubResumeReviewDecision>;
+      if (!response.ok || !payload.data) throw new Error(payload.detail ?? payload.error ?? "The GitHub evidence decision could not be saved.");
+      setGithubDecision(payload.data);
+      setSelectedRecommendation(null);
+      journeyHandledRef.current = true;
+      if (payload.data.resumeQualityScore != null) {
+        setLastAppliedImprovement((current) => current ? { ...current, scoreAfter: payload.data?.resumeQualityScore ?? null } : current);
+      }
+      const outcomeLabel = decision.outcome === "accepted"
+        ? "applied"
+        : decision.outcome === "edited"
+          ? "edited and applied"
+          : decision.outcome === "rejected"
+            ? "rejected"
+            : "skipped";
+      setMessage(payload.data.resumeQualityScore == null
+        ? `${recommendation.title} ${outcomeLabel}. The decision is saved; your Base Resume was not changed.`
+        : `${recommendation.title} ${outcomeLabel}. Measured Resume Quality: ${Math.round(payload.data.resumeQualityScore)}/100. Your Base Resume was not changed.`);
+      return true;
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The GitHub evidence decision could not be saved.");
       return false;
     }
   }
@@ -1795,12 +1866,20 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   }
 
   const journeyApplied = Boolean(
-    journeyRecommendation
-    && lastAppliedImprovement?.recommendationTitle === journeyRecommendation.title,
+    activeJourneyContext
+    && lastAppliedImprovement?.recommendationTitle === activeJourneyContext.recommendation.title,
   );
-  const journeyComplete = Boolean(tailoringProgress && tailoringProgress.total > 0 && tailoringProgress.remaining === 0);
-  const journeyBackHref = activeJourneyContext?.source === "job_tailoring" ? "/dashboard/applications" : "/dashboard/checker";
-  const journeyBackLabel = activeJourneyContext?.source === "job_tailoring" ? "Back to Applications" : "Back to Resume Check";
+  const journeyComplete = githubReviewComplete || Boolean(tailoringProgress && tailoringProgress.total > 0 && tailoringProgress.remaining === 0);
+  const journeyBackHref = activeJourneyContext?.source === "job_tailoring"
+    ? "/dashboard/applications"
+    : activeJourneyContext?.source === "github"
+      ? "/dashboard/github"
+      : "/dashboard/checker";
+  const journeyBackLabel = activeJourneyContext?.source === "job_tailoring"
+    ? "Back to Applications"
+    : activeJourneyContext?.source === "github"
+      ? "Back to GitHub Evidence"
+      : "Back to Resume Check";
 
   return (
     <div className="min-w-0" data-testid="standalone-resume-builder" data-private data-resume-editor>
@@ -1833,7 +1912,9 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
             state={journeyComplete ? "complete" : journeyVersionMismatch || ((analysisState === "ready" || analysisState === "error") && !journeyRecommendation) ? "stale" : journeyApplied ? "applied" : journeyRecommendation ? "ready" : "matching"}
             measuredBeforeScore={journeyApplied ? lastAppliedImprovement?.scoreBefore ?? null : null}
             measuredScore={journeyApplied ? lastAppliedImprovement?.scoreAfter ?? null : null}
-            currentMeasuredScore={analysis?.jobMatch?.score ?? null}
+            currentMeasuredScore={activeJourneyContext.source === "github"
+              ? analysis?.overallScore.value ?? null
+              : analysis?.jobMatch?.score ?? null}
             progress={tailoringProgress}
             onFocus={focusJourneyRecommendation}
             onReview={reviewJourneyRecommendation}
@@ -1923,7 +2004,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
         <BuilderStatusBar isOnline={isOnline} hasPendingChanges={hasPendingChanges} saveState={saveState} baseVersionNumber={baseVersionNumber} wordCount={wordCount} sectionCount={sections.length} metrics={pageMetrics} qualityScore={analysis?.overallScore.value ?? null} onReviewConflict={() => setConflictDialogOpen(true)} />
       </section>
 
-      {selectedRecommendation && analysis && (
+      {selectedRecommendation && (analysis || activeJourneyContext?.source === "github") && (
         <div className="mt-6 scroll-mt-24">
           <ResumeImprovementStudio
             key={selectedRecommendation.recommendationId}
@@ -1938,7 +2019,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
               : improvementPlan?.items.find((item) => item.recommendationId === selectedRecommendation.recommendationId) ?? null}
             evidenceContext={initialState.evidenceContext?.resumeVersionId === baseVersionId ? initialState.evidenceContext : null}
             resumeVersionId={baseVersionId}
-            saveMode={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId ? "external" : "automatic"}
+            saveMode={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId || activeJourneyContext?.source === "github" ? "external" : "automatic"}
             saving={saveState === "saving" || saveState === "sync_pending"}
             versioning={busy}
             hasDraftChanges={hasDraftChanges}
@@ -1947,7 +2028,11 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
             onSaveDraft={() => { void saveNow(); }}
             onCreateVersion={() => { void publishVersion(); }}
             onDiscard={() => { void discardDraft(); }}
-            onReviewDecision={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId ? recordTailoringDecision : undefined}
+            onReviewDecision={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId
+              ? recordTailoringDecision
+              : activeJourneyContext?.source === "github" && activeJourneyContext.recommendation.recommendationId === selectedRecommendation.recommendationId
+                ? recordGithubDecision
+                : undefined}
           />
         </div>
       )}
@@ -1993,15 +2078,18 @@ function BuilderJourneyBanner({ context, recommendation, state, measuredBeforeSc
   const source = context.recommendation;
   const active = recommendation ?? source;
   const tailoring = context.tailoring;
+  const github = context.source === "github";
+  const githubDecision = context.github?.decision ?? null;
+  const githubChanged = githubDecision?.outcome === "accepted" || githubDecision?.outcome === "edited";
   const baseline = state === "applied" && measuredBeforeScore != null ? measuredBeforeScore : context.scoreBefore;
   const scoreBefore = baseline == null ? null : Math.round(baseline);
   const scoreAfter = measuredScore == null ? null : Math.round(measuredScore);
   const status = state === "matching"
-    ? tailoring ? "Matching plan to application draft" : "Matching report to draft"
+    ? tailoring ? "Matching plan to application draft" : github ? "Matching GitHub evidence to draft" : "Matching report to draft"
     : state === "stale"
-      ? tailoring ? "Tailoring context changed" : "Report context changed"
-      : state === "complete"
-        ? "All plan items reviewed"
+      ? tailoring ? "Tailoring context changed" : github ? "GitHub evidence changed" : "Report context changed"
+    : state === "complete"
+        ? github ? "Decision saved and measured" : "All plan items reviewed"
       : state === "applied" && scoreAfter == null
         ? "Measuring accepted change"
         : state === "applied"
@@ -2009,7 +2097,16 @@ function BuilderJourneyBanner({ context, recommendation, state, measuredBeforeSc
           : "Exact section ready";
   const currentPlanItem = tailoring?.plan.items.find((item) => item.recommendation.recommendationId === active.recommendationId) ?? null;
   const progressPercent = progress?.total ? Math.round((progress.reviewed / progress.total) * 100) : 0;
-  const measuredCurrent = currentMeasuredScore == null ? scoreAfter : Math.round(currentMeasuredScore);
+  const measuredCurrent = githubDecision
+    ? githubChanged ? githubDecision.resumeQualityScore : null
+    : currentMeasuredScore == null ? scoreAfter : Math.round(currentMeasuredScore);
+  const githubOutcome = githubDecision?.outcome === "accepted"
+    ? "Applied to working draft"
+    : githubDecision?.outcome === "edited"
+      ? "Edited and applied"
+      : githubDecision?.outcome === "rejected"
+        ? "Rejected"
+        : "Skipped";
   const nextLabel = currentPlanItem
     ? `Review change: +${currentPlanItem.recommendation.expectedMechanicalDelta.min}-${currentPlanItem.recommendation.expectedMechanicalDelta.max} Job Fit, ${currentPlanItem.time.label.toLowerCase()}`
     : "Review change";
@@ -2026,29 +2123,43 @@ function BuilderJourneyBanner({ context, recommendation, state, measuredBeforeSc
       <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase ${state === "complete" ? "text-success-light" : "text-brand-light"}`}>{state === "complete" ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> : <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}{tailoring ? "AI Review Workspace" : "From Resume Check"}</span>
+            <span className={`inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase ${state === "complete" ? "text-success-light" : "text-brand-light"}`}>{state === "complete" ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> : <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}{tailoring ? "AI Review Workspace" : github ? "From GitHub Evidence" : "From Resume Check"}</span>
             <span className="text-[10px] text-muted" role="status" aria-live="polite">{status}</span>
             {tailoring ? <span className="truncate text-[10px] text-subtle">{tailoring.roleTitle} at {tailoring.company}</span> : context.targetRole && <span className="truncate text-[10px] text-subtle">Target: {context.targetRole}</span>}
           </div>
-          <h2 id="builder-journey-title" className="mt-1 text-sm font-semibold text-foreground">{state === "complete" ? "Application draft review complete" : state === "stale" ? "Review the latest Builder guidance" : active.title}</h2>
+          <h2 id="builder-journey-title" className="mt-1 text-sm font-semibold text-foreground">{state === "complete" ? github ? "GitHub evidence review complete" : "Application draft review complete" : state === "stale" ? "Review the latest Builder guidance" : active.title}</h2>
           <p className="mt-1 max-w-4xl text-xs leading-5 text-muted">
             {state === "complete"
-              ? `${progress?.reviewed ?? 0} recommendations reviewed and ${progress?.accepted ?? 0} accepted. The application draft is saved; your Base Resume remains unchanged.`
+              ? github
+                ? githubChanged
+                  ? `${githubOutcome}. ${measuredCurrent == null ? "The decision is saved." : `Measured Resume Quality is ${Math.round(measuredCurrent)}/100.`} The edit remains in the working draft; your Base Resume is unchanged.`
+                  : `${githubOutcome}. No Resume content changed, and your Base Resume remains unchanged.`
+                : `${progress?.reviewed ?? 0} recommendations reviewed and ${progress?.accepted ?? 0} accepted. The application draft is saved; your Base Resume remains unchanged.`
               : state === "stale"
-              ? "The Base Resume or recommendation changed after this report, so Talent Launch will not edit a possibly incorrect line. Open the current review queue instead."
+              ? github
+                ? "The Base Resume or repository evidence changed, so TalentLaunch will not edit a possibly incorrect line. Return to GitHub Evidence and refresh the review."
+                : "The Base Resume or recommendation changed after this report, so TalentLaunch will not edit a possibly incorrect line. Open the current review queue instead."
               : active.action}
           </p>
-          {state !== "stale" && state !== "complete" && active.evidenceTarget?.quote && <p className="mt-1 truncate text-[10px] text-subtle">Evidence: {active.evidenceTarget.quote}</p>}
+          {state !== "stale" && state !== "complete" && active.evidenceTarget?.quote && <p className="mt-1 truncate text-[10px] text-subtle">{github ? "Resume target" : "Evidence"}: {active.evidenceTarget.quote}</p>}
         </div>
 
         <div className="flex min-w-0 flex-wrap items-center gap-2 xl:justify-end">
-          {state !== "complete" && <div className="flex items-center gap-3 border-r border-ui pr-3 text-[10px] text-muted">
-            <span><strong className="block text-xs text-foreground">{scoreBefore ?? "--"}</strong>Report score</span>
-            <span><strong className="block text-xs text-success-light">{state === "applied" && scoreAfter != null ? `${scoreBefore ?? "--"} to ${scoreAfter}` : `+${active.expectedMechanicalDelta.min}-${active.expectedMechanicalDelta.max}`}</strong>{state === "applied" && scoreAfter != null ? "Measured" : "Estimated gain"}</span>
-            <span><strong className="block text-xs text-foreground">{Math.round(active.confidence * 100)}%</strong>Confidence</span>
-          </div>}
+          {(state !== "complete" || github) && (github ? (
+            <div className="flex items-center gap-3 border-r border-ui pr-3 text-[10px] text-muted">
+              <span><strong className="block text-xs text-foreground">{Math.round(active.confidence * 100)}%</strong>Evidence confidence</span>
+              <span><strong className="block text-xs text-success-light">{state === "complete" && !githubChanged ? "No change" : (state === "applied" || state === "complete") && measuredCurrent != null ? Math.round(measuredCurrent) : "After review"}</strong>Resume quality</span>
+              <span><strong className="block text-xs text-foreground">Under 5 min</strong>Estimated effort</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 border-r border-ui pr-3 text-[10px] text-muted">
+              <span><strong className="block text-xs text-foreground">{scoreBefore ?? "--"}</strong>Report score</span>
+              <span><strong className="block text-xs text-success-light">{state === "applied" && scoreAfter != null ? `${scoreBefore ?? "--"} to ${scoreAfter}` : `+${active.expectedMechanicalDelta.min}-${active.expectedMechanicalDelta.max}`}</strong>{state === "applied" && scoreAfter != null ? "Measured" : "Estimated gain"}</span>
+              <span><strong className="block text-xs text-foreground">{Math.round(active.confidence * 100)}%</strong>Confidence</span>
+            </div>
+          ))}
           {state === "complete" ? (
-            <Link href="/dashboard/applications" className="builder-command-action bg-success text-white hover:bg-success/90 hover:text-white"><CheckCircle2 className="h-3.5 w-3.5" />Back to application</Link>
+            <Link href={github ? "/dashboard/github" : "/dashboard/applications"} className="builder-command-action bg-success text-white hover:bg-success/90 hover:text-white"><CheckCircle2 className="h-3.5 w-3.5" />{github ? "Review next evidence" : "Back to application"}</Link>
           ) : state === "stale" ? (
             <button type="button" onClick={onReview} className="builder-command-action bg-brand text-white hover:bg-brand-strong hover:text-white">Open current review</button>
           ) : (
@@ -2155,7 +2266,7 @@ function BuilderAiWorkspace({ canAi, aiPreset, onPreset, selection, selectedSect
 }
 
 function AiRecommendationField({ label, value }: { label: string; value: string }) {
-  return <div className="py-3"><p className="text-[10px] font-medium text-muted">{label}</p><p className="mt-1 text-[11px] leading-4 text-foreground/75">{value}</p></div>;
+  return <div className="py-3"><p className="text-[10px] font-medium text-muted">{label}</p><p className="mt-1 text-[11px] leading-4 text-muted">{value}</p></div>;
 }
 
 function BuilderDocumentInspector({ canvasView, zoom, templateLabel, wordCount, sectionCount, metrics, canPrint, onCanvasView, onZoom, onPrint }: {
@@ -2343,13 +2454,13 @@ function BuilderReviewPanel({ analysis, improvementPlan, state, error, targetRol
           <div><h2 id="builder-quality-target" className="text-sm font-semibold">90+ quality target</h2><p className="mt-1 text-[10px] leading-4 text-muted">A readiness target based on visible evidence, not a hiring guarantee.</p></div>
           <span className={`shrink-0 text-xs font-semibold ${scorePath.targetReached ? "text-success-light" : "text-brand-light"}`}>{scorePath.targetReached ? "Target met" : `${scorePath.gap ?? "--"} pts left`}</span>
         </div>
-        <div className="relative mt-3 h-2 overflow-hidden rounded bg-white/8" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={score == null ? undefined : Math.round(score)} aria-valuetext={score == null ? "Quality score unavailable" : `Quality score ${Math.round(score)} out of 100; target 90`}>
+        <div className="relative mt-3 h-2 overflow-hidden rounded bg-surface-raised" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={score == null ? undefined : Math.round(score)} aria-valuetext={score == null ? "Quality score unavailable" : `Quality score ${Math.round(score)} out of 100; target 90`}>
           <span className="block h-full w-full origin-left rounded bg-brand transition-transform duration-300 motion-reduce:transition-none" style={{ transform: `scaleX(${Math.max(0, Math.min(100, score ?? 0)) / 100})` }} />
           <span className="absolute inset-y-0 left-[90%] w-px bg-white" aria-hidden="true" />
         </div>
         {scorePath.projectedScore != null && !scorePath.targetReached && <p className="mt-2 text-[10px] leading-4 text-muted">Current recommendations indicate a possible score near {scorePath.projectedScore}. Impacts can overlap, so re-analyze after every accepted change.</p>}
         <div className="mt-4 flex items-center justify-between gap-3"><div><p className="text-xs font-medium">ATS-safe format</p><p className="mt-0.5 text-[10px] text-muted">{passedFormatChecks}/{formatChecks.length} checks passed</p></div><Button size="sm" variant="secondary" onClick={onApplyAtsLayout}>Apply safe layout</Button></div>
-        <div className="mt-3 space-y-2">{formatChecks.map((check) => <div key={check.id} className="flex items-start gap-2 text-[10px]"><span className={`mt-0.5 ${check.passed ? "text-success-light" : "text-warning-light"}`}>{check.passed ? <CheckCircle2 className="h-3.5 w-3.5" aria-label="Passed" /> : <CircleAlert className="h-3.5 w-3.5" aria-label="Needs attention" />}</span><span><span className="font-medium text-foreground/70">{check.label}</span>{!check.passed && <span className="mt-0.5 block leading-4 text-muted">{check.guidance}</span>}</span></div>)}</div>
+        <div className="mt-3 space-y-2">{formatChecks.map((check) => <div key={check.id} className="flex items-start gap-2 text-[10px]"><span className={`mt-0.5 ${check.passed ? "text-success-light" : "text-warning-light"}`}>{check.passed ? <CheckCircle2 className="h-3.5 w-3.5" aria-label="Passed" /> : <CircleAlert className="h-3.5 w-3.5" aria-label="Needs attention" />}</span><span><span className="font-medium text-muted">{check.label}</span>{!check.passed && <span className="mt-0.5 block leading-4 text-muted">{check.guidance}</span>}</span></div>)}</div>
         <div className="mt-4 border-t border-ui pt-3">
           <div className="flex items-center justify-between gap-3">
             <div><p className="text-xs font-medium">Export certification</p><p className="mt-0.5 text-[10px] leading-4 text-muted">Render PDF and DOCX, extract both files, and score what a parser can read.</p></div>
@@ -2381,9 +2492,9 @@ function BuilderReviewPanel({ analysis, improvementPlan, state, error, targetRol
               <div className="flex items-start justify-between gap-3"><div className="min-w-0">{isNext && <p className="mb-0.5 text-[9px] font-semibold text-brand-light">Best next step</p>}<h3 className="text-xs font-medium leading-5">{recommendation.title}</h3>{item && <p className={`mt-0.5 text-[9px] font-semibold uppercase ${queueTone(item.status)}`}>{queueLabel(item.status)}</p>}</div><span className="shrink-0 text-[10px] font-medium text-brand-light">+{recommendation.expectedMechanicalDelta.min}-{recommendation.expectedMechanicalDelta.max}</span></div>
               <p className="mt-1 text-[10px] leading-4 text-muted">{recommendation.action}</p>
               {recommendation.evidenceTarget?.quote && <p className="mt-2 line-clamp-2 border-l border-ui pl-2 text-[10px] leading-4 text-subtle">{recommendation.evidenceTarget.quote}</p>}
-              {item?.evidence[0] && <p className="mt-2 text-[10px] leading-4 text-foreground/55"><span className="font-medium text-foreground/70">Evidence:</span> {item.evidence[0].explanation}</p>}
+              {item?.evidence[0] && <p className="mt-2 text-[10px] leading-4 text-muted"><span className="font-medium text-muted">Evidence:</span> {item.evidence[0].explanation}</p>}
               {item?.question && <p className="mt-2 rounded-md border border-warning/20 bg-warning/5 px-2 py-1.5 text-[10px] leading-4 text-warning-light">{item.question}</p>}
-              <details className="mt-2 text-[10px] text-muted"><summary className="cursor-pointer font-medium text-foreground/60">Why and expected improvement</summary><p className="mt-1 leading-4">{recommendation.expectedUserValue}</p><p className="mt-1 leading-4">Evidence confidence: {Math.round(recommendation.confidence * 100)}%. Re-run analysis after applying the fix to verify the impact.</p></details>
+              <details className="mt-2 text-[10px] text-muted"><summary className="cursor-pointer font-medium text-muted">Why and expected improvement</summary><p className="mt-1 leading-4">{recommendation.expectedUserValue}</p><p className="mt-1 leading-4">Evidence confidence: {Math.round(recommendation.confidence * 100)}%. Re-run analysis after applying the fix to verify the impact.</p></details>
               <div className="mt-2 flex justify-end gap-2">{recommendation.evidenceTarget?.quote && <button type="button" onClick={() => onLocate(recommendation)} className="h-7 rounded-md border border-ui px-2 text-[10px] hover:bg-surface-hover">Locate</button>}<button type="button" onClick={() => onReview(recommendation)} className="h-7 rounded-md bg-brand px-2.5 text-[10px] font-medium text-white hover:bg-brand-strong">{isNext ? "Start fix" : "Review fix"}</button></div>
             </article>;
           })}
@@ -2582,7 +2693,7 @@ function DesignPanel({ document, settings, setSettings, onTemplate }: { document
       <p className="mt-2 text-[10px] leading-4 text-muted">{selectedTemplate.description}</p>
       <div className="mt-3 border-y border-ui py-2.5 text-[10px] leading-4">
         <p className="flex items-center gap-1.5 font-medium text-foreground"><ShieldCheck className="h-3.5 w-3.5 text-success-light" aria-hidden="true" />{selectedTemplate.atsProfile === "strict" ? "Strict ATS preset" : "ATS-compatible preset"}</p>
-        <p className="mt-1 text-muted"><span className="text-foreground/70">Best for:</span> {selectedTemplate.bestFor}</p>
+        <p className="mt-1 text-muted"><span className="text-muted">Best for:</span> {selectedTemplate.bestFor}</p>
         <p className="mt-1 text-muted">{selectedTemplate.atsNote}</p>
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">

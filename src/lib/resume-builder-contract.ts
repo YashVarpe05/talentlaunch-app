@@ -5,7 +5,7 @@ import type { IntelligenceRecommendation } from "./resume-intelligence-types";
 import type { ResumeBuilderSettings } from "./resume-templates";
 import type { ResumeVariantFreshness } from "./resume-variants";
 import type { ResumeTailoringPlan } from "./resume-tailoring-plan";
-import type { TailoringReviewDecision } from "./application-tailoring-review-contract";
+import type { TailoringRejectionReason, TailoringReviewDecision, TailoringReviewOutcome } from "./application-tailoring-review-contract";
 
 export const MAX_RESUME_BUILDER_HIDDEN_SECTIONS = 30;
 
@@ -123,8 +123,15 @@ export type ResumeBuilderProfileSuggestionSummary = {
   confidence: number;
 };
 
+export type GithubResumeReviewDecision = {
+  recommendationId: string;
+  outcome: TailoringReviewOutcome;
+  reasonCode: TailoringRejectionReason | null;
+  resumeQualityScore: number | null;
+};
+
 export type ResumeBuilderJourneyContext = {
-  source?: "resume_check" | "job_tailoring";
+  source?: "resume_check" | "job_tailoring" | "github";
   baseVersionId: string | null;
   scoreBefore: number | null;
   targetRole: string | null;
@@ -137,6 +144,10 @@ export type ResumeBuilderJourneyContext = {
     planFingerprint: string;
     plan: ResumeTailoringPlan;
     decisions: TailoringReviewDecision[];
+  };
+  github?: {
+    profileVersionId: string;
+    decision: GithubResumeReviewDecision | null;
   };
 };
 

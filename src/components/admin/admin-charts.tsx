@@ -84,12 +84,12 @@ export function AdminCharts({
       <Card className="p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-foreground/80">Revenue Analytics</h3>
-            <p className="mt-0.5 text-xs text-foreground/45">
+            <h3 className="text-sm font-semibold text-muted">Revenue Analytics</h3>
+            <p className="mt-1 text-xs leading-5 text-muted">
               Successful payments only; refunded, failed, and pending rows are excluded from revenue.
             </p>
           </div>
-          <div className="flex flex-wrap rounded-lg border border-white/10 bg-black/30 p-1">
+          <div className="flex flex-wrap rounded-lg border border-ui bg-control p-1">
             {[
               ["day", "Day"],
               ["week", "Week"],
@@ -223,8 +223,8 @@ export function AdminCharts({
                 transform: "translate(-50%, -50%)",
               }}
             >
-              <p className="font-mono text-[10px] text-foreground/45">{points[hoveredIdx].date}</p>
-              <p className="mt-1 font-semibold text-white">{formattedValue(points[hoveredIdx].rawVal)}</p>
+              <p className="font-mono text-[10px] text-muted">{points[hoveredIdx].date}</p>
+              <p className="mt-1 font-semibold text-foreground">{formattedValue(points[hoveredIdx].rawVal)}</p>
             </div>
           )}
         </div>
@@ -232,33 +232,33 @@ export function AdminCharts({
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card className="p-6">
-          <h3 className="text-sm font-semibold text-foreground/80">Revenue by Plan</h3>
+          <h3 className="text-sm font-semibold text-muted">Revenue by Plan</h3>
           <div className="mt-4 space-y-3">
             {revenueByPlan.map((plan) => (
               <div key={plan.planId}>
                 <div className="flex items-center justify-between gap-3 text-xs">
-                  <span className="truncate text-foreground/65">{plan.label}</span>
-                  <span className="font-mono text-foreground/50">
-                    Rs {Math.round(plan.amount / 100).toLocaleString("en-IN")} · {plan.count}
+                  <span className="truncate text-muted">{plan.label}</span>
+                  <span className="font-mono text-subtle">
+                    Rs {Math.round(plan.amount / 100).toLocaleString("en-IN")} | {plan.count}
                   </span>
                 </div>
                 <Progress className="mt-1" value={plan.amount} max={maxPlanRevenue} />
               </div>
             ))}
-            {revenueByPlan.length === 0 && <p className="text-xs text-foreground/40">No successful payments yet.</p>}
+            {revenueByPlan.length === 0 && <p className="text-xs text-subtle">No successful payments yet.</p>}
           </div>
         </Card>
 
         <Card className="p-6">
-          <h3 className="text-sm font-semibold text-foreground/80">Subscription Counts</h3>
+          <h3 className="text-sm font-semibold text-muted">Subscription Counts</h3>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {subscriptionCounts.map((plan) => (
               <div key={plan.planId} className="rounded-lg border border-ui bg-control p-3">
-                <p className="truncate text-xs text-foreground/45">{plan.label}</p>
-                <p className="mt-1 text-2xl font-semibold text-white">{plan.count}</p>
+                <p className="truncate text-xs text-muted">{plan.label}</p>
+                <p className="mt-1 text-2xl font-semibold text-foreground">{plan.count}</p>
               </div>
             ))}
-            {subscriptionCounts.length === 0 && <p className="text-xs text-foreground/40">No users found.</p>}
+            {subscriptionCounts.length === 0 && <p className="text-xs text-subtle">No users found.</p>}
           </div>
         </Card>
       </div>
@@ -277,9 +277,9 @@ function SmallTrend({ title, rows, suffix }: { title: string; rows: DailyTrend[]
   const total = rows.reduce((sum, row) => sum + Number(row.count ?? 0), 0);
   return (
     <Card className="p-4">
-      <p className="text-xs font-medium text-foreground/50">{title}</p>
-      <p className="mt-1 text-xl font-semibold text-white">
-        {total.toLocaleString("en-IN")} <span className="text-xs font-normal text-foreground/40">{suffix}</span>
+      <p className="text-xs font-medium text-subtle">{title}</p>
+      <p className="mt-1 text-xl font-semibold text-foreground">
+        {total.toLocaleString("en-IN")} <span className="text-xs font-normal text-subtle">{suffix}</span>
       </p>
     </Card>
   );

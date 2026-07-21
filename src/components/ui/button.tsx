@@ -5,7 +5,11 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 const variants: Record<ButtonVariant, string> = {
-  primary: "border-brand/80 bg-brand text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_rgb(0_0_0/0.28)] hover:border-brand-light/55 hover:bg-brand-strong",
+  // Primary carries the brand gradient + glow (see --brand-gradient/--glow-brand
+  // in globals.css); the gradient sits in `background-image` so hover only has
+  // to lift the glow, keeping the transition on cheap properties.
+  primary:
+    "ui-button-primary border-brand/70 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.22),0_1px_2px_rgb(0_0_0/0.28)] hover:border-brand-light/60",
   secondary: "border-ui bg-surface-raised text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.035)] hover:border-ui-strong hover:bg-surface-hover",
   ghost: "border-transparent bg-transparent text-muted hover:bg-surface-hover hover:text-foreground",
   danger: "border-danger/35 bg-danger/10 text-danger-light hover:border-danger/50 hover:bg-danger/18",

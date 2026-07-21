@@ -178,7 +178,7 @@ export function deriveAiOperations(input: { prompts: Map<string, MetricRow>; mod
   return { alerts, recommendations };
 }
 
-export async function recordAiFeedback(input: { userId: string; feature: unknown; promptId?: unknown; requestId?: unknown; suggestionId?: unknown; outcome: unknown; reasonCode?: unknown; correctedValue?: unknown; editDistance?: unknown; metadata?: unknown }): Promise<boolean> {
+export async function recordAiFeedback(input: { userId: string; feature: unknown; promptId?: unknown; requestId?: unknown; suggestionId?: unknown; outcome: unknown; reasonCode?: unknown; correctedValue?: unknown; editDistance?: unknown; metadata?: unknown; idempotencyScope?: unknown }): Promise<boolean> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return false;
   await syncAiPromptRegistry();
@@ -211,7 +211,10 @@ export async function recordAiFeedback(input: { userId: string; feature: unknown
   const corrected = clean(input.correctedValue, 8_000);
   const editDistance = Number(input.editDistance);
   const metadata = record(sanitizeTelemetry(input.metadata));
-  const idempotencyKey = fingerprint([input.userId, feature, promptId, requestId, suggestionId, outcome]);
+  const idempotencyScope = clean(input.idempotencyScope, 160);
+  const idempotencyKey = fingerprint(idempotencyScope
+    ? [input.userId, feature, promptId, "scope", idempotencyScope]
+    : [input.userId, feature, promptId, requestId, suggestionId, outcome]);
   const { error } = await supabase.from("ai_feedback_events").insert({
     idempotency_key: idempotencyKey,
     user_id: input.userId,

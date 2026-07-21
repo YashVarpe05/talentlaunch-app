@@ -6,6 +6,7 @@ import { getResumeBuilderState, ResumeBuilderError } from "@/lib/resume-builder-
 import { getResumeBuilderSourceContext } from "@/lib/resume-builder-sources";
 import { getCheckerReport } from "@/lib/resume-checker-history";
 import { loadApplicationTailoringJourney } from "@/lib/application-tailoring-review";
+import { loadGithubResumeBuilderJourney } from "@/lib/github-resume-review-service";
 import type { ResumeBuilderJourneyContext } from "@/lib/resume-builder-contract";
 import { getAuthUserId } from "@/lib/server-auth";
 import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
@@ -19,6 +20,7 @@ type BuilderSearchParams = {
   recommendationId?: string | string[];
   applicationId?: string | string[];
   planFingerprint?: string | string[];
+  githubRecommendationId?: string | string[];
 };
 
 function singleParam(value: string | string[] | undefined): string {
@@ -36,6 +38,10 @@ export default async function BuilderPage({ searchParams }: { searchParams: Prom
   const requestedApplicationId = singleParam(params.applicationId);
   const applicationId = isResumeUuid(requestedApplicationId) ? requestedApplicationId : null;
   const planFingerprint = singleParam(params.planFingerprint);
+  const requestedGithubRecommendationId = singleParam(params.githubRecommendationId);
+  const githubRecommendationId = /^[a-z0-9:+#._-]{3,180}$/i.test(requestedGithubRecommendationId)
+    ? requestedGithubRecommendationId
+    : null;
   const [userId, user] = await Promise.all([getAuthUserId(), ensureAppUser()]);
   if (!userId) return null;
   const [canAi, canExport] = await Promise.all([appUserAllowsConfiguredFeature(user, "resume_optimize"), appUserAllowsConfiguredFeature(user, "resume_export")]);
@@ -81,6 +87,11 @@ export default async function BuilderPage({ searchParams }: { searchParams: Prom
         recommendation,
       };
     }
+  } else if (githubRecommendationId) {
+    journeyContext = await loadGithubResumeBuilderJourney({
+      userId,
+      recommendationId: githubRecommendationId,
+    }).catch(() => null);
   }
 
   return <div className="mx-auto w-full max-w-[1920px]"><h1 className="sr-only">Resume Builder</h1><BuilderWorkspace initialState={state} canAi={canAi} canExport={canExport} focusedVariantId={focusedVariantId} journeyContext={journeyContext} /></div>;

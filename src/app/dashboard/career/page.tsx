@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ShieldCheck, Target } from "lucide-react";
+import { MessageSquareText, ShieldCheck, Target } from "lucide-react";
 import { CareerDashboard } from "@/components/career/career-dashboard";
 import { buttonStyles } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/feedback";
@@ -63,12 +63,16 @@ export default async function CareerPage() {
         eyebrow="Career Intelligence"
         title="Career mission"
         description="Keep one role goal in focus, see the evidence behind your progress, and move to the next useful action."
-        actions={(
+        actions={<>
           <span className="inline-flex min-h-9 items-center gap-2 rounded-md border border-success/20 bg-success/8 px-3 text-xs font-medium text-success-light">
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
             Evidence-grounded
           </span>
-        )}
+          <Link href="/dashboard/interviews" className={buttonStyles({ variant: "secondary" })}>
+            <MessageSquareText className="h-4 w-4" aria-hidden="true" />
+            Practice interview
+          </Link>
+        </>}
       />
       <div className="mt-7">
         <CareerDashboard

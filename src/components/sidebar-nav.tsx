@@ -5,11 +5,11 @@ import { usePathname } from "next/navigation";
 import { useId } from "react";
 import {
   AppWindow, BriefcaseBusiness, Contact, Code2, CreditCard, FileCheck2, FilePenLine,
-  Globe2, LayoutDashboard, Settings, ShieldCheck, Sparkles, UserRoundSearch, UsersRound,
+  Globe2, LayoutDashboard, MessageSquareText, Settings, ShieldCheck, Sparkles, UserRoundSearch, UsersRound,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 
-export type NavIcon = "overview" | "career" | "resume" | "builder" | "checker" | "linkedin" | "github" | "portfolio" | "applications" | "billing" | "settings" | "admin" | "jobs" | "pipeline";
+export type NavIcon = "overview" | "career" | "resume" | "builder" | "checker" | "linkedin" | "github" | "portfolio" | "applications" | "interviews" | "billing" | "settings" | "admin" | "jobs" | "pipeline";
 export type NavSection = "workspace" | "profile" | "opportunities" | "account" | "administration" | "recruiter";
 export type NavItem = {
   href: string;
@@ -42,6 +42,7 @@ export const navIcons = {
   github: Code2,
   portfolio: Globe2,
   applications: BriefcaseBusiness,
+  interviews: MessageSquareText,
   billing: CreditCard,
   settings: Settings,
   admin: ShieldCheck,
@@ -118,11 +119,11 @@ export function SidebarNav({ items, onNavigate, className, collapsed = false, co
                   className={cn(
                     "group relative flex min-h-11 items-center gap-2.5 rounded-md border border-transparent px-3 py-2 text-sm transition-[background-color,border-color,color,box-shadow] duration-150",
                     isActive
-                      ? "border-brand/15 bg-brand/10 font-medium text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.025)]"
+                      ? "ui-nav-active border-brand/25 font-medium text-foreground"
                       : "text-muted hover:border-ui hover:bg-surface-hover hover:text-foreground",
                   )}
                 >
-                  {isActive && <span className="absolute inset-y-3 left-0 w-0.5 rounded-full bg-brand-light" aria-hidden="true" />}
+                  {isActive && <span className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-brand-light shadow-[0_0_10px_rgb(187_212_240/0.8)]" aria-hidden="true" />}
                   <Icon className={cn("h-4 w-4 shrink-0 transition-colors duration-150", isActive ? "text-brand-light" : "text-subtle group-hover:text-muted")} aria-hidden="true" />
                   <span className={cn("truncate", collapsed ? "sr-only" : compactAtTablet ? "md:sr-only xl:not-sr-only" : "")}>{item.label}</span>
                 </Link>

@@ -15,6 +15,7 @@ const baseNav: NavItem[] = [
   { href: "/dashboard/github", label: "GitHub", icon: "github", section: "profile" },
   { href: "/dashboard/portfolio", label: "Portfolio", icon: "portfolio", section: "profile" },
   { href: "/dashboard/applications", label: "Applications", icon: "applications", section: "opportunities", keywords: ["create", "jobs", "job description"] },
+  { href: "/dashboard/interviews", label: "Interview Coach", icon: "interviews", section: "opportunities", keywords: ["practice", "questions", "readiness"] },
   { href: "/dashboard/billing", label: "Billing", icon: "billing", section: "account" },
   { href: "/dashboard/settings", label: "Settings", icon: "settings", section: "account" },
 ];
@@ -28,9 +29,9 @@ export default async function DashboardLayout({
   if (user && user.account_status !== "active") {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
-        <div className="w-full max-w-xl border-y border-white/10 py-10 text-center">
+        <div className="w-full max-w-xl border-y border-ui py-10 text-center">
           <h1 className="text-2xl font-semibold">Account access is {user.account_status.replaceAll("_", " ")}</h1>
-          <p className="mt-3 text-sm text-foreground/55">
+          <p className="mt-3 text-sm text-muted">
             Your Talent Launch data remains stored, but dashboard actions are unavailable. Contact support if this status is unexpected.
           </p>
           <div className="mt-6 flex justify-center"><UserButton /></div>

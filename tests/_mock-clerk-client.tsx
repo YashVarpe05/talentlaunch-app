@@ -42,15 +42,14 @@ export function UserButton() {
   };
 
   return (
-    <div className="flex items-center gap-3">
-      <span className="text-xs font-medium text-muted">Playwright Tester</span>
-      <button
-        onClick={handleSignOut}
-        className="min-h-9 rounded-lg border border-ui bg-surface-raised px-3 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground"
-      >
-        Sign out
-      </button>
-    </div>
+    <button
+      onClick={handleSignOut}
+      className="flex h-10 w-10 items-center justify-center rounded-full border border-ui bg-surface-raised font-brand text-xs font-semibold text-foreground transition-colors hover:border-ui-strong hover:bg-surface-hover"
+      aria-label="Sign out"
+      title="Sign out"
+    >
+      YT
+    </button>
   );
 }
 

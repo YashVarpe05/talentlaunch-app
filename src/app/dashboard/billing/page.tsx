@@ -55,9 +55,9 @@ export default async function BillingPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Billing</h1>
-          <p className="mt-1 text-sm text-foreground/55">Prices and access are managed from one verified plan catalog.</p>
+          <p className="mt-1 text-sm text-muted">Prices and access are managed from one verified plan catalog.</p>
         </div>
-        <span className="border border-white/10 bg-white/5 px-3 py-1.5 text-xs">
+        <span className="border border-ui bg-surface-raised px-3 py-1.5 text-xs">
           Current: <span className="font-medium text-brand-light">{currentPlan?.name ?? currentPlanId}</span>
         </span>
       </div>
@@ -80,7 +80,7 @@ export default async function BillingPage() {
         <details className="mt-5">
           <summary className="cursor-pointer text-sm font-medium">Payment history ({billing.payments.length})</summary>
           <div className="mt-3 overflow-x-auto border border-ui">
-            <table className="w-full min-w-[760px] text-left text-xs"><thead className="bg-white/[0.03] text-subtle"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">Amount</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Provider</th><th className="px-3 py-2">Transaction</th></tr></thead><tbody>{billing.payments.map((payment) => <tr key={payment.id} className="border-t border-ui"><td className="px-3 py-2">{formatDate(payment.createdAt)}</td><td className="px-3 py-2">{payment.item.replaceAll("_", " ")}</td><td className="px-3 py-2">{formatPlanMoney(payment.amount, payment.currency)}</td><td className="px-3 py-2 capitalize">{payment.status}</td><td className="px-3 py-2 capitalize">{payment.provider}</td><td className="px-3 py-2 font-mono">{payment.transactionId ?? payment.orderId ?? "-"}</td></tr>)}{!billing.payments.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-muted">No payment records yet.</td></tr>}</tbody></table>
+            <table className="w-full min-w-[760px] text-left text-xs"><thead className="bg-surface-raised text-subtle"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">Amount</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Provider</th><th className="px-3 py-2">Transaction</th></tr></thead><tbody>{billing.payments.map((payment) => <tr key={payment.id} className="border-t border-ui"><td className="px-3 py-2">{formatDate(payment.createdAt)}</td><td className="px-3 py-2">{payment.item.replaceAll("_", " ")}</td><td className="px-3 py-2">{formatPlanMoney(payment.amount, payment.currency)}</td><td className="px-3 py-2 capitalize">{payment.status}</td><td className="px-3 py-2 capitalize">{payment.provider}</td><td className="px-3 py-2 font-mono">{payment.transactionId ?? payment.orderId ?? "-"}</td></tr>)}{!billing.payments.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-muted">No payment records yet.</td></tr>}</tbody></table>
           </div>
         </details>
       </section>}
