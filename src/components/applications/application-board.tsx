@@ -104,7 +104,7 @@ export function ApplicationBoard({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="ui-stagger space-y-6">
       {error && (
         <Alert tone="danger" title="The application could not be updated">{error}</Alert>
       )}

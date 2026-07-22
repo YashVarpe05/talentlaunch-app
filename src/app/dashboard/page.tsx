@@ -116,7 +116,7 @@ export default async function DashboardOverview() {
   return (
     <Page className="ui-stagger pb-16">
       <PageHeader
-        eyebrow="Career operating system"
+        eyebrow="Your career, in one place"
         title="Career overview"
         description={firstName
           ? `${firstName}, keep one career mission in focus and move the evidence that matters now.`

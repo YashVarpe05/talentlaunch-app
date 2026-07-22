@@ -64,49 +64,49 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "TalentLaunch - Make every application job-ready",
     description:
-      "A connected AI career workspace for resume intelligence, job tailoring, and application readiness.",
+      "Upload your resume, paste a job you want, and get exact fixes for your resume, LinkedIn, and GitHub — so more applications reach a real recruiter.",
   },
 };
 
 const capabilities = [
   {
     icon: FileCheck2,
-    title: "Resume intelligence",
-    description: "See ATS readiness, missing evidence, section quality, and the next improvement that matters.",
+    title: "Fix your resume",
+    description: "See whether resume-screening software (an ATS) can read it, what proof is missing, how each section reads, and the next fix that matters most.",
   },
   {
     icon: FileText,
-    title: "Document-first builder",
-    description: "Edit one protected Base Resume, preview the export, and keep job-specific variants separate.",
+    title: "Build one clean resume",
+    description: "Edit one protected master resume (your Base Resume), preview the export, and keep job-specific versions separate.",
   },
   {
     icon: SearchCheck,
-    title: "Job tailoring",
+    title: "Match a real job",
     description: "Compare role requirements with visible and connected evidence, not keyword overlap alone.",
   },
   {
     icon: BriefcaseBusiness,
-    title: "Application tracking",
+    title: "Track every application",
     description: "Keep each role, tailored resume, follow-up, interview, and application event in context.",
   },
   {
     icon: Code2,
-    title: "GitHub evidence",
+    title: "Prove it with GitHub",
     description: "Review public repositories and surface project proof that supports your application.",
   },
   {
     icon: Contact,
-    title: "LinkedIn intelligence",
+    title: "Sharpen your LinkedIn",
     description: "Improve user-provided profile content without scraping or silently changing your account.",
   },
   {
     icon: Target,
-    title: "Career mission",
+    title: "Your goal & next step",
     description: "See your current goal, readiness, missing proof, and one clear next action in the same workspace.",
   },
   {
     icon: Sparkles,
-    title: "Reviewable AI",
+    title: "You approve every change",
     description: "Every meaningful suggestion includes the change, reason, evidence, and your approval controls.",
   },
 ];
@@ -114,7 +114,7 @@ const capabilities = [
 const workflow = [
   {
     title: "Add your resume",
-    description: "Upload a PDF or DOCX and create your protected career foundation.",
+    description: "Upload a PDF or DOCX to create your protected starting point. New to this? A CV and a resume mean the same thing here.",
   },
   {
     title: "Understand the evidence",
@@ -345,13 +345,13 @@ export default async function Home() {
             <div className="marketing-hero-copy mx-auto max-w-4xl">
               <p className="inline-flex items-center gap-2 rounded-full border border-ui-strong bg-surface/80 px-3 py-1.5 text-xs font-medium text-brand-light shadow-[0_2px_16px_-6px_rgb(91_155_230/0.6)] backdrop-blur-sm">
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                AI career workspace for evidence-backed applications
+                Built for students and new grads chasing their first roles
               </p>
               <h1 className="text-gradient-brand mt-6 font-brand text-4xl font-semibold leading-[1.08] sm:text-5xl lg:text-6xl">
                 Make every application <span className="marketing-serif block whitespace-nowrap font-normal italic text-brand-light sm:inline">job-ready.</span>
               </h1>
               <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-muted sm:text-lg sm:leading-8">
-                TalentLaunch connects your resume, job requirements, and career evidence, then helps you review every improvement before it reaches your application.
+                Upload your resume, paste a job you want, and see exactly what to fix — on your resume, LinkedIn, and GitHub — so more of your applications get past the filters and in front of a real recruiter. You approve every change.
               </p>
               <div className="mt-7 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
                 <PrimaryCta signedIn={signedIn} label="Start free" className="w-full sm:w-auto" />

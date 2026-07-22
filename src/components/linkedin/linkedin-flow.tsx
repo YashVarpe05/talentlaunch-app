@@ -28,7 +28,8 @@ import type { LinkedInIntelligence, LinkedInImportSource, LinkedInRecommendation
 import { ScoreGauge } from "@/components/score-gauge";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Alert, ProcessingState, Progress } from "@/components/ui/feedback";
+import { Alert, Progress } from "@/components/ui/feedback";
+import { ProcessingSteps } from "@/components/ui/processing-steps";
 import { Input, Label, Textarea } from "@/components/ui/form";
 import { cn } from "@/lib/cn";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
@@ -157,11 +158,15 @@ export function LinkedInFlow({
       <JourneySteps activeStep={status === "loading" ? 2 : 1} />
 
       {status === "loading" && (
-        <ProcessingState
-          title="Reading your profile evidence"
-          description="TalentLaunch is separating profile sections, comparing supported claims with your Base Resume and public GitHub evidence, and preparing reviewable improvements."
-          detail="No LinkedIn or Resume field is changed during analysis."
-          ariaLabel="Analyzing LinkedIn profile evidence"
+        <ProcessingSteps
+          title="Reviewing your LinkedIn profile"
+          description="This takes a few seconds. Nothing on your LinkedIn or resume is changed — we only prepare suggestions for you to approve."
+          ariaLabel="Reviewing your LinkedIn profile"
+          steps={[
+            { label: "Reading your profile", detail: "Separating your headline, About, and experience sections." },
+            { label: "Cross-checking your proof", detail: "Comparing what your profile claims against your resume and public GitHub." },
+            { label: "Writing suggestions", detail: "Drafting clearer, stronger wording for you to review — line by line." },
+          ]}
         />
       )}
 

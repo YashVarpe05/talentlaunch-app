@@ -121,8 +121,12 @@ export function PlansGrid({
           const isCurrent = activePlanId === plan.id;
           const canRenew = isCurrent && selected?.period !== "lifetime";
           const owned = !canRenew && (isCurrent || activePlanOrder >= plan.displayOrder);
+          // The recommended plan (server-set badge) that the user doesn't
+          // already have gets the animated gradient ring — a promotional
+          // highlight, the intended home for `featured`.
+          const highlighted = !!plan.badge && !isCurrent && !owned;
           return (
-            <Card as="article" key={plan.id} className={`flex flex-col p-5 ${owned ? "border-brand/40 bg-brand/[0.06]" : ""}`}>
+            <Card as="article" featured={highlighted} key={plan.id} className={`flex flex-col p-5 ${owned ? "border-brand/40 bg-brand/[0.06]" : ""}`}>
               <div className="flex items-start justify-between gap-3">
                 <h3 className="font-medium">{plan.name}</h3>
                 {(isCurrent || owned || plan.badge) && (

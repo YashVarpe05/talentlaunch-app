@@ -9,6 +9,7 @@ import { ScoreGauge } from "@/components/score-gauge";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Alert } from "@/components/ui/feedback";
+import { ProcessingSteps } from "@/components/ui/processing-steps";
 import { Label, Textarea } from "@/components/ui/form";
 import { Table, TableCell, TableHead } from "@/components/ui/table";
 import { OptimizerEditor } from "./optimizer-editor";
@@ -149,6 +150,26 @@ export function MatchFlow({ canOptimize, canGithub }: { canOptimize: boolean; ca
     );
   }
 
+  // ── Scanning view ── (shows the user what's happening at the backend
+  // instead of a bare button spinner, since the scan takes a few seconds).
+  if (status === "loading") {
+    return (
+      <div className="ui-section-enter">
+        <ProcessingSteps
+          title="Scanning your resume against this job"
+          description="This usually takes a few seconds — keep this page open."
+          ariaLabel="Scanning your resume against the job description"
+          steps={[
+            { label: "Reading your resume", detail: "Pulling the text, sections, and dates out of your file." },
+            { label: "Checking ATS readability", detail: "Testing whether the resume-screening software recruiters use (an ATS) can read it cleanly." },
+            { label: "Reading the job description", detail: "Finding the skills and keywords this specific role asks for." },
+            { label: "Scoring your match", detail: "Comparing your resume to the job, skill by skill." },
+          ]}
+        />
+      </div>
+    );
+  }
+
   // ── Form view ──
   return (
     <form onSubmit={onSubmit} className="ui-section-enter space-y-6">
@@ -230,7 +251,7 @@ export function MatchFlow({ canOptimize, canGithub }: { canOptimize: boolean; ca
 
       {error && status === "error" && <Alert tone="danger">{error}</Alert>}
 
-      <Button type="submit" variant="primary" size="lg" disabled={!canSubmit} pending={status === "loading"} pendingLabel="Scoring…">
+      <Button type="submit" variant="primary" size="lg" disabled={!canSubmit}>
         <Target className="h-4 w-4" aria-hidden="true" />
         Check my match
       </Button>
@@ -342,6 +363,9 @@ function Results({
 
       <Card className="p-5">
         <h3 className="text-sm font-semibold text-foreground">ATS readability</h3>
+        <p className="mt-1 text-xs leading-5 text-subtle">
+          An <span className="text-muted">ATS (Applicant Tracking System)</span> is the software that scans your resume before any recruiter sees it. If it can&apos;t read yours, you can be filtered out automatically — so this section checks that it can.
+        </p>
         {result.ats_checks && result.ats_checks.length > 0 ? (
           <ul className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2">
             {result.ats_checks.map((c) => (
@@ -364,7 +388,7 @@ function Results({
             ))}
           </ul>
         ) : result.is_ats_friendly ? (
-          <p className="mt-2 text-sm text-success-light">✓ Your resume parses cleanly for ATS systems.</p>
+          <p className="mt-2 text-sm text-success-light">✓ An ATS can read your resume cleanly.</p>
         ) : (
           <ul className="mt-2 space-y-1.5">
             {result.ats_issues.map((issue) => (

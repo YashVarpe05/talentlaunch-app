@@ -207,7 +207,7 @@ export function InterviewWorkspace({
 
   return (
     <div
-      className="space-y-7"
+      className="ui-stagger space-y-7"
       data-testid="interview-workspace"
       aria-label="Interview Coach workspace"
     >
