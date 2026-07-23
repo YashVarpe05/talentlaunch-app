@@ -117,6 +117,10 @@ async function reportTests() {
   check("new content checks present", ["action_verbs", "writing_hygiene", "personal_pronouns", "buzzwords", "readability"].every((id) => cats.content.checks.some((c) => c.id === id)));
   check("template design check present", cats.ats_essentials.checks.some((c) => c.id === "template_design"));
   check("career progression check present", cats.seniority.checks.some((c) => c.id === "career_progression"));
+  check("section order exposes renderer-ready positions", (cats.sections.checks.find((c) => c.id === "section_order")?.items?.length ?? 0) >= 3);
+  check("dates and links expose separate renderer-ready signals", cats.ats_essentials.checks.find((c) => c.id === "date_link_consistency")?.items?.length === 2);
+  check("skill evidence exposes one status per displayed skill", (cats.seniority.checks.find((c) => c.id === "skill_evidence")?.items?.length ?? 0) >= 5);
+  check("LinkedIn alignment exposes source signals", (cats.linkedin_compat.checks.find((c) => c.id === "linkedin_resume_alignment")?.items?.length ?? 0) === 2);
 
   // Peer benchmarking — Yash's resume is React/Node → web_dev, entry level.
   const bench = cats.seniority.checks.find((c) => c.id === "peer_benchmark");

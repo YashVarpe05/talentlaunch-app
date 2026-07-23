@@ -45,6 +45,13 @@ const adminConfirmation = read("src/components/admin/confirm-submit-button.tsx")
 const builderWorkspace = read("src/components/resume/builder-workspace.tsx");
 const checkerFlow = read("src/components/resume/checker-flow.tsx");
 const checkerReport = read("src/components/resume/enhancv-report.tsx");
+const checkerDetails = read("src/components/resume/report-check-details.tsx");
+const checkerDetailViews = [
+  "report-check-core-details.tsx",
+  "report-check-content-details.tsx",
+  "report-check-structure-details.tsx",
+  "report-check-risk-details.tsx",
+].map((file) => read(`src/components/resume/${file}`)).join("\n");
 const applications = read("src/components/applications/application-board.tsx");
 const careerDashboard = read("src/components/career/career-dashboard.tsx");
 const profileSyncPanel = read("src/components/career/profile-sync-panel.tsx");
@@ -129,6 +136,22 @@ assert.match(checkerFlow, /data-testid="checker-analysis-state"/);
 assert.match(checkerFlow, /<EnhancvReport report=\{report\}/, "the checker should render one primary report from the canonical report contract");
 assert.match(checkerReport, /data-testid="enhancv-report"/);
 assert.match(checkerReport, /<ReportScoreSidebar report=\{report\}/);
+for (const checkId of [
+  "quantify_impact",
+  "repetition",
+  "bullet_length",
+  "section_order",
+  "date_link_consistency",
+  "credibility",
+  "interview_risks",
+  "linkedin_resume_alignment",
+  "skill_evidence",
+]) {
+  assert.match(checkerDetails, new RegExp(`${checkId}:`), `resume report should register a specialized ${checkId} renderer`);
+}
+assert.match(checkerDetails, /satisfies Record<.*ReportCheckRenderer>/, "specialized report renderers should be checked against the typed registry");
+assert.match(checkerDetails, /if \(props\.check\.items\?\.length\)[\s\S]*<CheckItems/, "unknown checks should retain the canonical structured fallback");
+assert.doesNotMatch(checkerDetailViews, /bg-\[#|text-\[#|border-\[#/, "specialized report views should preserve TalentLaunch semantic theme tokens");
 assert.doesNotMatch(checkerFlow, /ResumeIntelligenceDashboard/, "the primary report should not be followed by a duplicate analytics dashboard");
 assert.match(globals, /\.checker-analysis-scanline/);
 assert.match(globals, /\.report-progress\s*\{[\s\S]*?transition: transform/);

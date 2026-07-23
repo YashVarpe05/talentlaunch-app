@@ -308,6 +308,14 @@ function linkedinProfileChecks(s: ResumeAnalysisProjection, text: string): Check
       detail:
         "When recruiters compare both profiles, the headline, latest role/project, dates, and top skills should tell the same story.",
       evidence: latestRole ? [{ text: latestRole, note: "latest resume role/project" }] : [{ text: profileUrl }],
+      items: [
+        { title: "Profile URL", evidence: profileUrl, status: "pass" },
+        {
+          title: "Latest role or project",
+          evidence: latestRole ?? "No current role or flagship project detected",
+          status: latestRole ? "pass" : "warning",
+        },
+      ],
       fix: latestRole
         ? "Keep the same role title, dates, and top 5 skills on LinkedIn."
         : "Add a current role, internship, or flagship project so LinkedIn and resume can align.",
@@ -424,7 +432,8 @@ function contentChecks(s: ResumeAnalysisProjection, text: string): CheckResult[]
     .filter(Boolean) as string[];
   const counts = new Map<string, number>();
   for (const o of openers) counts.set(o, (counts.get(o) ?? 0) + 1);
-  const overused = [...counts.entries()].filter(([, n]) => n >= 3).map(([w, n]) => `“${w}” (${n}×)`);
+  const overusedEntries = [...counts.entries()].filter(([, n]) => n >= 3);
+  const overused = overusedEntries.map(([w, n]) => `“${w}” (${n}×)`);
   checks.push({
     id: "repetition",
     category: "content",
@@ -433,6 +442,10 @@ function contentChecks(s: ResumeAnalysisProjection, text: string): CheckResult[]
     engine: "rule",
     summary: overused.length ? `Some opening verbs repeat: ${overused.join(", ")}.` : "No frequently repeated opening verbs found.",
     detail: "Repeating the same words signals a limited vocabulary and reads flat. Vary your action verbs to sharpen each achievement.",
+    evidence: overusedEntries.map(([word, count]) => ({
+      text: word,
+      note: `opens ${count} bullets`,
+    })),
     fix: overused.length ? "Swap repeated verbs for stronger synonyms — Built → Engineered / Shipped / Architected; Managed → Led / Directed / Coordinated." : undefined,
     faqs: [
       { q: "Why does repetition matter?", a: "Varied, strong verbs make each bullet land harder and show range." },
@@ -656,6 +669,11 @@ function sectionChecks(s: ResumeAnalysisProjection): CheckResult[] {
     engine: "rule",
     summary: orderOk ? "Your strongest sections lead the resume." : "Education appears before Experience.",
     detail: "Lead with Summary and Experience (or Projects). Put Education lower unless you're a very recent graduate with little experience.",
+    items: order.map((kind, index) => ({
+      title: kind.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+      evidence: `Position ${index + 1}`,
+      status: kind === "education" && !orderOk ? "warning" : "pass",
+    })),
     fix: orderOk ? undefined : "Move Experience/Projects above Education so recruiters see your strongest material first.",
     faqs: [
       { q: "Where should Education go?", a: "Near the top only if you're a fresher with no internships/projects; otherwise below Experience." },
@@ -839,6 +857,18 @@ function atsEssentialChecks(s: ResumeAnalysisProjection, file: FileMeta | undefi
     summary: dateIssue ? "A date looks inconsistent or future-dated." : "Your dates read consistently.",
     detail: "Chronological, correctly-ordered dates and working links keep the resume credible and machine-readable.",
     evidence: dateIssue ? [{ text: dateIssue.raw }] : undefined,
+    items: [
+      {
+        title: "Chronology",
+        evidence: dateIssue?.raw ?? "No future-dated role detected",
+        status: dateIssue ? "fail" : "pass",
+      },
+      {
+        title: "Visible links",
+        evidence: hasRawUrl ? "Full profile URL detected" : "No full profile URL detected",
+        status: hasRawUrl ? "pass" : "warning",
+      },
+    ],
     fix: dateIssue ? "Correct the flagged date — double-check every start/end against your actual history before applying." : undefined,
     faqs: [
       { q: "How should I format dates?", a: "Use a consistent MM/YYYY or Mon YYYY across every role, most recent first." },
@@ -987,6 +1017,7 @@ function seniorityChecks(s: ResumeAnalysisProjection, now: Date, targetRole?: st
 
   // Skill evidence — orphan (listed, undemonstrated) vs hidden (demonstrated, unlisted).
   const orphan = s.skills.filter((skill) => skill.length >= 2 && !textHasSkill(expProjText, skill));
+  const orphanSet = new Set(orphan.map((skill) => skill.toLowerCase()));
   checks.push({
     id: "skill_evidence",
     category: "seniority",
@@ -998,6 +1029,11 @@ function seniorityChecks(s: ResumeAnalysisProjection, now: Date, targetRole?: st
       : "Every listed skill shows up in your experience or projects.",
     detail: "Recruiters look for proof: skills should appear in your bullets and projects, not just a standalone list. Unproven skills read as inflated and get probed in interviews.",
     evidence: orphan.length ? [{ text: orphan.slice(0, 10).join(", "), note: "listed but not demonstrated" }] : undefined,
+    items: s.skills.slice(0, 16).map((skill) => ({
+      title: skill,
+      evidence: orphanSet.has(skill.toLowerCase()) ? "Listed, but not used in a bullet or project" : "Demonstrated in experience or projects",
+      status: orphanSet.has(skill.toLowerCase()) ? "fail" : "pass",
+    })),
     fix: orphan.length ? "For each orphan skill, add one bullet or project line that shows you actually used it — or remove it if you can't back it up." : undefined,
     faqs: [
       { q: "What is skill evidence?", a: "Proof that a listed skill is real — it appears in a bullet, project, or achievement, not just the Skills section." },

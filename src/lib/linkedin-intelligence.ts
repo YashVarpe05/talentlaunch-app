@@ -305,6 +305,10 @@ export function buildLinkedInReportChecks(value: unknown, comparisonNeedsRefresh
         { text: `Branding ${branding}/100`, note: "professional positioning" },
         { text: `SEO ${seo}/100`, note: "recruiter keyword visibility" },
       ],
+      items: [
+        { title: "Professional positioning", evidence: `${branding}/100`, status: branding >= 75 ? "pass" : branding >= 50 ? "warning" : "fail" },
+        { title: "Recruiter keyword visibility", evidence: `${seo}/100`, status: seo >= 75 ? "pass" : seo >= 50 ? "warning" : "fail" },
+      ],
       fix: intelligence.overallScore >= 75 ? undefined : "Open LinkedIn Intelligence and complete the highest-impact evidence-backed recommendations.",
       faqs: [
         { q: "Does this change my Resume?", a: "No. LinkedIn remains an external evidence and branding layer." },
@@ -324,6 +328,13 @@ export function buildLinkedInReportChecks(value: unknown, comparisonNeedsRefresh
         : `LinkedIn and the Base Resume are ${consistency}% consistent in the latest analysis.`,
       detail: "Titles, employers, dates, projects, skills, certifications, and the public profile URL should not contradict each other.",
       evidence: [{ text: `${intelligence.missingSections.length} profile section(s) missing`, note: "latest import" }],
+      items: intelligence.missingSections.length
+        ? intelligence.missingSections.slice(0, 8).map((section) => ({
+            title: section,
+            evidence: "Missing from the latest LinkedIn import",
+            status: "warning" as const,
+          }))
+        : [{ title: "Profile sections", evidence: "No required sections missing", status: "pass" as const }],
       fix: comparisonNeedsRefresh
         ? "Open LinkedIn Intelligence and rerun the profile analysis against the current Base Resume."
         : consistency >= 80 ? undefined : "Review each difference and confirm the correct value before editing LinkedIn or the Resume.",
@@ -345,6 +356,18 @@ export function buildLinkedInReportChecks(value: unknown, comparisonNeedsRefresh
         : "No skills currently have evidence across all three sources.",
       detail: "Repeated, verifiable technical signals are more credible than an unsupported keyword list.",
       evidence: [{ text: verified.join(", ") || intelligence.skills.partiallyVerified.join(", ") || "No cross-profile skills", note: verified.length ? "verified" : "partial" }],
+      items: [
+        ...verified.slice(0, 8).map((skill) => ({
+          title: skill,
+          evidence: "Resume + LinkedIn + GitHub",
+          status: "pass" as const,
+        })),
+        ...intelligence.skills.partiallyVerified.slice(0, Math.max(0, 8 - verified.length)).map((skill) => ({
+          title: skill,
+          evidence: "Supported by two sources",
+          status: "warning" as const,
+        })),
+      ],
       fix: verified.length >= 3 ? undefined : "Strengthen one role-relevant project and mirror only its proven skills across Resume and LinkedIn.",
       faqs: [
         { q: "Is GitHub proof required for every skill?", a: "No. It is most useful for technical skills that should be visible in public work." },
