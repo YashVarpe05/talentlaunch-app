@@ -120,70 +120,33 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   await expect(page.getByTestId("checker-draft-save-status")).toContainText(/All changes saved|Session draft/);
   const reportNavigation = page.getByTestId("checker-report-navigation");
   await expect(reportNavigation).toBeVisible();
-  await expect(reportNavigation.getByRole("link", { name: "Report details" })).toHaveAttribute("href", "#report-overview");
+  await expect(reportNavigation.getByRole("link", { name: "Report details" })).toHaveAttribute("href", "#report-enhancv");
   await expect(reportNavigation.getByRole("link", { name: "Fix and edit" })).toHaveAttribute("href", "#report-diagnostics");
   await expect(reportNavigation.getByRole("link", { name: "Improve Resume" })).toHaveAttribute("href", "#report-improvements");
-  const priorityAction = page.getByTestId("checker-priority-action");
-  await expect(priorityAction).toBeVisible();
-  await expect(priorityAction).toContainText("Start here");
-  await expect(priorityAction).toContainText("Estimated score impact");
-  await priorityAction.getByTestId("report-explanation-toggle").click();
-  await expect(priorityAction.getByText("What", { exact: true })).toBeVisible();
-  await expect(priorityAction.getByText("Why", { exact: true })).toBeVisible();
-  await expect(priorityAction.getByText("Expected improvement", { exact: true })).toBeVisible();
-  await expect(priorityAction.getByText("Evidence", { exact: true })).toBeVisible();
-  await expect(priorityAction.getByText("Score impact", { exact: true })).toBeVisible();
-  await priorityAction.getByRole("button", { name: "Open guided improvement" }).click();
+  const primaryReport = page.getByTestId("enhancv-report");
+  await expect(primaryReport).toBeVisible();
+  await expect(page.getByTestId("report-score-sidebar")).toBeVisible();
+  await expect(primaryReport.getByText("Your Score", { exact: true })).toBeVisible();
+  await expect(primaryReport.getByRole("heading", { name: "Content", exact: true })).toBeVisible();
+  await expect(primaryReport.getByRole("heading", { name: "Sections", exact: true })).toBeVisible();
+  await expect(primaryReport.getByRole("heading", { name: "ATS Essentials", exact: true })).toBeVisible();
+  await expect(primaryReport.getByRole("heading", { name: "ATS Parse Rate", exact: true })).toBeVisible();
+  await expect(primaryReport.getByText("FAQs", { exact: true }).first()).toBeVisible();
+  await expect(primaryReport.getByText("Resume tailoring", { exact: true })).toBeVisible();
+  await primaryReport.getByRole("button", { name: "Review this in the resume editor" }).first().click();
   await expect(page.locator("#report-improvements")).toBeInViewport();
-  await expect(page.getByTestId("resume-improvement-studio")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("resume-report-dashboard")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: "Report details" })).toBeVisible();
-  await expect(page.getByText("ATS compatibility", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("report-tab-keywords")).toContainText("Role match");
-  await expect(page.getByTestId("report-tab-roadmap")).toContainText("Action plan");
-  await expect(page.getByTestId("report-tab-compare")).toContainText("Versions");
-  await expect(page.getByRole("button", { name: /^Keyword analysis/ })).toBeVisible();
   await expect(page.getByTestId("career-profile-completeness")).toBeVisible();
   await expect(page.getByTestId("career-profile-completeness")).toContainText("Base Resume");
-  await expect(page.getByTestId("checker-recommendations")).toBeVisible();
-  await expect(page.getByText("Category score chart")).toBeVisible();
-  await expect(page.getByText("Section scores")).toBeVisible();
-  const overviewTab = page.getByTestId("report-tab-overview");
-  await overviewTab.focus();
-  await overviewTab.press("ArrowRight");
-  await expect(page.getByTestId("report-tab-skills")).toHaveAttribute("aria-selected", "true");
-  await page.getByTestId("report-tab-skills").press("Home");
-  await expect(overviewTab).toHaveAttribute("aria-selected", "true");
-  await page.getByTestId("resume-report-dashboard").getByTestId("report-explanation-toggle").first().click();
-  await expect(page.getByTestId("resume-report-dashboard").getByText("Expected improvement", { exact: true }).first()).toBeVisible();
-  await expect(page.getByTestId("resume-report-dashboard").getByText("Score impact", { exact: true }).first()).toBeVisible();
-  await page.getByTestId("report-tab-skills").click();
-  await expect(page.getByText("Detected skills")).toBeVisible();
-  await page.getByTestId("report-tab-experience").click();
-  await expect(page.getByText("Experience coverage")).toBeVisible();
-  await page.getByTestId("report-tab-projects").click();
-  await expect(page.getByText("Project inventory")).toBeVisible();
-  await page.getByTestId("report-tab-education").click();
-  await expect(page.getByText("Education review")).toBeVisible();
-  await page.getByTestId("report-tab-keywords").click();
-  await expect(page.getByText("Missing skills or terms")).toBeVisible();
-  await page.getByTestId("report-tab-timeline").click();
-  await expect(page.getByText("Resume timeline")).toBeVisible();
-  await page.getByTestId("report-tab-roadmap").click();
-  await expect(page.getByTestId("checker-recommendation-roadmap")).toBeVisible();
-  await page.getByTestId("report-tab-compare").click();
-  await expect(page.getByText("No earlier version to compare")).toBeVisible();
-  await page.getByTestId("report-tab-overview").click();
-  await expect(page.getByText(/ATS compatibility is an estimate/)).toBeVisible();
   await expect(page.getByTestId("resume-builder-workspace")).toBeVisible();
   await expect(page.getByTestId("resume-document-page")).toContainText("Yash Varpe");
   await expect(page.getByTestId("resume-document-page")).toContainText("I built dashboard features");
 
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator("#report-diagnostics").evaluate((section) => section.scrollIntoView({ block: "start" }));
   const desktopFixLayout = await page.getByTestId("checker-fix-workspace").evaluate((workspace) => {
     const diagnostic = workspace.querySelector<HTMLElement>('[data-testid="checker-diagnostic-panel"]');
     const builder = workspace.querySelector<HTMLElement>('[data-testid="resume-builder-workspace"]');
-    const scoreRail = workspace.querySelector<HTMLElement>('[data-testid="checker-score-rail"]');
-    if (!diagnostic || !builder || !scoreRail) throw new Error("Fix workspace panels are missing.");
+    if (!diagnostic || !builder) throw new Error("Fix workspace panels are missing.");
     const diagnosticRect = diagnostic.getBoundingClientRect();
     const builderRect = builder.getBoundingClientRect();
     return {
@@ -191,12 +154,10 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
       diagnosticRight: diagnosticRect.right,
       builderTop: builderRect.top,
       builderLeft: builderRect.left,
-      scoreRailDisplay: getComputedStyle(scoreRail).display,
     };
   });
   expect(Math.abs(desktopFixLayout.diagnosticTop - desktopFixLayout.builderTop)).toBeLessThan(8);
   expect(desktopFixLayout.builderLeft).toBeGreaterThanOrEqual(desktopFixLayout.diagnosticRight);
-  expect(desktopFixLayout.scoreRailDisplay).toBe("none");
 
   const inspectorToggle = page.getByTestId("resume-inspector-toggle");
   if (await inspectorToggle.isVisible()) {
@@ -339,16 +300,13 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   const mobileFixLayout = await page.getByTestId("checker-fix-workspace").evaluate((workspace) => {
     const diagnostic = workspace.querySelector<HTMLElement>('[data-testid="checker-diagnostic-panel"]');
     const builder = workspace.querySelector<HTMLElement>('[data-testid="resume-builder-workspace"]');
-    const scoreRail = workspace.querySelector<HTMLElement>('[data-testid="checker-score-rail"]');
-    if (!diagnostic || !builder || !scoreRail) throw new Error("Fix workspace panels are missing.");
+    if (!diagnostic || !builder) throw new Error("Fix workspace panels are missing.");
     return {
       diagnosticTop: diagnostic.getBoundingClientRect().top,
       builderTop: builder.getBoundingClientRect().top,
-      scoreRailDisplay: getComputedStyle(scoreRail).display,
     };
   });
   expect(mobileFixLayout.builderTop).toBeGreaterThan(mobileFixLayout.diagnosticTop);
-  expect(mobileFixLayout.scoreRailDisplay).toBe("none");
 
   const closeInspector = page.getByRole("button", { name: "Close resume inspector" });
   if (!(await closeInspector.isVisible())) {

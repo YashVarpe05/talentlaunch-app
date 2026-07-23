@@ -93,6 +93,18 @@ export type ResumeImprovementReviewDecision = {
   reasonCode: TailoringRejectionReason | null;
 };
 
+/**
+ * The intelligence engine's default rationale reads "Improves the <factor>
+ * factor under the published resume-quality methodology" — accurate, and
+ * meaningless to someone writing their first resume. Fall back to plain,
+ * recruiter-framed language whenever we'd otherwise show methodology wording.
+ */
+function plainWhyItMatters(recommendation: IntelligenceRecommendation): string {
+  const raw = recommendation.expectedUserValue?.trim() ?? "";
+  if (raw && !/under the published resume[- ]quality methodology/i.test(raw)) return raw;
+  return "Recruiters skim for proof. Tightening this line makes what you did — and what it changed — obvious at a glance.";
+}
+
 export function ResumeImprovementStudio({
   recommendations,
   selectedRecommendation,
@@ -381,13 +393,13 @@ export function ResumeImprovementStudio({
       </header>
 
       <div className="grid min-w-0 xl:grid-cols-[minmax(260px,0.68fr)_minmax(0,1.32fr)]">
-        <aside className="min-w-0 space-y-4 border-b border-ui p-4 sm:p-5 xl:border-b-0 xl:border-r" aria-label="Improvement context">
+        <aside className="order-2 min-w-0 space-y-4 border-t border-ui p-4 sm:p-5 xl:order-1 xl:border-t-0 xl:border-r" aria-label="Improvement context">
           <div>
             <p className="font-mono text-[10px] font-medium uppercase text-brand-light">1. Improvement</p>
             {recommendations.length > 1 && <label className="mt-3 block"><span className="mb-1.5 block text-xs font-medium text-muted">Choose recommendation</span><Select value={recommendation.recommendationId} onChange={(event) => { const selected = recommendations.find((item) => item.recommendationId === event.target.value); if (selected) onSelectRecommendation(selected); }} className="text-xs">{recommendations.map((item) => <option key={item.recommendationId} value={item.recommendationId}>{item.title}</option>)}</Select></label>}
             <p className="mt-3 text-xs font-medium text-brand-light">{location}</p>
             <h2 className="mt-1 text-base font-semibold leading-6 text-foreground">{recommendation.title}</h2>
-            <p className="mt-1.5 text-xs leading-5 text-muted">{recommendation.expectedUserValue}</p>
+            <p className="mt-1.5 text-xs leading-5 text-muted">{plainWhyItMatters(recommendation)}</p>
           </div>
 
           {planItem?.evidence.length ? (
@@ -425,7 +437,7 @@ export function ResumeImprovementStudio({
           </Button>
         </aside>
 
-        <div className="min-w-0 space-y-4 p-4 sm:p-5">
+        <div className="order-1 min-w-0 space-y-4 p-4 sm:p-5 xl:order-2">
           <div>
             <p className="font-mono text-[10px] font-medium uppercase text-brand-light">2. Review and apply</p>
             <p className="mt-1 text-xs leading-5 text-muted">Edit the proposal if needed, then approve it for the working draft.</p>

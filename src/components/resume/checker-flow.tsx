@@ -5,7 +5,6 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowDown,
-  ArrowRight,
   ArrowUp,
   CalendarCheck2,
   ChevronDown,
@@ -45,12 +44,12 @@ import {
   previewLocalCheckerFix,
   resumeTextToMarkdown,
 } from "@/lib/resume-checker-builder";
-import { ScoreGauge } from "@/components/score-gauge";
 import { Dialog } from "@/components/ui/dialog";
 import { Alert, Skeleton } from "@/components/ui/feedback";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/form";
 import { ReportExplanation } from "./report-explanation";
+import { EnhancvReport } from "./enhancv-report";
 import type { IntelligenceRecommendation } from "@/lib/resume-intelligence-types";
 import {
   applyResumeImprovementSuggestion,
@@ -78,10 +77,6 @@ import { trackProductEvent } from "@/lib/product-analytics";
 const DocumentEditor = dynamic(() => import("./document-editor").then((module) => module.DocumentEditor), {
   loading: () => <Skeleton className="h-[720px] w-full" />,
 });
-const ResumeIntelligenceDashboard = dynamic(
-  () => import("./resume-intelligence-dashboard").then((module) => module.ResumeIntelligenceDashboard),
-  { loading: () => <Skeleton className="h-72 w-full" /> },
-);
 const ResumeImprovementStudio = dynamic(
   () => import("./resume-improvement-studio").then((module) => module.ResumeImprovementStudio),
   { loading: () => <Skeleton className="h-80 w-full" /> },
@@ -216,37 +211,6 @@ function selectedResumeFileError(file: File): string | null {
   return null;
 }
 
-function resumeScoreLabel(score: number): string {
-  if (score >= 85) return "Excellent foundation";
-  if (score >= 70) return "Strong foundation";
-  if (score >= 55) return "Developing foundation";
-  return "Needs focused work";
-}
-
-function AnimatedReportScore({ value }: { value: number }) {
-  const [displayValue, setDisplayValue] = useState(0);
-
-  useEffect(() => {
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const startedAt = performance.now();
-    let frame = 0;
-    const update = (now: number) => {
-      if (reduceMotion) {
-        setDisplayValue(value);
-        return;
-      }
-      const progress = Math.min(1, (now - startedAt) / 700);
-      const eased = 1 - Math.pow(1 - progress, 4);
-      setDisplayValue(Math.round(value * eased));
-      if (progress < 1) frame = window.requestAnimationFrame(update);
-    };
-    frame = window.requestAnimationFrame(update);
-    return () => window.cancelAnimationFrame(frame);
-  }, [value]);
-
-  return <ScoreGauge value={displayValue} />;
-}
-
 export function CheckerFlow({
   persistence = DEFAULT_PERSISTENCE,
   applicationJobDescription = null,
@@ -287,7 +251,10 @@ export function CheckerFlow({
     try {
       const res = await authenticatedFetch("/api/resume/check/history");
       if (!res.ok) return;
-      const data = await res.json();
+      const payload = await res.json();
+      // withApiContract wraps handler output as { data: … }. Reading the root
+      // silently returned undefined, so saved reports never reached the UI.
+      const data = payload?.data ?? payload;
       setHistory(Array.isArray(data.reports) ? data.reports : []);
       if (typeof data.historyAvailable === "boolean") setHistoryAvailable(data.historyAvailable);
       if ("historyWarning" in data) {
@@ -306,7 +273,7 @@ export function CheckerFlow({
     return () => window.clearTimeout(id);
   }, [isLoaded, isSignedIn, loadHistory]);
 
-  function openHistoryItem(item: CheckerHistoryItem) {
+  const openHistoryItem = useCallback((item: CheckerHistoryItem) => {
     if (!item.report) return;
     setReport(item.report);
     setResumeText(item.resumeText);
@@ -320,7 +287,20 @@ export function CheckerFlow({
     setGithubScan(item.githubScan ?? item.baseResume?.githubScan ?? null);
     setNote(undefined);
     setStatus("done");
-  }
+  }, []);
+
+  // Reports are saved, but reloading the checker dropped you back on the upload
+  // form — which read as "my report vanished". Restore the most recent saved
+  // report once per mount so refreshing keeps your place.
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current || historyLoading || report) return;
+    const latest = history.find((item) => item.report);
+    if (!latest) return;
+    restoredRef.current = true;
+    const id = window.setTimeout(() => openHistoryItem(latest), 0);
+    return () => window.clearTimeout(id);
+  }, [history, historyLoading, report, openHistoryItem]);
 
   function pickFile(f: File | null) {
     if (status === "loading") return;
@@ -452,7 +432,6 @@ export function CheckerFlow({
         jobDescription={jobDescription}
         initialBaseResume={baseResume}
         initialGithubScan={githubScan}
-        history={history}
         apiFetch={authenticatedFetch}
         canUseInterview={canUseInterview}
       />
@@ -921,82 +900,6 @@ function AnalysisStage({ state, icon, title, detail }: { state: "complete" | "ac
   );
 }
 
-function ResumeReportReveal({ report, primaryAction, builderHref, onReview, onOpenEditor }: { report: ResumeReport; primaryAction: ReportAction | null; builderHref: string | null; onReview: () => void; onOpenEditor: () => void }) {
-  const revealRef = useRef<HTMLElement>(null);
-  const issueCount = report.summary.failedChecks + report.summary.warningChecks;
-  const coverage = report.intelligence ? Math.round(report.intelligence.overallScore.coverage * 100) : null;
-  const recommendations = report.intelligence?.recommendations.slice(0, 3).map((item) => ({
-    id: item.recommendationId,
-    title: item.title,
-    reason: item.expectedUserValue,
-    impact: item.expectedMechanicalDelta,
-    confidence: Math.round(item.confidence * 100),
-  })) ?? [];
-  const improvements = recommendations.length ? recommendations : report.summary.priorityActions.slice(0, 3).map((item) => ({
-    id: item.id,
-    title: item.title,
-    reason: item.why,
-    impact: { min: item.expectedImpact.minPoints, max: item.expectedImpact.maxPoints },
-    confidence: null,
-  }));
-
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => revealRef.current?.focus({ preventScroll: true }));
-    return () => window.cancelAnimationFrame(frame);
-  }, []);
-
-  return (
-    <section ref={revealRef} tabIndex={-1} className="checker-report-reveal overflow-hidden rounded-lg border border-ui bg-surface outline-none focus-visible:ring-2 focus-visible:ring-brand/45" data-testid="checker-report-reveal" aria-labelledby="checker-report-reveal-title">
-      <div className="grid min-w-0 xl:grid-cols-[320px_minmax(0,1fr)]">
-        <div className="checker-report-score flex min-w-0 flex-col items-center justify-center border-b border-ui p-6 text-center xl:border-b-0 xl:border-r xl:p-8">
-          <p className="text-xs font-medium uppercase text-brand-light">Resume Quality</p>
-          <div className="mt-2"><AnimatedReportScore value={report.overallScore} /></div>
-          <p className={`mt-1 text-base font-semibold ${scoreTone(report.overallScore)}`}>{resumeScoreLabel(report.overallScore)}</p>
-          <p className="mt-2 max-w-56 text-xs leading-5 text-muted">A transparent quality baseline, not an employer outcome guarantee.</p>
-        </div>
-
-        <div className="min-w-0 p-5 sm:p-7 xl:p-8">
-          <p className="inline-flex items-center gap-2 text-xs font-medium text-success-light"><CheckCircle2 className="h-4 w-4" aria-hidden="true" />Analysis complete</p>
-          <h2 id="checker-report-reveal-title" className="mt-3 max-w-3xl text-2xl font-semibold text-balance sm:text-3xl">Your Resume has a {resumeScoreLabel(report.overallScore).toLowerCase()}.</h2>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">{report.summary.headline}</p>
-
-          <dl className="mt-6 grid grid-cols-3 overflow-hidden rounded-lg border border-ui bg-surface-elevated/55">
-            <div className="min-w-0 p-3 sm:p-4"><dt className="text-[10px] uppercase text-subtle">Open issues</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{issueCount}</dd></div>
-            <div className="min-w-0 border-x border-ui p-3 sm:p-4"><dt className="text-[10px] uppercase text-subtle">Potential gain</dt><dd className="mt-1 text-xl font-semibold tabular-nums text-success-light">{report.summary.estimatedImpactPoints > 0 ? `+${report.summary.estimatedImpactPoints}` : "None"}</dd></div>
-            <div className="min-w-0 p-3 sm:p-4"><dt className="text-[10px] uppercase text-subtle">Evidence coverage</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{coverage == null ? "N/A" : `${coverage}%`}</dd></div>
-          </dl>
-
-          <div className="mt-6">
-            <div className="flex items-center justify-between gap-3"><h3 className="text-sm font-semibold">Highest-value improvements</h3><span className="text-xs text-muted">Prioritized by evidence and impact</span></div>
-            {improvements.length ? (
-              <ol className="mt-3 divide-y divide-ui overflow-hidden rounded-lg border border-ui bg-surface-elevated/35 px-3 sm:px-4">
-                {improvements.map((item, index) => (
-                  <li key={item.id} className="grid gap-2 py-3 sm:grid-cols-[28px_minmax(0,1fr)_auto] sm:items-start">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-md border border-ui bg-surface-raised text-xs font-semibold text-muted">{index + 1}</span>
-                    <div className="min-w-0"><p className="text-sm font-medium">{item.title}</p><p className="mt-1 text-xs leading-5 text-muted">{item.reason}</p></div>
-                    <div className="flex items-center gap-2 text-xs sm:justify-end"><span className="font-semibold text-success-light">{item.impact.max > 0 ? `+${item.impact.min}-${item.impact.max}` : "Guidance"}</span>{item.confidence != null && <span className="text-subtle">{item.confidence}% confidence</span>}</div>
-                  </li>
-                ))}
-              </ol>
-            ) : <p className="mt-3 text-sm text-muted">No open improvement was produced by this report.</p>}
-          </div>
-
-          <div className="mt-6 flex flex-col gap-2 sm:flex-row">
-            {builderHref ? (
-              <Link href={builderHref} className={buttonStyles({ variant: "primary", size: "lg" })} data-testid="checker-review-first-fix">
-                Fix this in Builder <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Link>
-            ) : (
-              <Button type="button" size="lg" onClick={onReview} disabled={!primaryAction} data-testid="checker-review-first-fix">Review highest-impact fix <ArrowRight className="h-4 w-4" aria-hidden="true" /></Button>
-            )}
-            <Button type="button" variant="secondary" size="lg" onClick={onOpenEditor}>Open editable Resume</Button>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
 function HowItWorksModal({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onClose={onClose} title="How Base Resume works" description="Upload once, understand the result, then enrich only when useful.">
@@ -1126,7 +1029,6 @@ function Report({
   jobDescription,
   initialBaseResume,
   initialGithubScan,
-  history,
   apiFetch,
   canUseInterview,
 }: {
@@ -1146,7 +1048,6 @@ function Report({
   jobDescription: string;
   initialBaseResume: BaseResumeView | null;
   initialGithubScan: GithubScanView | null;
-  history: CheckerHistoryItem[];
   apiFetch: AuthenticatedFetch;
   canUseInterview: boolean;
 }) {
@@ -1192,9 +1093,6 @@ function Report({
   const primaryRecommendation = report.intelligence?.recommendations.find(
     (recommendation) => recommendation.recommendationId === primaryAction?.id,
   ) ?? null;
-  const builderJourneyHref = reportId && primaryRecommendation
-    ? `/dashboard/builder?${new URLSearchParams({ reportId, recommendationId: primaryRecommendation.recommendationId }).toString()}`
-    : null;
   const saveStatus = DRAFT_SAVE_STATUS[saveState];
 
   const visibleMarkdown = filterMarkdownSections(builderMarkdown, hiddenSections);
@@ -1245,18 +1143,6 @@ function Report({
       0,
     ),
     [evidenceMatches, report.categories],
-  );
-  const reportVersions = useMemo(
-    () => history
-      .filter((item): item is CheckerHistoryItem & { report: ResumeReport } => Boolean(item.report))
-      .map((item) => ({
-        id: item.id,
-        label: `${item.originalName || "Resume"}${item.targetRole ? ` for ${item.targetRole}` : ""}`,
-        score: item.overallScore,
-        updatedAt: item.updatedAt,
-        report: item.report,
-      })),
-    [history],
   );
   const builderSettings: ResumeBuilderSettings = {
     templateId: selectedPreset,
@@ -1325,8 +1211,9 @@ function Report({
   const openImprovementStudio = useCallback((recommendation: IntelligenceRecommendation) => {
     setSelectedRecommendation(recommendation);
     window.requestAnimationFrame(() => {
-      const studio = document.getElementById("resume-improvement-studio") ?? document.getElementById("report-improvements");
-      studio?.scrollIntoView({ behavior: "smooth", block: "start" });
+      const studio = document.getElementById("report-improvements") ?? document.getElementById("resume-improvement-studio");
+      studio?.scrollIntoView({ behavior: "auto", block: "start" });
+      window.requestAnimationFrame(() => studio?.scrollIntoView({ behavior: "auto", block: "start" }));
     });
   }, [setSelectedRecommendation]);
 
@@ -1718,14 +1605,6 @@ function Report({
 
   return (
     <div className="min-w-0 space-y-6 overflow-x-clip" data-testid="checker-workbench" aria-busy={reanalyzing || exportingReport || resumeExporting}>
-      <ResumeReportReveal
-        report={report}
-        primaryAction={primaryAction}
-        builderHref={builderJourneyHref}
-        onReview={reviewPriorityAction}
-        onOpenEditor={() => document.getElementById("resume-builder")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-      />
-
       <div className="flex flex-col gap-4 rounded-lg border border-ui bg-surface/40 p-4 min-[1800px]:flex-row min-[1800px]:items-center min-[1800px]:justify-between sm:p-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
@@ -1841,7 +1720,7 @@ function Report({
 
       <nav data-testid="checker-report-navigation" aria-label="Resume report navigation" className="sticky top-[72px] z-20 flex max-w-full gap-1 overflow-x-auto rounded-lg border border-ui bg-background/95 p-1.5 shadow-sm [scrollbar-width:thin] supports-[backdrop-filter]:backdrop-blur">
         {[
-          ["#report-overview", "Report details"],
+          ["#report-enhancv", "Report details"],
           ["#report-diagnostics", "Fix and edit"],
           ["#report-improvements", "Improve Resume"],
           ...(canUseInterview ? [["#report-interview", "Interview"]] : []),
@@ -1851,6 +1730,10 @@ function Report({
           </a>
         ))}
       </nav>
+
+      <section id="report-enhancv" className="scroll-mt-28" aria-label="Resume report breakdown">
+        <EnhancvReport report={report} onReview={reviewPriorityAction} />
+      </section>
 
       {reanalyzing && (
         <div role="status" aria-live="polite" className="overflow-hidden rounded-lg border border-brand/20 bg-brand/[0.07] px-4 py-3 text-sm text-sky-100">
@@ -1907,21 +1790,6 @@ function Report({
         </p>
       )}
 
-      {primaryAction && (
-        <ReportPriorityAction
-          action={primaryAction}
-          issueCount={report.summary.failedChecks + report.summary.warningChecks}
-          guided={Boolean(primaryRecommendation)}
-          onReview={reviewPriorityAction}
-        />
-      )}
-
-      <ResumeIntelligenceDashboard
-        report={report}
-        versions={reportVersions}
-        onImproveRecommendation={openImprovementStudio}
-      />
-
       <CareerProfileCompleteness
         baseResume={baseResume}
         githubScan={githubScan}
@@ -1937,9 +1805,8 @@ function Report({
         </div>
         <div
           data-testid="checker-fix-workspace"
-          className="grid min-w-0 gap-4 xl:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] 2xl:grid-cols-[220px_360px_minmax(0,1fr)]"
+          className="grid min-w-0 gap-4 lg:grid-cols-[360px_minmax(0,1fr)]"
         >
-          <ReportScoreRail report={report} />
           <DiagnosticPanel
             report={report}
             categories={filteredCategories}
@@ -2367,148 +2234,8 @@ function DiagnosticPanel({
   );
 }
 
-function ReportScoreRail({ report }: { report: ResumeReport }) {
-  const active = report.categories.filter((c) => c.checks.length > 0);
-  const issueCount = report.summary.failedChecks + report.summary.warningChecks;
-  return (
-    <aside data-testid="checker-score-rail" className="hidden min-w-0 self-start overflow-hidden rounded-lg border border-ui bg-surface p-3 2xl:sticky 2xl:top-20 2xl:block">
-      <div className="rounded-xl border border-ui bg-black/10 p-3 text-center">
-        <p className="text-xs uppercase tracking-wider text-sky-200/70">Resume Quality</p>
-        <div className="mt-2 flex justify-center">
-          <ScoreGauge value={report.overallScore} />
-        </div>
-        <p className={`mt-1 text-sm font-semibold ${scoreTone(report.overallScore)}`}>
-          {report.overallScore >= 85 ? "Excellent" : report.overallScore >= 70 ? "Strong" : "Needs work"}
-        </p>
-        <p className="mt-2 text-xs leading-relaxed text-subtle">
-          {issueCount} issue{issueCount === 1 ? "" : "s"} found across parsing, content, LinkedIn, and role fit.
-        </p>
-      </div>
-
-      <nav className="mt-3 space-y-2" aria-label="Resume report sections">
-        {active.map((cat) => (
-          <a
-            key={cat.id}
-            href={`#cat-${cat.id}`}
-            className="block rounded-lg border border-ui bg-black/10 px-3 py-2.5 transition-colors hover:border-ui-strong hover:bg-surface-hover"
-          >
-            <span className="flex items-center justify-between gap-3 text-xs">
-              <span className="font-medium text-muted">{cat.name}</span>
-              <span className={`font-semibold tabular-nums ${scoreTone(cat.score)}`}>{cat.score}%</span>
-            </span>
-            <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-surface-hover">
-              <span
-                className={`block h-full rounded-full ${
-                  cat.score >= 80 ? "bg-success" : cat.score >= 55 ? "bg-warning" : "bg-danger"
-                }`}
-                style={{ width: `${Math.max(5, Math.min(100, cat.score))}%` }}
-              />
-            </span>
-            <span className="mt-1.5 block text-[11px] text-subtle">
-              {cat.issues} issue{cat.issues === 1 ? "" : "s"} - {cat.checks.length} checks - {cat.confidence ?? "medium"} confidence
-            </span>
-          </a>
-        ))}
-      </nav>
-
-      <div className="mt-3 rounded-xl border border-success/15 bg-success/[0.05] p-3">
-        <p className="flex items-center gap-2 text-xs font-medium text-success-light">
-          <Sparkles className="h-3.5 w-3.5" />
-          Resume tip
-        </p>
-        <p className="mt-1 text-[11px] leading-relaxed text-sky-100/70">
-          Apply the highest-priority fixes first; rerun the checker after changing metrics, links, and section structure.
-        </p>
-      </div>
-      <div className="mt-3 overflow-hidden rounded-lg border border-ui bg-black/10">
-        <ReportExplanation
-          summaryLabel="How this score works"
-          what={report.methodology?.explanation ?? "The score combines weighted, active resume-check categories."}
-          why="A consistent weighted score makes changes comparable across resume versions."
-          how="Fix failed checks first, then warnings, and re-analyze after editing the underlying evidence."
-          expectedImprovement={report.summary.estimatedImpactPoints > 0 ? `Current recommendations estimate up to ${report.summary.estimatedImpactPoints} points of improvement.` : "Maintain the current evidence and structure."}
-          evidence={`${report.summary.passedChecks} passed, ${report.summary.warningChecks} warning, and ${report.summary.failedChecks} failed checks.`}
-          scoreImpact="Category scores roll into the final Resume Quality score using the published methodology."
-        />
-        {report.methodology?.fairnessNote && <p className="border-t border-ui px-3 py-2 text-[11px] leading-relaxed text-subtle">{report.methodology.fairnessNote}</p>}
-      </div>
-    </aside>
-  );
-}
-
 function checkElementId(checkId: string): string {
   return `resume-check-${checkId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
-}
-
-function ReportPriorityAction({
-  action,
-  issueCount,
-  guided,
-  onReview,
-}: {
-  action: ReportAction;
-  issueCount: number;
-  guided: boolean;
-  onReview: () => void;
-}) {
-  const impact = action.expectedImpact.maxPoints > 0
-    ? action.expectedImpact.minPoints === action.expectedImpact.maxPoints
-      ? `+${action.expectedImpact.maxPoints} pts`
-      : `+${action.expectedImpact.minPoints}-${action.expectedImpact.maxPoints} pts`
-    : "Guidance only";
-  return (
-    <section
-      aria-labelledby="checker-priority-title"
-      data-testid="checker-priority-action"
-      className="min-w-0 overflow-hidden rounded-lg border border-brand/25 bg-brand/[0.055]"
-    >
-      <div className="grid min-w-0 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-center">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-brand-light">Start here</span>
-            <StatusBadge status={action.status} />
-            <span className="text-xs text-subtle">
-              1 of {issueCount} open improvement{issueCount === 1 ? "" : "s"}
-            </span>
-          </div>
-          <h3 id="checker-priority-title" className="mt-2 text-lg font-semibold text-white text-balance">
-            {action.title}
-          </h3>
-          <p className="mt-1 max-w-[72ch] text-sm leading-relaxed text-muted">{action.detail}</p>
-          <p className="mt-2 max-w-[72ch] text-xs leading-relaxed text-subtle">
-            <span className="font-medium text-muted">Why: </span>
-            {action.why}
-          </p>
-        </div>
-        <div className="min-w-0 border-t border-ui pt-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-xs text-subtle">Estimated score impact</p>
-              <p className="mt-1 text-xl font-semibold tabular-nums text-success-light">
-                {impact}
-              </p>
-            </div>
-            <span className="rounded-md border border-ui px-2 py-1 text-[10px] font-medium text-subtle">
-              {action.priority} priority
-            </span>
-          </div>
-          <Button type="button" size="sm" className="mt-3 w-full" onClick={onReview}>
-            {guided ? "Open guided improvement" : "Review exact evidence"}
-            <ArrowDown className="h-4 w-4" aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
-      <ReportExplanation
-        summaryLabel="Why this is the priority"
-        what={action.detail}
-        why={action.why}
-        how={action.fix ?? "Review the exact evidence, make a truthful correction, and re-analyze the edited Resume."}
-        expectedImprovement={action.expectedImpact.label}
-        evidence={action.evidence ?? "The recommendation is grounded in the highest-priority open diagnostic check."}
-        scoreImpact={`${impact}; confirm the actual change by re-analyzing the edited Resume.`}
-      />
-    </section>
-  );
 }
 
 function ActionRow({ action }: { action: ReportAction }) {

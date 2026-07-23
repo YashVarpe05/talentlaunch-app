@@ -605,6 +605,11 @@ function sectionChecks(s: ResumeAnalysisProjection): CheckResult[] {
     engine: "rule",
     summary: essential ? "Your resume has the essential sections recruiters expect." : "One or more essential sections are missing.",
     detail: "Recruiters and ATS both expect clearly labelled Experience (or Projects), Education, and ideally a Summary.",
+    items: [
+      { title: "Experience or Projects", status: hasExp ? "pass" : "fail" },
+      { title: "Education", status: hasEdu ? "pass" : "fail" },
+      { title: "Summary", status: hasSummary ? "pass" : "warning" },
+    ],
     evidence: essential ? undefined : [{ text: [!hasExp && "Experience/Projects", !hasEdu && "Education", !hasSummary && "Summary"].filter(Boolean).join(", "), note: "missing" }],
     fix: essential ? undefined : "Add the missing section(s) with a standard heading so both recruiters and ATS can map your background.",
     faqs: [
@@ -625,6 +630,11 @@ function sectionChecks(s: ResumeAnalysisProjection): CheckResult[] {
     engine: "rule",
     summary: contactOk ? "Your contact details are complete and parseable." : `Detected: ${contactBits.join(", ") || "none"}.`,
     detail: "Recruiters need a fast way to reach you. Email and phone are essential; a LinkedIn or GitHub link adds credibility.",
+    items: [
+      { title: c.phone ? `Phone number - ${c.phone}` : "Phone number", status: c.phone ? "pass" : "fail" },
+      { title: c.email ? `Email address - ${c.email}` : "Email address", status: c.email ? "pass" : "fail" },
+      { title: c.linkedin || c.github ? `Profile link - ${c.linkedin || c.github}` : "LinkedIn or GitHub", status: c.linkedin || c.github ? "pass" : "warning" },
+    ],
     fix: contactOk ? undefined : "Add any missing items to your header: professional email, phone number, and a LinkedIn or GitHub URL.",
     faqs: [
       { q: "Where should contact info go?", a: "In the header, as plain text — not inside an image or a text box the ATS can't read." },
@@ -960,6 +970,10 @@ function seniorityChecks(s: ResumeAnalysisProjection, now: Date, targetRole?: st
     engine: "rule",
     summary: `${bench.present.length}/${bench.coreSkills.length} core ${bench.trackLabel} skills (${covPct}%) · reads as ${bench.seniority}.`,
     detail: `Compared against the table-stakes skills recruiters expect for ${bench.trackLabel} roles. Missing core skills weaken both keyword matching and credibility versus peers targeting the same roles.`,
+    items: bench.coreSkills.map((skill) => ({
+      title: skill,
+      status: bench.present.includes(skill) ? "pass" as const : "fail" as const,
+    })),
     evidence: bench.missing.length ? [{ text: bench.missing.join(", "), note: `expected for ${bench.trackLabel}, not found` }] : undefined,
     fix: bench.missing.length
       ? `Add honest evidence of the core skills you actually have from: ${bench.missing.join(", ")}. Don't list skills you can't back up — build a small project instead.`

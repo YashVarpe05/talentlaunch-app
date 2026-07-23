@@ -347,6 +347,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   const queueDraftSaveRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const focusedVariantHandledRef = useRef(false);
   const journeyHandledRef = useRef(false);
+  const staleFocusHandledRef = useRef(false);
   const recoveryContextRef = useRef<Omit<ResumeBuilderRecoveryContext, "version" | "documentId" | "savedAt">>({
     selection,
     mobileSurface,
@@ -458,6 +459,33 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     });
     return () => window.cancelAnimationFrame(frame);
   }, [journeyDismissed, journeyRecommendation, journeyVersionMismatch, markdown, resumeDocument]);
+
+  // When the report was generated against an older Base Resume version we skip
+  // the normal journey focus (the fix might no longer apply cleanly). But
+  // dropping the user at the top of the builder with only a "stale" banner
+  // reads as "Fix this in Builder just opened the default page." So on a
+  // version mismatch, best-effort locate the fix on the *current* resume and
+  // jump to it anyway. This is purely navigational — no content is changed —
+  // and it is a no-op if the target can't be matched.
+  useEffect(() => {
+    staleFocusHandledRef.current = false;
+  }, [activeJourneyContext?.recommendation.recommendationId]);
+
+  useEffect(() => {
+    if (!journeyVersionMismatch || journeyDismissed || staleFocusHandledRef.current) return;
+    const recommendation = activeJourneyContext?.recommendation;
+    if (!recommendation) return;
+    const target = selectResumeImprovementTarget(markdown, recommendation, improvementKindForRecommendation(recommendation), resumeDocument);
+    const focus = buildResumeImprovementFocusTarget(resumeDocument, target);
+    const frame = window.requestAnimationFrame(() => {
+      staleFocusHandledRef.current = true;
+      if (!focus) return;
+      setFocusRequest((current) => ({ id: (current?.id ?? 0) + 1, ...focus }));
+      setCanvasView("edit");
+      setMobileSurface("document");
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeJourneyContext, journeyDismissed, journeyVersionMismatch, markdown, resumeDocument]);
 
   useEffect(() => {
     const updateConnection = () => {

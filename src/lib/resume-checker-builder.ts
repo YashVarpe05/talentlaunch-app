@@ -292,6 +292,20 @@ function splitWorkOrProjectLine(line: string, section: string): string[] {
   return splitActionSentences(line);
 }
 
+// Flattened PDF extraction often merges a skills block into one long line, e.g.
+// "Languages: Java, C++ Frameworks: React, Node Tools: Git". Split it back into
+// one line per "Category: …" group so the builder shows grouped, ATS-readable
+// skills instead of a single unreadable blob. Lines without category labels
+// (a plain skill list) are returned unchanged.
+function splitSkillCategories(line: string): string[] {
+  // Split before each single-word "Category:" label. The label must be one
+  // capitalized word immediately before the colon (no spaces in the class),
+  // so a trailing skill like "…, Express Databases:" splits only before
+  // "Databases:", never before "Express".
+  const parts = line.split(/\s+(?=[A-Z][A-Za-z/&+]{1,20}:\s)/);
+  return parts.length > 1 ? parts.map((part) => part.trim()).filter(Boolean) : [line];
+}
+
 function segmentResumeText(text: string): string[] {
   const rough = insertCollapsedSectionBreaks(normalizeSourceText(text))
     .split(/\n+/)
@@ -316,6 +330,8 @@ function segmentResumeText(text: string): string[] {
     const lowerSection = currentSection.toLowerCase();
     if (lowerSection.includes("experience") || lowerSection.includes("project") || lowerSection.includes("internship")) {
       lines.push(...splitWorkOrProjectLine(line, lowerSection).map(cleanLine).filter(Boolean));
+    } else if (lowerSection.includes("skill")) {
+      lines.push(...splitSkillCategories(line).map(cleanLine).filter(Boolean));
     } else {
       lines.push(line);
     }
@@ -351,6 +367,9 @@ export function resumeTextToMarkdown(text: string): string {
         out.push(pendingContact.join(" | "), "");
         pendingContact = [];
       }
+      // A heading directly after a bullet (no blank line) can be swallowed into
+      // the list by markdown parsers — always separate the section.
+      if (out.length > 0 && out[out.length - 1] !== "") out.push("");
       out.push(`## ${titleCaseSection(raw)}`, "");
       sawSection = true;
       continue;
