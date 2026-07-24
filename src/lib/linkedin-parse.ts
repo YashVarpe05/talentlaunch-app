@@ -6,7 +6,7 @@
 // Top Skills, Languages, Certifications) followed by the main column
 // (Name, Headline, Location, Summary, Experience, Education).
 //
-// The audit scores profile structure + evidence-backed keyword coverage
+// The audit scores profile structure + independently supported keyword alignment
 // deterministically from 0–100. The LLM
 // layers rewrites and a checklist on top — it never decides the score.
 // ─────────────────────────────────────────────────────────────────────
@@ -150,7 +150,7 @@ const contains = textHasSkill;
 export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []): LinkedInAudit {
   const p = parseLinkedIn(profileText);
   const full = profileText.toLowerCase();
-  const professionalSkills = [...new Set([...evidenceSkills, ...p.skills].map((skill) => skill.trim()).filter(Boolean))];
+  const independentSkills = [...new Set(evidenceSkills.map((skill) => skill.trim()).filter(Boolean))];
 
   const checks: LinkedInCheck[] = [];
   const add = (
@@ -166,7 +166,7 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
 
   // Headline — 20 points: role clarity, supported terms, specificity, readability.
   const headline = p.headline ?? "";
-  const headlineKeyworded = professionalSkills.some((skill) => contains(headline, skill));
+  const headlineKeyworded = independentSkills.some((skill) => contains(headline, skill));
   const headlineGeneric = /^(student|fresher|graduate|open to work|looking for opportunities|seeking opportunities)\b/i.test(headline) || headline.length < 12;
   const headlineHasRole = /\b(engineer|developer|designer|analyst|manager|specialist|consultant|researcher|recruiter|marketer|founder|product|sales|software|data|frontend|backend|full[ -]?stack|machine learning|artificial intelligence)\b/i.test(headline);
   const headlineReadable = headline.length >= 12 && headline.length <= 220 && !hasKeywordRepetition(headline);
@@ -178,8 +178,12 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
     "Headline carries supported skills",
     headlineKeyworded ? 5 : 0,
     5,
-    headline || "Not detected",
-    "Your headline does not surface any skills supported by your profile evidence.",
+    independentSkills.length
+      ? headline || "Not detected"
+      : "No independent Resume or GitHub skill evidence available",
+    independentSkills.length
+      ? "Your headline does not surface any skills supported by independent Resume or GitHub evidence."
+      : "Connect a Base Resume or GitHub scan before treating headline keywords as supported evidence.",
   );
   add(
     "Headline",
@@ -193,7 +197,7 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
   add("Headline", "headline-readable", "Headline is concise and readable", headlineReadable ? 2 : 0, 2, headline ? `${headline.length} characters` : "Not detected", "Keep the headline under 220 characters and remove repeated keywords.");
 
   // About — 20 points: presence, depth, supported vocabulary, proof, readability.
-  const aboutKeyworded = professionalSkills.some((skill) => contains(p.summary, skill));
+  const aboutKeyworded = independentSkills.some((skill) => contains(p.summary, skill));
   const aboutHasEvidence = /\b(built|created|designed|developed|implemented|improved|launched|delivered|shipped|reduced|increased|automated|optimized)\b/i.test(p.summary);
   const aboutSentences = p.summary.split(/[.!?]+/).filter((sentence) => sentence.trim().length >= 20).length;
   add("About", "about", "About section present", p.summary ? 5 : 0, 5, p.summary ? `${p.summary.length} characters` : "Not detected", "Add a concise first-person About section.");
@@ -206,7 +210,21 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
     `${p.summary.length} characters`,
     "Use 3–5 short sentences covering value, evidence, and current focus.",
   );
-  add("About", "about-keywords", "About uses supported professional terms", aboutKeyworded ? 4 : 0, 4, aboutKeyworded ? "Supported skill found" : "No supported skill found", "Add only skills supported by your Resume, projects, or GitHub evidence.");
+  add(
+    "About",
+    "about-keywords",
+    "About uses independently supported professional terms",
+    aboutKeyworded ? 4 : 0,
+    4,
+    aboutKeyworded
+      ? "Independently supported skill found"
+      : independentSkills.length
+        ? "No independently supported skill found"
+        : "No independent Resume or GitHub skill evidence available",
+    independentSkills.length
+      ? "Add only skills supported by your Resume, projects, or GitHub evidence."
+      : "Connect a Base Resume or GitHub scan before treating About keywords as supported evidence.",
+  );
   add("About", "about-evidence", "About includes evidence of work", aboutHasEvidence ? 4 : 0, 4, aboutHasEvidence ? "Action or outcome language found" : "No work evidence found", "Include one concrete example of what you built, improved, or delivered without inventing metrics.");
   add("About", "about-readable", "About is easy to scan", aboutSentences >= 2 ? 3 : p.summary ? 1 : 0, 3, `${aboutSentences} substantive sentence(s)`, "Break the About section into 3–5 focused sentences.");
 
@@ -214,7 +232,7 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
   const hasExperienceDepth = p.experienceText.length >= 160;
   const hasActionEvidence = /\b(built|created|designed|developed|implemented|improved|increased|reduced|launched|led|owned|automated|optimized|delivered|shipped)\b/i.test(p.experienceText);
   const hasOutcomeEvidence = /(?:\b\d{1,3}%\b|\b\d+(?:,\d{3})+\+?\b|\$[\d,.]+|\b\d+\+?\s+(?:[a-z-]+\s+){0,2}(?:users|customers|clients|requests|hours|days|weeks|projects|features|teams|candidates|students|participants|attendees|members|contributors|repositories|systems)\b|\b\d+\s*[-\u2013\u2014]\s*(?:hour|day|week|month)s?\b)/i.test(p.experienceText);
-  const experienceKeyworded = professionalSkills.some((skill) => contains(p.experienceText, skill));
+  const experienceKeyworded = independentSkills.some((skill) => contains(p.experienceText, skill));
   add("Experience", "experience", "Dated experience is listed", p.experienceCount >= 1 ? 8 : 0, 8, `${p.experienceCount} dated role(s) detected`, "Add accurate dates to employment, internships, freelance work, or substantial leadership roles.");
   add(
     "Experience",
@@ -227,16 +245,30 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
   );
   add("Experience", "experience-action", "Experience shows ownership", hasActionEvidence ? 4 : 0, 4, hasActionEvidence ? "Action language found" : "No action language found", "Use direct action language to show what you built, improved, led, or delivered.");
   add("Experience", "experience-outcomes", "Experience includes concrete outcomes", hasOutcomeEvidence ? 4 : 0, 4, hasOutcomeEvidence ? "Measurable outcome found" : "No measurable outcome found", "Add truthful scale, speed, quality, adoption, or delivery evidence where it already exists.");
-  add("Experience", "experience-keywords", "Experience uses supported skills in context", experienceKeyworded ? 4 : 0, 4, experienceKeyworded ? "Supported skill found in experience" : "No supported skill found in experience", "Connect relevant skills to the role where you actually used them.");
+  add(
+    "Experience",
+    "experience-keywords",
+    "Experience uses independently supported skills in context",
+    experienceKeyworded ? 4 : 0,
+    4,
+    experienceKeyworded
+      ? "Independently supported skill found in experience"
+      : independentSkills.length
+        ? "No independently supported skill found in experience"
+        : "No independent Resume or GitHub skill evidence available",
+    independentSkills.length
+      ? "Connect relevant, independently supported skills to the role where you actually used them."
+      : "Connect a Base Resume or GitHub scan before treating Experience keywords as supported evidence.",
+  );
 
   // Skills — 15 points: depth, top-skill focus, evidence alignment, specificity.
-  const skillOverlap = professionalSkills.filter((skill) => p.skills.some((listed) => contains(listed, skill) || contains(skill, listed)));
-  const coverage = professionalSkills.length ? skillOverlap.length / professionalSkills.length : 0;
+  const skillOverlap = independentSkills.filter((skill) => p.skills.some((listed) => contains(listed, skill) || contains(skill, listed)));
+  const independentCoverage = independentSkills.length ? skillOverlap.length / independentSkills.length : 0;
   const knownSkillCount = p.skills.filter((skill) => skill.length >= 2 && skill.length <= 60).length;
-  add("Skills", "skills-depth", "Skills section has useful depth", p.skills.length >= 5 ? 5 : p.skills.length >= 3 ? 3 : p.skills.length ? 1 : 0, 5, `${p.skills.length} skill(s) detected`, "Add the strongest supported skills first; avoid filling the section with unrelated terms.");
-  add("Skills", "skills", "Top skills are clearly prioritized", p.topSkills.length >= 3 ? 3 : p.topSkills.length, 3, `${p.topSkills.length} top skill(s) detected`, "Prioritize three skills that best represent your verified work.");
-  add("Skills", "skills-match", "Skills match independent professional evidence", professionalSkills.length ? Math.round(coverage * 5) : 3, 5, professionalSkills.length ? `${skillOverlap.length}/${professionalSkills.length} supported skills present` : "No independent Resume or GitHub evidence available", "Align LinkedIn skills with skills demonstrated in your Resume, projects, or GitHub.", professionalSkills.length ? skillOverlap.length > 0 : true);
-  add("Skills", "skills-specific", "Skills are specific enough to search", knownSkillCount >= 3 ? 2 : knownSkillCount ? 1 : 0, 2, `${knownSkillCount} specific skill(s) detected`, "Prefer recognizable tools, methods, and domain skills over vague labels.");
+  add("Skills", "skills-depth", "Profile keyword inventory has useful depth", p.skills.length >= 5 ? 5 : p.skills.length >= 3 ? 3 : p.skills.length ? 1 : 0, 5, `${p.skills.length} profile keyword(s) detected; this is not skill verification`, "Add the strongest independently supported skills first; avoid filling the section with unrelated terms.");
+  add("Skills", "skills", "Top profile keywords are clearly prioritized", p.topSkills.length >= 3 ? 3 : p.topSkills.length, 3, `${p.topSkills.length} top profile keyword(s) detected; this is not skill verification`, "Prioritize three skills that best represent independently supported work.");
+  add("Skills", "skills-match", "Skills match independent professional evidence", independentSkills.length ? Math.round(independentCoverage * 5) : 0, 5, independentSkills.length ? `${skillOverlap.length}/${independentSkills.length} independently supported skills present` : "No independent Resume or GitHub evidence available; profile keywords remain unverified", independentSkills.length ? "Align LinkedIn skills with skills demonstrated in your Resume, projects, or GitHub." : "Connect a Base Resume or GitHub scan before treating profile keywords as verified skills.", independentSkills.length ? skillOverlap.length > 0 : false);
+  add("Skills", "skills-specific", "Profile keywords are specific enough to search", knownSkillCount >= 3 ? 2 : knownSkillCount ? 1 : 0, 2, `${knownSkillCount} specific profile keyword(s) detected; this is not skill verification`, "Prefer recognizable tools, methods, and domain skills over vague labels.");
 
   // Credentials — 10 points. Visual and social signals are never inferred from PDF text.
   const hasCredentialDetail = p.hasEducation && /\b(bachelor|master|b\.?tech|m\.?tech|degree|university|college|institute|school)\b/i.test(full);

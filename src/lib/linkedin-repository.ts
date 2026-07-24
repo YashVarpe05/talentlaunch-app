@@ -1,5 +1,6 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
 import type { LinkedInResult } from "./ai";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
@@ -9,24 +10,53 @@ import {
   type LinkedInIntelligenceProjection,
   type LinkedInImportSource,
 } from "./linkedin-intelligence";
+import {
+  LINKEDIN_COACH_STEP_DECISIONS,
+  type LinkedInCoachStepDecision,
+  type LinkedInCoachStepProgress,
+} from "./linkedin-coach-progress";
 
 export const LINKEDIN_RECOMMENDATION_STATUSES = ["pending", "applied", "needs_clarification", "dismissed"] as const;
 export type LinkedInRecommendationStatus = (typeof LINKEDIN_RECOMMENDATION_STATUSES)[number];
 export type LinkedInRecommendationProgress = Record<string, { status: LinkedInRecommendationStatus; updatedAt: string }>;
+export { LINKEDIN_COACH_STEP_DECISIONS };
+export type { LinkedInCoachStepDecision, LinkedInCoachStepProgress };
+export type LinkedInCoachEmailDelivery = {
+  status: "processing" | "delivered" | "failed" | "skipped";
+  attemptedAt: string;
+  sentAt: string | null;
+  recipient?: string | null;
+  requiresReconciliation?: boolean;
+  retryAvailableAt?: string | null;
+};
+export type LinkedInCoachStepUpdate =
+  | { status: "updated"; progress: LinkedInCoachStepProgress }
+  | { status: "locked" };
 
 export type StoredLinkedInAnalysis = LinkedInResult & {
   analysisId?: string;
   analyzedAt?: string;
   recommendationProgress?: LinkedInRecommendationProgress;
+  coachStepProgress?: LinkedInCoachStepProgress;
+  coachEmailDelivery?: LinkedInCoachEmailDelivery;
   source: LinkedInImportSource;
   sourceDetails?: {
-    positions: number;
-    skills: number;
-    education: number;
-    projects: number;
-    certifications: number;
+    positions?: number;
+    skills?: number;
+    education?: number;
+    projects?: number;
+    certifications?: number;
+    featured?: number;
+    volunteer?: number;
+    organizations?: number;
+    recommendations?: number;
+    publications?: number;
+    languages?: number;
+    filesUsed?: string[];
+    mediaInputs?: Array<"profile_photo" | "banner">;
   } | null;
   targetRole?: string | null;
+  targetCompetencies?: string[];
   intelligence: LinkedInIntelligence;
 };
 
@@ -71,6 +101,15 @@ export async function persistLinkedInAnalysis(input: PersistInput): Promise<void
   if (error) throw error;
 
   const now = input.result.intelligence.generatedAt;
+  if (input.result.source === "base_resume_draft") {
+    if (!input.profileUrl) return;
+    const draftUserUpdate = await supabase
+      .from("app_users")
+      .update({ linkedin_url: input.profileUrl, updated_at: now })
+      .eq("id", input.userId);
+    if (draftUserUpdate.error && !isMissingSchemaError(draftUserUpdate.error)) throw draftUserUpdate.error;
+    return;
+  }
   const userUpdate = await supabase
     .from("app_users")
     .update({
@@ -97,6 +136,7 @@ export async function getLatestLinkedInAnalysis(userId: string): Promise<StoredL
     .from("linkedin_audits")
     .select("id, checklist, created_at")
     .eq("user_id", userId)
+    .or("profile_source.is.null,profile_source.neq.base_resume_draft")
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -107,6 +147,165 @@ export async function getLatestLinkedInAnalysis(userId: string): Promise<StoredL
   return data && isStoredLinkedInAnalysis(data.checklist)
     ? withAnalysisIdentity(data.checklist, String(data.id), String(data.created_at))
     : null;
+}
+
+export async function getLinkedInAnalysisById(userId: string, analysisId: string): Promise<StoredLinkedInAnalysis | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from("linkedin_audits")
+    .select("id, checklist, created_at")
+    .eq("id", analysisId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("[linkedin] analysis read failed", { code: error.code ?? "unknown" });
+    return null;
+  }
+  return data && isStoredLinkedInAnalysis(data.checklist)
+    ? withAnalysisIdentity(data.checklist, String(data.id), String(data.created_at))
+    : null;
+}
+
+export async function claimLinkedInCoachEmailDelivery(input: {
+  userId: string;
+  analysisId: string;
+  recipient: string;
+  subject: string;
+}): Promise<
+  | {
+      status: "claimed";
+      retryCount: number;
+      claimToken: string;
+      analysis: StoredLinkedInAnalysis;
+    }
+  | { status: "delivered"; sentAt: string | null; recipient: string | null }
+  | { status: "processing" }
+  | { status: "indeterminate" }
+  | { status: "exhausted" }
+  | { status: "incomplete" }
+  | { status: "unavailable" }
+> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return { status: "unavailable" };
+  const claimToken = randomUUID();
+  const claim = await supabase.rpc("claim_linkedin_coach_email_delivery", {
+    p_user_id: input.userId,
+    p_analysis_id: input.analysisId,
+    p_recipient: input.recipient,
+    p_subject: input.subject.slice(0, 200),
+    p_claim_token: claimToken,
+  });
+  if (claim.error) {
+    if (!isMissingSchemaError(claim.error)) {
+      console.error("[linkedin] checklist delivery claim failed", { code: claim.error.code ?? "unknown" });
+    }
+    return { status: "unavailable" };
+  }
+  if (!claim.data || typeof claim.data !== "object" || Array.isArray(claim.data)) {
+    return { status: "unavailable" };
+  }
+  const record = claim.data as Record<string, unknown>;
+  if (record.status === "delivered") {
+    return {
+      status: "delivered",
+      sentAt: typeof record.sentAt === "string" ? record.sentAt : null,
+      recipient: typeof record.recipient === "string" ? record.recipient : null,
+    };
+  }
+  if (record.status === "processing") return { status: "processing" };
+  if (record.status === "indeterminate") return { status: "indeterminate" };
+  if (record.status === "exhausted") return { status: "exhausted" };
+  if (record.status === "incomplete") return { status: "incomplete" };
+  if (record.status !== "claimed" || !isStoredLinkedInAnalysis(record.checklist)) {
+    return { status: "unavailable" };
+  }
+  return {
+    status: "claimed",
+    retryCount: Number(record.retryCount ?? 0),
+    claimToken,
+    analysis: {
+      ...record.checklist,
+      analysisId: input.analysisId,
+    },
+  };
+}
+
+export async function markLinkedInCoachEmailProviderAttempt(input: {
+  userId: string;
+  analysisId: string;
+  claimToken: string;
+}): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return false;
+  const attemptedAt = new Date().toISOString();
+  const write = await supabase
+    .from("notification_deliveries")
+    .update({
+      delivery_result: `provider_attempt_started:${input.claimToken}`,
+      updated_at: attemptedAt,
+    })
+    .eq("id", input.analysisId)
+    .eq("user_id", input.userId)
+    .eq("channel", "email")
+    .eq("status", "processing")
+    .contains("payload", { claimToken: input.claimToken })
+    .is("delivery_result", null)
+    .select("id")
+    .maybeSingle();
+  if (write.error) {
+    if (!isMissingSchemaError(write.error)) {
+      console.error("[linkedin] checklist provider-attempt fence failed", { code: write.error.code ?? "unknown" });
+    }
+    return false;
+  }
+  return Boolean(write.data);
+}
+
+export async function finishLinkedInCoachEmailDelivery(input: {
+  userId: string;
+  analysisId: string;
+  claimToken: string;
+  status: Exclude<LinkedInCoachEmailDelivery["status"], "processing">;
+  message: string;
+  providerMessageId: string | null;
+}): Promise<LinkedInCoachEmailDelivery | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+  const attemptedAt = new Date().toISOString();
+  const sentAt = input.status === "delivered" ? attemptedAt : null;
+  const delivery = await supabase
+    .from("notification_deliveries")
+    .update({
+      status: input.status,
+      delivery_result: input.message.slice(0, 500),
+      provider_message_id: input.providerMessageId,
+      sent_at: sentAt,
+      updated_at: attemptedAt,
+    })
+    .eq("id", input.analysisId)
+    .eq("user_id", input.userId)
+    .eq("channel", "email")
+    .eq("status", "processing")
+    .contains("payload", { claimToken: input.claimToken })
+    .eq("delivery_result", `provider_attempt_started:${input.claimToken}`)
+    .select("id, recipient")
+    .maybeSingle();
+  if (delivery.error) {
+    if (!isMissingSchemaError(delivery.error)) {
+      console.error("[linkedin] checklist delivery completion failed", { code: delivery.error.code ?? "unknown" });
+    }
+    return null;
+  }
+  if (!delivery.data) return null;
+
+  const coachEmailDelivery: LinkedInCoachEmailDelivery = {
+    status: input.status,
+    attemptedAt,
+    sentAt,
+    recipient: delivery.data.recipient ? String(delivery.data.recipient) : null,
+  };
+  return coachEmailDelivery;
 }
 
 export async function listLinkedInAnalysisHistory(userId: string, limit = 6, offset = 0): Promise<StoredLinkedInAnalysis[]> {
@@ -124,9 +323,53 @@ export async function listLinkedInAnalysisHistory(userId: string, limit = 6, off
     if (!isMissingSchemaError(error)) console.error("[linkedin] analysis history read failed", { code: error.code ?? "unknown" });
     return [];
   }
-  return (data ?? []).flatMap((row) => isStoredLinkedInAnalysis(row.checklist)
+  const analyses = (data ?? []).flatMap((row) => isStoredLinkedInAnalysis(row.checklist)
     ? [withAnalysisIdentity(row.checklist, String(row.id), String(row.created_at))]
     : []);
+  const analysisIds = analyses.flatMap((analysis) => analysis.analysisId ? [analysis.analysisId] : []);
+  if (!analysisIds.length) return analyses;
+  const deliveries = await supabase
+    .from("notification_deliveries")
+    .select("id, status, recipient, sent_at, updated_at, delivery_result")
+    .eq("user_id", userId)
+    .eq("channel", "email")
+    .in("id", analysisIds)
+    .in("status", ["processing", "delivered", "failed", "skipped"]);
+  if (deliveries.error) {
+    if (!isMissingSchemaError(deliveries.error)) {
+      console.error("[linkedin] checklist delivery history read failed", { code: deliveries.error.code ?? "unknown" });
+    }
+    return analyses;
+  }
+  const deliveryByAnalysisId = new Map(
+    (deliveries.data ?? []).flatMap((row) => {
+      const status = String(row.status);
+      if (
+        status !== "processing"
+        && status !== "delivered"
+        && status !== "failed"
+        && status !== "skipped"
+      ) return [];
+      const attemptedAt = String(row.updated_at);
+      const requiresReconciliation = status === "processing"
+        && String(row.delivery_result ?? "").startsWith("provider_attempt_started:");
+      const attemptedAtTime = Date.parse(attemptedAt);
+      return [[String(row.id), {
+        status,
+        attemptedAt,
+        sentAt: row.sent_at ? String(row.sent_at) : null,
+        recipient: row.recipient ? String(row.recipient) : null,
+        requiresReconciliation,
+        retryAvailableAt: status === "processing" && !requiresReconciliation && Number.isFinite(attemptedAtTime)
+          ? new Date(attemptedAtTime + 2 * 60_000).toISOString()
+          : null,
+      } satisfies LinkedInCoachEmailDelivery] as const];
+    }),
+  );
+  return analyses.map((analysis) => {
+    const delivery = analysis.analysisId ? deliveryByAnalysisId.get(analysis.analysisId) : null;
+    return delivery ? { ...analysis, coachEmailDelivery: delivery } : analysis;
+  });
 }
 
 export async function updateLinkedInRecommendationProgress(input: {
@@ -137,37 +380,41 @@ export async function updateLinkedInRecommendationProgress(input: {
 }): Promise<LinkedInRecommendationProgress | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
-  const { data, error } = await supabase
-    .from("linkedin_audits")
-    .select("checklist, created_at")
-    .eq("id", input.analysisId)
-    .eq("user_id", input.userId)
-    .maybeSingle();
-  if (error || !data || !isStoredLinkedInAnalysis(data.checklist)) {
-    if (error && !isMissingSchemaError(error)) console.error("[linkedin] recommendation progress read failed", { code: error.code ?? "unknown" });
-    return null;
+  const atomic = await supabase.rpc("update_linkedin_analysis_progress", {
+    p_user_id: input.userId,
+    p_analysis_id: input.analysisId,
+    p_progress_kind: "recommendation",
+    p_item_id: input.recommendationId,
+    p_value: input.status,
+  });
+  if (!atomic.error) return parseLinkedInRecommendationProgress(atomic.data);
+  if (!isMissingSchemaError(atomic.error)) {
+    console.error("[linkedin] recommendation progress update failed", { code: atomic.error.code ?? "unknown" });
   }
-  if (!data.checklist.intelligence.recommendations.some((item) => item.id === input.recommendationId)) return null;
-  const progress: LinkedInRecommendationProgress = {
-    ...(data.checklist.recommendationProgress ?? {}),
-    [input.recommendationId]: { status: input.status, updatedAt: new Date().toISOString() },
-  };
-  const updated: StoredLinkedInAnalysis = {
-    ...data.checklist,
-    analysisId: input.analysisId,
-    analyzedAt: String(data.created_at),
-    recommendationProgress: progress,
-  };
-  const write = await supabase
-    .from("linkedin_audits")
-    .update({ checklist: updated })
-    .eq("id", input.analysisId)
-    .eq("user_id", input.userId);
-  if (write.error) {
-    if (!isMissingSchemaError(write.error)) console.error("[linkedin] recommendation progress write failed", { code: write.error.code ?? "unknown" });
-    return null;
+  return null;
+}
+
+export async function updateLinkedInCoachStepProgress(input: {
+  userId: string;
+  analysisId: string;
+  stepId: string;
+  decision: LinkedInCoachStepDecision;
+}): Promise<LinkedInCoachStepUpdate | null> {
+  if (!LINKEDIN_COACH_STEP_DECISIONS.includes(input.decision)) return null;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+  const atomic = await supabase.rpc("update_linkedin_analysis_progress", {
+    p_user_id: input.userId,
+    p_analysis_id: input.analysisId,
+    p_progress_kind: "coach_step",
+    p_item_id: input.stepId,
+    p_value: input.decision,
+  });
+  if (!atomic.error) return parseLinkedInCoachStepUpdate(atomic.data);
+  if (!isMissingSchemaError(atomic.error)) {
+    console.error("[linkedin] coach step progress update failed", { code: atomic.error.code ?? "unknown" });
   }
-  return progress;
+  return null;
 }
 
 export async function getLinkedInIntelligenceProjection(userId: string): Promise<LinkedInIntelligenceProjection | null> {
@@ -207,4 +454,49 @@ function isStoredLinkedInAnalysis(value: unknown): value is StoredLinkedInAnalys
 
 function withAnalysisIdentity(result: StoredLinkedInAnalysis, analysisId: string, analyzedAt: string): StoredLinkedInAnalysis {
   return { ...result, analysisId, analyzedAt };
+}
+
+function parseLinkedInCoachStepUpdate(value: unknown): LinkedInCoachStepUpdate | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (record.status === "locked") return { status: "locked" };
+  if (record.status !== "updated" || !record.progress || typeof record.progress !== "object" || Array.isArray(record.progress)) {
+    return null;
+  }
+  const progress: LinkedInCoachStepProgress = {};
+  for (const [stepId, item] of Object.entries(record.progress as Record<string, unknown>)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const progressItem = item as Record<string, unknown>;
+    if (
+      !LINKEDIN_COACH_STEP_DECISIONS.includes(progressItem.decision as LinkedInCoachStepDecision)
+      || typeof progressItem.updatedAt !== "string"
+    ) return null;
+    progress[stepId] = {
+      decision: progressItem.decision as LinkedInCoachStepDecision,
+      updatedAt: progressItem.updatedAt,
+    };
+  }
+  return { status: "updated", progress };
+}
+
+function parseLinkedInRecommendationProgress(value: unknown): LinkedInRecommendationProgress | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (record.status !== "updated" || !record.progress || typeof record.progress !== "object" || Array.isArray(record.progress)) {
+    return null;
+  }
+  const progress: LinkedInRecommendationProgress = {};
+  for (const [recommendationId, item] of Object.entries(record.progress as Record<string, unknown>)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const progressItem = item as Record<string, unknown>;
+    if (
+      !LINKEDIN_RECOMMENDATION_STATUSES.includes(progressItem.status as LinkedInRecommendationStatus)
+      || typeof progressItem.updatedAt !== "string"
+    ) return null;
+    progress[recommendationId] = {
+      status: progressItem.status as LinkedInRecommendationStatus,
+      updatedAt: progressItem.updatedAt,
+    };
+  }
+  return progress;
 }

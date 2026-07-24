@@ -1,12 +1,20 @@
 import type { GithubPublicScan } from "./github-public-scan";
 import { auditLinkedIn, parseLinkedIn, type LinkedInBreakdownRow, type LinkedInCheck } from "./linkedin-parse";
+import { LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES } from "./linkedin-coach-checklist";
 import type { CheckResult } from "./resume-checker";
-import type { CanonicalResumeDocument } from "./resume-foundation";
+import type { CanonicalDateRange, CanonicalPartialDate, CanonicalResumeDocument } from "./resume-foundation";
 import { findKnownResumeSkills } from "./resume-skill-taxonomy";
+import type { LinkedInMediaAssessment } from "./linkedin-media";
+import { extractDateRanges, type DateRange, type YearMonth } from "./resume-structured";
+export {
+  LINKEDIN_COACH_STEP_DECISIONS,
+  type LinkedInCoachStepDecision,
+  type LinkedInCoachStepProgress,
+} from "./linkedin-coach-progress";
 
 export const LINKEDIN_INTELLIGENCE_SCHEMA_VERSION = "1.0";
 
-export type LinkedInImportSource = "manual" | "data_export" | "pdf" | "official_api";
+export type LinkedInImportSource = "manual" | "data_export" | "pdf" | "official_api" | "base_resume_draft";
 
 export type LinkedInProfileSection = {
   present: boolean;
@@ -27,12 +35,61 @@ export type LinkedInProfileSnapshot = {
   publicInformationAvailable: boolean;
   skills: string[];
   sections: Record<LinkedInSectionId, LinkedInProfileSection>;
+  mediaEvidence?: {
+    profilePhoto: LinkedInMediaAssessment | null;
+    banner: LinkedInMediaAssessment | null;
+    retention: "technical_metadata_only";
+  };
   signals: {
     profilePicture: "present" | "missing" | "unknown";
     banner: "present" | "missing" | "unknown";
     openToWork: boolean | null;
     creatorMode: boolean | null;
   };
+};
+
+export type LinkedInCoachStep = {
+  id:
+    | "custom-url"
+    | "target-position"
+    | "competencies"
+    | "headline"
+    | "profile-photo"
+    | "banner"
+    | "achievements"
+    | "spelling-grammar"
+    | "resume-match"
+    | "about"
+    | "experience"
+    | "skills"
+    | "recommendations"
+    | "age-bias";
+  label: string;
+  status: "pass" | "warning" | "info" | "unknown";
+  title: string;
+  summary: string;
+  why: string;
+  evidence: string[];
+  action: string | null;
+  suggestion: string | null;
+  findings?: LinkedInCoachFinding[];
+};
+
+export type LinkedInCoachFinding = {
+  id: string;
+  status: "pass" | "warning" | "info" | "unknown";
+  title: string;
+  evidence: string;
+  action: string | null;
+};
+
+export type LinkedInCoachReport = {
+  targetPosition: string | null;
+  competencies: string[];
+  resumeComparisonAvailable: boolean;
+  steps: LinkedInCoachStep[];
+  methodology: string;
+  disclaimer: string;
 };
 
 export type LinkedInSectionId =
@@ -127,6 +184,7 @@ export type LinkedInIntelligence = {
   missingSections: LinkedInSectionId[];
   targetKeywords: { present: string[]; missing: string[] };
   recommendations: LinkedInRecommendation[];
+  coach?: LinkedInCoachReport;
   syncPolicy: "review_required";
 };
 
@@ -144,6 +202,12 @@ type IntelligenceInput = {
   source: LinkedInImportSource;
   resumeDocument?: CanonicalResumeDocument | null;
   githubScan?: GithubPublicScan | null;
+  targetPosition?: string | null;
+  competencies?: string[];
+  mediaEvidence?: {
+    profilePhoto: LinkedInMediaAssessment | null;
+    banner: LinkedInMediaAssessment | null;
+  };
   now?: Date;
 };
 
@@ -172,24 +236,29 @@ const SCORE_WEIGHTS: Record<LinkedInScore["id"], number> = {
 
 export function buildLinkedInIntelligence(input: IntelligenceInput): LinkedInIntelligence {
   const now = input.now ?? new Date();
-  const profile = buildProfileSnapshot(input.profileText, input.profileUrl ?? null, input.source, now);
+  const profile = buildProfileSnapshot(input.profileText, input.profileUrl ?? null, input.source, now, input.mediaEvidence);
+  const isBaseResumeDraft = input.source === "base_resume_draft";
   const resumeSkills = unique((input.resumeDocument?.skills ?? []).map((skill) => skill.displayName));
   const githubSkills = unique((input.githubScan?.topLanguages ?? []).flatMap((language) => [language.name, language.lang]));
-  const linkedinSkills = profile.skills;
+  const linkedinSkills = isBaseResumeDraft ? [] : profile.skills;
   const independentlySupportedKeywords = unique([...resumeSkills, ...githubSkills]);
-  const targetKeywords = (independentlySupportedKeywords.length ? independentlySupportedKeywords : linkedinSkills).slice(0, 30);
-  const comparisons = compareWithResume(profile, input.profileText, input.resumeDocument ?? null);
+  const targetKeywords = independentlySupportedKeywords.slice(0, 30);
+  const comparisons = isBaseResumeDraft
+    ? []
+    : compareWithResume(profile, input.profileText, input.resumeDocument ?? null);
   const skills = verifySkills(resumeSkills, linkedinSkills, githubSkills);
   const missingSections = (Object.entries(profile.sections) as [LinkedInSectionId, LinkedInProfileSection][])
     .filter(([, section]) => !section.present)
     .map(([id]) => id);
-  const presentKeywords = targetKeywords.filter((keyword) => includesLoose(input.profileText, keyword));
+  const presentKeywords = isBaseResumeDraft
+    ? []
+    : targetKeywords.filter((keyword) => includesLoose(input.profileText, keyword));
   const missingKeywords = targetKeywords.filter((keyword) => !presentKeywords.includes(keyword));
   const audit = auditLinkedIn(input.profileText, targetKeywords);
   const scores = buildScores({
     profile,
     profileText: input.profileText,
-    resumePresent: Boolean(input.resumeDocument),
+    resumePresent: Boolean(input.resumeDocument) && !isBaseResumeDraft,
     githubPresent: Boolean(input.githubScan),
     comparisons,
     targetKeywords,
@@ -199,13 +268,13 @@ export function buildLinkedInIntelligence(input: IntelligenceInput): LinkedInInt
   const overallScore = audit.score;
   const confidence = clamp(
     45 +
-    (input.source === "data_export" ? 25 : input.source === "pdf" ? 15 : 10) +
-    (input.resumeDocument ? 20 : 0) +
+    (input.source === "data_export" ? 25 : input.source === "pdf" ? 15 : isBaseResumeDraft ? 0 : 10) +
+    (input.resumeDocument && !isBaseResumeDraft ? 20 : 0) +
     (input.githubScan ? 10 : 0),
   ) / 100;
 
   const recommendations = buildRecommendations(profile, comparisons, skills.resumeOnly, missingKeywords, audit);
-  return {
+  const intelligence: LinkedInIntelligence = {
     schemaVersion: LINKEDIN_INTELLIGENCE_SCHEMA_VERSION,
     generatedAt: now.toISOString(),
     profile,
@@ -221,6 +290,14 @@ export function buildLinkedInIntelligence(input: IntelligenceInput): LinkedInInt
     recommendations,
     syncPolicy: "review_required",
   };
+  intelligence.coach = buildLinkedInCoachReport({
+    intelligence,
+    profileText: input.profileText,
+    targetPosition: input.targetPosition ?? null,
+    competencies: input.competencies ?? [],
+    resumeComparisonAvailable: Boolean(input.resumeDocument) && !isBaseResumeDraft,
+  });
+  return intelligence;
 }
 
 export function buildLinkedInScoreBreakdown(intelligence: LinkedInIntelligence) {
@@ -266,7 +343,7 @@ export function normalizeLinkedInIntelligenceProjection(value: unknown): LinkedI
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const candidate = value as Partial<LinkedInIntelligenceProjection>;
   const source = candidate.source;
-  const sources: LinkedInImportSource[] = ["manual", "data_export", "pdf", "official_api"];
+  const sources: LinkedInImportSource[] = ["manual", "data_export", "pdf", "official_api", "base_resume_draft"];
   if (candidate.schemaVersion !== LINKEDIN_INTELLIGENCE_SCHEMA_VERSION || !source || !sources.includes(source) || !Array.isArray(candidate.scores) || !candidate.skills) return null;
   const overallScore = Number(candidate.overallScore);
   const confidence = Number(candidate.confidence);
@@ -299,6 +376,7 @@ export function buildLinkedInReportChecks(value: unknown, comparisonNeedsRefresh
       title: "LinkedIn Professional Profile",
       status: intelligence.overallScore >= 75 ? "pass" : intelligence.overallScore >= 50 ? "warning" : "fail",
       engine: "rule",
+      findingCount: intelligence.overallScore >= 75 ? 0 : [branding, seo].filter((score) => score < 75).length,
       summary: `Latest LinkedIn intelligence score: ${intelligence.overallScore}/100.`,
       detail: "This external branding score enriches the report but never changes the Base Resume automatically.",
       evidence: [
@@ -323,6 +401,7 @@ export function buildLinkedInReportChecks(value: unknown, comparisonNeedsRefresh
       title: "LinkedIn Resume Consistency",
       status: comparisonNeedsRefresh ? "info" : consistency >= 80 ? "pass" : consistency >= 55 ? "warning" : "fail",
       engine: "rule",
+      findingCount: comparisonNeedsRefresh || consistency >= 80 ? 0 : intelligence.missingSections.length,
       summary: comparisonNeedsRefresh
         ? "Refresh LinkedIn Intelligence to compare it with this Resume version."
         : `LinkedIn and the Base Resume are ${consistency}% consistent in the latest analysis.`,
@@ -384,6 +463,10 @@ export function buildProfileSnapshot(
   profileUrl: string | null,
   source: LinkedInImportSource,
   now = new Date(),
+  mediaEvidence?: {
+    profilePhoto: LinkedInMediaAssessment | null;
+    banner: LinkedInMediaAssessment | null;
+  },
 ): LinkedInProfileSnapshot {
   const parsed = parseLinkedIn(profileText);
   const resolvedProfileUrl = profileUrl ?? (parsed.profileSlug ? `linkedin.com/in/${parsed.profileSlug}` : null);
@@ -400,6 +483,11 @@ export function buildProfileSnapshot(
     }),
   ) as Record<LinkedInSectionId, LinkedInProfileSection>;
   const skills = unique([...parsed.skills, ...findKnownResumeSkills(profileText)]);
+  const importedProfilePhotoSignal = signal(
+    profileText,
+    /profile picture\s*:\s*(present|yes)/i,
+    /profile picture\s*:\s*(missing|no)/i,
+  );
 
   return {
     schemaVersion: LINKEDIN_INTELLIGENCE_SCHEMA_VERSION,
@@ -414,8 +502,15 @@ export function buildProfileSnapshot(
     publicInformationAvailable: profileText.replace(/\s/g, "").length >= 50,
     skills,
     sections,
+    ...(mediaEvidence ? {
+      mediaEvidence: {
+        profilePhoto: mediaEvidence.profilePhoto,
+        banner: mediaEvidence.banner,
+        retention: "technical_metadata_only" as const,
+      },
+    } : {}),
     signals: {
-      profilePicture: signal(profileText, /profile picture\s*:\s*(present|yes)/i, /profile picture\s*:\s*(missing|no)/i),
+      profilePicture: mediaEvidence?.profilePhoto?.source === "official_api" ? "present" : importedProfilePhotoSignal,
       banner: signal(profileText, /banner\s*:\s*(present|yes)/i, /banner\s*:\s*(missing|no)/i),
       openToWork: booleanSignal(profileText, /open to work\s*:\s*(yes|true)/i, /open to work\s*:\s*(no|false)/i),
       creatorMode: booleanSignal(profileText, /creator mode\s*:\s*(yes|true)/i, /creator mode\s*:\s*(no|false)/i),
@@ -440,6 +535,84 @@ function splitSections(text: string): Map<LinkedInSectionId, string[]> {
   return result;
 }
 
+type LinkedInExperienceTuple = {
+  header: string;
+  range: DateRange;
+  descriptionLines: string[];
+};
+
+function linkedInExperienceTuples(profileText: string): {
+  lines: string[];
+  tuples: LinkedInExperienceTuple[];
+} {
+  const lines = splitSections(profileText).get("experience") ?? [];
+  const drafts: Array<{
+    header: string;
+    range: DateRange;
+    dateIndex: number;
+    headerStart: number;
+  }> = [];
+  let previousDateIndex = -1;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const range = extractDateRanges(lines[index])[0];
+    if (!range) continue;
+    const headerLines: string[] = [];
+    let headerStart = index;
+    for (let cursor = index - 1; cursor > previousDateIndex && headerLines.length < 3; cursor -= 1) {
+      const line = lines[cursor];
+      if (headerLines.length > 0 && looksLikeExperienceDescriptionLine(line)) break;
+      headerLines.unshift(line);
+      headerStart = cursor;
+    }
+    const sameLineHeader = lines[index].replace(range.raw, "").replace(/\([^)]*\)\s*$/, "").trim();
+    if (sameLineHeader) headerLines.push(sameLineHeader);
+    drafts.push({ header: headerLines.join(" ").trim(), range, dateIndex: index, headerStart });
+    previousDateIndex = index;
+  }
+
+  const tuples = drafts.map((draft, index) => ({
+    header: draft.header,
+    range: draft.range,
+    descriptionLines: lines.slice(draft.dateIndex + 1, drafts[index + 1]?.headerStart ?? lines.length),
+  }));
+
+  return { lines, tuples };
+}
+
+function looksLikeExperienceDescriptionLine(line: string): boolean {
+  const value = line.trim();
+  return value.length > 180
+    || /[.!?]$/.test(value)
+    || /^(?:[-*•]\s*)?(?:built|created|designed|developed|implemented|improved|increased|reduced|launched|led|owned|automated|optimized|delivered|shipped|managed|responsible|collaborated|supported|worked)\b/i.test(value);
+}
+
+function canonicalYearMonth(value: CanonicalPartialDate | null | undefined): YearMonth | null {
+  if (!value) return null;
+  const match = /^(\d{4})(?:-(\d{1,2}))?/.exec(value.value.trim());
+  if (!match) return null;
+  const month = value.precision === "year" || !match[2] ? null : Number(match[2]);
+  return {
+    year: Number(match[1]),
+    month: month && month >= 1 && month <= 12 ? month : null,
+  };
+}
+
+function sameYearMonth(expected: YearMonth, actual: YearMonth): boolean {
+  return expected.year === actual.year
+    && (expected.month === null || actual.month === null || expected.month === actual.month);
+}
+
+function matchingDateRange(expected: CanonicalDateRange | null | undefined, actual: DateRange): boolean {
+  if (!expected) return true;
+  const expectedStart = canonicalYearMonth(expected.start);
+  if (expectedStart && !sameYearMonth(expectedStart, actual.start)) return false;
+  if (expected.isCurrent !== actual.isPresent) return false;
+  if (expected.isCurrent) return true;
+  const expectedEnd = canonicalYearMonth(expected.end);
+  return !expectedEnd || Boolean(actual.end && sameYearMonth(expectedEnd, actual.end));
+}
+
 function compareWithResume(
   profile: LinkedInProfileSnapshot,
   profileText: string,
@@ -447,24 +620,52 @@ function compareWithResume(
 ): LinkedInComparisonIssue[] {
   if (!resume) return [];
   const issues: LinkedInComparisonIssue[] = [];
+  const linkedinExperience = linkedInExperienceTuples(profileText);
   for (const experience of resume.experience ?? []) {
     const role = experience.role?.trim() ?? "";
     const company = experience.organization?.trim() ?? "";
-    const rolePresent = !role || includesLoose(profileText, role);
-    const companyPresent = !company || includesLoose(profileText, company);
     const resumeValue = [role, company].filter(Boolean).join(" at ");
-    if (!rolePresent && !companyPresent && resumeValue) {
+    const roleMatches = linkedinExperience.tuples.filter((entry) => !role || includesLoose(entry.header, role));
+    const companyMatches = linkedinExperience.tuples.filter((entry) => !company || includesLoose(entry.header, company));
+    const exactMatch = linkedinExperience.tuples.find((entry) =>
+      (!role || includesLoose(entry.header, role))
+      && (!company || includesLoose(entry.header, company)));
+    const undatedTuple = linkedinExperience.lines.some((line) =>
+      (!role || includesLoose(line, role))
+      && (!company || includesLoose(line, company)));
+
+    if (exactMatch) {
+      if (!matchingDateRange(experience.dateRange, exactMatch.range)) {
+        const expectedDates = experience.dateRange?.display
+          ?? [experience.dateRange?.start?.value, experience.dateRange?.end?.value].filter(Boolean).join(" - ");
+        issues.push(issue(
+          "date_mismatch",
+          "medium",
+          [resumeValue, expectedDates].filter(Boolean).join(" | "),
+          [exactMatch.header, exactMatch.range.raw].filter(Boolean).join(" | "),
+          "The LinkedIn date range for this matching role and company differs from the Base Resume.",
+          "Compare the start and end month and year before editing either source.",
+        ));
+      }
+    } else if (undatedTuple && experience.dateRange) {
+      const expectedDates = experience.dateRange.display
+        ?? [experience.dateRange.start?.value, experience.dateRange.end?.value].filter(Boolean).join(" - ");
+      issues.push(issue(
+        "date_mismatch",
+        "medium",
+        [resumeValue, expectedDates].filter(Boolean).join(" | "),
+        resumeValue || null,
+        "The matching LinkedIn role and company did not have a locally verifiable date range.",
+        "Add or confirm the role's start and end dates before editing either source.",
+      ));
+    } else if (roleMatches.length && companyMatches.length && resumeValue) {
+      issues.push(issue("missing_experience", "high", resumeValue, null, "The Resume role and employer appear in different LinkedIn experience entries, not as one matching record.", "Confirm which title, employer, and dates belong together before updating LinkedIn."));
+    } else if (roleMatches.length && company) {
+      issues.push(issue("company_mismatch", "medium", company, role || null, "The Resume role appears in a LinkedIn entry with a different employer.", "Use the employer's official name consistently on the matching role."));
+    } else if (companyMatches.length && role) {
+      issues.push(issue("title_mismatch", "medium", role, company || null, "The Resume employer appears in a LinkedIn entry with a different role title.", "Review both titles and choose consistent wording without changing the underlying responsibility."));
+    } else if (resumeValue) {
       issues.push(issue("missing_experience", "high", resumeValue, null, "This Base Resume role was not found in the imported LinkedIn profile.", "Confirm the role, company, and dates, then add it to LinkedIn if it is accurate."));
-    } else if (!rolePresent && role) {
-      issues.push(issue("title_mismatch", "medium", role, company || null, "The company appears on LinkedIn, but the Resume role title does not.", "Review both titles and choose consistent wording without changing the underlying responsibility."));
-    } else if (!companyPresent && company) {
-      issues.push(issue("company_mismatch", "medium", company, role || null, "The role appears on LinkedIn, but the Resume company name does not.", "Use the employer's official name consistently on both profiles."));
-    }
-    const years = [experience.dateRange?.start?.value, experience.dateRange?.end?.value]
-      .filter((value): value is string => Boolean(value))
-      .map((value) => value.slice(0, 4));
-    if (rolePresent && companyPresent && years.some((year) => !profileText.includes(year))) {
-      issues.push(issue("date_mismatch", "medium", experience.dateRange?.display ?? years.join(" - "), null, "At least one Resume year was not found in the imported LinkedIn evidence.", "Compare the start and end dates manually before editing either source."));
     }
   }
   for (const project of resume.projects ?? []) {
@@ -489,16 +690,18 @@ function compareWithResume(
 }
 
 function verifySkills(resume: string[], linkedin: string[], github: string[]): LinkedInIntelligence["skills"] {
+  const allSkills = unique([...resume, ...linkedin, ...github]);
+  const inResume = (skill: string) => resume.some((candidate) => sameSkill(candidate, skill));
   const inLinkedIn = (skill: string) => linkedin.some((candidate) => sameSkill(candidate, skill));
   const inGithub = (skill: string) => github.some((candidate) => sameSkill(candidate, skill));
   const githubSupported = unique([...resume, ...linkedin].filter(inGithub));
-  const verified = unique(resume.filter((skill) => inLinkedIn(skill) && inGithub(skill)));
-  const partiallyVerified = unique(resume.filter((skill) => (inLinkedIn(skill) || inGithub(skill)) && !verified.includes(skill)));
+  const sourceCount = (skill: string) =>
+    Number(inResume(skill)) + Number(inLinkedIn(skill)) + Number(inGithub(skill));
   return {
-    verified,
-    partiallyVerified,
+    verified: allSkills.filter((skill) => sourceCount(skill) === 3),
+    partiallyVerified: allSkills.filter((skill) => sourceCount(skill) === 2),
     resumeOnly: unique(resume.filter((skill) => !inLinkedIn(skill) && !inGithub(skill))),
-    linkedinOnly: unique(linkedin.filter((skill) => !resume.some((candidate) => sameSkill(candidate, skill)))),
+    linkedinOnly: unique(linkedin.filter((skill) => !inResume(skill) && !inGithub(skill))),
     githubSupported,
   };
 }
@@ -594,11 +797,12 @@ function buildScores(input: {
     (headline.length >= 20 ? 30 : headline ? 15 : 0) +
     (about.length >= 150 ? 30 : about ? 15 : 0) +
     (/\b(built|led|improved|launched|designed|engineered|owned)\b/i.test(input.profileText) ? 20 : 0) +
-    (findKnownResumeSkills(`${headline}\n${about}`).length >= 3 ? 20 : 0),
+    (input.targetKeywords.filter((keyword) => includesLoose(`${headline}\n${about}`, keyword)).length >= 3 ? 20 : 0),
   );
-  const seo = input.targetKeywords.length
+  const hasIndependentSkillEvidence = input.targetKeywords.length > 0;
+  const seo = hasIndependentSkillEvidence
     ? clamp(Math.round(input.presentKeywords.length / input.targetKeywords.length * 100))
-    : clamp(Math.min(100, input.profile.skills.length * 8 + (headline ? 20 : 0) + (about ? 20 : 0)));
+    : clamp(Math.min(49, input.profile.skills.length * 6 + (headline ? 8 : 0) + (about ? 8 : 0)));
   const consistency = input.resumePresent
     ? clamp(100 - input.comparisons.reduce((sum, item) => sum + (item.severity === "high" ? 18 : item.severity === "medium" ? 10 : 4), 0))
     : 50;
@@ -624,7 +828,21 @@ function buildScores(input: {
   return [
     score("strength", "Profile readiness", input.audit.score, "Section quality and completeness of the imported profile.", "A complete, specific profile gives recruiters enough context to evaluate you.", `${input.audit.checks.filter((check) => check.passed).length}/${input.audit.checks.length} scoring signals fully passed.`, "Resolve the highest-point failed signals first."),
     score("branding", "Professional branding", branding, "Clarity, specificity, evidence, and technical positioning.", "Headline and About shape the recruiter's first interpretation.", headline || "No headline detected.", "A specific headline and evidence-led About can add up to 30 points."),
-    score("seo", "Recruiter search visibility", seo, "Coverage of skills supported by LinkedIn, Resume, and GitHub evidence.", "Recruiter searches rely on clear titles, skills, and consistent professional vocabulary.", input.targetKeywords.length ? `${input.presentKeywords.length}/${input.targetKeywords.length} evidence-backed skills present.` : `${input.profile.skills.length} known skills detected.`, "Place supported missing terms in Headline, About, Skills, and Experience."),
+    score(
+      "seo",
+      "Recruiter search visibility",
+      seo,
+      hasIndependentSkillEvidence
+        ? "Coverage of Resume- or GitHub-supported skills in the imported LinkedIn profile."
+        : "Profile-only keyword inventory; this is a searchability audit, not skill verification.",
+      "Recruiter searches rely on clear titles, skills, and consistent professional vocabulary.",
+      hasIndependentSkillEvidence
+        ? `${input.presentKeywords.length}/${input.targetKeywords.length} independently supported skills present.`
+        : `${input.profile.skills.length} profile keyword(s) detected; no independent Resume or GitHub skill evidence was available, so this signal cannot pass.`,
+      hasIndependentSkillEvidence
+        ? "Place supported missing terms in Headline, About, Skills, and Experience."
+        : "Connect a Base Resume or GitHub scan before treating profile skill coverage as independently supported.",
+    ),
     score("consistency", "Resume consistency", consistency, "Agreement between imported LinkedIn evidence and the Base Resume.", "Contradicting titles, companies, and dates reduce trust.", input.resumePresent ? `${input.comparisons.length} difference(s) require review.` : "No Base Resume was available for comparison.", "Review high-severity differences; never sync automatically."),
     score("completeness", "Professional completeness", complete, "Coverage of the profile sections and trust signals recruiters expect.", "Complete profiles support both search discovery and recruiter conversion.", `${complete / 10}/10 profile signals present.`, "Add only relevant missing sections with real evidence."),
     score("visibility", "Recruiter visibility", visibility, "How easy the profile is to find, scan, and validate.", "Strong keywords need visible proof and clean public links.", `${input.profile.sections.skills.count} skills and ${input.profile.sections.projects.count} project lines detected.`, "Feature one strong project and keep the public profile URL clean."),
@@ -661,6 +879,424 @@ function buildRecommendations(
   if (!profile.sections.recommendations.present) result.push(recommendation("recommendations", "low", "Add relevant social proof", "Request one recommendation from someone who directly observed your work.", "Specific third-party evidence can strengthen trust after the profile earns attention.", "Ask for concrete context about the work, collaboration, and outcome rather than generic praise.", "No received recommendations were detected.", 4));
   if (!profile.customUrl) result.push(recommendation("custom-url", "low", "Claim a clean profile URL", "Replace an auto-generated profile slug with a recognizable public URL.", "A clean URL is easier to share and reduces link inconsistency.", "Use LinkedIn public profile settings and then update the Base Resume link after verification.", profile.profileUrl ?? "No LinkedIn profile URL detected.", 3));
   return result.sort((left, right) => priorityRank(left.priority) - priorityRank(right.priority) || right.scoreImpact - left.scoreImpact).slice(0, 10);
+}
+
+function buildExperienceCoachFindings(
+  profileText: string,
+  comparisons: LinkedInComparisonIssue[],
+  comparisonAvailable: boolean,
+): LinkedInCoachFinding[] {
+  const tuples = linkedInExperienceTuples(profileText).tuples;
+  return tuples.map((tuple, index) => {
+    const exactLinkedInEvidence = [tuple.header, tuple.range.raw].filter(Boolean).join(" | ");
+    const dateMismatch = comparisons.find((item) =>
+      item.kind === "date_mismatch"
+      && item.linkedinValue != null
+      && normalize(item.linkedinValue) === normalize(exactLinkedInEvidence));
+    const descriptions = tuple.descriptionLines.filter(isSubstantiveExperienceDescription);
+    const roleCompany = tuple.header || "Role/company header not locally resolved";
+    const evidenceParts = [
+      `Role/company: ${roleCompany}`,
+      `Dates: ${tuple.range.raw}`,
+      descriptions.length
+        ? `Description evidence: ${descriptions.join(" ").slice(0, 500)}`
+        : "Description evidence: no substantive role description was detected",
+      dateMismatch
+        ? `Date consistency: Base Resume ${dateMismatch.resumeValue}; LinkedIn ${dateMismatch.linkedinValue}.`
+        : comparisonAvailable
+          ? "Date consistency: no tuple-local date mismatch was deterministically matched to this entry."
+          : "Date consistency: not compared because no Base Resume was available.",
+    ];
+    const actions = [
+      !tuple.header ? "Confirm the exact role and company that belong with this date range." : null,
+      !descriptions.length ? "Add 2–3 evidence-led bullets for this exact role without changing its title, company, or dates." : null,
+      dateMismatch?.suggestedAction ?? null,
+    ].filter((item): item is string => Boolean(item));
+    const hasWarning = actions.length > 0;
+
+    return {
+      id: `experience-role-${index + 1}`,
+      status: hasWarning ? "warning" : comparisonAvailable ? "pass" : "info",
+      title: `${roleCompany} · ${tuple.range.raw}`,
+      evidence: evidenceParts.join(" "),
+      action: actions.length ? actions.join(" ") : null,
+    };
+  });
+}
+
+function isSubstantiveExperienceDescription(line: string): boolean {
+  const value = line.replace(/\s+/g, " ").trim();
+  if (value.length < 8) return false;
+  return !/^(?:full[- ]?time|part[- ]?time|contract|freelance|internship|apprenticeship|self-employed|remote|hybrid|on[- ]?site|\d+\s+(?:years?|months?|weeks?))(?:\s*[·|,-].*)?$/i.test(value);
+}
+
+export function buildLinkedInCoachReport(input: {
+  intelligence: LinkedInIntelligence;
+  profileText: string;
+  targetPosition?: string | null;
+  competencies?: string[];
+  resumeComparisonAvailable?: boolean;
+  suggestions?: {
+    headline?: string | null;
+    about?: string | null;
+    experienceRewrites?: Array<{ source: string; rewrite: string; reason: string }>;
+  };
+}): LinkedInCoachReport {
+  const { intelligence, profileText } = input;
+  const profile = intelligence.profile;
+  const targetPosition = cleanCoachText(input.targetPosition ?? intelligence.coach?.targetPosition ?? "", 120) || null;
+  const competencies = unique(input.competencies ?? intelligence.coach?.competencies ?? [])
+    .map((item) => cleanCoachText(item, 60))
+    .filter(Boolean)
+    .slice(0, 12);
+  const audit = auditLinkedIn(profileText, [...intelligence.targetKeywords.present, ...intelligence.targetKeywords.missing]);
+  const check = (id: string) => audit.checks.find((item) => item.id === id);
+  const sectionStatus = (section: LinkedInCheck["section"]): LinkedInCoachStep["status"] =>
+    audit.checks.filter((item) => item.section === section).every((item) => item.passed) ? "pass" : "warning";
+  const profilePhoto = profile.mediaEvidence?.profilePhoto ?? null;
+  const banner = profile.mediaEvidence?.banner ?? null;
+  const grammarFindings = basicProfileWritingFindings(profileText);
+  const ageBiasFindings = profileAgeBiasFindings(profileText, new Date(intelligence.generatedAt));
+  const comparisonAvailable = input.resumeComparisonAvailable
+    ?? intelligence.coach?.resumeComparisonAvailable
+    ?? !/no base resume was available/i.test(intelligence.scores.find((item) => item.id === "consistency")?.evidence ?? "");
+  const experienceRewrites = input.suggestions?.experienceRewrites ?? [];
+  const experienceFindings = buildExperienceCoachFindings(profileText, intelligence.comparison, comparisonAvailable);
+  const experienceStatus: LinkedInCoachStep["status"] = experienceFindings.some((finding) => finding.status === "warning")
+    ? "warning"
+    : sectionStatus("Experience");
+  const skillCount = profile.sections.skills.count;
+  const independentSkillMatch = check("skills-match");
+  const hasIndependentSkillEvidence = intelligence.targetKeywords.present.length + intelligence.targetKeywords.missing.length > 0;
+  const skillStatus: LinkedInCoachStep["status"] =
+    !hasIndependentSkillEvidence
+      ? "unknown"
+      : !independentSkillMatch?.passed || skillCount < 5
+        ? "warning"
+        : skillCount >= 15 && skillCount <= 30
+          ? "pass"
+          : "info";
+
+  const steps: LinkedInCoachStep[] = [
+    {
+      id: "custom-url",
+      label: "Custom URL",
+      status: profile.customUrl ? "pass" : profile.profileUrl ? "warning" : "unknown",
+      title: profile.customUrl ? "Your public profile URL is clean" : profile.profileUrl ? "Your profile URL needs a quick review" : "Profile URL could not be verified",
+      summary: profile.customUrl
+        ? "The supplied URL uses a recognizable linkedin.com/in/ profile path."
+        : "A clean public URL is easier to share and compare with your Base Resume.",
+      why: "A stable vanity URL reduces broken links and identity mismatches across applications.",
+      evidence: [profile.profileUrl ?? "No LinkedIn URL was supplied or detected."],
+      action: profile.customUrl ? null : "Claim a clean public URL in LinkedIn settings, then update the Base Resume only after verifying it.",
+      suggestion: profile.customUrl ? null : "Prefer linkedin.com/in/your-name over an auto-generated or missing link.",
+    },
+    {
+      id: "target-position",
+      label: "Target position",
+      status: targetPosition ? "info" : "unknown",
+      title: targetPosition ? `${targetPosition} is saved as review context` : "Add a target position for optional AI context",
+      summary: targetPosition
+        ? "AI-assisted rewrites may use this target for relevance when available. Deterministic findings and scoring do not change."
+        : "TalentLaunch audits the current profile evidence without assuming a target role.",
+      why: "Keeping target context separate from profile evidence prevents desired roles from becoming unsupported claims.",
+      evidence: [targetPosition ? `User-supplied target: ${targetPosition}` : "No target position supplied."],
+      action: targetPosition ? null : "Enter one realistic target position before the next analysis.",
+      suggestion: targetPosition ? `Keep the current professional identity factual while emphasizing evidence most relevant to ${targetPosition}.` : null,
+    },
+    {
+      id: "competencies",
+      label: "Competencies",
+      status: competencies.length ? "info" : "unknown",
+      title: competencies.length ? `${competencies.length} target competencies are saved as context` : "No target competencies were supplied",
+      summary: competencies.length
+        ? "These terms help organize the report, but TalentLaunch recommends them only when Resume, profile, project, or GitHub evidence supports them."
+        : "The audit relies on skills already supported by your connected career evidence.",
+      why: "Separating desired competencies from proven skills prevents keyword stuffing and unsupported claims.",
+      evidence: [competencies.length ? competencies.join(", ") : "No relevance-only competency list supplied."],
+      action: competencies.length ? "Verify every target competency against real work before adding it to LinkedIn." : "Optionally add 3–8 target competencies for the role you want.",
+      suggestion: null,
+    },
+    {
+      id: "headline",
+      label: "Headline",
+      status: sectionStatus("Headline"),
+      title: sectionStatus("Headline") === "pass" ? "Your headline carries a clear professional signal" : "Your headline can communicate value faster",
+      summary: check("headline-specific")?.passed
+        ? "The current headline is specific and readable."
+        : "Use a recognizable identity, supported skills, and one credible proof or specialization angle.",
+      why: "The headline is one of the first fields recruiters see and a major source of professional vocabulary.",
+      evidence: [profile.headline ?? "No headline detected.", ...audit.checks.filter((item) => item.section === "Headline" && !item.passed).map((item) => item.evidence)].slice(0, 4),
+      action: sectionStatus("Headline") === "pass" ? null : "Replace generic availability wording and repeated keywords.",
+      suggestion: input.suggestions?.headline ?? null,
+    },
+    mediaCoachStep("profile-photo", "Profile photo", profilePhoto, profile.signals.profilePicture),
+    mediaCoachStep("banner", "Banner", banner, profile.signals.banner),
+    {
+      id: "achievements",
+      label: "Achievements",
+      status: check("experience-outcomes")?.passed ? "pass" : "warning",
+      title: check("experience-outcomes")?.passed ? "Concrete outcomes are visible" : "Experience needs stronger outcome evidence",
+      summary: check("experience-outcomes")?.passed
+        ? "At least one truthful measure of scale, speed, quality, adoption, or delivery was detected."
+        : "The imported experience describes work without enough measurable context.",
+      why: "Specific scope and outcomes help a reviewer distinguish contribution from a list of duties.",
+      evidence: [check("experience-outcomes")?.evidence ?? "No outcome check available.", ...experienceRewrites.map((item) => item.source)].slice(0, 4),
+      action: check("experience-outcomes")?.passed ? null : "Add real numbers when known; otherwise state concrete scope or use a placeholder until you verify the metric.",
+      suggestion: experienceRewrites[0]?.rewrite ?? "Use: action + work/scope + truthful outcome. Never invent a percentage.",
+    },
+    {
+      id: "spelling-grammar",
+      label: "Spelling & grammar",
+      status: grammarFindings.length ? "warning" : "pass",
+      title: grammarFindings.length ? `${grammarFindings.length} writing issue${grammarFindings.length === 1 ? "" : "s"} need review` : "No basic writing-pattern issue was detected",
+      summary: grammarFindings.length
+        ? "TalentLaunch found deterministic typo or formatting patterns in the extracted profile text."
+        : "The basic scan passed; this is not a claim that every sentence is grammatically perfect.",
+      why: "Clean writing protects credibility and makes dense profile sections easier to scan.",
+      evidence: grammarFindings.length ? grammarFindings.map((item) => item.evidence) : ["Checked repeated words, common typos, spacing, and punctuation patterns."],
+      action: grammarFindings.length ? "Review each quoted pattern in the original LinkedIn section before editing." : null,
+      suggestion: grammarFindings.map((item) => item.suggestion).join(" "),
+    },
+    {
+      id: "resume-match",
+      label: "Resume match",
+      status: !comparisonAvailable ? "unknown" : intelligence.comparison.length ? "warning" : "pass",
+      title: !comparisonAvailable
+        ? "A Base Resume was not available for comparison"
+        : intelligence.comparison.length
+          ? `${intelligence.comparison.length} Resume difference${intelligence.comparison.length === 1 ? "" : "s"} need review`
+          : "LinkedIn and the Base Resume are aligned",
+      summary: "TalentLaunch compares roles, employers, dates, projects, credentials, skills, and the public profile URL.",
+      why: "Contradictory career facts create avoidable credibility questions during screening.",
+      evidence: comparisonAvailable
+        ? intelligence.comparison.slice(0, 4).map((item) => `${item.kind.replaceAll("_", " ")}: ${item.resumeValue}`)
+        : ["No canonical Base Resume was available during this analysis."],
+      action: intelligence.comparison.length ? "Confirm the correct fact, then manually update only the outdated source." : null,
+      suggestion: null,
+    },
+    {
+      id: "about",
+      label: "About / Summary",
+      status: sectionStatus("About"),
+      title: sectionStatus("About") === "pass" ? "Your About section is evidence-led" : "Your About section needs more depth and proof",
+      summary: profile.about
+        ? `${profile.about.length} characters were extracted from the current About section.`
+        : "No About section was detected in the supplied profile evidence.",
+      why: "A focused About section connects professional identity, proof, supported skills, and current direction.",
+      evidence: [profile.about?.slice(0, 420) ?? "No About text detected.", ...audit.checks.filter((item) => item.section === "About" && !item.passed).map((item) => item.evidence)].slice(0, 4),
+      action: sectionStatus("About") === "pass" ? null : "Use 3–5 short first-person sentences; include one supported example and avoid hype.",
+      suggestion: input.suggestions?.about ?? null,
+    },
+    {
+      id: "experience",
+      label: "Experience",
+      status: experienceStatus,
+      title: experienceStatus === "pass" ? "Experience entries show useful depth" : "Some experience evidence is too thin",
+      summary: `${profile.sections.experience.count} dated role${profile.sections.experience.count === 1 ? "" : "s"} detected.`,
+      why: "Role titles alone do not show ownership, technical depth, or outcomes.",
+      evidence: experienceFindings.length
+        ? experienceFindings.flatMap((finding) => [
+            finding.evidence,
+            ...(finding.action ? [`Action: ${finding.action}`] : []),
+          ])
+        : audit.checks.filter((item) => item.section === "Experience").map((item) => item.evidence).slice(0, 5),
+      action: experienceFindings.some((finding) => finding.status === "warning")
+        ? "Resolve the role-specific description and date findings below while preserving each exact title/company/date pairing."
+        : experienceStatus === "pass"
+          ? null
+          : "Give each important role 2–3 evidence-led bullets while preserving the official title and dates.",
+      suggestion: experienceRewrites.length ? experienceRewrites.map((item) => item.rewrite).join("\n") : null,
+      findings: experienceFindings,
+    },
+    {
+      id: "skills",
+      label: "Skills",
+      status: skillStatus,
+      title: !hasIndependentSkillEvidence
+        ? "Profile keywords are inventoried but not independently verified"
+        : skillCount < 5
+          ? "Your skills section needs more supported depth"
+          : skillCount > 40
+            ? "Your skills list may be too broad"
+            : "Your skills list has a useful foundation",
+      summary: `${skillCount} profile keyword${skillCount === 1 ? "" : "s"} detected. A focused 15–30 is a practical review target, not an official LinkedIn rule or proof of skill.`,
+      why: "A focused profile keyword set supports searchability; independent Resume or GitHub evidence is required before TalentLaunch treats a skill as supported.",
+      evidence: [
+        profile.skills.slice(0, 20).join(", ") || "No profile keywords detected.",
+        hasIndependentSkillEvidence
+          ? `${intelligence.skills.verified.length} verified across Resume, LinkedIn, and GitHub.`
+          : "No independent Resume or GitHub skill evidence is connected; the profile keyword inventory is not verification.",
+      ],
+      action: !hasIndependentSkillEvidence
+        ? "Connect a Base Resume or GitHub scan before treating any profile keyword as a verified skill."
+        : skillCount < 15
+          ? "Add the strongest supported missing skills first."
+          : skillCount > 40
+            ? "Remove weak or obsolete skills that are not supported by current work."
+            : null,
+      suggestion: intelligence.targetKeywords.missing.length ? `Review supported gaps: ${intelligence.targetKeywords.missing.slice(0, 8).join(", ")}.` : null,
+    },
+    {
+      id: "recommendations",
+      label: "Recommendations",
+      status: profile.sections.recommendations.present ? "pass" : "warning",
+      title: profile.sections.recommendations.present ? "Professional recommendations were detected" : "Add specific third-party proof",
+      summary: profile.sections.recommendations.present
+        ? `${profile.sections.recommendations.count} recommendation line${profile.sections.recommendations.count === 1 ? "" : "s"} detected.`
+        : "No received recommendation was found in the supplied evidence.",
+      why: "Specific feedback from someone who observed the work can strengthen trust after the profile earns attention.",
+      evidence: profile.sections.recommendations.evidence.length ? profile.sections.recommendations.evidence : ["Recommendations section not detected."],
+      action: profile.sections.recommendations.present ? null : "Ask a manager, peer, or client to describe the work context, your contribution, and the observed outcome.",
+      suggestion: profile.sections.recommendations.present
+        ? null
+        : `Manager:\n${LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES.manager}\n\nPeer:\n${LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES.peer}\n\nClient:\n${LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES.client}`,
+    },
+    {
+      id: "age-bias",
+      label: "Age discrimination",
+      status: ageBiasFindings.length ? "warning" : "pass",
+      title: ageBiasFindings.length ? "Review details that may expose unnecessary age proxies" : "No obvious age-proxy wording was detected",
+      summary: "This check looks only for explicit long-tenure wording and older dates; it does not infer or score your age.",
+      why: "Optional historical detail can sometimes distract from recent, role-relevant evidence.",
+      evidence: ageBiasFindings.length ? ageBiasFindings : ["No explicit 20+ years-of-experience claim or profile date older than 20 years was found."],
+      action: ageBiasFindings.length ? "Keep required dates accurate. Consider omitting only optional old details when they add no role-relevant value." : null,
+      suggestion: null,
+    },
+  ];
+
+  return {
+    targetPosition,
+    competencies,
+    resumeComparisonAvailable: comparisonAvailable,
+    steps,
+    methodology: "A guided presentation of the deterministic profile audit, cross-source comparison, technical image metadata, and grounded wording suggestions.",
+    disclaimer: "This is not an official LinkedIn score. Photo checks use either a member-authorized LinkedIn rendition or an uploaded file; banner checks use only an uploaded file. TalentLaunch does not infer identity, attractiveness, age, gender, ethnicity, emotion, disability, or personality. Raw images and LinkedIn asset URLs are not saved with the report.",
+  };
+}
+
+export function withLinkedInCoachSuggestions(
+  intelligence: LinkedInIntelligence,
+  profileText: string,
+  suggestions: {
+    headline?: string | null;
+    about?: string | null;
+    experienceRewrites?: Array<{ source: string; rewrite: string; reason: string }>;
+  },
+): LinkedInIntelligence {
+  return {
+    ...intelligence,
+    coach: buildLinkedInCoachReport({
+      intelligence,
+      profileText,
+      targetPosition: intelligence.coach?.targetPosition,
+      competencies: intelligence.coach?.competencies,
+      resumeComparisonAvailable: intelligence.coach?.resumeComparisonAvailable,
+      suggestions,
+    }),
+  };
+}
+
+function mediaCoachStep(
+  id: "profile-photo" | "banner",
+  label: "Profile photo" | "Banner",
+  assessment: LinkedInMediaAssessment | null,
+  importedSignal: "present" | "missing" | "unknown",
+): LinkedInCoachStep {
+  const isPhoto = id === "profile-photo";
+  if (assessment) {
+    const warnings = assessment.findings.filter((item) => item.status === "warning");
+    const connectedPhoto = isPhoto && assessment.source === "official_api";
+    return {
+      id,
+      label,
+      status: assessment.overall,
+      title: connectedPhoto
+        ? warnings.length ? "Connected profile photo crop needs review" : "Profile photo detected on connected LinkedIn"
+        : warnings.length ? `${label} needs a technical adjustment` : `${label} meets the technical checks`,
+      summary: connectedPhoto
+        ? `LinkedIn supplied a current ${assessment.width} × ${assessment.height}px ${assessment.mimeType} rendition. This connection does not expose the original upload.`
+        : `${assessment.width} × ${assessment.height}px, ${assessment.mimeType}, ${formatFileSize(assessment.sizeBytes)}.`,
+      why: connectedPhoto
+        ? "This confirms that the authorized LinkedIn account currently exposes a profile photo. TalentLaunch checks only the returned rendition's technical crop."
+        : isPhoto
+          ? "A correctly sized, crop-friendly source avoids blur or accidental clipping across devices."
+          : "A wide, correctly sized source reduces blur and awkward cropping behind the profile header.",
+      evidence: assessment.findings.map((item) => item.evidence).slice(0, 5),
+      action: warnings[0]?.recommendation ?? null,
+      suggestion: warnings.slice(1).map((item) => item.recommendation).join(" ") || null,
+    };
+  }
+  const missing = importedSignal === "missing";
+  return {
+    id,
+    label,
+    status: missing ? "warning" : importedSignal === "present" ? "info" : "unknown",
+    title: missing ? `${label} is missing` : importedSignal === "present" ? `${label} presence was reported` : `${label} could not be verified`,
+    summary: missing
+      ? `The supplied profile evidence explicitly reports that no ${label.toLowerCase()} is present.`
+      : importedSignal === "present"
+        ? `The supplied text reports a ${label.toLowerCase()}, but no image file was available for technical inspection.`
+        : `PDF text and standard data exports do not reliably expose the ${label.toLowerCase()} image.`,
+    why: isPhoto
+      ? "A clear profile image can help people recognize the member, but TalentLaunch evaluates only file quality and crop readiness."
+      : "The banner supports visual context; TalentLaunch evaluates only dimensions and crop readiness.",
+    evidence: [`Imported signal: ${importedSignal}. No raw image was provided to the analyzer.`],
+    action: importedSignal === "present" ? "Upload the image separately if you want its dimensions and aspect ratio verified." : `Upload your own ${label.toLowerCase()} image for a technical check.`,
+    suggestion: isPhoto ? "Use a PNG or JPEG with at least 400 × 400 pixels." : "Use a PNG or JPEG near 1584 × 396 pixels (about 4:1).",
+  };
+}
+
+function basicProfileWritingFindings(profileText: string): Array<{ evidence: string; suggestion: string }> {
+  const findings: Array<{ evidence: string; suggestion: string }> = [];
+  const commonTypos: Record<string, string> = {
+    teh: "the",
+    recieve: "receive",
+    seperate: "separate",
+    experiance: "experience",
+    developement: "development",
+    managment: "management",
+  };
+  for (const [typo, correction] of Object.entries(commonTypos)) {
+    if (new RegExp(`\\b${typo}\\b`, "i").test(profileText)) {
+      findings.push({ evidence: `Possible typo: “${typo}”`, suggestion: `Review “${typo}” and replace it with “${correction}” where appropriate.` });
+    }
+  }
+  const repeatedWord = profileText.match(/\b([a-z]{3,})\s+\1\b/i);
+  if (repeatedWord) findings.push({ evidence: `Repeated word: “${repeatedWord[0]}”`, suggestion: `Remove the repeated “${repeatedWord[1]}”.` });
+  if (/[!?.,]{3,}/.test(profileText)) findings.push({ evidence: "Repeated punctuation was detected.", suggestion: "Replace repeated punctuation with one appropriate mark." });
+  return findings.slice(0, 6);
+}
+
+function profileAgeBiasFindings(profileText: string, now = new Date()): string[] {
+  const findings: string[] = [];
+  const tenure = [...profileText.matchAll(/\b(\d{2})\+?\s+years?(?:\s+of)?\s+experience\b/gi)]
+    .map((match) => Number(match[1]))
+    .filter((years) => years >= 20);
+  if (tenure.length) findings.push(`Explicit long-tenure claim detected: ${Math.max(...tenure)} years of experience.`);
+  const cutoff = now.getUTCFullYear() - 20;
+  const dateRange = /\b(?:19\d{2}|20\d{2})\b\s*(?:[-–—]|to)\s*(?:present|current|\b(?:19\d{2}|20\d{2})\b)/i;
+  const educationDate = /(?:graduat|degree|diploma|university|college|school|bachelor|master|ph\.?d)[^\n]{0,80}\b(?:19\d{2}|20\d{2})\b|\b(?:19\d{2}|20\d{2})\b[^\n]{0,80}(?:graduat|degree|diploma|university|college|school|bachelor|master|ph\.?d)/i;
+  const standaloneDate = /^(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(?:19\d{2}|20\d{2})(?:\s*(?:[-–—]|to)\s*(?:present|current|(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(?:19\d{2}|20\d{2})))?$/i;
+  const relevantDateText = profileText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => dateRange.test(line) || educationDate.test(line) || standaloneDate.test(line))
+    .join("\n");
+  const olderYears = [...relevantDateText.matchAll(/\b(?:19\d{2}|20\d{2})\b/g)]
+    .map((match) => Number(match[0]))
+    .filter((year) => year >= 1950 && year < cutoff);
+  if (olderYears.length) findings.push(`Date older than ${cutoff} detected: ${Math.min(...olderYears)}.`);
+  return findings;
+}
+
+function cleanCoachText(value: string, maxLength: number): string {
+  return value.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength);
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function scoringGap(audit: ReturnType<typeof auditLinkedIn>, section: LinkedInCheck["section"]): number {

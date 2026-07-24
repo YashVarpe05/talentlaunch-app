@@ -1,5 +1,6 @@
 import type { GithubPublicScan } from "./github-public-scan";
 import type { LinkedInIntelligence } from "./linkedin-intelligence";
+import { observedLinkedInIntelligence } from "./linkedin-source-policy";
 import type { PortfolioIntelligence } from "./portfolio-intelligence";
 import type { ProfileSource } from "./profile-sync";
 import type { CanonicalExperience, CanonicalProject, CanonicalResumeDocument } from "./resume-foundation";
@@ -52,7 +53,11 @@ export type CareerEvidenceInput = {
   generatedAt?: string;
 };
 
-export function buildCareerEvidenceGraph(input: CareerEvidenceInput): CareerEvidenceGraph {
+export function buildCareerEvidenceGraph(rawInput: CareerEvidenceInput): CareerEvidenceGraph {
+  const input: CareerEvidenceInput = {
+    ...rawInput,
+    linkedin: observedLinkedInIntelligence(rawInput.linkedin),
+  };
   const skills = uniqueSkillNames([
     ...(input.document.skills ?? []).map((skill) => skill.displayName),
     ...(input.github?.topLanguages.flatMap((language) => [language.name, language.lang]) ?? []),
@@ -89,8 +94,10 @@ function skillClaim(skill: string, input: CareerEvidenceInput): CareerEvidenceCl
   const applicationEvidence = applicationSkillEvidence(skill, input.applications);
   const portfolioEvidence = portfolioSkillEvidence(skill, input.document, input.portfolio ?? null);
   const sources = [resumeEvidence, githubEvidence, projectEvidence, portfolioEvidence, applicationEvidence, linkedinEvidence];
-  const independent = [githubEvidence, projectEvidence, portfolioEvidence, linkedinEvidence].filter((source) => source.status === "found").length;
-  const status: CareerEvidenceClaim["status"] = independent >= 2 ? "verified" : independent === 1 ? "supported" : "needs_evidence";
+  // A member-provided LinkedIn skill is useful consistency evidence, but listing
+  // the same claim on another profile is not independent proof of the work.
+  const inspectable = [githubEvidence, projectEvidence, portfolioEvidence].filter((source) => source.status === "found").length;
+  const status: CareerEvidenceClaim["status"] = inspectable >= 2 ? "verified" : inspectable === 1 ? "supported" : "needs_evidence";
   const confidence = claimConfidence(sources);
   return {
     id: evidenceId(`skill:${normalize(skill)}`),
@@ -100,10 +107,10 @@ function skillClaim(skill: string, input: CareerEvidenceInput): CareerEvidenceCl
     confidence,
     sources,
     explanation: status === "verified"
-      ? `${skill} is supported by ${independent} independent evidence sources beyond the Resume.`
+      ? `${skill} is supported by ${inspectable} inspectable evidence sources beyond the Resume.`
       : status === "supported"
-        ? `${skill} has one independent source of evidence beyond the Resume.`
-        : `${skill} is claimed on the Resume but has no independent project, GitHub, LinkedIn, or analyzed portfolio evidence.`,
+        ? `${skill} has one inspectable source of evidence beyond the Resume.`
+        : `${skill} has no inspectable project, GitHub, or analyzed portfolio evidence.`,
     nextAction: status === "needs_evidence" ? `Build or connect one inspectable project that demonstrates ${skill}, then refresh the profile.` : null,
   };
 }
@@ -253,7 +260,7 @@ function claimConfidence(sources: ClaimSourceEvidence[]): number {
 function includesLoose(container: string, value: string): boolean {
   const left = normalize(container);
   const right = normalize(value);
-  return Boolean(right) && (left.includes(right) || right.includes(left));
+  return Boolean(left && right) && (left.includes(right) || right.includes(left));
 }
 
 function normalize(value: string): string {

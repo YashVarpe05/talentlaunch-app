@@ -4,7 +4,10 @@ import type { ResumeIntelligenceReport } from "./resume-intelligence-types";
 import { RESUME_SKILL_NAMES, resumeSkillCategory } from "./resume-skill-taxonomy";
 import { textHasSkill } from "./skill-match";
 import { getCareerRoleProfile, normalizeCareerTargetRole, type CareerRoleProfile } from "./career-roles";
-import { normalizeLinkedInIntelligenceProjection } from "./linkedin-intelligence";
+import {
+  isLinkedInPlanningDraftValue,
+  normalizeObservedLinkedInIntelligenceProjection,
+} from "./linkedin-source-policy";
 import type { PortfolioIntelligence } from "./portfolio-intelligence";
 
 export { CAREER_TARGET_ROLES, normalizeCareerTargetRole } from "./career-roles";
@@ -255,7 +258,9 @@ function inferStage(document: CanonicalResumeDocument, now: Date): { stage: Care
 function skillGraph(input: CareerIntelligenceInput, profile: CareerRoleProfile, now: Date): CareerSkill[] {
   const document = input.document;
   const resumeText = document.sections.flatMap((section) => section.items.map((item) => item.text)).join("\n");
-  const linkedInText = JSON.stringify(input.linkedinScan ?? {}).slice(0, 20_000);
+  const linkedInText = isLinkedInPlanningDraftValue(input.linkedinScan)
+    ? ""
+    : JSON.stringify(input.linkedinScan ?? {}).slice(0, 20_000);
   const github = input.githubScan ?? {};
   const githubText = [
     ...(github.topLanguages ?? []).flatMap((item) => [item.name ?? "", item.lang ?? ""]),
@@ -366,8 +371,10 @@ function metric(id: string, label: string, score: number, confidence: number, ex
 function completeness(input: CareerIntelligenceInput): CareerIntelligenceReport["completeness"] {
   const document = input.document;
   const github = input.githubScan;
-  const linkedIn = record(input.linkedinScan);
-  const linkedInIntelligence = normalizeLinkedInIntelligenceProjection(input.linkedinScan);
+  const linkedInIntelligence = normalizeObservedLinkedInIntelligenceProjection(input.linkedinScan);
+  const linkedIn = isLinkedInPlanningDraftValue(input.linkedinScan)
+    ? {}
+    : record(input.linkedinScan);
   const portfolioLinked = (document.basics.links ?? []).some((link) => link.type === "portfolio" || link.type === "website");
   const portfolioScore = input.portfolio?.overallScore ?? (portfolioLinked ? 30 : 0);
   const resumeFields = [document.basics.name, document.basics.email, document.summary?.text, document.skills?.length, (document.experience?.length ?? 0) + (document.projects?.length ?? 0)].filter(Boolean).length;
@@ -455,6 +462,7 @@ export function runCareerIntelligence(input: CareerIntelligenceInput): CareerInt
   const targetRole = normalizeCareerTargetRole(input.targetRole);
   if (!targetRole) throw new Error("A valid target role is required.");
   const now = input.now ?? new Date();
+  const linkedInIntelligence = normalizeObservedLinkedInIntelligenceProjection(input.linkedinScan);
   const profile = roleProfile(targetRole, input.document);
   const skills = skillGraph(input, profile, now);
   const gaps = buildGaps(skills, profile);
@@ -483,7 +491,9 @@ export function runCareerIntelligence(input: CareerIntelligenceInput): CareerInt
     report: input.resumeReport?.analysisId ?? null,
     targetRole,
     github: input.githubScan?.lastScannedAt ?? null,
-    linkedin: normalizeLinkedInIntelligenceProjection(input.linkedinScan)?.generatedAt ?? record(input.linkedinScan).lastScannedAt ?? null,
+    linkedin: isLinkedInPlanningDraftValue(input.linkedinScan)
+      ? null
+      : linkedInIntelligence?.generatedAt ?? record(input.linkedinScan).lastScannedAt ?? null,
     applications: input.applications?.map((item) => [item.id, item.status]),
     interviews: input.interviews?.map((item) => [item.id, item.score, item.completedAt]),
     projects: input.generatedProjects?.map((item) => item.id),
@@ -508,7 +518,6 @@ export function runCareerIntelligence(input: CareerIntelligenceInput): CareerInt
   if (githubOnly) insights.push({ id: "github-resume-gap", tone: "opportunity", text: `GitHub shows ${githubOnly.name}, but the Base Resume does not make that evidence visible.`, evidence: githubOnly.evidence });
   const unsupported = gaps.find((gap) => gap.kind === "unsupported");
   if (unsupported) insights.push({ id: "unsupported-claim", tone: "risk", text: `${unsupported.skill} is listed without project, experience, GitHub, or stored LinkedIn proof.`, evidence: unsupported.evidence });
-  const linkedInIntelligence = normalizeLinkedInIntelligenceProjection(input.linkedinScan);
   const linkedinSeo = linkedInIntelligence?.scores.find((score) => score.id === "seo")?.score ?? null;
   if (linkedinSeo != null && linkedinSeo < 60) insights.push({ id: "linkedin-seo-gap", tone: "opportunity", text: `LinkedIn recruiter-search visibility is ${linkedinSeo}/100. Refresh role keywords using only supported Resume and project evidence.`, evidence: linkedInIntelligence?.targetKeywords.missing.slice(0, 5) ?? [] });
   if (input.portfolio && input.portfolio.overallScore < 70) insights.push({ id: "portfolio-health-gap", tone: "opportunity", text: `Portfolio health is ${input.portfolio.overallScore}/100. Resolve the highest-impact public evidence issue first.`, evidence: input.portfolio.recommendations.filter((item) => item.status === "pending").slice(0, 3).map((item) => item.title) });
@@ -558,7 +567,13 @@ export function runCareerIntelligence(input: CareerIntelligenceInput): CareerInt
     evidenceSummary: {
       resume: true,
       github: Boolean(input.githubScan),
-      linkedin: Boolean(input.document.basics.linkedin || Object.keys(record(input.linkedinScan)).length),
+      linkedin: Boolean(
+        linkedInIntelligence
+        || (
+          !isLinkedInPlanningDraftValue(input.linkedinScan)
+          && Object.keys(record(input.linkedinScan)).length
+        )
+      ),
       portfolio: Boolean(input.portfolio),
       applications: input.applications?.length ?? 0,
       interviews: input.interviews?.length ?? 0,
