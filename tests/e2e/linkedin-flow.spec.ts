@@ -8,8 +8,9 @@ test("LinkedIn connection failures are actionable without reflecting query text"
   await signInAsMockUser(context);
   await page.goto("/dashboard/linkedin?publishingError=Untrusted%20query%20message");
 
-  await expect(page.getByRole("alert")).toContainText("LinkedIn connection failed");
-  await expect(page.getByRole("alert")).toContainText("LinkedIn could not complete the connection. Start the connection again.");
+  const connectionAlert = page.getByRole("alert").filter({ hasText: "LinkedIn connection failed" });
+  await expect(connectionAlert).toHaveCount(1);
+  await expect(connectionAlert).toContainText("LinkedIn could not complete the connection. Start the connection again.");
   await expect(page.getByText("Untrusted query message", { exact: true })).toHaveCount(0);
 });
 
