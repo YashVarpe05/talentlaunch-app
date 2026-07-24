@@ -20,6 +20,8 @@ export const metadata = {
 
 type LinkedInSearchParams = {
   analysisId?: string | string[];
+  publishingConnected?: string | string[];
+  publishingError?: string | string[];
 };
 
 export default async function LinkedInPage({ searchParams }: { searchParams: Promise<LinkedInSearchParams> }) {
@@ -44,6 +46,15 @@ export default async function LinkedInPage({ searchParams }: { searchParams: Pro
     : recentHistory;
   const initialProfileUrl = baseResume?.links?.linkedin?.url ?? "";
   const initialResult = requestedAnalysis ?? initialHistory[0] ?? null;
+  const publishingConnectedNow = linkedinConnected && params.publishingConnected === "1";
+  const publishingError = !linkedinConnected && typeof params.publishingError === "string" && params.publishingError.trim()
+    ? {
+        "LinkedIn publishing is not configured": "Add the LinkedIn app credentials in Admin > Integrations, then try again.",
+        "LinkedIn authorization did not complete safely. Try again.": "The authorization session expired or could not be verified. Start the connection again.",
+        "LinkedIn connected, but the secure token could not be saved.": "LinkedIn approved the connection, but TalentLaunch could not store it securely. Try again or contact support.",
+        "LinkedIn publishing authorization failed. Try again.": "LinkedIn did not complete the authorization. Check the app callback and permissions, then try again.",
+      }[params.publishingError.trim()] ?? "LinkedIn could not complete the connection. Start the connection again."
+    : null;
 
   return (
     <Page className="space-y-8 pb-10">
@@ -78,6 +89,16 @@ export default async function LinkedInPage({ searchParams }: { searchParams: Pro
         </Card>
       ) : (
         <>
+          {publishingConnectedNow && (
+            <Alert tone="success" title="LinkedIn connected">
+              Your current profile photo will be imported when LinkedIn returns one. LinkedIn does not provide banner images through this connection.
+            </Alert>
+          )}
+          {publishingError && (
+            <Alert tone="danger" title="LinkedIn connection failed">
+              {publishingError}
+            </Alert>
+          )}
           {usingMockAi && (
             <Alert tone="warning" title="Deterministic development analysis">
               The profile audit is fully available. Configure an enabled provider and model in Admin &gt; AI to add generated rewrite wording.

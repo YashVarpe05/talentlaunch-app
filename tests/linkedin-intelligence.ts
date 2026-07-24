@@ -913,6 +913,15 @@ const signedUpload = fs.readFileSync(path.join(process.cwd(), "src/lib/browser-s
 assert.match(linkedinPage, /isLinkedInPublishingConnected/);
 assert.match(linkedinPage, /linkedinConnected=\{linkedinConnected\}/);
 assert.match(linkedinPage, /hasBaseResume=\{Boolean\(baseResume\?\.resume_text\)\}/);
+assert.match(linkedinPage, /params\.publishingConnected === "1"/);
+assert.match(linkedinPage, /title="LinkedIn connected"/);
+assert.match(linkedinPage, /title="LinkedIn connection failed"/);
+assert.match(linkedinPage, /LinkedIn could not complete the connection\. Start the connection again\./);
+assert.doesNotMatch(
+  linkedinPage,
+  /\{params\.publishingError\}/,
+  "OAuth query text must not be reflected directly into the page",
+);
 assert.doesNotMatch(flow, /Target track|Job description keywords/);
 assert.match(intake, /What position are you targeting/);
 assert.match(intake, /What is your LinkedIn profile/);
