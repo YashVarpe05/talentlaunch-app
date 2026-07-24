@@ -202,21 +202,18 @@ export async function archiveExpiredAuditLogs(adminUserId: string): Promise<{ ok
   const settings = await getAuditRetentionSettings();
   if (!settings.archiveEnabled) return { ok: false, archived: 0, error: "Audit archiving is disabled." };
   const cutoff = new Date(Date.now() - settings.retentionDays * 86_400_000).toISOString();
-  const { data, error } = await supabase.from("admin_audit_logs").select("*").lt("created_at", cutoff).order("created_at").limit(1000);
-  if (error || !data) return { ok: false, archived: 0, error: "Could not load expired audit logs." };
-  if (data.length === 0) return { ok: true, archived: 0 };
-  const archiveRows = data.map((row) => ({
-    original_log_id: row.id,
-    payload: redactSensitive(row) as Record<string, unknown>,
-    original_created_at: row.created_at,
-    archived_by: adminUserId,
-  }));
-  const { error: archiveError } = await supabase.from("admin_audit_archives").upsert(archiveRows, { onConflict: "original_log_id" });
-  if (archiveError) return { ok: false, archived: 0, error: "Could not archive expired audit logs." };
-  const { error: deleteError } = await supabase.from("admin_audit_logs").delete().in("id", data.map((row) => row.id));
-  return deleteError
-    ? { ok: false, archived: 0, error: "Logs were archived but could not be removed from the active ledger." }
-    : { ok: true, archived: data.length };
+  const { data, error } = await supabase.rpc("archive_expired_admin_audit_logs", {
+    p_archived_by: adminUserId,
+    p_cutoff: cutoff,
+    p_limit: 1000,
+  });
+  if (error) return { ok: false, archived: 0, error: "Could not archive expired audit logs." };
+  const archived = typeof data === "number" ? data : Number.NaN;
+  if (!Number.isInteger(archived) || archived < 0 || archived > 1000) {
+    console.error("[admin-audit] archive returned an invalid row count");
+    return { ok: false, archived: 0, error: "Could not verify the archived audit log count." };
+  }
+  return { ok: true, archived };
 }
 
 export function redactSensitive(value: unknown): unknown {
