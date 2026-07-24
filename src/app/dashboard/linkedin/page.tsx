@@ -3,8 +3,11 @@ import { ArrowRight, ContactRound, Target } from "lucide-react";
 import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
 import { isUsingMockAi } from "@/lib/ai";
 import { LinkedInFlow } from "@/components/linkedin/linkedin-flow";
-import { getCurrentBaseResumeLinkedInUrl } from "@/lib/base-resume";
-import { listLinkedInAnalysisHistory } from "@/lib/linkedin-repository";
+import { getCurrentBaseResume } from "@/lib/base-resume";
+import { getLinkedInAnalysisById, listLinkedInAnalysisHistory } from "@/lib/linkedin-repository";
+import { isLinkedInPublishingConnected } from "@/lib/linkedin-publishing";
+import { getVerifiedServerContact } from "@/lib/server-auth";
+import { isResumeUuid } from "@/lib/resume-api";
 import { buttonStyles } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Alert } from "@/components/ui/feedback";
@@ -15,17 +18,32 @@ export const metadata = {
   description: "Review how your LinkedIn profile communicates your verified career evidence.",
 };
 
-export default async function LinkedInPage() {
+type LinkedInSearchParams = {
+  analysisId?: string | string[];
+};
+
+export default async function LinkedInPage({ searchParams }: { searchParams: Promise<LinkedInSearchParams> }) {
+  const params = await searchParams;
+  const requestedAnalysisId = typeof params.analysisId === "string" && isResumeUuid(params.analysisId.trim())
+    ? params.analysisId.trim()
+    : null;
   const user = await ensureAppUser();
   const canUse = await appUserAllowsConfiguredFeature(user, "linkedin");
   const usingMockAi = await isUsingMockAi();
-  const [initialProfileUrl, initialHistory] = user
+  const [baseResume, recentHistory, linkedinConnected, verifiedContact, requestedAnalysis] = user
     ? await Promise.all([
-        getCurrentBaseResumeLinkedInUrl(user.id),
+        getCurrentBaseResume(user.id),
         canUse ? listLinkedInAnalysisHistory(user.id, 6) : Promise.resolve([]),
+        canUse ? isLinkedInPublishingConnected(user.id) : Promise.resolve(false),
+        getVerifiedServerContact(),
+        canUse && requestedAnalysisId ? getLinkedInAnalysisById(user.id, requestedAnalysisId) : Promise.resolve(null),
       ])
-    : [null, []];
-  const initialResult = initialHistory[0] ?? null;
+    : [null, [], false, null, null];
+  const initialHistory = requestedAnalysis && !recentHistory.some((item) => item.analysisId === requestedAnalysis.analysisId)
+    ? [requestedAnalysis, ...recentHistory].slice(0, 6)
+    : recentHistory;
+  const initialProfileUrl = baseResume?.links?.linkedin?.url ?? "";
+  const initialResult = requestedAnalysis ?? initialHistory[0] ?? null;
 
   return (
     <Page className="space-y-8 pb-10">
@@ -65,7 +83,14 @@ export default async function LinkedInPage() {
               The profile audit is fully available. Configure an enabled provider and model in Admin &gt; AI to add generated rewrite wording.
             </Alert>
           )}
-          <LinkedInFlow initialProfileUrl={initialProfileUrl ?? ""} initialResult={initialResult} initialHistory={initialHistory} />
+          <LinkedInFlow
+            initialProfileUrl={initialProfileUrl ?? ""}
+            initialResult={initialResult}
+            initialHistory={initialHistory}
+            linkedinConnected={linkedinConnected}
+            hasBaseResume={Boolean(baseResume?.resume_text)}
+            verifiedEmail={verifiedContact?.email ?? null}
+          />
         </>
       )}
     </Page>
