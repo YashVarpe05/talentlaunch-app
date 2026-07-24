@@ -46,11 +46,17 @@ export function DeleteAccountButton() {
   return (
     <div aria-live="polite" data-testid="delete-account-confirmation">
       <p className="text-sm font-semibold text-danger-light">Confirm permanent deletion</p>
-      <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">This removes your account and associated Talent Launch data. There is no recovery step.</p>
+      <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
+        Deletion starts immediately and sign-in is disabled. Durable scheduled cleanup removes
+        private files and product data after in-flight operations and short-lived upload tokens have
+        safely expired. After completion, a one-way deletion receipt that does not contain your
+        original account ID prevents accidental account re-creation for 30 days, then expires. This
+        cannot be undone.
+      </p>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button variant="danger" size="lg" onClick={handleDelete} pending={deleting} pendingLabel="Deleting account">
           <Trash2 className="h-4 w-4" aria-hidden="true" />
-          Yes, delete everything
+          Yes, permanently delete
         </Button>
         <Button
           variant="ghost"
