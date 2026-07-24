@@ -8,7 +8,7 @@ test("LinkedIn data export produces an optimization report", async ({ page, cont
   await signInAsMockUser(context);
   await page.goto("/dashboard/linkedin");
   await expect(page.getByTestId("linkedin-coach-intake")).toBeVisible();
-  await page.getByPlaceholder("linkedin.com/in/your-name").fill("linkedin.com/in/yashvarpe");
+  await page.getByPlaceholder("linkedin.com/in/your-name").fill("linkedin.com/in/avery-morgan-example");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByLabel("Target position").fill("Frontend Developer");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -239,7 +239,7 @@ test("manual LinkedIn profile import produces grounded intelligence", async ({ p
   seedMockPlans({ [MOCK_USER_ID]: "resume_linkedin" });
   await signInAsMockUser(context);
   await page.goto("/dashboard/linkedin");
-  await page.getByPlaceholder("linkedin.com/in/your-name").fill("linkedin.com/in/yashvarpe");
+  await page.getByPlaceholder("linkedin.com/in/your-name").fill("linkedin.com/in/avery-morgan-example");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByLabel("Target position").fill("Full-Stack Developer");
   await page.getByRole("button", { name: "Continue", exact: true }).click();

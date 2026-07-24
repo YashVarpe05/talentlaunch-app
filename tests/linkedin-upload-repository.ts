@@ -40,8 +40,8 @@ const validInputs: LinkedInUploadManifestCreateInput[] = [
     kind: "profile_photo",
     bucket: "linkedin-coach-media-staging",
     objectPath: path("profile_photo", "8689baef-2024-407c-a54b-9252d3ee6cee", "jpg"),
-    originalFileName: "Yash photo.JPG",
-    safeFileName: "Yash_photo.jpg",
+    originalFileName: "Avery sample photo.JPG",
+    safeFileName: "Avery_sample_photo.jpg",
     expectedMime: "image/jpeg",
     expectedBytes: 2_048,
     expiresAt: EXPIRES_AT,
@@ -62,7 +62,7 @@ const validInputs: LinkedInUploadManifestCreateInput[] = [
 const normalized = normalizeLinkedInUploadManifestCreateInputs(validInputs, NOW);
 assert.equal(normalized.length, 3);
 assert.equal(normalized[0].expiresAt, EXPIRES_AT);
-assert.equal(normalized[1].safeFileName, "Yash_photo.jpg");
+assert.equal(normalized[1].safeFileName, "Avery_sample_photo.jpg");
 
 function rejects(input: LinkedInUploadManifestCreateInput[]): void {
   assert.throws(

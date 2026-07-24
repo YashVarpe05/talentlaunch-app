@@ -49,11 +49,11 @@ assert.equal(archive.maxBytes, MAX_LINKEDIN_PROFILE_ZIP_BYTES);
 
 const photo = validateLinkedInUploadDeclaration({
   kind: "profile_photo",
-  fileName: "Yash photo.JPG",
+  fileName: "Avery sample photo.JPG",
   mimeType: "image/jpeg",
   byteSize: MAX_LINKEDIN_IMAGE_BYTES,
 });
-assert.equal(photo.fileName, "Yash_photo.jpg");
+assert.equal(photo.fileName, "Avery_sample_photo.jpg");
 assert.equal(photo.maxBytes, MAX_LINKEDIN_IMAGE_BYTES);
 
 const banner = validateLinkedInUploadDeclaration({
@@ -74,7 +74,7 @@ assert.equal(
     },
     {
       kind: "profile_photo",
-      fileName: "Yash photo.JPG",
+      fileName: "Avery sample photo.JPG",
       mimeType: "image/jpeg",
       byteSize: MAX_LINKEDIN_IMAGE_BYTES,
     },

@@ -5,7 +5,7 @@ import {
 } from "../src/lib/resume-checker-history";
 import { buildCanonicalResumeDocument } from "../src/lib/resume-foundation";
 
-const resumeDocument = buildCanonicalResumeDocument(`# Yash Varpe
+const resumeDocument = buildCanonicalResumeDocument(`# Avery Morgan
 
 ## Summary
 Frontend engineer building accessible React and TypeScript products.

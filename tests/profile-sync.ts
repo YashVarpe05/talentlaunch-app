@@ -10,8 +10,8 @@ import { buildProfileSyncReportChecks } from "../src/lib/profile-sync-report";
 import { buildCanonicalResumeDocument } from "../src/lib/resume-foundation";
 
 const document = buildCanonicalResumeDocument(`
-Yash Varpe
-yash@example.com | linkedin.com/in/yash-varpe | github.com/yash
+Avery Morgan
+avery.morgan@example.com | linkedin.com/in/avery-morgan-example | github.com/avery-morgan-example
 
 Summary
 Full Stack Developer building reliable products.
@@ -32,22 +32,22 @@ Bachelor of Engineering | Example University | 2021 - 2025
 `, { source: "upload", importedAt: "2026-07-11T00:00:00.000Z" }).document;
 
 const linkedin = buildLinkedInIntelligence({
-  profileText: `Yash Varpe\nFull Stack Developer\nExperience\nSoftware Engineer Intern at Example Labs\nSkills\nTypeScript\nReact\nNode.js\nGraphQL\nProjects\nLaunch Tracker`,
-  profileUrl: "https://linkedin.com/in/yash-varpe",
+  profileText: `Avery Morgan\nFull Stack Developer\nExperience\nSoftware Engineer Intern at Example Labs\nSkills\nTypeScript\nReact\nNode.js\nGraphQL\nProjects\nLaunch Tracker`,
+  profileUrl: "https://linkedin.com/in/avery-morgan-example",
   source: "manual",
   resumeDocument: document,
   now: new Date("2026-07-11T01:00:00.000Z"),
 });
 
 const github = {
-  username: "yash",
-  profileUrl: "https://github.com/yash",
+  username: "avery-morgan-example",
+  profileUrl: "https://github.com/avery-morgan-example",
   name: "Different Person",
   topLanguages: [
     { name: "TypeScript", lang: "TypeScript", repos: 3, pct: 75 },
     { name: "Go", lang: "Go", repos: 1, pct: 25 },
   ],
-  featuredRepos: [{ name: "launch-tracker", url: "https://github.com/yash/launch-tracker", description: "Application tracking with Node.js and PostgreSQL", language: "TypeScript", stars: 0, forks: 0, updatedAt: null, pushedAt: "2026-07-10T00:00:00.000Z" }],
+  featuredRepos: [{ name: "launch-tracker", url: "https://github.com/avery-morgan-example/launch-tracker", description: "Application tracking with Node.js and PostgreSQL", language: "TypeScript", stars: 0, forks: 0, updatedAt: null, pushedAt: "2026-07-10T00:00:00.000Z" }],
   pinnedRepos: [],
   lastScannedAt: "2026-07-11T01:30:00.000Z",
 } as unknown as GithubPublicScan;
@@ -63,7 +63,7 @@ const profile = buildUnifiedCareerProfile({
   github,
   linkedin,
   applications: [{ id: "app-1", company: "Acme", role_title: "Full Stack Developer", jd_text: "TypeScript and Docker experience preferred.", status: "applied", created_at: "2026-07-10T00:00:00.000Z" }],
-  generatedProjects: [{ id: "project-1", name: "Launch Tracker", url: "https://github.com/yash/launch-tracker", skills: ["TypeScript"], createdAt: "2026-07-10T00:00:00.000Z" }],
+  generatedProjects: [{ id: "project-1", name: "Launch Tracker", url: "https://github.com/avery-morgan-example/launch-tracker", skills: ["TypeScript"], createdAt: "2026-07-10T00:00:00.000Z" }],
 });
 
 assert.equal(JSON.stringify(document), before, "profile sync must never mutate canonical Resume JSON");

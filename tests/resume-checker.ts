@@ -131,8 +131,8 @@ async function reportTests() {
   check("filename check pass", cats.ats_essentials.checks.find((c) => c.id === "filename")?.status === "pass");
 
   const thresholdReport = buildRuleReport({
-    resumeText: `Asha Rao
-asha@example.com | +91 9876543210
+    resumeText: `Avery Morgan
+avery.morgan@example.com | +1 202-555-0147
 
 Experience
 Frontend Developer | Jan 2025 - Present

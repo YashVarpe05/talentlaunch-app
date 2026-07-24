@@ -14,7 +14,7 @@ import {
 } from "../src/lib/linkedin-coach-progress";
 
 const profileText = `
-Yash <script>alert(1)</script> Varpe
+Avery <script>alert(1)</script> Morgan
 Full-Stack Developer | React | TypeScript
 
 About
@@ -29,12 +29,12 @@ Skills
 React
 
 Contact
-linkedin.com/in/yashvarpe
+linkedin.com/in/avery-morgan-example
 `;
 
 const intelligence = buildLinkedInIntelligence({
   profileText,
-  profileUrl: "linkedin.com/in/yashvarpe",
+  profileUrl: "linkedin.com/in/avery-morgan-example",
   source: "data_export",
   competencies: ["React"],
   now: new Date("2026-07-24T00:00:00.000Z"),
@@ -62,7 +62,7 @@ const email = buildLinkedInCoachChecklistEmail({
     coachStepProgress,
     intelligence,
   },
-  recipientName: "Yash <script>alert(1)</script>",
+  recipientName: "Avery <script>alert(1)</script>",
   appOrigin: "https://talentlaunch.example",
 });
 
@@ -134,7 +134,7 @@ const draft = buildLinkedInCoachChecklistEmail({
     coachStepProgress,
     intelligence,
   },
-  recipientName: "Yash",
+  recipientName: "Avery",
   appOrigin: "https://talentlaunch.example",
 });
 assert.equal(draft.subject, "Your proposed LinkedIn profile plan is ready.");
@@ -168,7 +168,7 @@ const skillsFallback = buildLinkedInCoachChecklistEmail({
       targetKeywords: { present: [], missing: [] },
     },
   },
-  recipientName: "Yash",
+  recipientName: "Avery",
   appOrigin: "https://talentlaunch.example",
 });
 assert.match(skillsFallback.text, /Skills:/);
@@ -176,7 +176,7 @@ assert.match(skillsFallback.text, /evidence/i);
 
 const mediaIntelligence = buildLinkedInIntelligence({
   profileText,
-  profileUrl: "linkedin.com/in/yashvarpe",
+  profileUrl: "linkedin.com/in/avery-morgan-example",
   source: "data_export",
   competencies: ["React"],
   mediaEvidence: {
@@ -226,7 +226,7 @@ const mediaEmail = buildLinkedInCoachChecklistEmail({
     coachStepProgress: mediaProgress,
     intelligence: mediaIntelligence,
   },
-  recipientName: "Yash",
+  recipientName: "Avery",
   appOrigin: "https://talentlaunch.example",
 });
 assert.match(mediaEmail.text, /member-authorized rendition passed the technical crop and quality checks/i);
@@ -247,7 +247,7 @@ const completeSelectedEmail = buildLinkedInCoachChecklistEmail({
     coachStepProgress: everyStepSelected,
     intelligence,
   },
-  recipientName: "Yash",
+  recipientName: "Avery",
   appOrigin: "https://talentlaunch.example",
 });
 const specializedStepIds = new Set(["headline", "profile-photo", "banner", "skills", "recommendations"]);

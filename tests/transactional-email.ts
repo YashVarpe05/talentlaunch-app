@@ -22,17 +22,17 @@ assert.deepEqual(
   verifiedPrimaryContactFromUser({
     primaryEmailAddressId: primary.id,
     emailAddresses: [secondary, primary],
-    firstName: "Yash",
-    lastName: "Varpe",
+    firstName: "Avery",
+    lastName: "Morgan",
   }),
-  { email: "primary@example.com", name: "Yash Varpe" },
+  { email: "primary@example.com", name: "Avery Morgan" },
 );
 assert.equal(
   verifiedPrimaryContactFromUser({
     primaryEmailAddressId: "missing_primary",
     emailAddresses: [secondary],
-    firstName: "Yash",
-    lastName: "Varpe",
+    firstName: "Avery",
+    lastName: "Morgan",
   }),
   null,
   "A verified secondary address must not replace a missing primary address.",

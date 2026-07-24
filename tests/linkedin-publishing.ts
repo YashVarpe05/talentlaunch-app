@@ -15,12 +15,12 @@ assert.equal(validateLinkedInPostContent("x".repeat(3_001)).ok, false);
 assert.deepEqual(
   parseLinkedInOidcProfile({
     sub: "member-123",
-    name: "  Yash   Varpe  ",
+    name: "  Avery   Morgan  ",
     picture: "https://media.licdn.com/dms/image/profile-displayphoto-shrink_100_100/example",
   }),
   {
     memberId: "member-123",
-    name: "Yash Varpe",
+    name: "Avery Morgan",
     pictureUrl: "https://media.licdn.com/dms/image/profile-displayphoto-shrink_100_100/example",
   },
 );

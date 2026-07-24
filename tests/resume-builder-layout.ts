@@ -158,7 +158,9 @@ assert.match(page, /getCheckerReport\(userId, reportId\)/, "Resume Check handoff
 assert.match(page, /journeyContext=\{journeyContext\}/, "the Builder route must pass validated report context into the workspace");
 assert.match(page, /await import\(\s*"@\/lib\/resume-builder-playwright-fixture"\s*\)/, "the synthetic Playwright fixture must stay behind a lazy server-only import");
 assert.doesNotMatch(page, /^import .*resume-builder-playwright-fixture/m, "the synthetic Playwright fixture must not be statically bundled into the Builder route");
-assert.doesNotMatch(playwrightFixture, /Yash Varpe|yashvarpe|99999 99999|Pune University/, "the deterministic fixture must not contain user-specific identity data");
+assert.match(playwrightFixture, /Avery Morgan/, "the deterministic fixture must use its synthetic identity");
+assert.match(playwrightFixture, /avery\.morgan@example\.com/, "the deterministic fixture must use a reserved example.com address");
+assert.doesNotMatch(playwrightFixture, /@gmail\.com|\+91[\d\s-]{8,}/i, "the deterministic fixture must not contain real-user-style contact data");
 assert.match(page, /singleParam\(params\.source\) === "linkedin"/, "LinkedIn may open only the validated Builder arrival state");
 assert.match(page, /BUILDER_PANELS\.find/, "Builder deep links must validate the requested inspector panel");
 assert.match(linkedinCoach, /dashboard\/builder\?panel=review&source=linkedin/, "LinkedIn Coach must hand Resume evidence work to the one Builder");

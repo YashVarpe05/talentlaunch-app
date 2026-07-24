@@ -20,8 +20,8 @@ import { buildCanonicalResumeDocument } from "../src/lib/resume-foundation";
 
 const now = new Date("2026-07-24T00:00:00.000Z");
 const document = buildCanonicalResumeDocument(`
-Yash Varpe
-yash@example.com | linkedin.com/in/yash-varpe | github.com/yash
+Avery Morgan
+avery.morgan@example.com | linkedin.com/in/avery-morgan-example | github.com/avery-morgan-example
 
 Professional Summary
 Full Stack Developer building reliable web products.
@@ -44,7 +44,7 @@ Bachelor of Engineering | Example University | 2021 - 2025
 const draftText = buildLinkedInCoachDraftFromBaseResume(document);
 const parsedDraft = parseLinkedIn(draftText);
 
-assert.equal(parsedDraft.name, "Yash Varpe");
+assert.equal(parsedDraft.name, "Avery Morgan");
 assert.equal(parsedDraft.headline, "Software Engineer Intern");
 assert.match(parsedDraft.summary, /Full Stack Developer building reliable web products/);
 assert.equal(parsedDraft.experienceCount, 1);
@@ -52,18 +52,18 @@ assert.deepEqual(parsedDraft.skills, (document.skills ?? []).map((skill) => skil
 assert.ok(["TypeScript", "React", "Node.js", "PostgreSQL", "Docker"].every((skill) => parsedDraft.skills.includes(skill)));
 assert.equal(parsedDraft.hasEducation, true);
 assert.equal(parsedDraft.hasProjects, true);
-assert.doesNotMatch(draftText, /yash@example\.com/, "the planning draft should not add contact data the coach does not need");
+assert.doesNotMatch(draftText, /avery\.morgan@example\.com/, "the planning draft should not add contact data the coach does not need");
 
 const draftIntelligence = buildLinkedInIntelligence({
   profileText: draftText,
-  profileUrl: "https://linkedin.com/in/yash-varpe",
+  profileUrl: "https://linkedin.com/in/avery-morgan-example",
   source: "base_resume_draft",
   resumeDocument: document,
   now,
 });
 const observedIntelligence = buildLinkedInIntelligence({
   profileText: draftText,
-  profileUrl: "https://linkedin.com/in/yash-varpe",
+  profileUrl: "https://linkedin.com/in/avery-morgan-example",
   source: "manual",
   resumeDocument: document,
   now,

@@ -170,7 +170,7 @@ assert.equal(report.coach?.steps.find((step) => step.id === "profile-photo")?.st
 
 const baseResumeDraft = buildLinkedInIntelligence({
   profileText,
-  profileUrl: "linkedin.com/in/yash-varpe",
+  profileUrl: "linkedin.com/in/avery-morgan-example",
   source: "base_resume_draft",
   resumeDocument: document,
   githubScan,
@@ -194,7 +194,7 @@ assert.equal(
 
 const companyHistoryYear = buildLinkedInIntelligence({
   profileText: `${profileText}\nAbout\nExample Labs was founded in 1990 and builds modern analytics products.`,
-  profileUrl: "linkedin.com/in/yash-varpe",
+  profileUrl: "linkedin.com/in/avery-morgan-example",
   source: "manual",
   now: new Date("2026-07-11T00:00:00.000Z"),
 });
@@ -206,7 +206,7 @@ assert.equal(
 
 const oldEducationDate = buildLinkedInIntelligence({
   profileText: `${profileText}\nEducation\nBachelor of Engineering\n1998 - 2002`,
-  profileUrl: "linkedin.com/in/yash-varpe",
+  profileUrl: "linkedin.com/in/avery-morgan-example",
   source: "manual",
   now: new Date("2026-07-11T00:00:00.000Z"),
 });
@@ -218,7 +218,7 @@ assert.equal(
 
 const targetedReport = buildLinkedInIntelligence({
   profileText,
-  profileUrl: "linkedin.com/in/yash-varpe",
+  profileUrl: "linkedin.com/in/avery-morgan-example",
   source: "manual",
   resumeDocument: document,
   githubScan,
@@ -257,7 +257,7 @@ assert.deepEqual(targetedReport.coach?.competencies, ["React", "Design Systems"]
 assert.equal(targetedReport.coach?.steps.find((step) => step.id === "profile-photo")?.status, "pass");
 const connectedPhotoReport = buildLinkedInIntelligence({
   profileText,
-  profileUrl: "linkedin.com/in/yash-varpe",
+  profileUrl: "linkedin.com/in/avery-morgan-example",
   source: "manual",
   resumeDocument: document,
   mediaEvidence: {
