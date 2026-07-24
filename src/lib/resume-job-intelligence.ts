@@ -206,6 +206,7 @@ export function buildJobMatchChecks(job: JobMatchIntelligence): CheckResult[] {
     status: job.score >= 75 ? "pass" : job.score >= 50 ? "warning" : "fail",
     engine: "rule",
     confidence: job.confidence,
+    findingCount: job.score >= 75 ? 0 : job.missingRequiredSkills.length + job.missingPreferredSkills.length,
     summary: `${job.score}% role-fit evidence across skills, job language, keywords, and experience.`,
     detail: "This is an advisory comparison with the selected job description, not a prediction of whether an employer will interview or hire you.",
     evidence: [
@@ -303,6 +304,7 @@ function skillPriorityCheck(
     status: coverage >= 80 ? "pass" : coverage >= 50 ? "warning" : "fail",
     engine: "rule",
     confidence: "high",
+    findingCount: coverage >= 80 ? 0 : missing.length,
     summary: `${coverage}% of ${priority} skill signals have resume evidence.`,
     detail: `${priority === "required" ? "Required" : "Preferred"} signals are ranked from explicit wording in the job description, then checked against section-level resume evidence.`,
     evidence: [

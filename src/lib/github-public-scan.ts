@@ -439,6 +439,7 @@ function buildGithubJdCheck(resume: ResumeEvidence, scan: GithubPublicScan | nul
     title: "JD Stack Alignment",
     status: score >= 70 ? "pass" : score >= 40 ? "warning" : "fail",
     engine: "rule",
+    findingCount: score >= 70 ? 0 : missing.length,
     summary: `${score}% of detected job-description stack signals appear in the resume or public GitHub scan.`,
     detail: "When a job description is provided, Talent Launch checks whether the role's technical signals are backed by resume text or public GitHub proof.",
     evidence: [

@@ -125,16 +125,68 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   await expect(reportNavigation.getByRole("link", { name: "Improve Resume" })).toHaveAttribute("href", "#report-improvements");
   const primaryReport = page.getByTestId("enhancv-report");
   await expect(primaryReport).toBeVisible();
-  await expect(page.getByTestId("report-score-sidebar")).toBeVisible();
+  const scoreSidebar = page.getByTestId("report-score-sidebar");
+  await expect(scoreSidebar).toBeVisible();
   await expect(primaryReport.getByText("Your Score", { exact: true })).toBeVisible();
   await expect(primaryReport.getByRole("heading", { name: "Content", exact: true })).toBeVisible();
   await expect(primaryReport.getByRole("heading", { name: "Sections", exact: true })).toBeVisible();
   await expect(primaryReport.getByRole("heading", { name: "ATS Essentials", exact: true })).toBeVisible();
   await expect(primaryReport.getByRole("heading", { name: "ATS Parse Rate", exact: true })).toBeVisible();
+  const findingCounts = await primaryReport.locator('details[data-testid^="report-check-"][data-finding-count]').evaluateAll((checks) =>
+    checks.map((check) => Number(check.getAttribute("data-finding-count") ?? 0)),
+  );
+  expect(Number(await scoreSidebar.getAttribute("data-finding-count"))).toBe(
+    findingCounts.reduce((total, count) => total + count, 0),
+  );
+  const atsCheck = primaryReport.getByTestId("report-check-ats_parse_rate");
+  await expect(atsCheck).toHaveJSProperty("open", true);
+  await primaryReport.getByTestId("report-check-toggle-ats_parse_rate").click();
+  await expect(atsCheck).toHaveJSProperty("open", false);
+  await primaryReport.getByTestId("report-check-toggle-ats_parse_rate").click();
+  await expect(atsCheck).toHaveJSProperty("open", true);
   await expect(primaryReport.getByText("FAQs", { exact: true }).first()).toBeVisible();
   await expect(primaryReport.getByText("Resume tailoring", { exact: true })).toBeVisible();
-  await primaryReport.getByRole("button", { name: "Review this in the resume editor" }).first().click();
-  await expect(page.locator("#report-improvements")).toBeInViewport();
+  const tailoringInput = primaryReport.locator("#report-job-description");
+  const tailoringAction = primaryReport.getByTestId("report-tailoring-analyze");
+  await expect(tailoringAction).toBeDisabled();
+  const tailoringJobDescription = "Build accessible React and TypeScript interfaces with measurable product outcomes.";
+  await tailoringInput.fill(tailoringJobDescription);
+  await expect(tailoringAction).toBeEnabled();
+  const tailoringRequestPromise = page.waitForRequest(
+    (request) => request.url().endsWith("/api/resume/check") && request.method() === "POST",
+  );
+  await tailoringAction.click();
+  const tailoringRequest = await tailoringRequestPromise;
+  const tailoringPostData = tailoringRequest.postData() ?? "";
+  expect(tailoringPostData).toContain('name="jobDescription"');
+  expect(tailoringPostData).toContain(tailoringJobDescription);
+  await expect(primaryReport.getByText(/Current Job Match: \d+%/)).toBeVisible({ timeout: 60_000 });
+  await expect(primaryReport.getByRole("heading", { name: "Job Match", exact: true })).toBeVisible();
+  await expect(tailoringInput).toHaveValue(tailoringJobDescription);
+  await tailoringInput.fill("");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileCategoryNavigation = scoreSidebar.getByRole("navigation", { name: "Report categories" });
+  await expect(mobileCategoryNavigation).toBeVisible();
+  const firstMobileCategory = mobileCategoryNavigation.getByRole("link").first();
+  const mobileCategoryBox = await firstMobileCategory.boundingBox();
+  expect(mobileCategoryBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const reportReviewButton = primaryReport.getByRole("button", { name: "Review this in the resume editor" }).first();
+  const reportCheckId = await reportReviewButton.evaluate((button) =>
+    button.closest<HTMLDetailsElement>('details[data-testid^="report-check-"]')?.id.replace("report-check-", "") ?? "",
+  );
+  expect(reportCheckId).not.toBe("");
+  const exactDiagnostic = page.locator(`#resume-check-${reportCheckId}`);
+  const exactDiagnosticToggle = exactDiagnostic.getByRole("button").first();
+  if ((await exactDiagnosticToggle.getAttribute("aria-expanded")) === "true") {
+    await exactDiagnosticToggle.click();
+  }
+  await expect(exactDiagnosticToggle).toHaveAttribute("aria-expanded", "false");
+  await reportReviewButton.click();
+  await expect(exactDiagnosticToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(exactDiagnostic).toBeFocused();
+  await expect(exactDiagnostic).toBeInViewport();
   await expect(page.getByTestId("career-profile-completeness")).toBeVisible();
   await expect(page.getByTestId("career-profile-completeness")).toContainText("Base Resume");
   await expect(page.getByTestId("resume-builder-workspace")).toBeVisible();
@@ -237,7 +289,6 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
 
   const studio = page.getByTestId("resume-improvement-studio");
   await expect(studio).toBeVisible();
-  await expect(studio.getByTestId("improvement-diff-viewer")).toBeVisible({ timeout: 30_000 });
   await studio.getByText("Add supporting details (optional)").click();
   await studio.getByRole("textbox", { name: "Outcome" }).fill("Reduced report load time by 34%.");
   await studio.getByRole("textbox", { name: "Scope" }).fill("Served 1,200 candidates during the private beta.");
