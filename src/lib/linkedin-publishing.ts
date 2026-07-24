@@ -23,6 +23,14 @@ export type LinkedInContentPost = {
 };
 
 type LinkedInIntegration = { memberId: string; token: string; expiresAt: string | null };
+export type LinkedInOidcProfile = {
+  memberId: string;
+  name: string | null;
+  pictureUrl: string | null;
+};
+
+const LINKEDIN_USERINFO_URL = "https://api.linkedin.com/v2/userinfo";
+const MAX_LINKEDIN_USERINFO_BYTES = 64 * 1024;
 
 export function validateLinkedInPostContent(value: unknown): { ok: true; content: string } | { ok: false; error: string } {
   if (typeof value !== "string") return { ok: false, error: "Post content is required." };
@@ -54,6 +62,32 @@ export async function linkedinAuthorizationUrl(state: string, redirectUri: strin
   return url.toString();
 }
 
+export function parseLinkedInOidcProfile(value: unknown): LinkedInOidcProfile | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const profile = value as Record<string, unknown>;
+  const memberId = typeof profile.sub === "string" ? profile.sub.trim() : "";
+  if (!memberId || memberId.length > 256) return null;
+  const name = typeof profile.name === "string" ? profile.name.replace(/\s+/g, " ").trim().slice(0, 200) || null : null;
+  const rawPictureUrl = typeof profile.picture === "string" ? profile.picture.trim() : "";
+  const pictureUrl = rawPictureUrl && rawPictureUrl.length <= 2_048 ? rawPictureUrl : null;
+  return { memberId, name, pictureUrl };
+}
+
+async function fetchLinkedInOidcProfile(token: string): Promise<LinkedInOidcProfile> {
+  const profileResponse = await fetch(LINKEDIN_USERINFO_URL, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+    cache: "no-store",
+  });
+  if (!profileResponse.ok) throw new Error(`LinkedIn profile lookup returned ${profileResponse.status}.`);
+  const contentType = profileResponse.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("json")) throw new Error("LinkedIn profile lookup returned an unexpected response.");
+  const profile = parseLinkedInOidcProfile(JSON.parse(await readBoundedResponseText(profileResponse, MAX_LINKEDIN_USERINFO_BYTES)) as unknown);
+  if (!profile) throw new Error("LinkedIn member identity is missing.");
+  return profile;
+}
+
 export async function exchangeLinkedInCode(code: string, redirectUri: string): Promise<{ token: string; expiresAt: string | null; memberId: string }> {
   const config = await getIntegrationRuntimeConfig("linkedin");
   if (!config.client_id || !config.client_secret) throw new Error("LinkedIn publishing is not configured.");
@@ -61,23 +95,17 @@ export async function exchangeLinkedInCode(code: string, redirectUri: string): P
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id: config.client_id, client_secret: config.client_secret }),
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
     cache: "no-store",
   });
   if (!response.ok) throw new Error(`LinkedIn token exchange returned ${response.status}.`);
   const tokenPayload = await response.json() as { access_token?: string; expires_in?: number };
   if (!tokenPayload.access_token) throw new Error("LinkedIn did not return an access token.");
-  const profileResponse = await fetch("https://api.linkedin.com/v2/userinfo", {
-    headers: { Authorization: `Bearer ${tokenPayload.access_token}` },
-    signal: AbortSignal.timeout(10_000),
-    cache: "no-store",
-  });
-  if (!profileResponse.ok) throw new Error(`LinkedIn profile lookup returned ${profileResponse.status}.`);
-  const profile = await profileResponse.json() as { sub?: string };
-  if (!profile.sub) throw new Error("LinkedIn member identity is missing.");
+  const profile = await fetchLinkedInOidcProfile(tokenPayload.access_token);
   return {
     token: tokenPayload.access_token,
-    memberId: profile.sub,
+    memberId: profile.memberId,
     expiresAt: tokenPayload.expires_in ? new Date(Date.now() + tokenPayload.expires_in * 1_000).toISOString() : null,
   };
 }
@@ -109,6 +137,17 @@ export async function isLinkedInPublishingConnected(userId: string): Promise<boo
   const { data, error } = await supabase.from("linkedin_integrations").select("expires_at").eq("user_id", userId).maybeSingle();
   if (error || !data) return false;
   return !data.expires_at || Date.parse(String(data.expires_at)) > Date.now() + 60_000;
+}
+
+export async function getConnectedLinkedInOidcProfile(userId: string): Promise<LinkedInOidcProfile | null> {
+  try {
+    const integration = await getLinkedInIntegration(userId);
+    if (!integration) return null;
+    const profile = await fetchLinkedInOidcProfile(integration.token);
+    return profile.memberId === integration.memberId ? profile : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function listLinkedInContentPosts(userId: string, limit = 20): Promise<LinkedInContentPost[]> {
@@ -236,6 +275,7 @@ async function publishToLinkedIn(integration: LinkedInIntegration, content: stri
       lifecycleState: "PUBLISHED",
       isReshareDisabledByAuthor: false,
     }),
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error(`LinkedIn publishing returned ${response.status}. Reconnect and try again.`);
@@ -258,4 +298,37 @@ function normalizePost(row: Record<string, unknown>): LinkedInContentPost {
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
+}
+
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
+  const declaredHeader = response.headers.get("content-length");
+  const declared = declaredHeader === null ? null : Number(declaredHeader);
+  if (
+    declared !== null
+    && (!Number.isSafeInteger(declared) || declared < 0 || declared > maxBytes)
+  ) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error("LinkedIn profile lookup returned an invalid content length.");
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw new Error("LinkedIn profile lookup returned too much data.");
+    }
+    chunks.push(value);
+  }
+  const output = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(output);
 }

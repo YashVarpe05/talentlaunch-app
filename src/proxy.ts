@@ -21,6 +21,20 @@ const telemetryOrigins = [
   httpsOrigin(process.env.NEXT_PUBLIC_POSTHOG_HOST),
 ].filter((origin): origin is string => Boolean(origin));
 
+function supabaseStorageOrigins(value: string | undefined): string[] {
+  const origin = httpsOrigin(value);
+  if (!origin) return [];
+  const url = new URL(origin);
+  const origins = new Set([origin]);
+  if (url.hostname.includes(".supabase.")) {
+    url.hostname = url.hostname.replace(".supabase.", ".storage.supabase.");
+    origins.add(url.origin);
+  }
+  return [...origins];
+}
+
+const privateStorageOrigins = supabaseStorageOrigins(process.env.SUPABASE_URL);
+
 function isLocalPlaywrightRequest(req: { nextUrl: URL }): boolean {
   return (
     isLocalPlaywrightRuntime() &&
@@ -50,7 +64,7 @@ export default clerkMiddleware(
         "frame-ancestors": ["'none'"],
         "object-src": ["'none'"],
         "script-src": ["https://checkout.razorpay.com"],
-        "connect-src": ["https://api.razorpay.com", "https://lumberjack.razorpay.com", ...telemetryOrigins],
+        "connect-src": ["https://api.razorpay.com", "https://lumberjack.razorpay.com", ...telemetryOrigins, ...privateStorageOrigins],
         "frame-src": ["https://api.razorpay.com", "https://checkout.razorpay.com"],
         "img-src": ["data:", "blob:", "https://*.razorpay.com"],
       },
