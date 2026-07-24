@@ -47,13 +47,18 @@ import {
 } from "lucide-react";
 import { DocumentEditor, type DocumentEditorChange, type DocumentEditorCommand, type DocumentEditorHistoryState, type DocumentFocusRequest, type DocumentPageMetrics, type EditorAiPreset } from "./document-editor";
 import { ResumeTemplatePreview } from "./resume-template-preview";
+import { ResumeTemplateGallery } from "./resume-template-gallery";
 import { ResumeImprovementStudio, type ResumeImprovementReviewDecision } from "./resume-improvement-studio";
-import { StructuredContentPanel, type StructuredContentSection } from "./structured-content-panel";
+import {
+  StructuredContentPanel,
+  structuredContentSectionForHeading,
+  structuredContentSectionLabel,
+  type StructuredContentSection,
+} from "./structured-content-panel";
 import { RoleDiscoveryPanel } from "./role-discovery-panel";
 import { ResumeTailoringQueue } from "./resume-tailoring-queue";
-import { DEFAULT_BUILDER_SETTINGS, RESUME_TEMPLATES, getResumeTemplate, normalizeBuilderSettings, type ResumeBuilderSettings } from "@/lib/resume-templates";
-import { builderDocumentToMarkdown } from "@/lib/resume-builder-document";
-import { buildResumeTemplateModel, type ResumeTemplateModel } from "@/lib/resume-template-model";
+import { DEFAULT_BUILDER_SETTINGS, RESUME_TEMPLATES, getResumeTemplate, normalizeBuilderSettings, recommendResumeTemplateId, type ResumeBuilderSettings } from "@/lib/resume-templates";
+import { builderDocumentToMarkdown, validateBuilderDocument } from "@/lib/resume-builder-document";
 import { atsSafeBuilderSettings, buildResumeDocumentQualityMarkers, estimateScorePath, evaluateAtsFormat, orderResumeSectionsForAts } from "@/lib/resume-builder-quality";
 import { joinResumeMarkdown, resumeVariantFreshnessMessages, splitResumeMarkdown, type ResumeMarkdownSection, type ResumeVariantFreshness, type ResumeVariantRebaseChoice, type ResumeVariantRebaseConflict } from "@/lib/resume-variants";
 import {
@@ -71,7 +76,7 @@ import type { ResumeExportVerification, ResumeExportVerificationBundle } from "@
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import type { BuilderJobTarget } from "@/lib/role-discovery-contract";
 import type { JobMatchIntelligence } from "@/lib/resume-job-intelligence";
-import { MAX_RESUME_BUILDER_HIDDEN_SECTIONS, resolveResumeBuilderJourneyRecommendation, type GithubResumeReviewDecision, type ResumeBuilderDraft, type ResumeBuilderIdentitySection, type ResumeBuilderIdentitySnapshot, type ResumeBuilderJourneyContext, type ResumeBuilderProfileSuggestionSummary, type ResumeBuilderState, type ResumeBuilderVersionSummary as Version, type ResumeVariantSummary as Variant } from "@/lib/resume-builder-contract";
+import { MAX_RESUME_BUILDER_HIDDEN_SECTIONS, resolveResumeBuilderJourneyRecommendation, type GithubResumeReviewDecision, type LinkedInResumeReviewContext, type ResumeBuilderDraft, type ResumeBuilderIdentitySection, type ResumeBuilderIdentitySnapshot, type ResumeBuilderJourneyContext, type ResumeBuilderProfileSuggestionSummary, type ResumeBuilderState, type ResumeBuilderVersionSummary as Version, type ResumeVariantSummary as Variant } from "@/lib/resume-builder-contract";
 import { createResumeBuilderEditorState, createResumeBuilderTransaction, resumeBuilderEditorReducer, shouldRedoBuilderStructure, shouldUndoBuilderStructure, type ResumeBuilderCommand, type ResumeBuilderContentReason, type ResumeBuilderInspector, type ResumeBuilderSelection } from "@/lib/resume-builder-state";
 import { createResumeEditorIdentitySnapshot } from "@/lib/resume-editor-doc";
 import {
@@ -243,7 +248,25 @@ const MOBILE_SURFACES = [
   { id: "tools", label: "Inspector", icon: Settings2 },
 ] as const;
 
-export function BuilderWorkspace({ initialState, canAi, canExport, focusedVariantId = null, journeyContext = null }: { initialState: ResumeBuilderState; canAi: boolean; canExport: boolean; focusedVariantId?: string | null; journeyContext?: ResumeBuilderJourneyContext | null }) {
+export function BuilderWorkspace({
+  initialState,
+  canAi,
+  canExport,
+  focusedVariantId = null,
+  journeyContext = null,
+  linkedinReviewContext = null,
+  initialInspector = "document",
+  arrivalSource = null,
+}: {
+  initialState: ResumeBuilderState;
+  canAi: boolean;
+  canExport: boolean;
+  focusedVariantId?: string | null;
+  journeyContext?: ResumeBuilderJourneyContext | null;
+  linkedinReviewContext?: LinkedInResumeReviewContext | null;
+  initialInspector?: Exclude<ResumeBuilderInspector, "content">;
+  arrivalSource?: "linkedin" | null;
+}) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const initialActiveVariantId = initialState.draft?.activeVariantId ?? null;
   const initialActiveVariant = initialState.variants.find((variant) => variant.id === initialActiveVariantId);
@@ -257,9 +280,8 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     initialState,
     (state) => {
       const editorState = createResumeBuilderEditorState(state);
-      return focusedVariantId
-        ? { ...editorState, selection: { ...editorState.selection, activeInspector: "versions" as const } }
-        : editorState;
+      const activeInspector = focusedVariantId ? "versions" as const : initialInspector;
+      return { ...editorState, selection: { ...editorState.selection, activeInspector } };
     },
   );
   const { markdown, document: resumeDocument, settings, hiddenSections, title, targetRole, activeVariantId, contentSource, identitySnapshot, selection, structuralHistory } = builderState;
@@ -279,18 +301,23 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   const [draftRevision, setDraftRevision] = useState(initialState.revision);
   const [draftId, setDraftId] = useState(initialState.draft?.id ?? null);
   const [saveState, setSaveState] = useState<ResumeBuilderSaveState>("saved");
-  const [message, setMessage] = useState(initialState.staleDraft ? "A draft from an older Base Resume was not reopened." : "");
+  const [message, setMessage] = useState([
+    initialState.staleDraft ? "A draft from an older Base Resume was not reopened." : "",
+    arrivalSource === "linkedin"
+      ? "Opened from LinkedIn Coach. Review the Resume evidence here; no LinkedIn finding changes your Resume automatically."
+      : "",
+  ].filter(Boolean).join(" "));
   const [addSection, setAddSection] = useState("Summary");
   const [draggedSection, setDraggedSection] = useState<string | null>(null);
   const [aiPreset, setAiPreset] = useState<EditorAiPreset>(AI_PRESETS[1]);
   const [zoom, setZoom] = useState<"fit" | "100">("fit");
-  const [canvasView, setCanvasView] = useState<"preview" | "edit">("edit");
+  const [canvasView, setCanvasView] = useState<"preview" | "edit">(initialInspector === "design" ? "preview" : "edit");
   const [variantName, setVariantName] = useState("Role-specific Resume");
   const [variantType, setVariantType] = useState("custom");
   const [variantDetail, setVariantDetail] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
   const [creatingVariant, setCreatingVariant] = useState(false);
-  const [mobileSurface, setMobileSurface] = useState<"outline" | "document" | "tools">("document");
+  const [mobileSurface, setMobileSurface] = useState<"outline" | "document" | "tools">(initialInspector === "document" && !focusedVariantId ? "document" : "tools");
   const [pageMetrics, setPageMetrics] = useState<DocumentPageMetrics | null>(null);
   const [analysis, setAnalysis] = useState<BuilderAnalysis | null>(null);
   const [analysisState, setAnalysisState] = useState<"waiting" | "analyzing" | "ready" | "error">("waiting");
@@ -303,6 +330,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   const [activeTailoringRecommendationId, setActiveTailoringRecommendationId] = useState(journeyContext?.tailoring ? journeyContext.recommendation.recommendationId : null);
   const [githubDecision, setGithubDecision] = useState<GithubResumeReviewDecision | null>(journeyContext?.github?.decision ?? null);
   const [lastAppliedImprovement, setLastAppliedImprovement] = useState<AppliedImprovementSnapshot | null>(null);
+  const [lastTemplateChange, setLastTemplateChange] = useState<{ from: ResumeBuilderSettings; to: ResumeBuilderSettings } | null>(null);
   const [focusRequest, setFocusRequest] = useState<DocumentFocusRequest | null>(null);
   const [activeJobTargetId, setActiveJobTargetId] = useState<string | null>(initialJobTargetId);
   const [lastSavedAt, setLastSavedAt] = useState(initialState.draft?.updatedAt ?? null);
@@ -327,8 +355,10 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   const recoveryRestoreFrameRef = useRef(0);
   const recoveryRestoredRef = useRef(false);
   const canvasScrollRef = useRef({ top: 0, left: 0 });
-  const latestSave = useRef(draftFingerprint({ baseVersionId, markdown, document: resumeDocument, identitySnapshot, source: contentSource, settings, hiddenSections, title, targetRole, activeVariantId }));
-  const observedFingerprintRef = useRef(latestSave.current);
+  const initialDraftFingerprint = draftFingerprint({ baseVersionId, markdown, document: resumeDocument, identitySnapshot, source: contentSource, settings, hiddenSections, title, targetRole, activeVariantId });
+  const latestSave = useRef(initialDraftFingerprint);
+  const observedFingerprintRef = useRef(initialDraftFingerprint);
+  const [lastSavedFingerprint, setLastSavedFingerprint] = useState(initialDraftFingerprint);
   const currentGenerationRef = useRef(0);
   const acknowledgedGenerationRef = useRef(0);
   const draftRevisionRef = useRef(draftRevision);
@@ -344,6 +374,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   const settingsRef = useRef(settings);
   const targetRoleRef = useRef(targetRole);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const inspectorScrollRef = useRef<HTMLDivElement>(null);
   const queueDraftSaveRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const focusedVariantHandledRef = useRef(false);
   const journeyHandledRef = useRef(false);
@@ -373,7 +404,12 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   }, [editorSections, searchQuery]);
   const selectedSection = useMemo(() => editorSections.find((section) => section.id === selection.sectionId) ?? null, [editorSections, selection.sectionId]);
   const wordCount = useMemo(() => markdown.replace(/[#*_`>|-]/g, " ").trim().split(/\s+/).filter(Boolean).length, [markdown]);
-  const hasDraftChanges = isResumeBuilderDraftDirtyState(saveState);
+  const draftDiffersFromBase = useMemo(() => {
+    const baseSettings = normalizeBuilderSettings(baseDocument.presentation ?? DEFAULT_BUILDER_SETTINGS);
+    return markdown.trim() !== baseMarkdown.trim()
+      || JSON.stringify(settings) !== JSON.stringify(baseSettings)
+      || Object.keys(hiddenSections).length > 0;
+  }, [baseDocument.presentation, baseMarkdown, hiddenSections, markdown, settings]);
   const allRecommendations = useMemo(() => {
     const current = analysis
       ? [...analysis.recommendations, ...(analysis.tailoringRecommendations ?? [])]
@@ -416,13 +452,14 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     recommendations: allRecommendations,
     evidenceContext: initialState.evidenceContext?.resumeVersionId === baseVersionId ? initialState.evidenceContext : null,
   }) : null, [allRecommendations, baseVersionId, initialState.evidenceContext, resumeDocument]);
+  const openReviewCount = improvementPlan?.items.length ?? allRecommendations.length;
   const documentQualityMarkers = useMemo(() => buildResumeDocumentQualityMarkers(analysis), [analysis]);
   const activeJobTarget = useMemo(() => initialState.jobTargets.find((target) => target.id === activeJobTargetId) ?? null, [activeJobTargetId, initialState.jobTargets]);
   const jobDescription = activeJobTarget?.jobDescription ?? "";
   const hasPendingDraftWork = useCallback(() => workingFingerprintRef.current !== latestSave.current
     || Boolean(pendingSaveRef.current)
     || Boolean(activeSaveRef.current), []);
-  const hasPendingChanges = hasPendingDraftWork();
+  const hasPendingChanges = workingFingerprint !== lastSavedFingerprint;
 
   useEffect(() => {
     if (!focusedVariantId || focusedVariantHandledRef.current) return;
@@ -517,6 +554,10 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   useEffect(() => {
     if (searchOpen) searchInputRef.current?.focus();
   }, [searchOpen]);
+
+  useEffect(() => {
+    inspectorScrollRef.current?.scrollTo({ top: 0 });
+  }, [activePanel, selectedRecommendation?.recommendationId]);
 
   useEffect(() => {
     const handleBuilderShortcut = (event: KeyboardEvent) => {
@@ -794,6 +835,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
       identitySnapshotRef.current = authoritativeIdentity;
       resumeDocumentRef.current = saved.document;
       latestSave.current = authoritativeFingerprint;
+      setLastSavedFingerprint(authoritativeFingerprint);
       observedFingerprintRef.current = authoritativeFingerprint;
       workingFingerprintRef.current = authoritativeFingerprint;
       builderStateRef.current = {
@@ -828,6 +870,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
       });
     } else {
       latestSave.current = snapshot.fingerprint;
+      setLastSavedFingerprint(snapshot.fingerprint);
     }
     dispatchTransaction({ type: "AUTOSAVE_COMPLETED" });
   }, [authenticatedFetch, dispatchTransaction]);
@@ -839,6 +882,17 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     if (!isOnlineRef.current) {
       updateSaveState("offline");
       throw draftSaveFailure("Your changes are waiting for a connection.", "OFFLINE", null, true);
+    }
+    const validationErrors = latest.source === "document"
+      ? validateBuilderDocument(latest.document)
+      : [];
+    if (validationErrors.length > 0) {
+      updateSaveState("unsaved");
+      throw draftSaveFailure(
+        `Finish the incomplete Resume entry before saving. ${validationErrors[0]}`,
+        "INVALID_DRAFT",
+        422,
+      );
     }
     if (!pendingSaveRef.current && latest.fingerprint === latestSave.current) {
       acknowledgedGenerationRef.current = currentGenerationRef.current;
@@ -1086,7 +1140,8 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   function reviewRecommendation(recommendation: IntelligenceRecommendation) {
     locateRecommendation(recommendation);
     setSelectedRecommendation(recommendation);
-    window.setTimeout(() => document.getElementById("resume-improvement-studio")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+    openInspectorPanel("review");
+    setMobileSurface("tools");
   }
 
   function acceptImprovement(suggestion: ResumeImprovementSuggestion) {
@@ -1305,19 +1360,48 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
   }
 
   function openContentSection(section: BuilderMarkdownSection) {
-    const normalized = section.heading.toLowerCase();
-    const next: StructuredContentSection = /summary|objective|profile/.test(normalized) ? "summary"
-      : /volunteer/.test(normalized) ? "credentials"
-      : /experience|employment|work/.test(normalized) ? "experience"
-      : /project/.test(normalized) ? "projects"
-      : /education|academic/.test(normalized) ? "education"
-      : /skill|technology|competenc/.test(normalized) ? "skills"
-      : /certif|award|publication|language|leadership|research|additional/.test(normalized) ? "credentials"
-      : "credentials";
+    const next = structuredContentSectionForHeading(section.heading);
     dispatchTransaction({ type: "UPDATE_SELECTION", selection: { ...selection, sectionId: section.id, blockId: section.id, anchorBlockId: section.id, headBlockId: section.id, selectedIds: [section.id], activeInspector: "content" } });
     setCanvasView("edit");
     setFocusRequest((current) => ({ id: (current?.id ?? 0) + 1, text: section.heading }));
     setContentSection(next);
+    setMobileSurface("tools");
+  }
+
+  function selectStructuredContentSection(next: StructuredContentSection) {
+    const matchingSection = editorSections.find(
+      (section) => structuredContentSectionForHeading(section.heading) === next,
+    );
+    dispatchTransaction({
+      type: "UPDATE_SELECTION",
+      selection: matchingSection
+        ? {
+          ...selection,
+          sectionId: matchingSection.id,
+          blockId: matchingSection.id,
+          anchorBlockId: matchingSection.id,
+          headBlockId: matchingSection.id,
+          selectedIds: [matchingSection.id],
+          activeInspector: "content",
+        }
+        : {
+          ...selection,
+          sectionId: null,
+          blockId: null,
+          anchorBlockId: null,
+          headBlockId: null,
+          selectedIds: [],
+          activeInspector: "content",
+        },
+    });
+    if (matchingSection) {
+      setFocusRequest((current) => ({
+        id: (current?.id ?? 0) + 1,
+        text: matchingSection.heading,
+      }));
+    }
+    setContentSection(next);
+    setCanvasView("edit");
     setMobileSurface("tools");
   }
 
@@ -1331,6 +1415,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
       ? { ...selection, activeInspector: panel }
       : { ...selection, sectionId: null, blockId: null, anchorBlockId: null, headBlockId: null, selectedIds: [], activeInspector: panel };
     dispatchTransaction({ type: "UPDATE_SELECTION", selection: nextSelection });
+    if (panel === "design") void changeCanvasView("preview");
   }
 
   function runEditorCommand(type: DocumentEditorCommand["type"]) {
@@ -1396,7 +1481,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     const authoritative = remote.draft;
     const nextDocument = authoritative?.document ?? remote.baseDocument;
     const nextMarkdown = (authoritative?.markdown ?? remote.baseMarkdown).trim();
-    const nextSettings = normalizeBuilderSettings(authoritative?.settings ?? DEFAULT_BUILDER_SETTINGS);
+    const nextSettings = normalizeBuilderSettings(authoritative?.settings ?? remote.baseDocument.presentation ?? DEFAULT_BUILDER_SETTINGS);
     const nextHiddenSections = authoritative?.hiddenSections ?? {};
     const nextTitle = authoritative?.title ?? "Master Resume Draft";
     const nextTargetRole = authoritative?.targetRole ?? remote.targetRole ?? nextDocument.basics.headline ?? "";
@@ -1420,6 +1505,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
     currentGenerationRef.current += 1;
     acknowledgedGenerationRef.current = currentGenerationRef.current;
     latestSave.current = nextFingerprint;
+    setLastSavedFingerprint(nextFingerprint);
     observedFingerprintRef.current = nextFingerprint;
     workingFingerprintRef.current = nextFingerprint;
     draftRevisionRef.current = authoritative?.revision ?? 0;
@@ -1607,16 +1693,18 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
       const baseTargetRole = baseDocument.basics.headline ?? initialState.targetRole ?? "";
       const baseIdentity = createResumeEditorIdentitySnapshot(baseMarkdown, baseDocument).identity;
       const baseTitle = "Master Resume Draft";
-      const baseFingerprint = draftFingerprint({ baseVersionId, markdown: baseMarkdown, document: baseDocument, identitySnapshot: baseIdentity, source: "document", settings: DEFAULT_BUILDER_SETTINGS, hiddenSections: {}, title: baseTitle, targetRole: baseTargetRole, activeVariantId: null });
+      const baseSettings = normalizeBuilderSettings(baseDocument.presentation ?? DEFAULT_BUILDER_SETTINGS);
+      const baseFingerprint = draftFingerprint({ baseVersionId, markdown: baseMarkdown, document: baseDocument, identitySnapshot: baseIdentity, source: "document", settings: baseSettings, hiddenSections: {}, title: baseTitle, targetRole: baseTargetRole, activeVariantId: null });
       pendingSaveRef.current = null;
       autosavePausedRef.current = false;
       currentGenerationRef.current += 1;
       acknowledgedGenerationRef.current = currentGenerationRef.current;
       latestSave.current = baseFingerprint;
+      setLastSavedFingerprint(baseFingerprint);
       observedFingerprintRef.current = baseFingerprint;
       workingFingerprintRef.current = baseFingerprint;
-      builderStateRef.current = { ...builderStateRef.current, markdown: baseMarkdown, document: baseDocument, contentSource: "document", settings: DEFAULT_BUILDER_SETTINGS, hiddenSections: {}, title: baseTitle, targetRole: baseTargetRole, activeVariantId: null, identitySnapshot: baseIdentity };
-      dispatchTransaction({ type: "HYDRATE_DRAFT", reason: "save", draft: { markdown: baseMarkdown, document: baseDocument, contentSource: "document", settings: DEFAULT_BUILDER_SETTINGS, hiddenSections: {}, title: baseTitle, targetRole: baseTargetRole, activeVariantId: null, identitySnapshot: baseIdentity } });
+      builderStateRef.current = { ...builderStateRef.current, markdown: baseMarkdown, document: baseDocument, contentSource: "document", settings: baseSettings, hiddenSections: {}, title: baseTitle, targetRole: baseTargetRole, activeVariantId: null, identitySnapshot: baseIdentity };
+      dispatchTransaction({ type: "HYDRATE_DRAFT", reason: "save", draft: { markdown: baseMarkdown, document: baseDocument, contentSource: "document", settings: baseSettings, hiddenSections: {}, title: baseTitle, targetRole: baseTargetRole, activeVariantId: null, identitySnapshot: baseIdentity } });
       resumeDocumentRef.current = baseDocument;
       identitySnapshotRef.current = baseIdentity;
       setEditorRevision((value) => value + 1);
@@ -1750,6 +1838,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
       currentGenerationRef.current += 1;
       acknowledgedGenerationRef.current = currentGenerationRef.current;
       latestSave.current = fingerprint;
+      setLastSavedFingerprint(fingerprint);
       observedFingerprintRef.current = fingerprint;
       workingFingerprintRef.current = fingerprint;
       builderStateRef.current = { ...builderStateRef.current, markdown: restored.markdown, document: restored.document, contentSource: "markdown", settings: normalizedSettings, hiddenSections: restored.hiddenSections, title: restored.title, targetRole: restored.targetRole ?? "", activeVariantId: restored.activeVariantId, identitySnapshot: restoredIdentity };
@@ -1837,7 +1926,26 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
 
   function applyTemplate(templateId: ResumeBuilderSettings["templateId"]) {
     const preset = getResumeTemplate(templateId);
-    setSettings(normalizeBuilderSettings({ ...preset, accentColor: preset.accent }));
+    const next = normalizeBuilderSettings({ ...preset, accentColor: preset.accent });
+    if (JSON.stringify(next) === JSON.stringify(settingsRef.current)) {
+      setMobileSurface("document");
+      void changeCanvasView("preview");
+      return;
+    }
+    setLastTemplateChange({ from: settingsRef.current, to: next });
+    setSettings(next);
+    setExportVerificationState("idle");
+    setMessage(`${preset.label} template applied. Resume content stayed unchanged while page fit is measured.`);
+    setMobileSurface("document");
+    void changeCanvasView("preview");
+  }
+
+  function undoTemplateChange() {
+    if (!lastTemplateChange) return;
+    setSettings(lastTemplateChange.from);
+    setExportVerificationState("idle");
+    setLastTemplateChange(null);
+    setMessage("Previous template settings restored. Resume content stayed unchanged.");
     void changeCanvasView("preview");
   }
 
@@ -1927,8 +2035,19 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
               {searchOpen && <input ref={searchInputRef} type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") selectFirstSearchResult(); }} aria-label="Search resume sections" placeholder="Search resume" className="builder-search-input" />}
               <button type="button" onClick={() => { if (searchOpen) { setSearchOpen(false); setSearchQuery(""); } else setSearchOpen(true); }} className="icon-command builder-command-icon" title="Search resume (Ctrl+F)" aria-label={searchOpen ? "Close resume search" : "Search resume"}>{searchOpen ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}</button>
             </div>
+            <button
+              type="button"
+              onClick={() => { setSelectedRecommendation(null); openInspectorPanel("review"); setMobileSurface("tools"); }}
+              className="builder-command-action"
+              data-testid="builder-review-command"
+              title={`${openReviewCount} Resume improvement${openReviewCount === 1 ? "" : "s"} ready to review`}
+            >
+              <Gauge className="h-4 w-4" />
+              <span>Review</span>
+              {openReviewCount > 0 && <span className="builder-command-count" aria-label={`${openReviewCount} open improvements`}>{Math.min(openReviewCount, 99)}</span>}
+            </button>
             <button type="button" onClick={() => exportResume("pdf")} disabled={busy || !canExport} className="builder-command-action" title={canExport ? "Export PDF" : "Upgrade to enable export"}><Download className="h-4 w-4" /><span>Export</span></button>
-            <button type="button" onClick={publishVersion} disabled={busy} className="builder-command-action" title="Create Resume version"><FileClock className="h-4 w-4" /><span>Version</span></button>
+            <button type="button" onClick={publishVersion} disabled={busy || !draftDiffersFromBase} className="builder-command-action" title={draftDiffersFromBase ? "Publish an immutable Base Resume version" : "The working draft matches the current Base Resume"}><FileClock className="h-4 w-4" /><span>Publish</span></button>
             <Link href="/dashboard/settings" className="icon-command builder-command-icon" title="Profile settings" aria-label="Profile settings"><UserRound className="h-4 w-4" /></Link>
           </div>
         </header>
@@ -1971,7 +2090,7 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
           ))}
         </nav>
 
-        <div className="builder-workspace-grid" data-mobile-surface={mobileSurface}>
+        <div className="builder-workspace-grid" data-mobile-surface={mobileSurface} data-review-active={activePanel === "review" && Boolean(selectedRecommendation)} data-design-active={activePanel === "design"} data-content-active={activePanel === "content"}>
           {mobileSurface !== "document" && <button type="button" className="builder-drawer-scrim" onClick={() => setMobileSurface("document")} aria-label="Close Builder panel" />}
 
           <aside className="builder-outline-region" data-open={mobileSurface === "outline"} aria-label="Resume outline">
@@ -2012,58 +2131,56 @@ export function BuilderWorkspace({ initialState, canAi, canExport, focusedVarian
 
           <aside className="builder-inspector-region" data-open={mobileSurface === "tools"} aria-label="Resume inspector" data-testid="builder-contextual-inspector">
             <div className="builder-panel-heading">
-              <div className="min-w-0"><p>Inspector</p><h2 className="truncate">{(activePanel === "content" || activePanel === "ai") && selectedSection ? selectedSection.heading : INSPECTOR_PANELS.find((panel) => panel.id === activePanel)?.label ?? "Document"}</h2></div>
+              <div className="min-w-0"><p>Inspector</p><h2 className="truncate">{activePanel === "review" && selectedRecommendation ? "Review change" : activePanel === "content" ? structuredContentSectionLabel(contentSection) : activePanel === "ai" && selectedSection ? selectedSection.heading : INSPECTOR_PANELS.find((panel) => panel.id === activePanel)?.label ?? "Document"}</h2></div>
               <button type="button" onClick={() => setMobileSurface("document")} className="icon-command builder-panel-close h-8 w-8" aria-label="Close inspector"><X className="h-3.5 w-3.5" /></button>
             </div>
             <div className="builder-inspector-tabs" aria-label="Inspector modes">
               {INSPECTOR_PANELS.map(({ id, label, icon: Icon }) => <button type="button" key={id} onClick={() => openInspectorPanel(id)} aria-label={label} aria-pressed={activePanel === id}><Icon className="h-4 w-4" aria-hidden="true" /><span>{label}</span></button>)}
             </div>
-            <div className="builder-inspector-scroll">
+            <div ref={inspectorScrollRef} className="builder-inspector-scroll" data-review-detail={activePanel === "review" && Boolean(selectedRecommendation)}>
               {activePanel === "document" && <BuilderDocumentInspector canvasView={canvasView} zoom={zoom} templateLabel={getResumeTemplate(settings.templateId).label} wordCount={wordCount} sectionCount={sections.length} metrics={pageMetrics} canPrint={canExport} onCanvasView={(view) => { void changeCanvasView(view); }} onZoom={setZoom} onPrint={() => { void printResume(); }} />}
-              {activePanel === "review" && <BuilderReviewPanel analysis={markdown.trim().length >= 50 ? analysis : null} improvementPlan={improvementPlan} state={markdown.trim().length >= 50 ? analysisState : "waiting"} error={analysisError} targetRole={targetRole} jobTargets={initialState.jobTargets} activeJobTargetId={activeJobTargetId} markdown={markdown} settings={settings} pages={pageMetrics?.pages ?? null} exportVerification={exportVerification} exportVerificationState={exportVerificationState} currentFingerprint={workingFingerprint} creatingVariant={creatingVariant} onTargetRole={setTargetRole} onUseJobTarget={useJobTarget} onClearJobTarget={() => { setActiveJobTargetId(null); setActiveVariantId(null); setMessage("Job description context cleared. Target-role guidance remains active."); }} onApplyAtsLayout={applyAtsSafeLayout} onVerifyExport={() => { void verifyCurrentExport(); }} onCreateVariant={() => { void createVariant(); }} onLocate={locateRecommendation} onReview={reviewRecommendation} />}
-              {activePanel === "content" && selectedSection && <><BuilderSectionActions section={selectedSection} index={editorSections.findIndex((section) => section.id === selectedSection.id)} count={editorSections.length} onDocument={openDocumentInspector} onMove={moveSection} onRename={renameSection} onDuplicate={duplicateSection} onHide={hideSection} onRemove={removeSection} /><StructuredContentPanel key={contentSection} document={resumeDocument} syncing={contentSource === "markdown" && isResumeBuilderDraftDirtyState(saveState)} selectedSection={contentSection} onChange={replaceDocument} /></>}
-              {activePanel === "design" && <DesignPanel document={resumeDocument} settings={settings} setSettings={setSettings} onTemplate={applyTemplate} />}
+              {activePanel === "review" && (selectedRecommendation ? (
+                <ResumeImprovementStudio
+                  key={selectedRecommendation.recommendationId}
+                  recommendations={activeTailoringItem && journeyRecommendation ? [journeyRecommendation] : allRecommendations}
+                  selectedRecommendation={selectedRecommendation}
+                  markdown={markdown}
+                  document={resumeDocument}
+                  targetRole={targetRole}
+                  jobDescription={jobDescription}
+                  planItem={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId
+                    ? activeTailoringItem.review
+                    : improvementPlan?.items.find((item) => item.recommendationId === selectedRecommendation.recommendationId) ?? null}
+                  evidenceContext={initialState.evidenceContext?.resumeVersionId === baseVersionId ? initialState.evidenceContext : null}
+                  resumeVersionId={baseVersionId}
+                  saveMode={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId || activeJourneyContext?.source === "github" ? "external" : "automatic"}
+                  saving={saveState === "saving" || saveState === "sync_pending"}
+                  versioning={busy}
+                  hasDraftChanges={draftDiffersFromBase}
+                  presentation="inspector"
+                  onClose={() => setSelectedRecommendation(null)}
+                  onSelectRecommendation={reviewRecommendation}
+                  onAccept={acceptImprovement}
+                  onSaveDraft={() => { void saveNow(); }}
+                  onCreateVersion={() => { void publishVersion(); }}
+                  onDiscard={() => { void discardDraft(); }}
+                  onReviewDecision={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId
+                    ? recordTailoringDecision
+                    : activeJourneyContext?.source === "github" && activeJourneyContext.recommendation.recommendationId === selectedRecommendation.recommendationId
+                      ? recordGithubDecision
+                      : undefined}
+                />
+              ) : <BuilderReviewPanel analysis={markdown.trim().length >= 50 ? analysis : null} improvementPlan={improvementPlan} state={markdown.trim().length >= 50 ? analysisState : "waiting"} error={analysisError} targetRole={targetRole} jobTargets={initialState.jobTargets} activeJobTargetId={activeJobTargetId} linkedinReviewContext={linkedinReviewContext} markdown={markdown} settings={settings} pages={pageMetrics?.pages ?? null} exportVerification={exportVerification} exportVerificationState={exportVerificationState} currentFingerprint={workingFingerprint} creatingVariant={creatingVariant} onTargetRole={setTargetRole} onUseJobTarget={useJobTarget} onClearJobTarget={() => { setActiveJobTargetId(null); setActiveVariantId(null); setMessage("Job description context cleared. Target-role guidance remains active."); }} onApplyAtsLayout={applyAtsSafeLayout} onVerifyExport={() => { void verifyCurrentExport(); }} onCreateVariant={() => { void createVariant(); }} onLocate={locateRecommendation} onReview={reviewRecommendation} />)}
+              {activePanel === "content" && <>{contentSection !== "credentials" && selectedSection && structuredContentSectionForHeading(selectedSection.heading) === contentSection && <BuilderSectionActions section={selectedSection} index={editorSections.findIndex((section) => section.id === selectedSection.id)} count={editorSections.length} onDocument={openDocumentInspector} onMove={moveSection} onRename={renameSection} onDuplicate={duplicateSection} onHide={hideSection} onRemove={removeSection} />}<StructuredContentPanel document={resumeDocument} syncing={contentSource === "markdown" && isResumeBuilderDraftDirtyState(saveState)} selectedSection={contentSection} onSectionChange={selectStructuredContentSection} onChange={replaceDocument} /></>}
+              {activePanel === "design" && <DesignPanel document={resumeDocument} settings={settings} targetRole={targetRole} wordCount={wordCount} metrics={pageMetrics} lastTemplateChange={lastTemplateChange} setSettings={setSettings} onTemplate={applyTemplate} onUndoTemplate={undoTemplateChange} />}
               {activePanel === "ai" && <BuilderAiWorkspace canAi={canAi} aiPreset={aiPreset} onPreset={setAiPreset} selection={selection} selectedSection={selectedSection} analysis={markdown.trim().length >= 50 ? analysis : null} analysisState={markdown.trim().length >= 50 ? analysisState : "waiting"} improvementPlan={improvementPlan} profileSuggestions={initialState.profileSuggestions} onImprove={() => runEditorCommand("improve")} onLocate={locateRecommendation} onReview={reviewRecommendation} />}
-              {activePanel === "versions" && <BuilderVersionsPanel versionView={versionView} onVersionView={setVersionView} variantName={variantName} onVariantName={setVariantName} variantType={variantType} onVariantType={setVariantType} variants={variants} versions={versions} baseVersionId={baseVersionId} activeVariantId={activeVariantId} busy={busy} creatingVariant={creatingVariant} activeJobTarget={activeJobTarget} variantDetail={variantDetail} canExport={canExport} onCreate={() => { void createVariant(); }} onInspect={(id) => { void inspectVariant(id); }} onRestore={(id, rebase, resolutions) => { void restoreVariant(id, rebase, resolutions); }} onExport={(id, format) => { void exportVariant(id, format); }} onArchive={archiveVariant} onRestoreVersion={restoreVersion} onCloseDetail={() => setVariantDetail(null)} />}
+              {activePanel === "versions" && <BuilderVersionsPanel versionView={versionView} onVersionView={setVersionView} variantName={variantName} onVariantName={setVariantName} variantType={variantType} onVariantType={setVariantType} variants={variants} versions={versions} baseVersionId={baseVersionId} baseVersionNumber={baseVersionNumber} draftRevision={draftRevision} draftDiffersFromBase={draftDiffersFromBase} lastAppliedTitle={lastAppliedImprovement?.recommendationTitle ?? null} activeVariantId={activeVariantId} busy={busy} creatingVariant={creatingVariant} activeJobTarget={activeJobTarget} variantDetail={variantDetail} canExport={canExport} onPublish={() => { void publishVersion(); }} onCreate={() => { void createVariant(); }} onInspect={(id) => { void inspectVariant(id); }} onRestore={(id, rebase, resolutions) => { void restoreVariant(id, rebase, resolutions); }} onExport={(id, format) => { void exportVariant(id, format); }} onArchive={archiveVariant} onRestoreVersion={restoreVersion} onCloseDetail={() => setVariantDetail(null)} />}
             </div>
           </aside>
         </div>
 
         <BuilderStatusBar isOnline={isOnline} hasPendingChanges={hasPendingChanges} saveState={saveState} baseVersionNumber={baseVersionNumber} wordCount={wordCount} sectionCount={sections.length} metrics={pageMetrics} qualityScore={analysis?.overallScore.value ?? null} onReviewConflict={() => setConflictDialogOpen(true)} />
       </section>
-
-      {selectedRecommendation && (analysis || activeJourneyContext?.source === "github") && (
-        <div className="mt-6 scroll-mt-24">
-          <ResumeImprovementStudio
-            key={selectedRecommendation.recommendationId}
-            recommendations={activeTailoringItem && journeyRecommendation ? [journeyRecommendation] : allRecommendations}
-            selectedRecommendation={selectedRecommendation}
-            markdown={markdown}
-            document={resumeDocument}
-            targetRole={targetRole}
-            jobDescription={jobDescription}
-            planItem={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId
-              ? activeTailoringItem.review
-              : improvementPlan?.items.find((item) => item.recommendationId === selectedRecommendation.recommendationId) ?? null}
-            evidenceContext={initialState.evidenceContext?.resumeVersionId === baseVersionId ? initialState.evidenceContext : null}
-            resumeVersionId={baseVersionId}
-            saveMode={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId || activeJourneyContext?.source === "github" ? "external" : "automatic"}
-            saving={saveState === "saving" || saveState === "sync_pending"}
-            versioning={busy}
-            hasDraftChanges={hasDraftChanges}
-            onSelectRecommendation={(recommendation) => { setSelectedRecommendation(recommendation); locateRecommendation(recommendation); }}
-            onAccept={acceptImprovement}
-            onSaveDraft={() => { void saveNow(); }}
-            onCreateVersion={() => { void publishVersion(); }}
-            onDiscard={() => { void discardDraft(); }}
-            onReviewDecision={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId
-              ? recordTailoringDecision
-              : activeJourneyContext?.source === "github" && activeJourneyContext.recommendation.recommendationId === selectedRecommendation.recommendationId
-                ? recordGithubDecision
-                : undefined}
-          />
-        </div>
-      )}
 
       <div className="builder-export-bar"><span className="builder-export-label">Export</span>{(["pdf", "docx", "md", "json", "txt"] as const).map((format) => <button type="button" key={format} onClick={() => exportResume(format)} disabled={busy || !canExport} className="builder-export-action"><Download className="h-3.5 w-3.5" />{format}</button>)}{!canExport && <Link href="/dashboard/billing" className="builder-export-upgrade">Unlock downloads</Link>}</div>
       <BuilderConflictDialog
@@ -2424,7 +2541,56 @@ function BuilderConflictDialog({ open, conflict, action, onClose, onReload, onSa
   </Dialog>;
 }
 
-function BuilderReviewPanel({ analysis, improvementPlan, state, error, targetRole, jobTargets, activeJobTargetId, markdown, settings, pages, exportVerification, exportVerificationState, currentFingerprint, creatingVariant, onTargetRole, onUseJobTarget, onClearJobTarget, onApplyAtsLayout, onVerifyExport, onCreateVariant, onLocate, onReview }: {
+function LinkedInResumeEvidenceReview({ context }: { context: LinkedInResumeReviewContext }) {
+  const issues = context.issues.slice(0, 6);
+  return (
+    <section
+      className="mb-4 rounded-md border border-brand/25 bg-brand/5 p-3"
+      aria-labelledby="linkedin-resume-review-heading"
+      data-testid="builder-linkedin-review-context"
+      data-analysis-id={context.analysisId}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-brand-light">LinkedIn evidence handoff</p>
+          <h2 id="linkedin-resume-review-heading" className="mt-1 text-sm font-semibold">{context.stepTitle}</h2>
+          <p className="mt-1 text-[10px] leading-4 text-muted">{context.stepSummary}</p>
+          <p className="mt-1 text-[10px] leading-4 text-subtle">
+            Saved {context.generatedAt.slice(0, 10)}
+            {context.targetRole ? ` for ${context.targetRole}` : ""}
+          </p>
+        </div>
+        <span className={`shrink-0 rounded border px-2 py-1 text-[10px] font-medium ${issues.length ? "border-warning/25 text-warning-light" : "border-success/25 text-success-light"}`}>
+          {issues.length ? `${context.issues.length} to verify` : "Aligned"}
+        </span>
+      </div>
+      {issues.length ? (
+        <ul className="mt-3 space-y-2" aria-label="LinkedIn and Resume differences">
+          {issues.map((issue) => (
+            <li key={issue.id} className="rounded border border-ui bg-control px-2.5 py-2 text-[10px] leading-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold capitalize text-foreground">{issue.kind.replaceAll("_", " ")}</span>
+                <span className={issue.severity === "high" ? "text-danger-light" : issue.severity === "medium" ? "text-warning-light" : "text-muted"}>{issue.severity}</span>
+              </div>
+              <p className="mt-1 text-muted"><span className="font-medium text-foreground">Resume:</span> {issue.resumeValue}</p>
+              <p className="text-muted"><span className="font-medium text-foreground">LinkedIn:</span> {issue.linkedinValue ?? "Not found in supplied evidence"}</p>
+              <p className="mt-1 text-subtle">{issue.suggestedAction}</p>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-3 rounded border border-success/20 bg-success/5 px-2.5 py-2 text-[10px] leading-4 text-success-light">No Resume difference was recorded in this saved LinkedIn analysis.</p>
+      )}
+      {context.issues.length > issues.length && <p className="mt-2 text-[10px] text-subtle">{context.issues.length - issues.length} more difference{context.issues.length - issues.length === 1 ? "" : "s"} remain in LinkedIn Evidence.</p>}
+      <div className="mt-3 flex items-center justify-between gap-3 border-t border-brand/15 pt-3">
+        <p className="text-[10px] leading-4 text-muted">Confirm the authoritative fact before editing. This handoff never changes the Resume automatically.</p>
+        <Link href={`/dashboard/linkedin?analysisId=${encodeURIComponent(context.analysisId)}`} className="shrink-0 text-[10px] font-medium text-brand-light hover:underline">Open analysis</Link>
+      </div>
+    </section>
+  );
+}
+
+function BuilderReviewPanel({ analysis, improvementPlan, state, error, targetRole, jobTargets, activeJobTargetId, linkedinReviewContext, markdown, settings, pages, exportVerification, exportVerificationState, currentFingerprint, creatingVariant, onTargetRole, onUseJobTarget, onClearJobTarget, onApplyAtsLayout, onVerifyExport, onCreateVariant, onLocate, onReview }: {
   analysis: BuilderAnalysis | null;
   improvementPlan: ResumeImprovementPlan | null;
   state: "waiting" | "analyzing" | "ready" | "error";
@@ -2432,6 +2598,7 @@ function BuilderReviewPanel({ analysis, improvementPlan, state, error, targetRol
   targetRole: string;
   jobTargets: BuilderJobTarget[];
   activeJobTargetId: string | null;
+  linkedinReviewContext: LinkedInResumeReviewContext | null;
   markdown: string;
   settings: ResumeBuilderSettings;
   pages: number | null;
@@ -2449,10 +2616,13 @@ function BuilderReviewPanel({ analysis, improvementPlan, state, error, targetRol
   onReview: (recommendation: IntelligenceRecommendation) => void;
 }) {
   const roleTargets = <RoleDiscoveryPanel targets={jobTargets} activeTargetId={activeJobTargetId} liveMatch={analysis?.jobMatch ?? null} onUse={onUseJobTarget} onClear={onClearJobTarget} />;
+  const linkedinReview = linkedinReviewContext
+    ? <LinkedInResumeEvidenceReview context={linkedinReviewContext} />
+    : null;
   if (!analysis && state !== "error") {
-    return <>{roleTargets}<ProcessingState className="my-5" title="Analyzing the current draft" description="Checking ATS structure, evidence, readability, and the next reviewable improvements." detail="You can keep editing while the analysis catches up." /></>;
+    return <>{linkedinReview}{roleTargets}<ProcessingState className="my-5" title="Analyzing the current draft" description="Checking ATS structure, evidence, readability, and the next reviewable improvements." detail="You can keep editing while the analysis catches up." /></>;
   }
-  if (!analysis) return <>{roleTargets}<div className="py-5"><p className="text-sm font-medium text-danger-light">Analysis unavailable</p><p className="mt-2 text-xs leading-5 text-muted">{error || "Keep editing and Talent Launch will retry after the next change."}</p></div></>;
+  if (!analysis) return <>{linkedinReview}{roleTargets}<div className="py-5"><p className="text-sm font-medium text-danger-light">Analysis unavailable</p><p className="mt-2 text-xs leading-5 text-muted">{error || "Keep editing and Talent Launch will retry after the next change."}</p></div></>;
 
   const score = analysis.overallScore.value;
   const scorePath = estimateScorePath(score, analysis.recommendations);
@@ -2468,6 +2638,7 @@ function BuilderReviewPanel({ analysis, improvementPlan, state, error, targetRol
   return (
     <div className="py-4" data-testid="builder-live-review" aria-busy={state === "analyzing"}>
       <p role="status" aria-atomic="true" className="sr-only">{state === "analyzing" ? "Resume analysis is updating." : `Resume analysis updated. Current score ${score == null ? "unavailable" : Math.round(score)} out of 100.`}</p>
+      {linkedinReview}
       {roleTargets}
       <label className="mb-4 block"><span className="text-[11px] font-medium text-muted">Target role</span><input value={targetRole} maxLength={160} onChange={(event) => onTargetRole(event.target.value)} placeholder="General resume quality" className="mt-1.5 h-9 w-full rounded-md border border-ui bg-control px-3 text-xs outline-none focus:border-brand" /></label>
       {analysis.jobMatch && <ResumeTailoringQueue jobMatch={analysis.jobMatch} recommendations={analysis.tailoringRecommendations ?? []} plan={improvementPlan} onLocate={onLocate} onReview={onReview} onCreateVariant={onCreateVariant} creatingVariant={creatingVariant} />}
@@ -2632,7 +2803,7 @@ function PageFitStatus({ metrics }: { metrics: DocumentPageMetrics | null }) {
   return <span title={label} className={metrics.pages > 2 ? "font-medium text-danger-light" : "text-success-light"}>{metrics.pages} {metrics.pages === 1 ? "page" : "pages"} | {metrics.utilization}% filled</span>;
 }
 
-function BuilderVersionsPanel({ versionView, onVersionView, variantName, onVariantName, variantType, onVariantType, variants, versions, baseVersionId, activeVariantId, busy, creatingVariant, activeJobTarget, variantDetail, canExport, onCreate, onInspect, onRestore, onExport, onArchive, onRestoreVersion, onCloseDetail }: {
+function BuilderVersionsPanel({ versionView, onVersionView, variantName, onVariantName, variantType, onVariantType, variants, versions, baseVersionId, baseVersionNumber, draftRevision, draftDiffersFromBase, lastAppliedTitle, activeVariantId, busy, creatingVariant, activeJobTarget, variantDetail, canExport, onPublish, onCreate, onInspect, onRestore, onExport, onArchive, onRestoreVersion, onCloseDetail }: {
   versionView: "variants" | "history";
   onVersionView: (view: "variants" | "history") => void;
   variantName: string;
@@ -2642,12 +2813,17 @@ function BuilderVersionsPanel({ versionView, onVersionView, variantName, onVaria
   variants: Variant[];
   versions: Version[];
   baseVersionId: string;
+  baseVersionNumber: number;
+  draftRevision: number;
+  draftDiffersFromBase: boolean;
+  lastAppliedTitle: string | null;
   activeVariantId: string | null;
   busy: boolean;
   creatingVariant: boolean;
   activeJobTarget: BuilderJobTarget | null;
   variantDetail: Record<string, unknown> | null;
   canExport: boolean;
+  onPublish: () => void;
   onCreate: () => void;
   onInspect: (id: string) => void;
   onRestore: (id: string, rebase?: boolean, resolutions?: Record<string, ResumeVariantRebaseChoice>) => void;
@@ -2658,6 +2834,25 @@ function BuilderVersionsPanel({ versionView, onVersionView, variantName, onVaria
 }) {
   return (
     <div className="py-4">
+      <section className="mb-4 border-b border-ui pb-4" data-testid="builder-version-lineage" aria-labelledby="builder-version-lineage-heading">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-medium uppercase tracking-wide text-brand-light">Resume lineage</p>
+            <h2 id="builder-version-lineage-heading" className="mt-1 text-sm font-semibold">Base v{baseVersionNumber} → Draft r{draftRevision}</h2>
+            <p className="mt-1 text-[11px] leading-4 text-muted">
+              {draftDiffersFromBase
+                ? "The working draft has reviewed or manual changes that are not yet part of your Base Resume."
+                : "The working draft matches the current immutable Base Resume."}
+            </p>
+          </div>
+          <span className={`mt-0.5 h-2 w-2 shrink-0 rounded-full ${draftDiffersFromBase ? "bg-warning" : "bg-success"}`} aria-hidden="true" />
+        </div>
+        {lastAppliedTitle && <p className="mt-2 border-l border-success/40 pl-2 text-[10px] leading-4 text-muted">Last reviewed change: {lastAppliedTitle}</p>}
+        <Button type="button" size="sm" variant="primary" onClick={onPublish} disabled={busy || !draftDiffersFromBase} className="mt-3 w-full">
+          <FileClock className="h-3.5 w-3.5" aria-hidden="true" />
+          {busy ? "Publishing…" : draftDiffersFromBase ? "Publish new Base version" : "Base version is current"}
+        </Button>
+      </section>
       <div className="grid grid-cols-2 rounded-md border border-ui bg-control p-0.5">
         <button type="button" onClick={() => onVersionView("variants")} aria-pressed={versionView === "variants"} className={`h-7 rounded text-[11px] ${versionView === "variants" ? "bg-surface-raised text-foreground" : "text-muted"}`}>Variants</button>
         <button type="button" onClick={() => onVersionView("history")} aria-pressed={versionView === "history"} className={`h-7 rounded text-[11px] ${versionView === "history" ? "bg-surface-raised text-foreground" : "text-muted"}`}>History</button>
@@ -2709,30 +2904,72 @@ function VariantScore({ label, value }: { label: string; value: number | null })
 
 const ACCENT_SWATCHES = ["#1f5fa8", "#0f766e", "#334155", "#7c3aed", "#be185d", "#b45309"];
 
-function DesignPanel({ document, settings, setSettings, onTemplate }: { document: CanonicalResumeDocument; settings: ResumeBuilderSettings; setSettings: (settings: ResumeBuilderSettings) => void; onTemplate: (id: ResumeBuilderSettings["templateId"]) => void }) {
+function DesignPanel({ document, settings, targetRole, wordCount, metrics, lastTemplateChange, setSettings, onTemplate, onUndoTemplate }: {
+  document: CanonicalResumeDocument;
+  settings: ResumeBuilderSettings;
+  targetRole: string;
+  wordCount: number;
+  metrics: DocumentPageMetrics | null;
+  lastTemplateChange: { from: ResumeBuilderSettings; to: ResumeBuilderSettings } | null;
+  setSettings: (settings: ResumeBuilderSettings) => void;
+  onTemplate: (id: ResumeBuilderSettings["templateId"]) => void;
+  onUndoTemplate: () => void;
+}) {
   const update = <K extends keyof ResumeBuilderSettings>(key: K, value: ResumeBuilderSettings[K]) => setSettings({ ...settings, [key]: value });
   const selectedTemplate = getResumeTemplate(settings.templateId);
-  const previewModel = useMemo(() => buildResumeTemplateModel(document), [document]);
+  const [templateFilter, setTemplateFilter] = useState<"recommended" | "strict" | "all">("recommended");
+  const recommendedId = recommendResumeTemplateId({ targetRole, pageCount: metrics?.pages ?? null, wordCount });
+  const recommendedTemplate = getResumeTemplate(recommendedId);
+  const visibleTemplates = useMemo(() => {
+    const featuredTemplateIds = new Set([recommendedId, settings.templateId, "ats-clean", "tech-modern", "compact-impact"]);
+    return RESUME_TEMPLATES.filter((template) => templateFilter === "all"
+      || (templateFilter === "strict" && template.atsProfile === "strict")
+      || (templateFilter === "recommended" && featuredTemplateIds.has(template.templateId)));
+  }, [recommendedId, settings.templateId, templateFilter]);
   const resetTemplate = () => setSettings(normalizeBuilderSettings({ ...selectedTemplate, accentColor: selectedTemplate.accent }));
   const swatches = [...new Set([selectedTemplate.accent, ...ACCENT_SWATCHES])];
+  const fitMessage = !metrics
+    ? "Measuring current page fit"
+    : metrics.pages > 2
+      ? `${metrics.pages} pages — a compact preset may reduce length`
+      : metrics.pages === 2 && metrics.utilization < 30
+        ? `Page 2 is only ${metrics.utilization}% filled — review spacing or content`
+        : `${metrics.pages} ${metrics.pages === 1 ? "page" : "pages"} · final page ${metrics.utilization}% filled`;
   return (
     <div className="py-4">
-      <div className="flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Templates</h2><p className="mt-1 text-xs text-muted">{selectedTemplate.label} | {selectedTemplate.group}</p></div><button type="button" onClick={resetTemplate} className="icon-command h-8 w-8" title="Reset style changes" aria-label="Reset style changes"><RotateCcw className="h-3.5 w-3.5" /></button></div>
+      <div className="flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Design & page fit</h2><p className="mt-1 text-xs text-muted">{selectedTemplate.label} | {selectedTemplate.group}</p></div><button type="button" onClick={resetTemplate} className="icon-command h-8 w-8" title="Reset style changes" aria-label="Reset style changes"><RotateCcw className="h-3.5 w-3.5" /></button></div>
       <p className="mt-2 text-[10px] leading-4 text-muted">{selectedTemplate.description}</p>
-      <div className="mt-3 border-y border-ui py-2.5 text-[10px] leading-4">
-        <p className="flex items-center gap-1.5 font-medium text-foreground"><ShieldCheck className="h-3.5 w-3.5 text-success-light" aria-hidden="true" />{selectedTemplate.atsProfile === "strict" ? "Strict ATS preset" : "ATS-compatible preset"}</p>
-        <p className="mt-1 text-muted"><span className="text-muted">Best for:</span> {selectedTemplate.bestFor}</p>
-        <p className="mt-1 text-muted">{selectedTemplate.atsNote}</p>
+      <div className="mt-3 divide-y divide-ui border-y border-ui text-[10px] leading-4">
+        <div className="grid grid-cols-2 gap-3 py-2.5">
+          <div><p className="text-muted">Best match</p><p className="mt-0.5 font-medium text-foreground">{recommendedTemplate.label}</p></div>
+          <div><p className="text-muted">Current fit</p><p className={`mt-0.5 font-medium ${metrics && (metrics.pages > 2 || (metrics.pages === 2 && metrics.utilization < 30)) ? "text-warning-light" : "text-success-light"}`}>{fitMessage}</p></div>
+        </div>
+        <div className="py-2.5">
+          <p className="flex items-center gap-1.5 font-medium text-foreground"><ShieldCheck className="h-3.5 w-3.5 text-success-light" aria-hidden="true" />{selectedTemplate.atsProfile === "strict" ? "Strict ATS preset" : "ATS-compatible preset"}</p>
+          <p className="mt-1 text-muted"><span className="text-muted">Best for:</span> {selectedTemplate.bestFor}</p>
+          <p className="mt-1 text-muted">{selectedTemplate.atsNote}</p>
+        </div>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        {RESUME_TEMPLATES.map((template) => (
-          <button type="button" key={template.templateId} onClick={() => onTemplate(template.templateId)} aria-pressed={settings.templateId === template.templateId} title={template.description} className={`min-w-0 rounded-lg border p-2 text-left transition-colors ${settings.templateId === template.templateId ? "border-brand bg-brand/10" : "border-ui bg-control hover:border-ui-strong"}`}>
-            <TemplateThumbnail template={template} model={previewModel} />
-            <span className="mt-2 flex min-w-0 items-center justify-between gap-1"><span className="truncate text-[11px] font-medium">{template.label}</span>{settings.templateId === template.templateId && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-brand-light" aria-hidden="true" />}</span>
-            <span className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-muted"><span className="truncate">{template.group}</span><span className={template.atsProfile === "strict" ? "text-success-light" : "text-muted"}>{template.atsProfile === "strict" ? "Strict" : "Standard"}</span></span>
-          </button>
-        ))}
-      </div>
+      {lastTemplateChange && settings.templateId === lastTemplateChange.to.templateId && (
+        <div className="mt-3 flex items-start justify-between gap-3 border-l-2 border-success bg-success/5 px-3 py-2.5" role="status" data-testid="template-applied-status">
+          <div><p className="text-xs font-medium text-success-light">Template applied</p><p className="mt-0.5 text-[10px] leading-4 text-muted">Content unchanged. Page fit is measured from the live export-oriented preview.</p></div>
+          <button type="button" onClick={onUndoTemplate} className="shrink-0 text-[10px] font-medium text-brand-light hover:underline">Undo</button>
+        </div>
+      )}
+      <fieldset className="mt-4">
+        <legend className="text-[10px] font-medium text-muted">Show templates</legend>
+        <div className="builder-segmented-control template-filter-control mt-2" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }} data-testid="template-filter">
+          {(["recommended", "strict", "all"] as const).map((filter) => <button type="button" key={filter} onClick={() => setTemplateFilter(filter)} aria-pressed={templateFilter === filter} className="capitalize">{filter === "strict" ? "Strict ATS" : filter}</button>)}
+        </div>
+      </fieldset>
+      <p className="mt-3 text-[10px] leading-4 text-subtle">Templates change presentation only. Your wording, evidence, and section data stay in the canonical Resume.</p>
+      <ResumeTemplateGallery
+        document={document}
+        templates={visibleTemplates}
+        selectedTemplateId={settings.templateId}
+        recommendedTemplateId={recommendedId}
+        onSelect={onTemplate}
+      />
       <h3 className="mt-5 text-xs font-medium text-foreground">Layout</h3>
       <div className="mt-3 grid gap-3">
         <ChoiceGroup label="Text size" value={settings.fontSize} options={[{ value: "small", label: "S" }, { value: "normal", label: "M" }, { value: "large", label: "L" }]} onChange={(value) => update("fontSize", value as ResumeBuilderSettings["fontSize"])} />
@@ -2746,28 +2983,6 @@ function DesignPanel({ document, settings, setSettings, onTemplate }: { document
         <Field label="Heading"><select value={settings.headingCase} onChange={(event) => update("headingCase", event.target.value as ResumeBuilderSettings["headingCase"])} className="property-input"><option value="normal">Title case</option><option value="uppercase">Uppercase</option></select></Field>
         <Field label="Divider"><select value={settings.rulePosition} onChange={(event) => update("rulePosition", event.target.value as ResumeBuilderSettings["rulePosition"])} className="property-input"><option value="below">Below</option><option value="above">Above</option></select></Field>
         <Field label="Accent"><div className="flex flex-wrap items-center gap-1.5">{swatches.map((color) => <button key={color} type="button" onClick={() => update("accentColor", color)} aria-label={`Use accent ${color}`} aria-pressed={(settings.accentColor ?? selectedTemplate.accent).toLowerCase() === color.toLowerCase()} className={`h-6 w-6 rounded border-2 transition-transform hover:scale-105 ${(settings.accentColor ?? selectedTemplate.accent).toLowerCase() === color.toLowerCase() ? "border-white" : "border-transparent"}`} style={{ backgroundColor: color }} />)}<label className="relative grid h-6 w-6 cursor-pointer place-items-center rounded border border-ui bg-control" title="Custom accent"><span className="text-xs" aria-hidden="true">+</span><input aria-label="Custom accent color" type="color" value={settings.accentColor ?? selectedTemplate.accent} onChange={(event) => update("accentColor", event.target.value)} className="absolute inset-0 cursor-pointer opacity-0" /></label></div></Field>
-      </div>
-    </div>
-  );
-}
-
-function TemplateThumbnail({ template, model }: { template: (typeof RESUME_TEMPLATES)[number]; model: ResumeTemplateModel }) {
-  const textAlign = template.contactAlignment;
-  const fontFamily = template.font === "verdanaSerif" ? "Georgia, serif" : template.font === "roboto" ? "Roboto, Arial, sans-serif" : template.font === "droid" ? "Droid Sans, Arial, sans-serif" : "Verdana, Arial, sans-serif";
-  return (
-    <div aria-hidden="true" className="mx-auto aspect-[210/297] h-32 overflow-hidden rounded-sm border border-slate-200 bg-white px-2.5 py-2 text-slate-800 shadow-sm" style={{ fontFamily }}>
-      <div className={template.pdfTemplate === "modern" ? "border-b-2 pb-1" : "border-b pb-1"} style={{ borderColor: template.pdfTemplate === "modern" ? template.accent : "#475569", textAlign }}>
-        <p className="truncate text-[6px] font-bold leading-none" style={{ color: template.pdfTemplate === "modern" ? template.accent : "#111827" }}>{model.name}</p>
-        {model.headline && <p className="mt-0.5 truncate text-[3.5px] font-medium leading-none">{model.headline}</p>}
-        <p className="mt-0.5 truncate text-[3px] leading-none text-slate-500">{model.contact.slice(0, 3).join(" | ")}</p>
-      </div>
-      <div className="mt-1 space-y-1">
-        {model.sections.slice(0, 4).map((section) => (
-          <div key={section.id}>
-            <p className={`truncate text-[3.5px] font-bold leading-[6px] ${template.headingStyle === "shaded" ? "px-0.5 text-slate-800" : "border-b"}`} style={template.headingStyle === "shaded" ? { backgroundColor: "#e9edf2" } : { borderColor: template.accent, color: template.accent }}>{template.headingCase === "uppercase" ? section.heading.toUpperCase() : section.heading}</p>
-            {section.entries.slice(0, 2).map((entry) => <div key={entry.id} className="mt-0.5"><p className="truncate text-[3.25px] font-semibold leading-[5px]">{entry.primary ?? entry.detail}</p>{entry.bullets.slice(0, 2).map((bullet, index) => <p key={index} className="truncate text-[2.75px] leading-[4px] text-slate-500">{template.bulletStyle === "dash" ? "-" : "•"} {bullet}</p>)}</div>)}
-          </div>
-        ))}
       </div>
     </div>
   );

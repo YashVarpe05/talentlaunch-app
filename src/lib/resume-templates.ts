@@ -215,6 +215,24 @@ export function getResumeTemplate(templateId: unknown): ResumeTemplateConfig {
   return RESUME_TEMPLATES.find((template) => template.templateId === id) ?? RESUME_TEMPLATES[0];
 }
 
+export function recommendResumeTemplateId(input: {
+  targetRole?: string | null;
+  pageCount?: number | null;
+  wordCount?: number | null;
+}): ResumeTemplateId {
+  if ((input.pageCount ?? 0) > 2 || (input.wordCount ?? 0) > 950) return "compact-impact";
+
+  const role = (input.targetRole ?? "").trim().toLowerCase();
+  if (!role) return DEFAULT_BUILDER_SETTINGS.templateId;
+  if (/\b(student|intern|internship|graduate|fresher|campus)\b/.test(role)) return "student";
+  if (/\b(research|researcher|scientist|academic|phd|doctoral|professor)\b/.test(role)) return "academic";
+  if (/\b(design|designer|ux|ui|creative)\b/.test(role)) return "designer";
+  if (/\b(product|product manager|product owner)\b/.test(role)) return "product-focused";
+  if (/\b(senior|staff|principal|lead|manager|director|head|executive|vp)\b/.test(role)) return "executive-polished";
+  if (/\b(software|engineer|engineering|developer|frontend|front-end|backend|back-end|full-stack|fullstack|data|devops|cloud|machine learning|ml|ai)\b/.test(role)) return "engineering";
+  return DEFAULT_BUILDER_SETTINGS.templateId;
+}
+
 export function normalizeBuilderSettings(raw: unknown): ResumeBuilderSettings {
   if (!raw || typeof raw !== "object") return DEFAULT_BUILDER_SETTINGS;
   const input = raw as Record<string, unknown>;

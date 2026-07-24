@@ -7,12 +7,16 @@ import { getResumeBuilderSourceContext } from "@/lib/resume-builder-sources";
 import { getCheckerReport } from "@/lib/resume-checker-history";
 import { loadApplicationTailoringJourney } from "@/lib/application-tailoring-review";
 import { loadGithubResumeBuilderJourney } from "@/lib/github-resume-review-service";
-import type { ResumeBuilderJourneyContext } from "@/lib/resume-builder-contract";
+import { getLinkedInAnalysisById } from "@/lib/linkedin-repository";
+import type { LinkedInResumeReviewContext, ResumeBuilderJourneyContext } from "@/lib/resume-builder-contract";
 import { getAuthUserId } from "@/lib/server-auth";
 import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
 import { isResumeUuid } from "@/lib/resume-api";
+import { isLocalPlaywrightRuntime } from "@/lib/runtime-mode";
 
 export const metadata = { title: "Resume Builder", description: "Edit, version, tailor, and export the Base Resume." };
+
+const STRUCTURED_BUILDER_PLAYWRIGHT_USER_ID = "test_playwright_structured_builder";
 
 type BuilderSearchParams = {
   variantId?: string | string[];
@@ -21,7 +25,13 @@ type BuilderSearchParams = {
   applicationId?: string | string[];
   planFingerprint?: string | string[];
   githubRecommendationId?: string | string[];
+  linkedinAnalysisId?: string | string[];
+  linkedinStep?: string | string[];
+  panel?: string | string[];
+  source?: string | string[];
 };
+
+const BUILDER_PANELS = ["document", "review", "design", "ai", "versions"] as const;
 
 function singleParam(value: string | string[] | undefined): string {
   return typeof value === "string" ? value.trim() : "";
@@ -42,12 +52,28 @@ export default async function BuilderPage({ searchParams }: { searchParams: Prom
   const githubRecommendationId = /^[a-z0-9:+#._-]{3,180}$/i.test(requestedGithubRecommendationId)
     ? requestedGithubRecommendationId
     : null;
+  const requestedLinkedInAnalysisId = singleParam(params.linkedinAnalysisId);
+  const linkedinAnalysisId = isResumeUuid(requestedLinkedInAnalysisId) ? requestedLinkedInAnalysisId : null;
+  const linkedinStep = singleParam(params.linkedinStep) === "resume-match" ? "resume-match" as const : null;
+  const requestedPanel = singleParam(params.panel);
+  const initialInspector = BUILDER_PANELS.find((panel) => panel === requestedPanel) ?? "document";
+  const arrivalSource = singleParam(params.source) === "linkedin" ? "linkedin" as const : null;
   const [userId, user] = await Promise.all([getAuthUserId(), ensureAppUser()]);
   if (!userId) return null;
   const [canAi, canExport] = await Promise.all([appUserAllowsConfiguredFeature(user, "resume_optimize"), appUserAllowsConfiguredFeature(user, "resume_export")]);
   let state: Awaited<ReturnType<typeof getResumeBuilderState>> | null = null;
   let loadError: unknown = null;
-  try { state = await getResumeBuilderState(userId); } catch (error) { loadError = error; }
+  if (
+    isLocalPlaywrightRuntime()
+    && userId === STRUCTURED_BUILDER_PLAYWRIGHT_USER_ID
+  ) {
+    const { createStructuredBuilderPlaywrightState } = await import(
+      "@/lib/resume-builder-playwright-fixture"
+    );
+    state = createStructuredBuilderPlaywrightState();
+  } else {
+    try { state = await getResumeBuilderState(userId); } catch (error) { loadError = error; }
+  }
   if (!state) {
     const needsResume = loadError instanceof ResumeBuilderError && loadError.code === "BASE_RESUME_REQUIRED";
     if (needsResume) {
@@ -94,5 +120,22 @@ export default async function BuilderPage({ searchParams }: { searchParams: Prom
     }).catch(() => null);
   }
 
-  return <div className="mx-auto w-full max-w-[1920px]"><h1 className="sr-only">Resume Builder</h1><BuilderWorkspace initialState={state} canAi={canAi} canExport={canExport} focusedVariantId={focusedVariantId} journeyContext={journeyContext} /></div>;
+  let linkedinReviewContext: LinkedInResumeReviewContext | null = null;
+  if (linkedinAnalysisId && linkedinStep) {
+    const analysis = await getLinkedInAnalysisById(userId, linkedinAnalysisId).catch(() => null);
+    const step = analysis?.intelligence.coach?.steps.find((item) => item.id === linkedinStep) ?? null;
+    if (analysis && step) {
+      linkedinReviewContext = {
+        analysisId: linkedinAnalysisId,
+        generatedAt: analysis.analyzedAt ?? analysis.intelligence.generatedAt,
+        targetRole: analysis.targetRole ?? analysis.intelligence.coach?.targetPosition ?? null,
+        stepId: linkedinStep,
+        stepTitle: step.title,
+        stepSummary: step.summary,
+        issues: analysis.intelligence.comparison.slice(0, 30),
+      };
+    }
+  }
+
+  return <div className="mx-auto w-full max-w-[1920px]"><h1 className="sr-only">Resume Builder</h1><BuilderWorkspace initialState={state} canAi={canAi} canExport={canExport} focusedVariantId={focusedVariantId} journeyContext={journeyContext} linkedinReviewContext={linkedinReviewContext} initialInspector={initialInspector} arrivalSource={arrivalSource} /></div>;
 }
