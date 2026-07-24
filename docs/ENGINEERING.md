@@ -249,10 +249,52 @@ and no accepted wording updates Career evidence until the existing Resume lifecy
 
 LinkedIn is an external branding and verification layer. It never replaces canonical Resume JSON.
 Users provide their own data-export ZIP, saved profile PDF, or manually pasted profile text. Talent
-Launch does not scrape profile pages. The deterministic engine compares that evidence with the Base
-Resume and stored public GitHub signals, then persists versioned audits and a compact Career Profile
-projection. All suggested changes require user review; no LinkedIn or Resume field is overwritten
-automatically. The `official_api` source is reserved for a future approved LinkedIn integration.
+Launch does not scrape profile pages. A member-authorized OIDC connection may supply the current
+profile-photo rendition during analysis; this does not import the member's headline, experience,
+skills, banner, or other full-profile content. The deterministic engine compares member-provided
+profile evidence with the Base Resume and stored public GitHub signals, then persists versioned audits
+and a compact Career Profile projection. All suggested changes require user review; no LinkedIn or
+Resume field is overwritten automatically. The `official_api` profile-import source remains reserved
+for a future approved full-profile integration.
+
+The public profile URL is normalized as an identifier and consistency signal; the analysis route
+never fetches it. The URL-first Coach asks for target position and competencies before evidence
+selection. When a canonical Base Resume exists, `base_resume_draft` builds an explicitly unverified
+planning draft from that Resume and stored GitHub evidence; it never presents the draft as current
+LinkedIn content, independent cross-source verification, or a fetched profile. The audit remains in
+LinkedIn Coach history, but it does not replace `app_users.linkedin_scan`,
+`base_resumes.linkedin_scan`, Unified Profile evidence, or Career Memory evidence. Large profile
+archives and optional photo or banner files upload directly to a
+private, manifest-backed staging area. A staged object is claimed once, replaced with a small blocker
+after inspection, and removed by bounded scheduled cleanup after its signed-upload window expires.
+Analysis history stores no raw upload bytes, filenames, or file hashes.
+
+Photo and banner review is deliberately non-biometric. It verifies the declared and detected image
+type, decoded dimensions, aspect ratio, resolution, and crop readiness only. A connected profile
+photo is downloaded from LinkedIn's allowlisted CDN into memory with public-network, redirect,
+timeout, MIME, byte, and dimension checks; its raw bytes and expiring provider URL are discarded.
+OIDC thumbnails prove current photo presence but do not prove the original upload's resolution.
+LinkedIn's open API does not expose the profile banner, so banner review remains an optional
+member-provided upload. The analyzer never identifies a person or infers appearance, attractiveness,
+age, gender, ethnicity, nationality, disability, emotion, personality, or another protected or
+personal trait. The persisted report contains only technical metadata, provenance, and findings.
+
+Target position and competency inputs are relevance context for optional wording assistance, not
+career evidence and not scoring inputs. The deterministic audit owns the score and cross-source
+facts. Resume experience comparisons match role, employer, and dates within the same local record;
+AI rewrites must remain grounded to their exact source line and pass deterministic claim and
+protected-trait filtering before they are returned.
+
+Each Coach finding requires a persisted `add_to_checklist`, `keep_current`, or `confirmed` decision;
+navigation alone never marks a finding reviewed. The final Coach step may email a checklist only
+after every finding has a valid decision and the member presses the explicit send button. The email
+contains only actions explicitly added to the checklist. Its recipient is the live verified primary
+account email, never an address inferred from the LinkedIn URL. Delivery uses the encrypted Admin
+email integration. A service-role-only database claim locks the same analysis row used by decision
+updates, verifies every decision, stores a one-use claim token, and returns the frozen checklist
+snapshot that becomes the message. The analysis UUID is the stable provider idempotency key.
+Provider start and completion both compare the claim token; ambiguous outcomes stay locked for
+operator reconciliation instead of risking a duplicate message.
 
 ## Unified career profile
 
@@ -349,6 +391,13 @@ and latest record time. A missing or inaccessible source is never presented as z
 fall back to the owned legacy session columns when the current intelligence migration is pending, and
 user audit history uses `affected_user_id` with a legacy `target_id` fallback. Schema migrations and
 provider configuration remain explicit operational actions; opening Admin never applies them.
+
+Admin-audit retention crosses an immutable-ledger boundary and therefore uses the
+`archive_expired_admin_audit_logs` database function rather than a client-side read/copy/delete
+sequence. The function redacts secret-bearing JSON keys and moves at most 1,000 rows atomically. It
+shares a global-then-user advisory-lock order with account finalization, which takes full row locks
+before recursively anonymizing admin, recruiter, and enterprise ledgers. AI attempt and configuration
+actor columns are foreign-keyed to `app_users` with `ON DELETE SET NULL`, closing delayed-write races.
 
 ## AI architecture
 
