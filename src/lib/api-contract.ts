@@ -275,8 +275,11 @@ async function normalizeJsonResponse(request: Request, response: Response): Prom
   const source = isRecord(body) ? body : null;
   const existingData = source && "data" in source && isRecord(source.meta) ? source.data : body;
   const existingMeta = source && isRecord(source.meta) ? source.meta : {};
+  const compatibilityFields = source
+    ? Object.fromEntries(Object.entries(source).filter(([key]) => key !== "data" && key !== "meta"))
+    : {};
   const canonical = {
-    ...(source && !("data" in source) ? source : {}),
+    ...compatibilityFields,
     data: existingData,
     meta: {
       ...existingMeta,

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { finalizeLinkedInResult, type LinkedInResult } from "../src/lib/ai";
 import { buildCanonicalResumeDocument } from "../src/lib/resume-foundation";
+import { buildLinkedInGuidedCaptureText } from "../src/lib/linkedin-guided-capture";
 import { buildLinkedInIntelligence, buildLinkedInReportChecks, buildLinkedInScoreBreakdown, normalizeLinkedInIntelligenceProjection, toLinkedInIntelligenceProjection, withLinkedInCoachSuggestions } from "../src/lib/linkedin-intelligence";
 import { linkedInPdfItemsToProfileText } from "../src/lib/linkedin-pdf";
 import { auditLinkedIn, parseLinkedIn } from "../src/lib/linkedin-parse";
@@ -96,6 +97,49 @@ assert.match(columnAwareProfile.summary, /reliable web products/i);
 assert.deepEqual(columnAwareProfile.topSkills, ["React", "TypeScript"]);
 assert.equal(columnAwareProfile.experienceCount, 1);
 assert.ok(columnAwareText.indexOf("Experience") < columnAwareText.indexOf("Contact"), "sidebar sections must not interrupt main-column text");
+
+const browserPrintText = linkedInPdfItemsToProfileText([{
+  width: 600,
+  items: [
+    { str: "Avery Morgan", x: 32, y: 780, width: 110 },
+    { str: "Frontend Developer | React | TypeScript", x: 32, y: 755, width: 260 },
+    { str: "Pune, India", x: 32, y: 730, width: 90 },
+    { str: "About", x: 32, y: 690, width: 55 },
+    { str: "I build accessible web products with React and TypeScript.", x: 32, y: 665, width: 340 },
+    { str: "Experience", x: 32, y: 620, width: 90 },
+    { str: "Frontend Developer at Example Labs", x: 32, y: 595, width: 230 },
+    { str: "January 2025 - Present", x: 32, y: 570, width: 170 },
+    { str: "Skills", x: 32, y: 525, width: 45 },
+    { str: "React", x: 32, y: 500, width: 40 },
+    { str: "TypeScript", x: 32, y: 475, width: 70 },
+    { str: "Page 1 of 1", x: 460, y: 20, width: 70 },
+  ],
+}]);
+const browserPrintProfile = parseLinkedIn(browserPrintText);
+assert.equal(browserPrintProfile.name, "Avery Morgan");
+assert.equal(browserPrintProfile.headline, "Frontend Developer | React | TypeScript");
+assert.match(browserPrintProfile.summary, /accessible web products/i);
+assert.equal(browserPrintProfile.experienceCount, 1);
+assert.doesNotMatch(browserPrintText, /Page 1 of 1/, "browser-print PDF footers should be removed");
+
+const guidedCaptureText = buildLinkedInGuidedCaptureText({
+  profileHeader: "Avery Morgan\nFrontend Developer | React | TypeScript\nPune, India",
+  about: "I build accessible web products with React and TypeScript.",
+  experience: "Frontend Developer at Example Labs\nJanuary 2025 - Present\nBuilt responsive product workflows.",
+  education: "Bachelor of Engineering - Example University",
+  skills: "React\nTypeScript",
+  projects: "Project Atlas\nBuilt an accessible design-system workbench.",
+  certifications: "Web Accessibility Specialist - Example Institute",
+  recommendations: "Avery consistently shipped clear and reliable product work.",
+});
+const guidedCaptureProfile = parseLinkedIn(guidedCaptureText);
+assert.equal(guidedCaptureProfile.name, "Avery Morgan");
+assert.equal(guidedCaptureProfile.headline, "Frontend Developer | React | TypeScript");
+assert.deepEqual(guidedCaptureProfile.skills, ["React", "TypeScript"]);
+assert.equal(guidedCaptureProfile.experienceCount, 1);
+assert.equal(guidedCaptureProfile.hasEducation, true);
+assert.equal(guidedCaptureProfile.hasProjects, true);
+assert.equal(guidedCaptureProfile.certificationsCount, 1);
 
 const report = buildLinkedInIntelligence({
   profileText,
@@ -895,6 +939,11 @@ assert.match(route, /withLinkedInCoachSuggestions/);
 assert.match(route, /extractLinkedInPdfText/, "LinkedIn PDFs must use the coordinate-aware extractor");
 assert.match(
   route,
+  /That PDF contains too little selectable text\.[\s\S]*data-export ZIP[\s\S]*guided manual capture/,
+  "image-only PDFs must route members to evidence sources that work when LinkedIn hides Save to PDF",
+);
+assert.match(
+  route,
   /sourceDetails = \{ filesUsed: \["LinkedIn profile PDF"\] \}/,
   "analysis history must not persist the member's original PDF filename",
 );
@@ -932,6 +981,13 @@ assert.match(flow, /Optional visual evidence/);
 assert.match(flow, /Connect LinkedIn for automatic photo sync/);
 assert.match(flow, /Leave empty to use the connected photo when LinkedIn returns one/);
 assert.match(flow, /standard LinkedIn sign-in connection available to TalentLaunch does not provide banner images/);
+assert.match(flow, /LinkedIn profile-data export is the best source/);
+assert.match(flow, /Do not include Messages, Connections, or unrelated activity/);
+assert.match(flow, /No LinkedIn “Save to PDF” option\?/);
+assert.match(flow, /Print your own profile/);
+assert.match(flow, /Screenshot-only PDFs do not contain reliable selectable text/);
+assert.match(flow, /Guided sections/);
+assert.match(flow, /Paste all at once/);
 assert.match(flow, /\/api\/linkedin\/uploads/);
 assert.match(flow, /uploadToPrivateSignedUrl/);
 assert.match(signedUpload, /new Blob\(\[input\.file\], \{ type: input\.contentType \}\)/);

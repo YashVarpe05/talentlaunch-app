@@ -75,7 +75,7 @@ export function parseLinkedIn(text: string): ParsedLinkedIn {
   let name: string | undefined;
   let headline: string | undefined;
   const nonEmpty = lines.filter(Boolean);
-  const anchor = nonEmpty.findIndex((l) => /^(Summary|Experience|Education)$/i.test(l));
+  const anchor = nonEmpty.findIndex((l) => /^(Summary|About|Experience|Education)$/i.test(l));
   if (anchor > 0) {
     const block = nonEmpty.slice(Math.max(0, anchor - 5), anchor).filter((l) => !SECTION_RE.test(l));
     // Names are 2–5 words, title-case, no punctuation — this also rejects

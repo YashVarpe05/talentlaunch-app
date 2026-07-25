@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  apiData,
   ApiError,
   decodeApiOffsetCursor,
   encodeApiOffsetCursor,
@@ -27,6 +28,24 @@ async function verifyResponses(): Promise<void> {
   assert.ok(!Number.isNaN(Date.parse(successBody.meta.timestamp)));
   assert.equal(successResponse.headers.get("x-request-id"), "test-request-1234");
   assert.ok(successResponse.headers.has("server-timing"));
+
+  const canonical = withApiContract(async (request) => apiData(request, {
+    uploadTargets: [{ kind: "profile", objectPath: "private/profile.pdf" }],
+  }, 201));
+  const canonicalResponse = await canonical(new Request("https://talentlaunch.test/api/linkedin/uploads", {
+    headers: { "x-request-id": "test-request-5678" },
+  }));
+  const canonicalBody = await canonicalResponse.json();
+  assert.equal(canonicalResponse.status, 201);
+  assert.deepEqual(
+    canonicalBody.uploadTargets,
+    [{ kind: "profile", objectPath: "private/profile.pdf" }],
+    "apiData compatibility fields survive contract normalization",
+  );
+  assert.deepEqual(canonicalBody.data, {
+    uploadTargets: [{ kind: "profile", objectPath: "private/profile.pdf" }],
+  });
+  assert.equal(canonicalBody.meta.requestId, "test-request-5678");
 
   const failure = withApiContract(async () => Response.json(
     { error: "Invalid value." },

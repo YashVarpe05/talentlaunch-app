@@ -248,14 +248,27 @@ and no accepted wording updates Career evidence until the existing Resume lifecy
 ## LinkedIn intelligence
 
 LinkedIn is an external branding and verification layer. It never replaces canonical Resume JSON.
-Users provide their own data-export ZIP, saved profile PDF, or manually pasted profile text. Talent
-Launch does not scrape profile pages. A member-authorized OIDC connection may supply the current
-profile-photo rendition during analysis; this does not import the member's headline, experience,
-skills, banner, or other full-profile content. The deterministic engine compares member-provided
-profile evidence with the Base Resume and stored public GitHub signals, then persists versioned audits
-and a compact Career Profile projection. All suggested changes require user review; no LinkedIn or
-Resume field is overwritten automatically. The `official_api` profile-import source remains reserved
-for a future approved full-profile integration.
+The preferred global source is an official LinkedIn data-export ZIP containing only selected
+career-profile categories supported by the allowlisted parser; the UI tells members not to include
+messages, connections, or unrelated activity. Saved profile PDFs, text-based browser-print PDFs,
+guided section capture, and full-text paste remain first-class fallbacks because LinkedIn's own
+Save-to-PDF action is desktop/English dependent and is not available to every member.
+Screenshot-only PDFs are rejected with a route back to the ZIP or guided capture instead of
+pretending that missing text was analyzed. Talent Launch does not scrape profile pages.
+A member-authorized OIDC connection may supply the current profile-photo rendition during analysis;
+this does not import the member's headline, experience, skills, banner, or other full-profile
+content. The deterministic engine compares member-provided profile evidence with the Base Resume
+and stored public GitHub signals, then persists versioned audits and a compact Career Profile
+projection. All suggested changes require user review; no LinkedIn or Resume field is overwritten
+automatically.
+
+There is no self-serve LinkedIn API that turns an arbitrary public profile URL into a complete
+profile. OIDC and Verified-on-LinkedIn identity tiers remain identity/photo inputs, while any future
+approved Member Data Portability or partner integration must preserve field-level provenance,
+consent, source-isolated deletion, and regional/product eligibility. The `official_api`
+profile-import source remains reserved for such an approved integration; it must never be backed by
+a scraper, logged-in browser automation, extension, search-result enrichment, or an unverified
+third-party profile provider.
 
 The public profile URL is normalized as an identifier and consistency signal; the analysis route
 never fetches it. The URL-first Coach asks for target position and competencies before evidence

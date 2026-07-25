@@ -155,7 +155,7 @@ async function POSTHandler(req: Request) {
     return NextResponse.json({ error: "Choose either a Base Resume draft or current LinkedIn profile evidence." }, { status: 400 });
   }
   if (!inlineProfile && !stagedKinds.has("profile") && !manualProfileText && !useBaseResumeDraft) {
-    return NextResponse.json({ error: "Upload your LinkedIn data export/profile PDF or paste your own profile details." }, { status: 400 });
+    return NextResponse.json({ error: "Upload your LinkedIn data-export ZIP or text-based profile PDF, or enter your current profile sections." }, { status: 400 });
   }
   if (manualProfileText.length > MAX_TEXT_CHARS) return NextResponse.json({ error: "Manual LinkedIn profile text is too large." }, { status: 413 });
   if (targetPositionRaw.length > 120) return NextResponse.json({ error: "Target position must be 120 characters or fewer." }, { status: 400 });
@@ -232,7 +232,7 @@ async function POSTHandler(req: Request) {
   const hasFile = Boolean(profileUpload);
   const archiveUpload = Boolean(profileUpload && (profileUpload.fileName.toLowerCase().endsWith(".zip") || profileUpload.declaredMime === "application/zip" || profileUpload.declaredMime === "application/x-zip-compressed"));
   const pdfUpload = Boolean(profileUpload && (profileUpload.fileName.toLowerCase().endsWith(".pdf") || profileUpload.declaredMime === "application/pdf"));
-  if (!hasFile && !manualProfileText && !useBaseResumeDraft) return NextResponse.json({ error: "Upload your LinkedIn data export/profile PDF or paste your own profile details." }, { status: 400 });
+  if (!hasFile && !manualProfileText && !useBaseResumeDraft) return NextResponse.json({ error: "Upload your LinkedIn data-export ZIP or text-based profile PDF, or enter your current profile sections." }, { status: 400 });
   if (hasFile && !archiveUpload && !pdfUpload) return NextResponse.json({ error: "Upload a LinkedIn data-export ZIP or profile PDF." }, { status: 400 });
   if (profileUpload) {
     const maxBytes = archiveUpload ? MAX_LINKEDIN_ARCHIVE_BYTES : MAX_UPLOAD_BYTES;
@@ -351,7 +351,7 @@ async function POSTHandler(req: Request) {
           ? "Paste enough profile detail to analyze your headline, About, experience, and skills."
           : archiveUpload
             ? "That data export does not contain enough profile information."
-            : "That PDF looks empty or image-based - export your profile with LinkedIn's Save to PDF action.",
+            : "That PDF contains too little selectable text. Upload your LinkedIn data-export ZIP, print your own profile to a text-based PDF, or use guided manual capture. Screenshot-only PDFs cannot be analyzed.",
       },
       { status: 400 },
     );

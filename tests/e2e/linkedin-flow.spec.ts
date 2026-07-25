@@ -14,6 +14,134 @@ test("LinkedIn connection failures are actionable without reflecting query text"
   await expect(page.getByText("Untrusted query message", { exact: true })).toHaveCount(0);
 });
 
+test("LinkedIn signed uploads accept the canonical nested API envelope", async ({ page, context }) => {
+  seedMockPlans({ [MOCK_USER_ID]: "resume_linkedin" });
+  await signInAsMockUser(context);
+
+  let signedUploadReached = false;
+  let analysisReached = false;
+  await page.route("**/api/linkedin/uploads", async (route) => {
+    if (route.request().method() === "DELETE") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ data: { removed: true, count: 1 } }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: {
+          uploadTargets: [{
+            kind: "profile",
+            objectPath: "owner/upload-id/upload.pdf",
+            signedUrl: new URL(
+              "/storage/v1/object/upload/sign/linkedin/profile?token=test-token",
+              route.request().url(),
+            ).toString(),
+            expiresAt: "2026-07-24T12:00:00.000Z",
+            fileName: "profile.pdf",
+            contentType: "application/pdf",
+            maxBytes: 5 * 1024 * 1024,
+          }],
+        },
+      }),
+    });
+  });
+  await page.route("**/storage/v1/object/upload/sign/**", async (route) => {
+    signedUploadReached = true;
+    expect(route.request().method()).toBe("PUT");
+    await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+  });
+  await page.route("**/api/linkedin/analyze", async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    analysisReached = true;
+    expect(route.request().postData()).toContain("owner/upload-id/upload.pdf");
+    await route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Analysis boundary reached." }),
+    });
+  });
+
+  await page.goto("/dashboard/linkedin");
+  await page.getByPlaceholder("linkedin.com/in/your-name").fill("linkedin.com/in/avery-morgan-example");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Target position").fill("Frontend Developer");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Priority competencies").fill("React, TypeScript");
+  await page.getByRole("button", { name: "Use these priorities", exact: true }).click();
+  await page.getByTestId("linkedin-upload-input").setInputFiles({
+    name: "profile.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  await page.getByRole("button", { name: "Analyze profile evidence", exact: true }).click();
+
+  await expect(page.getByRole("alert").filter({ hasText: "Analysis boundary reached." })).toHaveCount(1);
+  await expect(page.getByText("Private evidence storage returned an incomplete upload plan.", { exact: true })).toHaveCount(0);
+  expect(signedUploadReached).toBe(true);
+  expect(analysisReached).toBe(true);
+});
+
+test("members without LinkedIn Save to PDF can use guided profile capture", async ({ page, context }) => {
+  seedMockPlans({ [MOCK_USER_ID]: "resume_linkedin" });
+  await signInAsMockUser(context);
+  await page.goto("/dashboard/linkedin");
+  await page.getByPlaceholder("linkedin.com/in/your-name").fill("linkedin.com/in/avery-morgan-example");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Target position").fill("Frontend Developer");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Priority competencies").fill("React, TypeScript");
+  await page.getByRole("button", { name: "Use these priorities", exact: true }).click();
+
+  await expect(page.getByRole("heading", { name: "LinkedIn profile-data export is the best source", exact: true })).toBeVisible();
+  await expect(page.getByText(/Do not include Messages, Connections, or unrelated activity/i)).toBeVisible();
+  await page.getByText("No LinkedIn “Save to PDF” option?", { exact: true }).click();
+  await expect(page.getByText(/desktop-only, English-only, and not available to every member/i)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open my profile to print", exact: true })).toHaveAttribute(
+    "href",
+    "https://www.linkedin.com/in/avery-morgan-example",
+  );
+  await page.getByRole("button", { name: "Use guided copy", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Manual paste", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByLabel("Profile header").fill("Avery Morgan\nFrontend Developer | React | TypeScript\nPune, India");
+  await page.getByLabel("About section").fill("I build accessible web products with React and TypeScript.");
+  await page.getByLabel("Experience section").fill("Frontend Developer at Example Labs\nJanuary 2025 - Present\nBuilt responsive product workflows.");
+  await page.getByLabel("Skills").fill("React\nTypeScript\nDesign systems");
+  await page.getByLabel("Projects (optional)").fill("Project Atlas\nBuilt an accessible design-system workbench.");
+  await page.getByLabel("Certifications (optional)").fill("Web Accessibility Specialist - Example Institute");
+
+  let submittedEvidence = "";
+  await page.route("**/api/linkedin/analyze", async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    submittedEvidence = route.request().postData() ?? "";
+    await route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Guided capture boundary reached." }),
+    });
+  });
+  await page.getByRole("button", { name: "Analyze profile evidence", exact: true }).click();
+
+  await expect(page.getByRole("alert").filter({ hasText: "Guided capture boundary reached." })).toHaveCount(1);
+  expect(submittedEvidence).toContain("Avery Morgan");
+  expect(submittedEvidence).toContain("About");
+  expect(submittedEvidence).toContain("Experience");
+  expect(submittedEvidence).toContain("Skills");
+  expect(submittedEvidence).toContain("Projects");
+  expect(submittedEvidence).toContain("Certifications");
+});
+
 test("LinkedIn data export produces an optimization report", async ({ page, context }) => {
   seedMockPlans({ [MOCK_USER_ID]: "resume_linkedin" });
   await signInAsMockUser(context);
@@ -258,6 +386,7 @@ test("manual LinkedIn profile import produces grounded intelligence", async ({ p
   await page.getByRole("button", { name: "Use these priorities", exact: true }).click();
   await page.getByRole("button", { name: "Manual paste" }).click();
   await expect(page.getByRole("button", { name: "Manual paste" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Paste all at once", exact: true }).click();
   await page.getByLabel("Your LinkedIn profile details").fill(`Yash Varpe
 Full Stack Developer | React | TypeScript
 

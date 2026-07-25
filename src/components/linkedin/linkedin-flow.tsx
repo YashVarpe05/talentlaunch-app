@@ -37,6 +37,11 @@ import { ProcessingSteps } from "@/components/ui/processing-steps";
 import { Input, Label, Textarea } from "@/components/ui/form";
 import { cn } from "@/lib/cn";
 import { uploadToPrivateSignedUrl } from "@/lib/browser-signed-upload";
+import {
+  buildLinkedInGuidedCaptureText,
+  EMPTY_LINKEDIN_GUIDED_CAPTURE,
+  type LinkedInGuidedCapture,
+} from "@/lib/linkedin-guided-capture";
 import type {
   LinkedInCoachStepDecision,
   LinkedInCoachStepProgress,
@@ -54,6 +59,7 @@ type Status = "idle" | "loading" | "done" | "error";
 type RecommendationStatus = "pending" | "applied" | "needs_clarification" | "dismissed";
 type LinkedInUploadKind = "profile" | "profile_photo" | "banner";
 type LinkedInSourceMode = "base_resume" | "file" | "manual";
+type LinkedInManualCaptureMode = "guided" | "full_text";
 
 type LinkedInAnalysisResult = LinkedInResult & {
   analysisId?: string;
@@ -99,7 +105,31 @@ type LinkedInUploadTarget = {
   maxBytes: number;
 };
 
+type ApiEnvelope<T> = {
+  data?: T;
+  detail?: string;
+  error?: string;
+};
+
+function unwrapApiPayload<T extends object>(payload: ApiEnvelope<T> | T | null): T | null {
+  if (!payload) return null;
+  return (payload as ApiEnvelope<T>).data ?? payload as T;
+}
+
+function apiPayloadError(payload: object | null): string | null {
+  if (!payload) return null;
+  const candidate = payload as { detail?: unknown; error?: unknown };
+  if (typeof candidate.detail === "string") return candidate.detail;
+  return typeof candidate.error === "string" ? candidate.error : null;
+}
+
 const MAX_INLINE_LINKEDIN_REQUEST_BYTES = 3 * 1024 * 1024;
+
+function linkedInProfileHref(value: string): string | null {
+  const normalized = value.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "");
+  const match = /^(linkedin\.com\/in\/[a-z0-9][a-z0-9_%.-]{1,99})\/?(?:[?#].*)?$/i.exec(normalized);
+  return match ? `https://www.${match[1]}` : null;
+}
 
 function uploadMimeType(kind: LinkedInUploadKind, file: File): string {
   const declared = file.type.trim().toLowerCase();
@@ -149,6 +179,8 @@ export function LinkedInFlow({
   const [file, setFile] = useState<File | null>(null);
   const [sourceMode, setSourceMode] = useState<LinkedInSourceMode>(hasBaseResume ? "base_resume" : "file");
   const [questionnaireComplete, setQuestionnaireComplete] = useState(false);
+  const [manualCaptureMode, setManualCaptureMode] = useState<LinkedInManualCaptureMode>("guided");
+  const [manualSections, setManualSections] = useState<LinkedInGuidedCapture>(() => ({ ...EMPTY_LINKEDIN_GUIDED_CAPTURE }));
   const [manualProfileText, setManualProfileText] = useState("");
   const [profileUrl, setProfileUrl] = useState(initialProfileUrl);
   const [targetPosition, setTargetPosition] = useState(
@@ -167,11 +199,16 @@ export function LinkedInFlow({
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const guidedManualProfileText = buildLinkedInGuidedCaptureText(manualSections);
+  const manualEvidenceText = manualCaptureMode === "guided" ? guidedManualProfileText : manualProfileText.trim();
+  const manualEvidenceLength = manualCaptureMode === "guided"
+    ? Object.values(manualSections).join("").replace(/\s/g, "").length
+    : manualProfileText.replace(/\s/g, "").length;
   const hasProfileEvidence = sourceMode === "base_resume"
     ? hasBaseResume
     : sourceMode === "file"
       ? Boolean(file)
-      : manualProfileText.trim().length >= 50;
+      : manualEvidenceLength >= 50;
   const canSubmit = hasProfileEvidence && status !== "loading";
 
   async function onSubmit(event: React.FormEvent) {
@@ -181,7 +218,7 @@ export function LinkedInFlow({
     setStatus("loading");
     setError("");
     const form = new FormData();
-    if (sourceMode === "manual") form.append("manualProfileText", manualProfileText.trim());
+    if (sourceMode === "manual") form.append("manualProfileText", manualEvidenceText);
     if (sourceMode === "base_resume") form.append("useBaseResumeDraft", "true");
     if (profileUrl.trim()) form.append("profileUrl", profileUrl.trim());
     if (targetPosition.trim()) form.append("targetPosition", targetPosition.trim());
@@ -207,10 +244,16 @@ export function LinkedInFlow({
             })),
           }),
         });
-        const declaration = await declarationResponse.json().catch(() => null) as {
+        type LinkedInUploadPlan = {
           uploadTargets?: LinkedInUploadTarget[];
+          detail?: string;
           error?: string;
-        } | null;
+        };
+        const declarationPayload = await declarationResponse.json().catch(() => null) as
+          | ApiEnvelope<LinkedInUploadPlan>
+          | LinkedInUploadPlan
+          | null;
+        const declaration = unwrapApiPayload(declarationPayload);
         if (declarationResponse.ok) {
           const targets = declaration?.uploadTargets ?? [];
           if (targets.length !== selectedUploads.length) {
@@ -233,7 +276,7 @@ export function LinkedInFlow({
           const canUseInlineFallback = [404, 503].includes(declarationResponse.status)
             && inlineBytes <= MAX_INLINE_LINKEDIN_REQUEST_BYTES;
           if (!canUseInlineFallback) {
-            throw new Error(declaration?.error ?? "Private evidence storage is unavailable. Try again shortly.");
+            throw new Error(apiPayloadError(declarationPayload) ?? "Private evidence storage is unavailable. Try again shortly.");
           }
           for (const upload of selectedUploads) {
             form.append(upload.kind === "profile" ? "profile" : upload.kind === "profile_photo" ? "profilePhoto" : "bannerImage", upload.file);
@@ -242,9 +285,13 @@ export function LinkedInFlow({
       }
 
       const response = await authenticatedFetch("/api/linkedin/analyze", { method: "POST", body: form });
-      const data = await response.json();
-      if (!response.ok) {
-        setError(data.error ?? "We could not analyze this profile evidence.");
+      const analysisPayload = await response.json().catch(() => null) as
+        | ApiEnvelope<LinkedInAnalysisResult>
+        | LinkedInAnalysisResult
+        | null;
+      const data = unwrapApiPayload(analysisPayload);
+      if (!response.ok || !data) {
+        setError(apiPayloadError(analysisPayload) ?? "We could not analyze this profile evidence.");
         setStatus("error");
         return;
       }
@@ -273,6 +320,8 @@ export function LinkedInFlow({
     setResult(null);
     setError("");
     setFile(null);
+    setManualCaptureMode("guided");
+    setManualSections({ ...EMPTY_LINKEDIN_GUIDED_CAPTURE });
     setManualProfileText("");
     setProfilePhoto(null);
     setBannerImage(null);
@@ -295,8 +344,17 @@ export function LinkedInFlow({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ analysisId: result.analysisId, recommendationId, status: recommendationStatus }),
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error ?? "Could not update recommendation progress.");
+    type RecommendationProgressResponse = {
+      progress: Record<string, { status: RecommendationStatus; updatedAt: string }>;
+    };
+    const progressPayload = await response.json().catch(() => null) as
+      | ApiEnvelope<RecommendationProgressResponse>
+      | RecommendationProgressResponse
+      | null;
+    const data = unwrapApiPayload(progressPayload);
+    if (!response.ok || !data) {
+      throw new Error(apiPayloadError(progressPayload) ?? "Could not update recommendation progress.");
+    }
     const applyProgress = (item: LinkedInAnalysisResult) => item.analysisId === result.analysisId
       ? { ...item, recommendationProgress: data.progress }
       : item;
@@ -315,11 +373,17 @@ export function LinkedInFlow({
         decision,
       }),
     });
-    const data = await response.json().catch(() => null) as {
-      error?: string;
+    type CoachStepProgressResponse = {
       coachStepProgress?: LinkedInCoachStepProgress;
-    } | null;
-    if (!response.ok) throw new Error(data?.error ?? "Could not save this coach decision.");
+    };
+    const coachStepPayload = await response.json().catch(() => null) as
+      | ApiEnvelope<CoachStepProgressResponse>
+      | CoachStepProgressResponse
+      | null;
+    const data = unwrapApiPayload(coachStepPayload);
+    if (!response.ok) {
+      throw new Error(apiPayloadError(coachStepPayload) ?? "Could not save this coach decision.");
+    }
     if (!data?.coachStepProgress) throw new Error("The saved coach decision could not be confirmed.");
     const applyProgress = (item: LinkedInAnalysisResult) => item.analysisId === result.analysisId
       ? { ...item, coachStepProgress: data.coachStepProgress }
@@ -335,14 +399,18 @@ export function LinkedInFlow({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ analysisId: result.analysisId }),
     });
-    const data = await response.json().catch(() => null) as {
-      error?: string;
+    type ChecklistEmailResponse = {
       email?: string;
       sentAt?: string | null;
       alreadySent?: boolean;
       delivery?: LinkedInAnalysisResult["coachEmailDelivery"];
       deliveryLocked?: boolean;
-    } | null;
+    };
+    const checklistPayload = await response.json().catch(() => null) as
+      | ApiEnvelope<ChecklistEmailResponse>
+      | ChecklistEmailResponse
+      | null;
+    const data = unwrapApiPayload(checklistPayload);
     const delivery = data?.delivery;
     if (delivery) {
       const applyDelivery = (item: LinkedInAnalysisResult) => item.analysisId === result.analysisId
@@ -352,7 +420,7 @@ export function LinkedInFlow({
       setHistory((current) => current.map(applyDelivery));
     }
     if (!response.ok) {
-      const error = new Error(data?.error ?? "Could not send your LinkedIn checklist.") as Error & {
+      const error = new Error(apiPayloadError(checklistPayload) ?? "Could not send your LinkedIn checklist.") as Error & {
         deliveryLocked?: boolean;
       };
       error.deliveryLocked = Boolean(data?.deliveryLocked);
@@ -433,7 +501,7 @@ export function LinkedInFlow({
       )}
 
       <Card as="section" className="grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_20rem]" aria-labelledby="linkedin-import-heading">
-        <div className="p-5 sm:p-6">
+        <div className="min-w-0 p-5 sm:p-6">
           <div>
             <h2 id="linkedin-import-heading" className="text-lg font-semibold text-foreground">Choose the evidence for this review</h2>
             <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
@@ -464,7 +532,7 @@ export function LinkedInFlow({
                 onClick={() => setSourceMode("file")}
               >
                 <Archive className="h-4 w-4" aria-hidden="true" />
-                Export or PDF
+                Archive or PDF
               </Button>
               <Button
                 type="button"
@@ -492,11 +560,16 @@ export function LinkedInFlow({
                 TalentLaunch will turn your canonical Base Resume and verified GitHub evidence into a proposed LinkedIn profile, then ask you to verify it section by section. It does not claim this draft is your current LinkedIn content.
               </p>
               <p className="mt-2 text-xs leading-5 text-subtle">
-                For a measured audit of your current headline, About, experience, skills, and banner, choose Export or PDF or Manual paste.
+                For a measured audit of your current headline, About, experience, skills, and banner, choose Archive or PDF or Manual paste.
               </p>
             </div>
           ) : sourceMode === "file" ? (
             <div className="mt-5">
+              <LinkedInFileEvidenceGuide
+                profileUrl={profileUrl}
+                disabled={status === "loading"}
+                onUseManual={() => setSourceMode("manual")}
+              />
               <Label>LinkedIn profile evidence</Label>
               <div
                 data-testid="linkedin-upload-dropzone"
@@ -564,19 +637,162 @@ export function LinkedInFlow({
             </div>
           ) : (
             <div className="mt-5">
-              <Label htmlFor="linkedin-manual-profile">Your LinkedIn profile details</Label>
-              <Textarea
-                id="linkedin-manual-profile"
-                value={manualProfileText}
-                onChange={(event) => setManualProfileText(event.target.value)}
-                disabled={status === "loading"}
-                maxLength={20_000}
-                rows={14}
-                placeholder={"Full Name\nHeadline\nLocation\n\nAbout\n...\n\nExperience\n...\n\nSkills\n...\n\nProjects\n..."}
-                className="min-h-72 resize-y"
-              />
-              <p className="mt-1.5 text-xs leading-5 text-subtle">
-                Paste only your own profile information. Keep section headings so evidence can be separated accurately.
+              <div className="flex flex-col gap-3 border-b border-ui pb-4">
+                <div>
+                  <Label>Manual profile capture</Label>
+                  <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">
+                    Use the guided fields when LinkedIn does not show a PDF option, or paste the full text if you already copied it.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Manual profile capture method">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={manualCaptureMode === "guided" ? "primary" : "secondary"}
+                    aria-pressed={manualCaptureMode === "guided"}
+                    disabled={status === "loading"}
+                    onClick={() => setManualCaptureMode("guided")}
+                  >
+                    Guided sections
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={manualCaptureMode === "full_text" ? "primary" : "secondary"}
+                    aria-pressed={manualCaptureMode === "full_text"}
+                    disabled={status === "loading"}
+                    onClick={() => setManualCaptureMode("full_text")}
+                  >
+                    Paste all at once
+                  </Button>
+                </div>
+              </div>
+
+              {manualCaptureMode === "guided" ? (
+                <fieldset className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <legend className="sr-only">Copy your current LinkedIn sections</legend>
+                  <div className="sm:col-span-2">
+                    <Label htmlFor="linkedin-manual-profile-header">Profile header</Label>
+                    <Textarea
+                      id="linkedin-manual-profile-header"
+                      value={manualSections.profileHeader}
+                      onChange={(event) => setManualSections((current) => ({ ...current, profileHeader: event.target.value }))}
+                      disabled={status === "loading"}
+                      maxLength={1_500}
+                      rows={3}
+                      placeholder={"Full name\nCurrent headline\nLocation"}
+                      className="resize-y"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <Label htmlFor="linkedin-manual-about">About section</Label>
+                    <Textarea
+                      id="linkedin-manual-about"
+                      value={manualSections.about}
+                      onChange={(event) => setManualSections((current) => ({ ...current, about: event.target.value }))}
+                      disabled={status === "loading"}
+                      maxLength={4_000}
+                      rows={5}
+                      placeholder="Paste the current About section exactly as it appears."
+                      className="resize-y"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <Label htmlFor="linkedin-manual-experience">Experience section</Label>
+                    <Textarea
+                      id="linkedin-manual-experience"
+                      value={manualSections.experience}
+                      onChange={(event) => setManualSections((current) => ({ ...current, experience: event.target.value }))}
+                      disabled={status === "loading"}
+                      maxLength={8_000}
+                      rows={7}
+                      placeholder="Paste role, company, dates, location, and description for each position."
+                      className="resize-y"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="linkedin-manual-education">Education</Label>
+                    <Textarea
+                      id="linkedin-manual-education"
+                      value={manualSections.education}
+                      onChange={(event) => setManualSections((current) => ({ ...current, education: event.target.value }))}
+                      disabled={status === "loading"}
+                      maxLength={2_500}
+                      rows={5}
+                      placeholder="Paste schools, degrees, fields of study, and dates."
+                      className="resize-y"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="linkedin-manual-skills">Skills</Label>
+                    <Textarea
+                      id="linkedin-manual-skills"
+                      value={manualSections.skills}
+                      onChange={(event) => setManualSections((current) => ({ ...current, skills: event.target.value }))}
+                      disabled={status === "loading"}
+                      maxLength={2_500}
+                      rows={5}
+                      placeholder="Paste the skills currently listed on your profile."
+                      className="resize-y"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="linkedin-manual-projects">Projects <span className="text-subtle">(optional)</span></Label>
+                    <Textarea
+                      id="linkedin-manual-projects"
+                      value={manualSections.projects}
+                      onChange={(event) => setManualSections((current) => ({ ...current, projects: event.target.value }))}
+                      disabled={status === "loading"}
+                      maxLength={2_500}
+                      rows={4}
+                      placeholder="Paste project names, descriptions, and links."
+                      className="resize-y"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="linkedin-manual-certifications">Certifications <span className="text-subtle">(optional)</span></Label>
+                    <Textarea
+                      id="linkedin-manual-certifications"
+                      value={manualSections.certifications}
+                      onChange={(event) => setManualSections((current) => ({ ...current, certifications: event.target.value }))}
+                      disabled={status === "loading"}
+                      maxLength={1_500}
+                      rows={4}
+                      placeholder="Paste certification names and issuing organizations."
+                      className="resize-y"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <Label htmlFor="linkedin-manual-recommendations">Recommendations <span className="text-subtle">(optional)</span></Label>
+                    <Textarea
+                      id="linkedin-manual-recommendations"
+                      value={manualSections.recommendations}
+                      onChange={(event) => setManualSections((current) => ({ ...current, recommendations: event.target.value }))}
+                      disabled={status === "loading"}
+                      maxLength={1_500}
+                      rows={3}
+                      placeholder="Paste recommendations received from managers, peers, or clients."
+                      className="resize-y"
+                    />
+                  </div>
+                </fieldset>
+              ) : (
+                <div className="mt-4">
+                  <Label htmlFor="linkedin-manual-profile">Your LinkedIn profile details</Label>
+                  <Textarea
+                    id="linkedin-manual-profile"
+                    value={manualProfileText}
+                    onChange={(event) => setManualProfileText(event.target.value)}
+                    disabled={status === "loading"}
+                    maxLength={20_000}
+                    rows={14}
+                    placeholder={"Full Name\nHeadline\nLocation\n\nAbout\n...\n\nExperience\n...\n\nSkills\n...\n\nProjects\n..."}
+                    className="min-h-72 resize-y"
+                  />
+                </div>
+              )}
+              <p className="mt-2 text-xs leading-5 text-subtle">
+                Paste only your own current profile information. TalentLaunch keeps the section labels, records this as member-provided evidence, and never treats it as independently verified.
               </p>
             </div>
           )}
@@ -684,7 +900,11 @@ export function LinkedInFlow({
             </Button>
             {!hasProfileEvidence && (
               <p className="text-xs text-subtle">
-                {sourceMode === "file" ? "Choose a LinkedIn export or profile PDF to continue." : "Paste at least 50 characters to continue."}
+                {sourceMode === "file"
+                  ? "Choose a LinkedIn data-export ZIP or text-based profile PDF to continue."
+                  : manualCaptureMode === "guided"
+                    ? "Add at least 50 characters from your current profile to continue."
+                    : "Paste at least 50 characters to continue."}
               </p>
             )}
           </div>
@@ -761,6 +981,102 @@ function EvidenceContext({ label, value }: { label: string; value: string }) {
       <p className="text-xs font-medium text-subtle">{label}</p>
       <p className="mt-1 truncate text-sm font-medium text-foreground" title={value}>{value}</p>
     </div>
+  );
+}
+
+function LinkedInFileEvidenceGuide({
+  profileUrl,
+  disabled,
+  onUseManual,
+}: {
+  profileUrl: string;
+  disabled: boolean;
+  onUseManual: () => void;
+}) {
+  const profileHref = linkedInProfileHref(profileUrl);
+
+  return (
+    <section className="mb-5 border border-ui bg-surface-raised" aria-labelledby="linkedin-evidence-guide-heading">
+      <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 gap-3">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-success/25 bg-success/8 text-success-light" aria-hidden="true">
+            <Archive className="h-4 w-4" />
+          </span>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 id="linkedin-evidence-guide-heading" className="text-sm font-semibold text-foreground">LinkedIn profile-data export is the best source</h3>
+              <span className="border border-success/25 bg-success/8 px-2 py-0.5 text-[0.68rem] font-medium uppercase tracking-wide text-success-light">Recommended</span>
+            </div>
+            <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">
+              In “Get a copy of your data,” select only the career-profile categories you want reviewed—Profile, Positions, Education, Skills, Projects, Certifications, and Recommendations—then upload the ZIP without extracting it. Do not include Messages, Connections, or unrelated activity.
+            </p>
+          </div>
+        </div>
+        <a
+          href="https://www.linkedin.com/help/linkedin/answer/a1339364/downloading-your-account-data"
+          target="_blank"
+          rel="noreferrer"
+          className={buttonStyles({ variant: "secondary", size: "sm", className: "shrink-0" })}
+        >
+          Get export steps
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </a>
+      </div>
+
+      <details className="group border-t border-ui">
+        <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 text-sm font-medium text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/55 [&::-webkit-details-marker]:hidden">
+          <CircleHelp className="h-4 w-4 shrink-0 text-brand-light" aria-hidden="true" />
+          No LinkedIn “Save to PDF” option?
+          <ChevronDown className="ml-auto h-4 w-4 shrink-0 text-subtle transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
+        </summary>
+        <div className="border-t border-ui px-4 py-4">
+          <p className="text-xs leading-5 text-muted">
+            LinkedIn documents that this action is desktop-only, English-only, and not available to every member. You can still complete a grounded review:
+          </p>
+          <ol className="mt-3 grid gap-3 text-xs leading-5 text-muted sm:grid-cols-3">
+            <li className="border-l-2 border-brand/45 pl-3">
+              <strong className="block font-medium text-foreground">1. Use the archive</strong>
+              Best coverage. Request only the supported profile categories in LinkedIn’s official ZIP and return when it is ready.
+            </li>
+            <li className="border-l-2 border-ui-strong pl-3">
+              <strong className="block font-medium text-foreground">2. Print your own profile</strong>
+              On desktop, expand visible sections, press Ctrl+P, choose Save as PDF, and confirm the saved text can be selected.
+            </li>
+            <li className="border-l-2 border-ui-strong pl-3">
+              <strong className="block font-medium text-foreground">3. Copy the sections</strong>
+              Use the guided capture for headline, About, roles, education, skills, projects, and recommendations.
+            </li>
+          </ol>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {profileHref && (
+              <a
+                href={profileHref}
+                target="_blank"
+                rel="noreferrer"
+                className={buttonStyles({ variant: "secondary", size: "sm" })}
+              >
+                Open my profile to print
+              </a>
+            )}
+            <Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={onUseManual}>
+              <ClipboardPaste className="h-4 w-4" aria-hidden="true" />
+              Use guided copy
+            </Button>
+            <a
+              href="https://www.linkedin.com/help/linkedin/answer/a541960/save-a-profile-as-a-pdf?lang=en"
+              target="_blank"
+              rel="noreferrer"
+              className={buttonStyles({ variant: "ghost", size: "sm" })}
+            >
+              LinkedIn PDF help
+            </a>
+          </div>
+          <p className="mt-3 text-xs leading-5 text-subtle">
+            Screenshot-only PDFs do not contain reliable selectable text. Use the archive or guided copy instead.
+          </p>
+        </div>
+      </details>
+    </section>
   );
 }
 
