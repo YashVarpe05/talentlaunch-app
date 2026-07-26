@@ -122,9 +122,17 @@ export type ResumeUploadSession = {
   errorCode: string | null;
   errorSummary: string | null;
   expiresAt: string;
+  signedUploadExpiresAt: string;
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+export type ResumeUploadDeletionTarget = {
+  id: string;
+  objectPath: string;
+  expectedMime: string;
+  signedUploadExpiresAt: string;
 };
 
 export type ResumeTimelineItem = {
@@ -369,6 +377,7 @@ export async function createResumeUploadSessionRow(input: {
   expectedHash: string | null;
   objectPath: string;
   expiresAt: string;
+  signedUploadExpiresAt: string;
 }): Promise<ResumeUploadSession> {
   const supabase = requireClient();
   const { data, error } = await supabase
@@ -387,6 +396,7 @@ export async function createResumeUploadSessionRow(input: {
       expected_hash: input.expectedHash,
       object_path: input.objectPath,
       expires_at: input.expiresAt,
+      signed_upload_expires_at: input.signedUploadExpiresAt,
     })
     .select("*")
     .single();
@@ -414,6 +424,7 @@ function uploadSessionResource(row: Record<string, unknown>): ResumeUploadSessio
     errorCode: row.error_code ? String(row.error_code) : null,
     errorSummary: row.error_summary ? String(row.error_summary) : null,
     expiresAt: String(row.expires_at),
+    signedUploadExpiresAt: String(row.signed_upload_expires_at),
     completedAt: row.completed_at ? String(row.completed_at) : null,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -425,6 +436,30 @@ export async function getResumeUploadSession(userId: string, sessionId: string):
   const { data, error } = await supabase.from("resume_upload_sessions").select("*").eq("id", sessionId).eq("user_id", userId).maybeSingle();
   if (error) fail(error);
   return data ? uploadSessionResource(data as Record<string, unknown>) : null;
+}
+
+export async function listResumeUploadDeletionTargets(
+  userId: string,
+  input: { afterId?: string | null; limit?: number } = {},
+): Promise<ResumeUploadDeletionTarget[]> {
+  const requestedLimit = Number.isFinite(input.limit) ? Number(input.limit) : 100;
+  const limit = Math.max(1, Math.min(requestedLimit, 100));
+  const supabase = requireClient();
+  let query = supabase
+    .from("resume_upload_sessions")
+    .select("id, object_path, expected_mime, signed_upload_expires_at")
+    .eq("user_id", userId)
+    .order("id", { ascending: true })
+    .limit(limit);
+  if (input.afterId) query = query.gt("id", input.afterId);
+  const { data, error } = await query;
+  if (error) fail(error);
+  return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+    id: String(row.id),
+    objectPath: String(row.object_path),
+    expectedMime: String(row.expected_mime),
+    signedUploadExpiresAt: String(row.signed_upload_expires_at),
+  }));
 }
 
 export async function claimResumeUploadSession(userId: string, sessionId: string, idempotencyKey: string): Promise<boolean> {

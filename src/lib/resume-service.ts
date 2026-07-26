@@ -29,6 +29,7 @@ import {
   type ResumeVersionSummary,
 } from "./resume-repository";
 import {
+  RESUME_SIGNED_UPLOAD_PROTECTION_MS,
   createResumeSignedUploadTarget,
   downloadResumeFile,
   moveResumeFile,
@@ -270,7 +271,11 @@ export async function createResumeUploadSession(input: {
   const fileId = randomUUID();
   const versionId = randomUUID();
   const objectPath = `quarantine/${sessionId}/${fileId}.upload`;
-  const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  const createdAt = Date.now();
+  const expiresAt = new Date(createdAt + 15 * 60 * 1000).toISOString();
+  const signedUploadExpiresAt = new Date(
+    createdAt + RESUME_SIGNED_UPLOAD_PROTECTION_MS,
+  ).toISOString();
   const session = await createResumeUploadSessionRow({
     id: sessionId,
     userId: input.userId,
@@ -285,6 +290,7 @@ export async function createResumeUploadSession(input: {
     expectedHash: declaration.expectedHash,
     objectPath,
     expiresAt,
+    signedUploadExpiresAt,
   });
   const target = await createResumeSignedUploadTarget(objectPath);
   if (!target) {

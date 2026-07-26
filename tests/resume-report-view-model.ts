@@ -6,6 +6,13 @@ import {
   compareResumeIntelligence,
   getResumeKeywordAnalysis,
 } from "../src/lib/resume-report-view-model";
+import {
+  formatFindingCount,
+  getCategoryFindingCount,
+  getCheckFindingCount,
+  getReportFindingCount,
+} from "../src/lib/resume-report-presentation";
+import type { CategoryReport, CheckResult, ResumeReport } from "../src/lib/resume-checker";
 
 const RESUME = `Asha Rao
 91 9876543210 | asha@example.com | github.com/asharao
@@ -75,6 +82,71 @@ function main() {
   assert.equal(comparison.categories.length, first.categoryScores.length);
   assert.equal(comparison.overallDelta, Math.round((first.overallScore.value ?? 0) - (previous.overallScore.value ?? 0)));
   assert.ok(comparison.categories.some((category) => category.categoryId === "ats_interoperability"));
+
+  const findingCheck: CheckResult = {
+    id: "finding-count",
+    category: "content",
+    title: "Finding count",
+    status: "fail",
+    engine: "rule",
+    summary: "Two findings need attention.",
+    findingCount: 2,
+    evidence: [{ text: "One sampled finding" }],
+    items: [
+      { title: "Confirmed strength", status: "pass" },
+      { title: "First finding", status: "fail" },
+    ],
+    faqs: [],
+    weight: 1,
+  };
+  const passingCheck: CheckResult = { ...findingCheck, id: "passing-count", status: "pass" };
+  const sampledCheck: CheckResult = {
+    ...findingCheck,
+    id: "sampled-count",
+    summary: "12 bullets need measurable results.",
+    findingCount: 12,
+    evidence: [{ text: "First sampled bullet" }, { text: "Second sampled bullet" }],
+  };
+  const legacyEvidenceCheck: CheckResult = {
+    ...findingCheck,
+    id: "legacy-evidence-count",
+    findingCount: undefined,
+    evidence: [{ text: "Context one" }, { text: "Context two" }],
+    items: undefined,
+  };
+  const legacyItemsCheck: CheckResult = {
+    ...findingCheck,
+    id: "legacy-item-count",
+    findingCount: undefined,
+    evidence: [{ text: "Shared context" }],
+    items: [
+      { title: "First issue", status: "fail" },
+      { title: "Second issue", status: "warning" },
+      { title: "Confirmed strength", status: "pass" },
+      { title: "Neutral legacy context" },
+    ],
+  };
+  const findingCategory: CategoryReport = {
+    id: "content",
+    name: "Content",
+    score: 60,
+    issues: 1,
+    checks: [findingCheck, passingCheck],
+    confidence: "high",
+    rationale: "Presentation-count fixture.",
+  };
+  const findingReport = {
+    categories: [findingCategory],
+  } as ResumeReport;
+  assert.equal(getCheckFindingCount(findingCheck), 2, "the explicit full count must win over sampled evidence and items");
+  assert.equal(getCheckFindingCount(sampledCheck), 12, "sampled evidence must preserve the full finding cardinality");
+  assert.equal(getCheckFindingCount(legacyEvidenceCheck), 1, "legacy evidence is context, not an implicit issue count");
+  assert.equal(getCheckFindingCount(legacyItemsCheck), 2, "legacy item statuses should provide a safe finding-count fallback");
+  assert.equal(getCheckFindingCount(passingCheck), 0, "passing checks must not contribute issue findings");
+  assert.equal(getCategoryFindingCount(findingCategory), 2);
+  assert.equal(getReportFindingCount(findingReport), 2);
+  assert.equal(formatFindingCount(0), "No issues");
+  assert.equal(formatFindingCount(2), "2 issues");
 
   console.log("resume report view-model tests passed");
 }

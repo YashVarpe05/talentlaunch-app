@@ -68,6 +68,12 @@ export type CheckerReportRecord = {
   updated_at: string;
 };
 
+export type CheckerAnalysisHistoryContext = {
+  resumeDocument: CanonicalResumeDocument;
+  targetRole: string | null;
+  jobDescription: string | null;
+};
+
 function missingTable(error: { code?: string; message?: string } | null | undefined): boolean {
   const msg = error?.message ?? "";
   return error?.code === "42P01" || msg.includes("resume_checker_reports");
@@ -109,6 +115,32 @@ function readJobDescription(metadata: unknown): string | null {
   if (typeof raw !== "string") return null;
   const cleaned = raw.replace(/\s+/g, " ").trim();
   return cleaned || null;
+}
+
+export function readCheckerAnalysisHistoryContext(metadata: unknown): {
+  resumeDocument: CanonicalResumeDocument | null;
+  targetRole: string | null;
+  jobDescription: string | null;
+} {
+  return {
+    resumeDocument: readResumeDocument(metadata),
+    targetRole: readTargetRole(metadata),
+    jobDescription: readJobDescription(metadata),
+  };
+}
+
+export function mergeCheckerAnalysisHistoryMetadata(
+  metadata: unknown,
+  context: CheckerAnalysisHistoryContext,
+): Record<string, unknown> {
+  return {
+    ...(metadata && typeof metadata === "object" && !Array.isArray(metadata)
+      ? metadata as Record<string, unknown>
+      : {}),
+    resumeDocument: context.resumeDocument,
+    targetRole: context.targetRole,
+    jobDescription: context.jobDescription,
+  };
 }
 
 function readMetadataObject(metadata: unknown, key: string): Record<string, unknown> | null {
@@ -257,9 +289,23 @@ export async function updateCheckerReportAnalysis(
   resumeText: string,
   builderMarkdown: string,
   report: ResumeReport,
+  context: CheckerAnalysisHistoryContext,
 ): Promise<boolean> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return false;
+
+  const { data: existing, error: readError } = await supabase
+    .from("resume_checker_reports")
+    .select("metadata")
+    .eq("id", reportId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (readError) {
+    if (!missingTable(readError)) console.error("[resume-checker-history] analysis read failed:", readError.message);
+    return false;
+  }
+  if (!existing) return false;
 
   const { data, error } = await supabase
     .from("resume_checker_reports")
@@ -268,6 +314,7 @@ export async function updateCheckerReportAnalysis(
       builder_markdown: builderMarkdown,
       report,
       overall_score: report.overallScore,
+      metadata: mergeCheckerAnalysisHistoryMetadata(existing.metadata, context),
       updated_at: new Date().toISOString(),
     })
     .eq("id", reportId)
@@ -318,7 +365,9 @@ export async function listCheckerReports(userId: string, limit = 20, offset = 0)
 
   const rows = (data ?? []) as CheckerReportRecord[];
   const signedUrls = await signResumeUrls(rows.map((row) => row.report_pdf_path).filter((path): path is string => Boolean(path)));
-  return rows.map((row) => ({
+  return rows.map((row) => {
+    const analysisContext = readCheckerAnalysisHistoryContext(row.metadata);
+    return {
       id: row.id,
       originalName: row.original_name,
       overallScore: row.overall_score,
@@ -330,12 +379,13 @@ export async function listCheckerReports(userId: string, limit = 20, offset = 0)
       resumeText: row.resume_text ?? "",
       builderMarkdown: row.builder_markdown ?? "",
       builderSettings: readBuilderSettings(row.metadata),
-      resumeDocument: readResumeDocument(row.metadata),
-      targetRole: readTargetRole(row.metadata),
-      jobDescription: readJobDescription(row.metadata),
+      resumeDocument: analysisContext.resumeDocument,
+      targetRole: analysisContext.targetRole,
+      jobDescription: analysisContext.jobDescription,
       baseResume: readBaseResume(row.metadata),
       githubScan: readGithubScan(row.metadata),
-    }));
+    };
+  });
 }
 
 export async function attachCheckerReportPdf(

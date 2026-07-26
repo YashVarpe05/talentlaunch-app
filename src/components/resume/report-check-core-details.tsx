@@ -25,8 +25,8 @@ export function ParseRateDetails({ check, report }: { check: CheckResult; report
         >
           <div className="h-full rounded-full bg-success" style={{ width: `${percent}%` }} />
           <span
-            className="absolute -top-8 -translate-x-1/2 rounded-md bg-brand px-2 py-1 text-[11px] font-bold text-white"
-            style={{ left: `${percent}%` }}
+            className="absolute -top-8 -translate-x-1/2 rounded-md bg-brand-light px-2 py-1 text-[11px] font-bold text-background"
+            style={{ left: `clamp(1.5rem, ${percent}%, calc(100% - 1.5rem))` }}
           >
             {percent}%
           </span>
@@ -53,7 +53,7 @@ export function SpellingDetails({ check }: { check: CheckResult }) {
               <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger-light" aria-hidden="true" />
               <p className="min-w-0 text-sm leading-5 text-muted">
                 {item.text}
-                {item.note && <span className="mt-1 block text-xs text-subtle">{item.note}</span>}
+                {item.note && <span className="mt-1 block text-xs text-muted">{item.note}</span>}
               </p>
             </div>
           );
@@ -65,7 +65,7 @@ export function SpellingDetails({ check }: { check: CheckResult }) {
             <span className="rounded-md border border-danger/25 bg-danger/10 px-2 py-1 text-sm font-medium text-danger-light line-through">
               {item.text}
             </span>
-            <span className="text-xs text-subtle">did you mean</span>
+            <span className="text-xs text-muted">did you mean</span>
             <span className="rounded-md border border-success/25 bg-success/10 px-2 py-1 text-sm font-medium text-success-light">
               {suggestion}
             </span>
@@ -89,7 +89,7 @@ export function ChecklistDetails({ check }: { check: CheckResult }) {
             <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconTone}`} aria-hidden="true" />
             <div className="min-w-0">
               <p className="text-sm font-medium text-foreground">{item.title || item.evidence}</p>
-              {item.title && item.evidence && <p className="mt-0.5 text-xs leading-5 text-subtle">{item.evidence}</p>}
+              {item.title && item.evidence && <p className="mt-0.5 text-xs leading-5 text-muted">{item.evidence}</p>}
             </div>
           </li>
         );

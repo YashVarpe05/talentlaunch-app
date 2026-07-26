@@ -9,6 +9,12 @@ import {
 } from "../src/lib/resume-builder-document";
 import { buildResumeTemplateModel } from "../src/lib/resume-template-model";
 import { buildCanonicalResumeDocument } from "../src/lib/resume-foundation";
+import {
+  duplicateExperienceEntry,
+  insertResumeEntryCopy,
+  moveResumeEntry,
+  restoreRemovedResumeEntry,
+} from "../src/lib/resume-structured-editor";
 
 const source = `Yash Varpe
 yash@example.com | +91 9876543210 | linkedin.com/in/yash | github.com/yash
@@ -32,6 +38,37 @@ B.Tech Computer Science | Example University | 2021 - 2025`;
 
 const original = buildCanonicalResumeDocument(source, { source: "builder" }).document;
 assert.ok(original.experience?.[0]?.bullets[0], "fixture must contain one experience bullet");
+
+const sourceEntry = structuredClone(original.experience![0]);
+sourceEntry.sourceRefs = ["source:experience"];
+sourceEntry.bullets[0].sourceRefs = ["source:bullet"];
+sourceEntry.bullets[0].evidenceRefs = ["evidence:bullet"];
+sourceEntry.links = [{
+  id: crypto.randomUUID(),
+  type: "website",
+  url: "https://example.com/work",
+  label: "Work sample",
+  verificationStatus: "extracted",
+  sourceRefs: ["source:link"],
+}];
+const copiedEntry = duplicateExperienceEntry(sourceEntry);
+assert.notEqual(copiedEntry.id, sourceEntry.id, "duplicated entries need a new canonical identity");
+assert.notEqual(copiedEntry.bullets[0].id, sourceEntry.bullets[0].id, "duplicated bullets need new identities");
+assert.notEqual(copiedEntry.links[0].id, sourceEntry.links[0].id, "duplicated links need new identities");
+assert.deepEqual(copiedEntry.sourceRefs, [], "a user-created copy must not retain extracted entry provenance");
+assert.deepEqual(copiedEntry.bullets[0].evidenceRefs, [], "a user-created copy must not duplicate evidence credit");
+assert.deepEqual(copiedEntry.links[0].sourceRefs, [], "a user-created copy must not retain extracted link provenance");
+assert.equal(sourceEntry.sourceRefs.length, 1, "duplicating must not mutate the original entry");
+
+const insertedEntries = insertResumeEntryCopy([sourceEntry], 0, copiedEntry);
+assert.deepEqual(insertedEntries.map((entry) => entry.id), [sourceEntry.id, copiedEntry.id], "copies should appear beside their source");
+const movedEntries = moveResumeEntry(insertedEntries, 1, -1);
+assert.deepEqual(movedEntries.map((entry) => entry.id), [copiedEntry.id, sourceEntry.id], "entry reordering must preserve canonical object identities");
+assert.deepEqual(moveResumeEntry(movedEntries, 0, -1), movedEntries, "out-of-bounds moves must be a content-preserving no-op");
+const editedRemaining = [{ ...copiedEntry, role: "Edited after removal" }];
+const restoredEntries = restoreRemovedResumeEntry(editedRemaining, sourceEntry, 0);
+assert.equal(restoredEntries[0].id, sourceEntry.id, "targeted undo should restore the removed entry at its prior position");
+assert.equal(restoredEntries[1].role, "Edited after removal", "targeted undo must preserve edits made after removal");
 
 const previous = structuredClone(original);
 previous.experience![0].sourceRefs = ["source:experience"];

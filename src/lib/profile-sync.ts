@@ -1,6 +1,7 @@
 import type { Application } from "./applications";
 import type { GithubPublicScan } from "./github-public-scan";
 import type { LinkedInIntelligence } from "./linkedin-intelligence";
+import { observedLinkedInIntelligence } from "./linkedin-source-policy";
 import type { CanonicalDateRange, CanonicalResumeDocument } from "./resume-foundation";
 import type { PortfolioIntelligence } from "./portfolio-intelligence";
 import { buildCareerEvidenceGraph, type CareerEvidenceGraph } from "./career-evidence";
@@ -117,7 +118,11 @@ export type ProfileSyncInput = {
   portfolio?: PortfolioIntelligence | null;
 };
 
-export function buildUnifiedCareerProfile(input: ProfileSyncInput): UnifiedCareerProfile {
+export function buildUnifiedCareerProfile(rawInput: ProfileSyncInput): UnifiedCareerProfile {
+  const input: ProfileSyncInput = {
+    ...rawInput,
+    linkedin: observedLinkedInIntelligence(rawInput.linkedin),
+  };
   const generatedAt = input.generatedAt ?? new Date().toISOString();
   const resumeSkills = (input.document.skills ?? []).map((skill) => skill.displayName);
   const githubSkills = input.github?.topLanguages.flatMap((language) => [language.name, language.lang]) ?? [];
@@ -338,7 +343,11 @@ function buildSuggestions(input: {
   for (const conflict of input.conflicts.slice(0, 12)) {
     suggestions.push(suggestion(`resolve-${conflict.id}`, "unified_profile", "review", `Review conflicting ${conflict.field.replaceAll("_", " ")}`, "Conflicting public claims can reduce recruiter trust and make automated matching less reliable.", conflict.evidence, conflict.confidence, "A single user-confirmed value across future profile updates."));
   }
-  for (const skill of input.skills.filter((item) => item.status === "partially_verified" && !item.sources.includes("resume")).slice(0, 8)) {
+  for (const skill of input.skills.filter((item) =>
+    item.status === "partially_verified"
+    && !item.sources.includes("resume")
+    && item.sources.some((source) => source === "github" || source === "project_library" || source === "portfolio")
+  ).slice(0, 8)) {
     suggestions.push(suggestion(`skill-${normalize(skill.name)}`, "resume", "add", `Consider adding ${skill.name} to the Resume`, "Connected evidence contains this skill, but the current Base Resume does not.", skill.evidence, skill.confidence, "Stronger evidence coverage for relevant roles when the skill is genuinely part of your work."));
   }
   for (const claim of input.evidenceGraph.claims.filter((item) => item.kind === "skill" && item.status === "needs_evidence").slice(0, 8)) {
@@ -412,7 +421,7 @@ function normalize(value: string): string {
 function includesLoose(container: string, value: string): boolean {
   const left = normalize(container);
   const right = normalize(value);
-  return Boolean(right) && (left.includes(right) || right.includes(left));
+  return Boolean(left && right) && (left.includes(right) || right.includes(left));
 }
 
 function sourceLabel(source: ProfileSource): string {

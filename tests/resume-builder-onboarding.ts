@@ -61,13 +61,14 @@ assert.equal(merged.github, "github.com/detected", "missing fields should be fil
 assert.equal(detectedResumeFieldCount(detected.detectedAnswers), 5);
 
 const workspace = fs.readFileSync(path.join(process.cwd(), "src/components/resume/builder-workspace.tsx"), "utf8");
+const templateGallery = fs.readFileSync(path.join(process.cwd(), "src/components/resume/resume-template-gallery.tsx"), "utf8");
 assert.match(workspace, /TALENT LAUNCH PREVIEW/);
 assert.match(workspace, /if \(!canExport\) event\.preventDefault\(\)/);
 assert.match(workspace, /disabled=\{busy \|\| !canExport\}/);
 assert.match(workspace, /Builder workspace views/);
 assert.match(workspace, /Unsaved changes/);
 assert.match(workspace, /warnBeforeUnsavedExit/);
-assert.match(workspace, /aspect-\[210\/297\]/);
+assert.match(templateGallery, /resume-template-thumbnail/);
 assert.match(workspace, /ResumeTemplatePreview/);
 assert.match(workspace, /data-save-state=\{state\}/);
 assert.match(workspace, /PageFitStatus/);

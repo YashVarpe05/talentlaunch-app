@@ -6,7 +6,7 @@ import { safeEqual } from "@/lib/signatures";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-async function POSTHandler(request: Request) {
+async function scheduledHandler(request: Request) {
   const secret = process.env.CRON_SECRET?.trim();
   if (!secret) return NextResponse.json({ error: "CRON_SECRET is not configured." }, { status: 503 });
   if (!safeEqual(request.headers.get("authorization") ?? "", `Bearer ${secret}`)) {
@@ -15,4 +15,5 @@ async function POSTHandler(request: Request) {
   return NextResponse.json(await processDomainEvents());
 }
 
-export const POST = withApiContract(POSTHandler, { csrfProtection: false });
+export const GET = withApiContract(scheduledHandler, { csrfProtection: false });
+export const POST = withApiContract(scheduledHandler, { csrfProtection: false });

@@ -1,7 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
+  ArrowRight,
   Check,
   GitCompare,
   RefreshCw,
@@ -31,7 +34,7 @@ import {
 } from "@/lib/resume-improvement";
 import type { ResumeBuilderEvidenceContext, ResumeImprovementPlanItem } from "@/lib/resume-improvement-plan";
 import type { CanonicalResumeDocument } from "@/lib/resume-foundation";
-import { Button } from "@/components/ui/button";
+import { Button, buttonStyles } from "@/components/ui/button";
 import { Alert, EmptyState, ProcessingState } from "@/components/ui/feedback";
 import { Input, Select, Textarea } from "@/components/ui/form";
 import {
@@ -125,6 +128,9 @@ export function ResumeImprovementStudio({
   onCreateVersion,
   onDiscard,
   onReviewDecision,
+  presentation = "page",
+  onClose,
+  standaloneBuilderHref = null,
 }: {
   recommendations: IntelligenceRecommendation[];
   selectedRecommendation: IntelligenceRecommendation | null;
@@ -145,6 +151,9 @@ export function ResumeImprovementStudio({
   onCreateVersion: () => void;
   onDiscard: () => void;
   onReviewDecision?: (decision: ResumeImprovementReviewDecision) => Promise<boolean>;
+  presentation?: "page" | "inspector";
+  onClose?: () => void;
+  standaloneBuilderHref?: string | null;
 }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const recommendation = selectedRecommendation ?? recommendations[0] ?? null;
@@ -185,6 +194,7 @@ export function ResumeImprovementStudio({
   const generationBlocked = planItem?.status === "conflict" || planItem?.status === "needs_external_evidence" || (planItem?.status === "needs_user_fact" && factEntries.length === 0);
   const recommendationIndex = recommendations.findIndex((item) => item.recommendationId === recommendation?.recommendationId);
   const nextRecommendation = recommendationIndex >= 0 ? recommendations[recommendationIndex + 1] ?? null : null;
+  const inspector = presentation === "inspector";
 
   useEffect(() => {
     const section = sectionRef.current;
@@ -380,20 +390,53 @@ export function ResumeImprovementStudio({
   if (!recommendation) return null;
 
   return (
-    <section ref={sectionRef} id="resume-improvement-studio" data-testid="resume-improvement-studio" className="ui-card overflow-hidden rounded-lg border border-info/20 bg-surface">
-      <header className="flex flex-col gap-3 border-b border-ui bg-surface-elevated/55 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-        <div className="min-w-0">
+    <section
+      ref={sectionRef}
+      id="resume-improvement-studio"
+      data-testid="resume-improvement-studio"
+      data-presentation={presentation}
+      className={inspector ? "min-w-0 bg-surface" : "ui-card overflow-hidden rounded-lg border border-info/20 bg-surface"}
+    >
+      <header className={inspector
+        ? "sticky top-0 z-[3] flex items-start justify-between gap-3 border-b border-ui bg-surface-elevated px-4 py-3"
+        : "flex flex-col gap-3 border-b border-ui bg-surface-elevated/55 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"}
+      >
+        <div className="flex min-w-0 items-start gap-2">
+          {inspector && onClose && (
+            <button type="button" onClick={onClose} className="icon-command h-8 w-8 shrink-0" aria-label="Back to improvement queue" title="Back to improvement queue">
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+          <div className="min-w-0">
           <p className="flex items-center gap-2 text-sm font-semibold text-foreground"><Sparkles className="h-4 w-4 text-info" aria-hidden="true" />AI Improvement Studio</p>
-          <p className="mt-1 text-xs leading-5 text-muted">One evidence-backed change at a time. You approve every edit.</p>
+            <p className="mt-1 text-xs leading-5 text-muted">{inspector ? "Review the proposed wording beside your Resume." : "One evidence-backed change at a time. You approve every edit."}</p>
+          </div>
         </div>
-        <div className="flex w-fit items-center gap-2 rounded-md border border-ui bg-control px-2.5 py-1.5 text-xs text-muted" role="status" aria-live="polite" data-testid="improvement-automation-status">
-          {status === "loading" ? <RefreshCw className="h-3.5 w-3.5 animate-spin text-info motion-reduce:animate-none" aria-hidden="true" /> : status === "accepted" || saving ? <Save className="h-3.5 w-3.5 text-success-light" aria-hidden="true" /> : <ShieldCheck className="h-3.5 w-3.5 text-brand-light" aria-hidden="true" />}
-          {status === "loading" ? "Preparing suggestion" : saving ? "Saving approved draft" : status === "accepted" ? "Applied to draft" : status === "ready" ? "Ready for review" : "Approval required"}
+        <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
+          {standaloneBuilderHref && (
+            <Link
+              href={standaloneBuilderHref}
+              prefetch={false}
+              className={buttonStyles({ variant: "secondary", size: "sm" })}
+              data-testid="checker-open-builder-recommendation"
+            >
+              Continue in Builder
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          )}
+          <div className={`flex w-fit items-center gap-2 rounded-md border border-ui bg-control px-2.5 py-1.5 text-xs text-muted ${inspector ? "max-w-36" : ""}`} role="status" aria-live="polite" data-testid="improvement-automation-status">
+            {status === "loading" ? <RefreshCw className="h-3.5 w-3.5 animate-spin text-info motion-reduce:animate-none" aria-hidden="true" /> : status === "accepted" || saving ? <Save className="h-3.5 w-3.5 text-success-light" aria-hidden="true" /> : <ShieldCheck className="h-3.5 w-3.5 text-brand-light" aria-hidden="true" />}
+            <span>{status === "loading" ? "Preparing" : saving ? "Saving" : status === "accepted" ? "Applied" : status === "ready" ? "Ready" : "Approval required"}</span>
+          </div>
         </div>
       </header>
 
-      <div className="grid min-w-0 xl:grid-cols-[minmax(260px,0.68fr)_minmax(0,1.32fr)]">
-        <aside className="order-2 min-w-0 space-y-4 border-t border-ui p-4 sm:p-5 xl:order-1 xl:border-t-0 xl:border-r" aria-label="Improvement context">
+      <div className={inspector ? "grid min-w-0" : "grid min-w-0 xl:grid-cols-[minmax(260px,0.68fr)_minmax(0,1.32fr)]"}>
+        <aside className={inspector
+          ? "order-2 min-w-0 space-y-4 border-t border-ui p-4"
+          : "order-2 min-w-0 space-y-4 border-t border-ui p-4 sm:p-5 xl:order-1 xl:border-t-0 xl:border-r"}
+          aria-label="Improvement context"
+        >
           <div>
             <p className="font-mono text-[10px] font-medium uppercase text-brand-light">1. Improvement</p>
             {recommendations.length > 1 && <label className="mt-3 block"><span className="mb-1.5 block text-xs font-medium text-muted">Choose recommendation</span><Select value={recommendation.recommendationId} onChange={(event) => { const selected = recommendations.find((item) => item.recommendationId === event.target.value); if (selected) onSelectRecommendation(selected); }} className="text-xs">{recommendations.map((item) => <option key={item.recommendationId} value={item.recommendationId}>{item.title}</option>)}</Select></label>}
@@ -437,7 +480,7 @@ export function ResumeImprovementStudio({
           </Button>
         </aside>
 
-        <div className="order-1 min-w-0 space-y-4 p-4 sm:p-5 xl:order-2">
+        <div className={inspector ? "order-1 min-w-0 space-y-4 p-4" : "order-1 min-w-0 space-y-4 p-4 sm:p-5 xl:order-2"}>
           <div>
             <p className="font-mono text-[10px] font-medium uppercase text-brand-light">2. Review and apply</p>
             <p className="mt-1 text-xs leading-5 text-muted">Edit the proposal if needed, then approve it for the working draft.</p>
@@ -450,12 +493,15 @@ export function ResumeImprovementStudio({
             <div className="space-y-4" data-testid="improvement-diff-viewer">
               {activeSuggestion.alternatives.length > 0 && <div className="flex max-w-full gap-2 overflow-x-auto pb-1" aria-label="Alternative writing styles">{activeSuggestion.alternatives.map((alternative) => <button type="button" key={`${alternative.style}-${alternative.content}`} onClick={() => setSelectedContent(alternative.content)} aria-pressed={selectedContent === alternative.content} className={`shrink-0 rounded-md border px-3 py-2 text-xs capitalize transition-colors ${selectedContent === alternative.content ? "border-brand bg-brand/15 text-brand-light" : "border-ui text-muted hover:border-ui-strong hover:text-foreground"}`}>{styleLabel(alternative.style)}</button>)}</div>}
 
-              <div className="grid min-w-0 overflow-hidden rounded-lg border border-ui lg:grid-cols-2">
-                <section className="min-w-0 border-b border-ui bg-danger/3 p-4 lg:border-b-0 lg:border-r"><p className="text-xs font-medium text-muted">Before</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted">{activeSuggestion.currentContent || "No section content detected."}</p></section>
+              <div className={inspector ? "grid min-w-0 overflow-hidden rounded-lg border border-ui" : "grid min-w-0 overflow-hidden rounded-lg border border-ui lg:grid-cols-2"}>
+                <section className={inspector ? "min-w-0 border-b border-ui bg-danger/3 p-4" : "min-w-0 border-b border-ui bg-danger/3 p-4 lg:border-b-0 lg:border-r"}><p className="text-xs font-medium text-muted">Before</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted">{activeSuggestion.currentContent || "No section content detected."}</p></section>
                 <section className="min-w-0 bg-success/3 p-4"><label htmlFor="resume-suggestion-edit" className="text-xs font-medium text-success-light">Suggested change</label><Textarea id="resume-suggestion-edit" aria-describedby="resume-suggestion-edit-help" value={selectedContent} onChange={(event) => editSuggestion(event.target.value)} disabled={status === "accepted" || Boolean(pendingDecision)} maxLength={4_000} rows={7} className="mt-2 min-h-40 resize-y bg-control text-sm leading-6" /><div id="resume-suggestion-edit-help" className="mt-1.5 flex items-start justify-between gap-3 text-xs leading-5 text-subtle"><span>{pendingDecision ? "The text is already in the draft. Retry only records your decision." : "You can edit this text before applying it."}</span><span className="shrink-0 tabular-nums">{selectedContent.length}/4000</span></div></section>
               </div>
 
-              <div className="grid overflow-hidden rounded-lg border border-ui bg-surface-elevated/30 sm:grid-cols-3 sm:divide-x sm:divide-ui">
+              <div className={inspector
+                ? "grid overflow-hidden rounded-lg border border-ui bg-surface-elevated/30"
+                : "grid overflow-hidden rounded-lg border border-ui bg-surface-elevated/30 sm:grid-cols-3 sm:divide-x sm:divide-ui"}
+              >
                 <Metric label="Expected improvement" value={activeSuggestion.expectedImprovement} />
                 <Metric label="Score impact" value={`+${activeSuggestion.estimatedScoreIncrease.min}-${activeSuggestion.estimatedScoreIncrease.max} pts`} />
                 <Metric label="Confidence" value={`${Math.round(activeSuggestion.confidence.before * 100)}% -> ${Math.round(activeSuggestion.confidence.afterEstimate * 100)}%`} />
@@ -482,7 +528,7 @@ export function ResumeImprovementStudio({
                 <Button variant="primary" size="sm" data-testid="improvement-accept" onClick={() => void acceptSuggestion()} pending={status === "deciding"} pendingLabel="Saving decision" disabled={activeSuggestion.needsClarification || status === "accepted" || status === "rejected" || !activeSuggestion.suggestedContent}><Check className="h-3.5 w-3.5" aria-hidden="true" />{status === "accepted" ? "Applied to Draft" : pendingDecision ? "Retry confirmation" : selectedContent.trim() !== suggestion?.suggestedContent.trim() ? "Apply my edit" : "Apply improvement"}</Button>
               </div>
 
-              {status === "accepted" && <div data-testid="improvement-applied" className="flex flex-col gap-3 border-l-2 border-success bg-success/5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between" role="status"><div><p className="flex items-center gap-2 text-sm font-medium text-success-light"><Check className="h-4 w-4" aria-hidden="true" />Applied to Draft</p><p className="mt-1 text-xs leading-5 text-muted">{saving ? "Saving the approved draft now." : saveMode === "external" ? "The approved change and review decision were saved to this draft." : saveMode === "automatic" ? "The approved change was applied and a draft save was requested automatically." : "The approved change is in this session draft. Persistent draft storage is currently unavailable."}</p></div><div className="flex flex-wrap gap-2">{nextRecommendation && <Button variant="primary" size="sm" onClick={() => onSelectRecommendation(nextRecommendation)}>Review next</Button>}<Button variant="secondary" size="sm" onClick={onCreateVersion} disabled={versioning || !hasDraftChanges} data-testid="improvement-create-version"><GitCompare className="h-3.5 w-3.5" aria-hidden="true" />{versioning ? "Creating" : "Create version"}</Button><Button variant="ghost" size="sm" onClick={onDiscard} disabled={!hasDraftChanges}><Undo2 className="h-3.5 w-3.5" aria-hidden="true" />Reset draft</Button></div></div>}
+              {status === "accepted" && <div data-testid="improvement-applied" className={inspector ? "flex flex-col gap-3 border-l-2 border-success bg-success/5 px-4 py-3" : "flex flex-col gap-3 border-l-2 border-success bg-success/5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"} role="status"><div><p className="flex items-center gap-2 text-sm font-medium text-success-light"><Check className="h-4 w-4" aria-hidden="true" />Applied to Draft</p><p className="mt-1 text-xs leading-5 text-muted">{saving ? "Saving the approved draft now." : saveMode === "external" ? "The approved change and review decision were saved to this draft." : saveMode === "automatic" ? "The approved change was applied and a draft save was requested automatically." : "The approved change is in this session draft. Persistent draft storage is currently unavailable."}</p></div><div className="flex flex-wrap gap-2">{nextRecommendation && <Button variant="primary" size="sm" onClick={() => onSelectRecommendation(nextRecommendation)}>Review next</Button>}<Button variant="secondary" size="sm" onClick={onCreateVersion} disabled={versioning || !hasDraftChanges} data-testid="improvement-create-version"><GitCompare className="h-3.5 w-3.5" aria-hidden="true" />{versioning ? "Creating" : "Publish version"}</Button><Button variant="ghost" size="sm" onClick={onDiscard} disabled={!hasDraftChanges}><Undo2 className="h-3.5 w-3.5" aria-hidden="true" />Reset draft</Button></div></div>}
               {status === "rejected" && <p className="text-right text-xs text-muted">{decisionOutcome === "ignored" ? "Skipped for now. The Resume Draft was not changed." : "Suggestion rejected. The Resume Draft was not changed."}</p>}
             </div>
           )}

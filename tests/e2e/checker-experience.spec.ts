@@ -3,8 +3,8 @@ import { makeResumeDocx, MOCK_USER_ID, seedMockPlans, signInAsMockUser } from ".
 
 test.setTimeout(180_000);
 
-const RESUME_TEXT = `Yash Varpe
-yashvarpe2005@gmail.com | +91 87660 80040 | github.com/YashVarpe05
+const RESUME_TEXT = `Avery Morgan
+avery.morgan@example.com | +1 202-555-0147 | github.com/avery-morgan-example
 
 Professional Summary
 Frontend engineer building reliable career products with React and TypeScript.
@@ -23,7 +23,7 @@ Resume Intelligence Workbench
 Education
 B.Tech in Computer Science | 2026`;
 
-test("Resume Check moves from upload to truthful analysis and a guided report reveal", async ({ page, context }) => {
+test("Resume Check moves from upload to truthful analysis and the direct report workspace", async ({ page, context }) => {
   seedMockPlans({ [MOCK_USER_ID]: "resume_ats" });
   await signInAsMockUser(context);
 
@@ -58,18 +58,26 @@ test("Resume Check moves from upload to truthful analysis and a guided report re
   await expect(analysis.getByText("Next", { exact: true })).toBeVisible();
 
   await expect(page.getByTestId("checker-workbench")).toBeVisible({ timeout: 60_000 });
-  const reveal = page.getByTestId("checker-report-reveal");
-  await expect(reveal).toBeVisible();
-  await expect(reveal.getByText("Analysis complete")).toBeVisible();
-  await expect(reveal.getByText("Highest-value improvements")).toBeVisible();
-  await expect(reveal.getByText("Evidence coverage")).toBeVisible();
-  await expect(page.getByTestId("checker-review-first-fix")).toBeEnabled();
+  const reportBreakdown = page.getByRole("region", { name: "Resume report breakdown" });
+  const report = reportBreakdown.getByTestId("enhancv-report");
+  const scoreSidebar = report.getByTestId("report-score-sidebar");
+  await expect(report).toBeVisible();
+  await expect(scoreSidebar.getByText("Your Score")).toBeVisible();
+  await expect(scoreSidebar).toHaveAttribute("data-finding-count", /\d+/);
+  expect(Number(await scoreSidebar.getAttribute("data-finding-count"))).toBeGreaterThan(0);
+  await expect(report.getByText(/evidence coverage/i).first()).toBeVisible();
 
-  await reveal.getByRole("button", { name: "Open editable Resume" }).click();
-  await expect(page.getByTestId("resume-builder-workspace")).toBeInViewport();
+  const reviewAction = report.getByRole("button", { name: "Review this in the resume editor" }).first();
+  await expect(reviewAction).toBeEnabled();
+  await reviewAction.click();
+  await expect(page.locator('article[id^="resume-check-"]:focus')).toBeVisible();
+
+  const editor = page.getByTestId("resume-builder-workspace");
+  await editor.scrollIntoViewIfNeeded();
+  await expect(editor).toBeInViewport();
 
   await page.setViewportSize({ width: 390, height: 844 });
   const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
   expect(horizontalOverflow).toBe(false);
-  await expect(reveal).toBeVisible();
+  await expect(report).toBeVisible();
 });

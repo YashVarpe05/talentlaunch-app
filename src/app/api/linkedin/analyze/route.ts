@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { after } from "next/server";
 import { AiBusyError, analyzeLinkedIn } from "@/lib/ai";
 import { requireFeature } from "@/lib/users";
-import { enforceDailyLimit } from "@/lib/usage";
+import { checkDailyLimit, enforceDailyLimit } from "@/lib/usage";
 import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
 import { withAiRequestContext } from "@/lib/llm";
 import { linkedInArchiveToProfileText } from "@/lib/linkedin-export";
@@ -12,65 +12,307 @@ import { extractLinkedInPdfText } from "@/lib/linkedin-pdf";
 import { normalizeLinkedInUrl } from "@/lib/resume-links";
 import { getCurrentBaseResume } from "@/lib/base-resume";
 import { buildCanonicalResumeDocument, normalizeCanonicalResumeDocument } from "@/lib/resume-foundation";
-import { buildLinkedInIntelligence, buildLinkedInScoreBreakdown, toLinkedInIntelligenceProjection, type LinkedInImportSource } from "@/lib/linkedin-intelligence";
-import { clearLinkedInAnalysis, LINKEDIN_RECOMMENDATION_STATUSES, listLinkedInAnalysisHistory, persistLinkedInAnalysis, updateLinkedInRecommendationProgress, type LinkedInRecommendationStatus, type StoredLinkedInAnalysis } from "@/lib/linkedin-repository";
+import { buildLinkedInIntelligence, buildLinkedInScoreBreakdown, toLinkedInIntelligenceProjection, withLinkedInCoachSuggestions, type LinkedInImportSource } from "@/lib/linkedin-intelligence";
+import { buildLinkedInCoachDraftFromBaseResume } from "@/lib/linkedin-coach-draft";
+import {
+  clearLinkedInAnalysis,
+  LINKEDIN_RECOMMENDATION_STATUSES,
+  listLinkedInAnalysisHistory,
+  persistLinkedInAnalysis,
+  updateLinkedInCoachStepProgress,
+  updateLinkedInRecommendationProgress,
+  type LinkedInCoachStepDecision,
+  type LinkedInRecommendationStatus,
+  type StoredLinkedInAnalysis,
+} from "@/lib/linkedin-repository";
+import { isLinkedInCoachStepDecision } from "@/lib/linkedin-coach-progress";
 import { getAuthUserId } from "@/lib/server-auth";
 import { refreshCareerMemoryInBackground } from "@/lib/career-memory-service";
+import { analyzeLinkedInMediaUpload, analyzeLinkedInOfficialProfilePhoto, LinkedInMediaValidationError, MAX_LINKEDIN_MEDIA_BYTES } from "@/lib/linkedin-media";
+import { getConnectedLinkedInOidcProfile } from "@/lib/linkedin-publishing";
+import {
+  downloadLinkedInUpload,
+  isOwnedLinkedInUploadPath,
+  removeLinkedInUploads,
+  type DownloadedLinkedInUpload,
+  type LinkedInUploadKind,
+  type LinkedInUploadReference,
+} from "@/lib/linkedin-upload-storage";
 
 export const runtime = "nodejs";
 
 const MAX_LINKEDIN_ARCHIVE_BYTES = 20 * 1024 * 1024;
+const MAX_LINKEDIN_REQUEST_BYTES = 4 * 1024 * 1024;
+const STAGED_UPLOAD_KINDS = new Set<LinkedInUploadKind>(["profile", "profile_photo", "banner"]);
+
+type EvidenceUpload = {
+  fileName: string;
+  declaredMime: string;
+  sizeBytes: number;
+  bytes: () => Promise<Uint8Array>;
+};
+
+function cleanContextValue(value: string, maxLength: number): string {
+  return value.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength);
+}
+
+function temporaryLinkedInAnalysis(result: StoredLinkedInAnalysis): StoredLinkedInAnalysis {
+  return {
+    ...result,
+    analysisId: undefined,
+  };
+}
+
+function parseCompetencies(value: string): string[] {
+  const seen = new Set<string>();
+  return value.split(/[,\n;]+/).map((item) => cleanContextValue(item, 120)).filter((item) => {
+    const key = item.toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function inlineEvidence(file: File): EvidenceUpload {
+  return {
+    fileName: file.name,
+    declaredMime: file.type,
+    sizeBytes: file.size,
+    bytes: async () => new Uint8Array(await file.arrayBuffer()),
+  };
+}
+
+function stagedEvidence(upload: DownloadedLinkedInUpload): EvidenceUpload {
+  return {
+    fileName: upload.fileName,
+    declaredMime: upload.contentType,
+    sizeBytes: upload.bytes.byteLength,
+    bytes: async () => upload.bytes,
+  };
+}
+
+function parseStagedUploadReferences(form: FormData, userId: string): LinkedInUploadReference[] {
+  const raw = form.get("stagedUploads");
+  if (raw === null || raw === "") return [];
+  if (typeof raw !== "string" || raw.length > 2_048) throw new Error("invalid staged upload references");
+  const parsed = JSON.parse(raw) as unknown;
+  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 3) throw new Error("invalid staged upload references");
+  const references = parsed.map((item): LinkedInUploadReference => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("invalid staged upload reference");
+    const record = item as Record<string, unknown>;
+    if (Object.keys(record).some((key) => key !== "kind" && key !== "objectPath")) throw new Error("invalid staged upload reference");
+    if (typeof record.kind !== "string" || !STAGED_UPLOAD_KINDS.has(record.kind as LinkedInUploadKind)) throw new Error("invalid staged upload kind");
+    if (typeof record.objectPath !== "string" || !isOwnedLinkedInUploadPath(userId, record.kind as LinkedInUploadKind, record.objectPath)) {
+      throw new Error("invalid staged upload ownership");
+    }
+    return { kind: record.kind as LinkedInUploadKind, objectPath: record.objectPath };
+  });
+  if (new Set(references.map((reference) => reference.kind)).size !== references.length) throw new Error("duplicate staged upload kind");
+  return references;
+}
 
 async function POSTHandler(req: Request) {
   const gate = await requireFeature("linkedin", req);
   if (gate.response) return gate.response;
 
-  const declaredLength = Number(req.headers.get("content-length") ?? 0);
-  if (declaredLength > MAX_LINKEDIN_ARCHIVE_BYTES + 1024 * 1024) {
+  const declaredLengthHeader = req.headers.get("content-length");
+  const declaredLength = Number(declaredLengthHeader);
+  if (
+    !declaredLengthHeader
+    || !Number.isSafeInteger(declaredLength)
+    || declaredLength < 1
+  ) {
+    return NextResponse.json({ error: "LinkedIn analysis requests require a bounded content length." }, { status: 411 });
+  }
+  if (declaredLength > MAX_LINKEDIN_REQUEST_BYTES) {
     return NextResponse.json({ error: "LinkedIn analysis request too large." }, { status: 413 });
   }
   const form = await req.formData().catch(() => null);
   if (!form) return NextResponse.json({ error: "Expected a multipart LinkedIn analysis request." }, { status: 400 });
+  let stagedReferences: LinkedInUploadReference[];
+  try {
+    stagedReferences = parseStagedUploadReferences(form, gate.user.id);
+  } catch {
+    return NextResponse.json({ error: "The private upload references are invalid or expired." }, { status: 400 });
+  }
   const file = form.get("profile");
   const manualProfileText = String(form.get("manualProfileText") ?? "").trim();
   const profileUrlRaw = String(form.get("profileUrl") ?? "").trim();
+  const targetPositionRaw = String(form.get("targetPosition") ?? "").trim();
+  const competenciesRaw = String(form.get("competencies") ?? "").trim();
+  const baseResumeDraftRaw = String(form.get("useBaseResumeDraft") ?? "").trim();
+  const useBaseResumeDraft = baseResumeDraftRaw === "true";
+  const profilePhotoFile = form.get("profilePhoto");
+  const bannerFile = form.get("bannerImage");
+  const stagedKinds = new Set(stagedReferences.map((reference) => reference.kind));
 
-  const hasFile = file instanceof File && file.size > 0;
-  const archiveUpload = hasFile && (file.name.toLowerCase().endsWith(".zip") || file.type === "application/zip");
-  const pdfUpload = hasFile && (file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf");
-  if (!hasFile && !manualProfileText) return NextResponse.json({ error: "Upload your LinkedIn data export/profile PDF or paste your own profile details." }, { status: 400 });
-  if (hasFile && !archiveUpload && !pdfUpload) return NextResponse.json({ error: "Upload a LinkedIn data-export ZIP or profile PDF." }, { status: 400 });
-  if (hasFile) {
-    const maxBytes = archiveUpload ? MAX_LINKEDIN_ARCHIVE_BYTES : MAX_UPLOAD_BYTES;
-    if (file.size > maxBytes) return NextResponse.json({ error: `File too large (max ${archiveUpload ? 20 : 5} MB).` }, { status: 413 });
+  const inlineProfile = file instanceof File && file.size > 0 ? inlineEvidence(file) : null;
+  const inlineProfilePhoto = profilePhotoFile instanceof File && profilePhotoFile.size > 0 ? inlineEvidence(profilePhotoFile) : null;
+  const inlineBanner = bannerFile instanceof File && bannerFile.size > 0 ? inlineEvidence(bannerFile) : null;
+  if (inlineProfile && stagedKinds.has("profile")) {
+    return NextResponse.json({ error: "Provide one LinkedIn profile upload source." }, { status: 400 });
+  }
+  if ((inlineProfilePhoto && stagedKinds.has("profile_photo")) || (inlineBanner && stagedKinds.has("banner"))) {
+    return NextResponse.json({ error: "Provide only one upload for each LinkedIn image." }, { status: 400 });
+  }
+  if (baseResumeDraftRaw && baseResumeDraftRaw !== "true" && baseResumeDraftRaw !== "false") {
+    return NextResponse.json({ error: "The LinkedIn evidence source is invalid." }, { status: 400 });
+  }
+  if (useBaseResumeDraft && (inlineProfile || stagedKinds.has("profile") || manualProfileText)) {
+    return NextResponse.json({ error: "Choose either a Base Resume draft or current LinkedIn profile evidence." }, { status: 400 });
+  }
+  if (!inlineProfile && !stagedKinds.has("profile") && !manualProfileText && !useBaseResumeDraft) {
+    return NextResponse.json({ error: "Upload your LinkedIn data-export ZIP or text-based profile PDF, or enter your current profile sections." }, { status: 400 });
   }
   if (manualProfileText.length > MAX_TEXT_CHARS) return NextResponse.json({ error: "Manual LinkedIn profile text is too large." }, { status: 413 });
+  if (targetPositionRaw.length > 120) return NextResponse.json({ error: "Target position must be 120 characters or fewer." }, { status: 400 });
+  if (competenciesRaw.length > 1_000) return NextResponse.json({ error: "Target competencies are too long." }, { status: 400 });
+
+  const targetPosition = cleanContextValue(targetPositionRaw, 120) || null;
+  const competencies = parseCompetencies(competenciesRaw);
+  if (competencies.length > 12) return NextResponse.json({ error: "Add no more than 12 target competencies." }, { status: 400 });
+  if (competencies.some((item) => item.length > 60)) return NextResponse.json({ error: "Each target competency must be 60 characters or fewer." }, { status: 400 });
+
+  if (inlineProfile) {
+    const isArchive = inlineProfile.fileName.toLowerCase().endsWith(".zip")
+      || inlineProfile.declaredMime === "application/zip"
+      || inlineProfile.declaredMime === "application/x-zip-compressed";
+    const isPdf = inlineProfile.fileName.toLowerCase().endsWith(".pdf") || inlineProfile.declaredMime === "application/pdf";
+    if (!isArchive && !isPdf) return NextResponse.json({ error: "Upload a LinkedIn data-export ZIP or profile PDF." }, { status: 400 });
+    const maxBytes = isArchive ? MAX_LINKEDIN_ARCHIVE_BYTES : MAX_UPLOAD_BYTES;
+    if (inlineProfile.sizeBytes > maxBytes) return NextResponse.json({ error: `File too large (max ${isArchive ? 20 : 5} MB).` }, { status: 413 });
+  }
+  for (const [label, image] of [["Profile photo", inlineProfilePhoto], ["Banner", inlineBanner]] as const) {
+    if (image && image.sizeBytes > MAX_LINKEDIN_MEDIA_BYTES) {
+      return NextResponse.json({ error: `${label} must be 8 MB or smaller.` }, { status: 413 });
+    }
+  }
 
   const profileUrl = profileUrlRaw ? normalizeLinkedInUrl(profileUrlRaw) : null;
   if (profileUrlRaw && !profileUrl) {
     return NextResponse.json({ error: "LinkedIn URL must look like linkedin.com/in/your-name." }, { status: 400 });
   }
+  if (useBaseResumeDraft && !profileUrl) {
+    return NextResponse.json({ error: "Add your LinkedIn profile URL to start the coach." }, { status: 400 });
+  }
+  if (useBaseResumeDraft && !targetPosition) {
+    return NextResponse.json({ error: "Add the position you want the LinkedIn coach to target." }, { status: 400 });
+  }
+  if (useBaseResumeDraft && competencies.length < 1) {
+    return NextResponse.json({ error: "Add at least one competency you want the coach to emphasize." }, { status: 400 });
+  }
 
-  const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "linkedin_analyze");
-  if (limited) return limited;
+  const preflightLimited = await checkDailyLimit(gate.user.id, gate.user.current_plan, "linkedin_analyze");
+  if (preflightLimited) return preflightLimited;
+
+  const stagedDownloads = new Map<LinkedInUploadKind, DownloadedLinkedInUpload>();
+  let stagedDownloadError: "missing" | "unavailable" | null = null;
+  if (stagedReferences.length) {
+    try {
+      for (const reference of stagedReferences) {
+        const downloaded = await downloadLinkedInUpload(gate.user.id, reference.kind, reference.objectPath);
+        if (!downloaded) {
+          stagedDownloadError = "missing";
+          break;
+        }
+        stagedDownloads.set(reference.kind, downloaded);
+      }
+    } catch (error) {
+      stagedDownloadError = "unavailable";
+      apiLogError(req, "linkedin.staged_upload_download_failed", error);
+    } finally {
+      try {
+        await removeLinkedInUploads(gate.user.id, stagedReferences);
+      } catch (error) {
+        apiLogError(req, "linkedin.staged_upload_cleanup_failed", error);
+      }
+    }
+  }
+  if (stagedDownloadError) {
+    return NextResponse.json(
+      { error: stagedDownloadError === "missing" ? "A private upload is incomplete or expired. Select the files and try again." : "Private evidence storage is temporarily unavailable." },
+      { status: stagedDownloadError === "missing" ? 400 : 503 },
+    );
+  }
+  const stagedProfile = stagedDownloads.get("profile");
+  const profileUpload = inlineProfile ?? (stagedProfile ? stagedEvidence(stagedProfile) : null);
+  const hasFile = Boolean(profileUpload);
+  const archiveUpload = Boolean(profileUpload && (profileUpload.fileName.toLowerCase().endsWith(".zip") || profileUpload.declaredMime === "application/zip" || profileUpload.declaredMime === "application/x-zip-compressed"));
+  const pdfUpload = Boolean(profileUpload && (profileUpload.fileName.toLowerCase().endsWith(".pdf") || profileUpload.declaredMime === "application/pdf"));
+  if (!hasFile && !manualProfileText && !useBaseResumeDraft) return NextResponse.json({ error: "Upload your LinkedIn data-export ZIP or text-based profile PDF, or enter your current profile sections." }, { status: 400 });
+  if (hasFile && !archiveUpload && !pdfUpload) return NextResponse.json({ error: "Upload a LinkedIn data-export ZIP or profile PDF." }, { status: 400 });
+  if (profileUpload) {
+    const maxBytes = archiveUpload ? MAX_LINKEDIN_ARCHIVE_BYTES : MAX_UPLOAD_BYTES;
+    if (profileUpload.sizeBytes > maxBytes) return NextResponse.json({ error: `File too large (max ${archiveUpload ? 20 : 5} MB).` }, { status: 413 });
+  }
+
+  const stagedProfilePhoto = stagedDownloads.get("profile_photo");
+  const stagedBanner = stagedDownloads.get("banner");
+  const profilePhoto = inlineProfilePhoto ?? (stagedProfilePhoto ? stagedEvidence(stagedProfilePhoto) : null);
+  const bannerImage = inlineBanner ?? (stagedBanner ? stagedEvidence(stagedBanner) : null);
+  for (const [label, image] of [["Profile photo", profilePhoto], ["Banner", bannerImage]] as const) {
+    if (image && image.sizeBytes > MAX_LINKEDIN_MEDIA_BYTES) {
+      return NextResponse.json({ error: `${label} must be 8 MB or smaller.` }, { status: 413 });
+    }
+  }
+
+  const baseResume = await getCurrentBaseResume(gate.user.id);
+  let resumeDocument = null;
+  if (baseResume?.parsed_data) {
+    try {
+      resumeDocument = normalizeCanonicalResumeDocument(baseResume.parsed_data);
+    } catch {
+      try {
+        if (baseResume.resume_text) {
+          resumeDocument = buildCanonicalResumeDocument(baseResume.resume_text, { source: "migration" }).document;
+        }
+      } catch {
+        resumeDocument = null;
+      }
+    }
+  } else if (baseResume?.resume_text) {
+    try {
+      resumeDocument = buildCanonicalResumeDocument(baseResume.resume_text, { source: "migration" }).document;
+    } catch {
+      resumeDocument = null;
+    }
+  }
+  if (useBaseResumeDraft && !resumeDocument) {
+    return NextResponse.json(
+      { error: "Create or refresh your Base Resume before starting an instant URL-first LinkedIn plan." },
+      { status: 422 },
+    );
+  }
 
   let profileText: string;
   let source: LinkedInImportSource;
-  let sourceDetails: Awaited<ReturnType<typeof linkedInArchiveToProfileText>>["counts"] | null = null;
+  let sourceDetails: StoredLinkedInAnalysis["sourceDetails"] = null;
   try {
-    if (!hasFile) {
+    if (useBaseResumeDraft) {
+      profileText = buildLinkedInCoachDraftFromBaseResume(resumeDocument!);
+      source = "base_resume_draft";
+      sourceDetails = {
+        positions: resumeDocument?.experience?.length ?? 0,
+        skills: resumeDocument?.skills?.length ?? 0,
+        education: resumeDocument?.education?.length ?? 0,
+        projects: resumeDocument?.projects?.length ?? 0,
+        certifications: resumeDocument?.certifications?.length ?? 0,
+        filesUsed: ["Current Base Resume — planning draft, not a fetched LinkedIn profile"],
+      };
+    } else if (!hasFile) {
       profileText = manualProfileText;
       source = "manual";
     } else if (archiveUpload) {
-      const archive = await linkedInArchiveToProfileText(new Uint8Array(await file.arrayBuffer()));
+      const archive = await linkedInArchiveToProfileText(await profileUpload!.bytes());
       profileText = archive.profileText;
-      sourceDetails = archive.counts;
+      sourceDetails = { ...archive.counts, filesUsed: archive.filesUsed };
       source = "data_export";
     } else {
-      profileText = await extractLinkedInPdfText(new Uint8Array(await file.arrayBuffer()), {
-        originalName: file.name,
-        declaredMime: file.type,
+      profileText = await extractLinkedInPdfText(await profileUpload!.bytes(), {
+        originalName: profileUpload!.fileName,
+        declaredMime: profileUpload!.declaredMime,
       });
+      sourceDetails = { filesUsed: ["LinkedIn profile PDF"] };
       source = "pdf";
     }
   } catch {
@@ -78,6 +320,30 @@ async function POSTHandler(req: Request) {
       { error: archiveUpload ? "Couldn't read that LinkedIn data export." : pdfUpload ? "Couldn't read that PDF." : "Couldn't read those profile details." },
       { status: 400 },
     );
+  }
+
+  let profilePhotoAssessment: Awaited<ReturnType<typeof analyzeLinkedInMediaUpload>> | null = null;
+  let bannerAssessment: Awaited<ReturnType<typeof analyzeLinkedInMediaUpload>> | null = null;
+  try {
+    profilePhotoAssessment = profilePhoto
+      ? await analyzeLinkedInMediaUpload({
+          kind: "profile_photo",
+          declaredMime: profilePhoto.declaredMime,
+          bytes: await profilePhoto.bytes(),
+        })
+      : null;
+    bannerAssessment = bannerImage
+      ? await analyzeLinkedInMediaUpload({
+          kind: "banner",
+          declaredMime: bannerImage.declaredMime,
+          bytes: await bannerImage.bytes(),
+        })
+      : null;
+  } catch (error) {
+    if (error instanceof LinkedInMediaValidationError) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+    }
+    return NextResponse.json({ error: "Couldn't inspect the supplied LinkedIn image." }, { status: 400 });
   }
   if (profileUrl && !profileText.toLowerCase().includes(profileUrl.toLowerCase())) {
     profileText = `${profileText.trim()}\n\nContact\n${profileUrl}\n`;
@@ -92,32 +358,50 @@ async function POSTHandler(req: Request) {
           ? "Paste enough profile detail to analyze your headline, About, experience, and skills."
           : archiveUpload
             ? "That data export does not contain enough profile information."
-            : "That PDF looks empty or image-based - export your profile with LinkedIn's Save to PDF action.",
+            : "That PDF contains too little selectable text. Upload your LinkedIn data-export ZIP, print your own profile to a text-based PDF, or use guided manual capture. Screenshot-only PDFs cannot be analyzed.",
       },
       { status: 400 },
     );
   }
 
-  try {
-    const baseResume = await getCurrentBaseResume(gate.user.id);
-    let resumeDocument = null;
-    if (baseResume?.parsed_data) {
-      try {
-        resumeDocument = normalizeCanonicalResumeDocument(baseResume.parsed_data);
-      } catch {
-        try {
-          if (baseResume.resume_text) resumeDocument = buildCanonicalResumeDocument(baseResume.resume_text, { source: "migration" }).document;
-        } catch {
-          resumeDocument = null;
-        }
+  const limited = await enforceDailyLimit(gate.user.id, gate.user.current_plan, "linkedin_analyze");
+  if (limited) return limited;
+
+  if (!profilePhotoAssessment) {
+    try {
+      const connectedProfile = await getConnectedLinkedInOidcProfile(gate.user.id);
+      if (connectedProfile?.pictureUrl) {
+        profilePhotoAssessment = await analyzeLinkedInOfficialProfilePhoto(connectedProfile.pictureUrl);
       }
+    } catch {
+      // The connected photo is an optional enhancement. Profile evidence remains analyzable
+      // when LinkedIn revokes a token or asset URL, or returns a rendition we cannot inspect safely.
     }
+  }
+  const mediaEvidence: Parameters<typeof buildLinkedInIntelligence>[0]["mediaEvidence"] = {
+    profilePhoto: profilePhotoAssessment,
+    banner: bannerAssessment,
+  };
+  if (profilePhotoAssessment || bannerAssessment) {
+    sourceDetails = {
+      ...(sourceDetails ?? {}),
+      mediaInputs: [
+        ...(profilePhotoAssessment ? ["profile_photo" as const] : []),
+        ...(bannerAssessment ? ["banner" as const] : []),
+      ],
+    };
+  }
+
+  try {
     const intelligence = buildLinkedInIntelligence({
       profileText,
       profileUrl,
       source,
       resumeDocument,
       githubScan: baseResume?.github_scan ?? null,
+      targetPosition,
+      competencies,
+      mediaEvidence,
     });
     const githubEvidence = baseResume?.github_scan
       ? JSON.stringify({
@@ -127,7 +411,8 @@ async function POSTHandler(req: Request) {
       : "";
     const deterministicContext = JSON.stringify({
       score: intelligence.overallScore,
-      confidence: intelligence.confidence,
+      sourceConfidence: intelligence.confidence,
+      corroboration: intelligence.corroboration,
       profile: {
         headline: intelligence.profile.headline,
         about: intelligence.profile.about,
@@ -168,37 +453,64 @@ async function POSTHandler(req: Request) {
       deterministicScore: intelligence.overallScore,
       deterministicBreakdown: buildLinkedInScoreBreakdown(intelligence),
       deterministicContext,
+      profileSource: source,
+      targetPosition: targetPosition ?? undefined,
+      targetCompetencies: competencies,
     }));
+    const enrichedIntelligence = withLinkedInCoachSuggestions(intelligence, profileText, {
+      headline: result.suggested_headline,
+      about: result.suggested_about,
+      experienceRewrites: result.experience_rewrites,
+    });
     const analysisId = randomUUID();
     const persistedResult: StoredLinkedInAnalysis = {
       ...result,
       analysisId,
-      analyzedAt: intelligence.generatedAt,
+      analyzedAt: enrichedIntelligence.generatedAt,
       source,
       sourceDetails,
-      intelligence,
+      targetRole: targetPosition,
+      targetCompetencies: competencies,
+      intelligence: enrichedIntelligence,
     };
     const userId = gate.user.id;
+    let persistenceOutcome = { reportSaved: false, projectionSynced: false };
+    let persistenceError: unknown = null;
     try {
-      await persistLinkedInAnalysis({
+      persistenceOutcome = await persistLinkedInAnalysis({
         analysisId,
         userId,
         baseResumeVersionId: baseResume?.resume_version_id ?? null,
         profileUrl: intelligence.profile.profileUrl,
         result: persistedResult,
-        projection: toLinkedInIntelligenceProjection(intelligence),
+        projection: toLinkedInIntelligenceProjection(enrichedIntelligence),
       });
     } catch (error) {
-      apiLogError(req, "linkedin.history_persist_failed", error);
+      persistenceError = error;
     }
-    after(async () => {
-      try {
-        await refreshCareerMemoryInBackground(userId);
-      } catch (error) {
-        apiLogError(req, "linkedin.career_refresh_failed", error);
-      }
-    });
-    return NextResponse.json(persistedResult);
+    if (!persistenceOutcome.reportSaved) {
+      apiLogError(
+        req,
+        "linkedin.history_persist_failed",
+        persistenceError ?? new Error("LinkedIn analysis storage is unavailable."),
+      );
+    } else if (!persistenceOutcome.projectionSynced) {
+      apiLogError(req, "linkedin.projection_persist_failed", new Error("LinkedIn analysis projections were not fully synchronized."));
+    }
+    if (persistenceOutcome.reportSaved && source !== "base_resume_draft") {
+      after(async () => {
+        try {
+          await refreshCareerMemoryInBackground(userId);
+        } catch (error) {
+          apiLogError(req, "linkedin.career_refresh_failed", error);
+        }
+      });
+    }
+    return NextResponse.json(
+      persistenceOutcome.reportSaved
+        ? persistedResult
+        : temporaryLinkedInAnalysis(persistedResult),
+    );
   } catch (e) {
     if (e instanceof AiBusyError) {
       return NextResponse.json({ error: e.message }, { status: 503 });
@@ -230,6 +542,40 @@ async function PATCHHandler(req: Request) {
   if (gate.response) return gate.response;
   const body = await readApiJson(req, 4_096);
   const analysisId = typeof body.analysisId === "string" ? body.analysisId.trim() : "";
+  const coachStepId = typeof body.coachStepId === "string" ? body.coachStepId.trim() : "";
+  const decisionValue = typeof body.decision === "string" ? body.decision.trim() : null;
+  const decision: LinkedInCoachStepDecision | null = isLinkedInCoachStepDecision(decisionValue)
+    ? decisionValue
+    : null;
+  if (coachStepId || decision) {
+    if (
+      !isApiUuid(analysisId)
+      || !coachStepId
+      || coachStepId.length > 120
+      || !decision
+    ) {
+      return NextResponse.json(
+        { error: "Valid analysisId, coachStepId, and decision are required." },
+        { status: 400 },
+      );
+    }
+    const coachStepUpdate = await updateLinkedInCoachStepProgress({
+      userId: gate.user.id,
+      analysisId,
+      stepId: coachStepId,
+      decision,
+    });
+    if (coachStepUpdate?.status === "locked") {
+      return NextResponse.json(
+        { error: "This checklist was already sent or is being sent, so its saved decisions are locked." },
+        { status: 409 },
+      );
+    }
+    if (!coachStepUpdate) {
+      return NextResponse.json({ error: "LinkedIn analysis, step, or decision was not found." }, { status: 404 });
+    }
+    return NextResponse.json({ coachStepProgress: coachStepUpdate.progress });
+  }
   const recommendationId = typeof body.recommendationId === "string" ? body.recommendationId.trim() : "";
   const status = typeof body.status === "string" ? body.status.trim() as LinkedInRecommendationStatus : null;
   if (!isApiUuid(analysisId) || !recommendationId || recommendationId.length > 120 || !status || !LINKEDIN_RECOMMENDATION_STATUSES.includes(status)) {

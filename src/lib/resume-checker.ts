@@ -60,6 +60,7 @@ export type CheckResult = {
   status: CheckStatus;
   engine: "rule" | "llm";
   summary: string; // one-line verdict
+  findingCount?: number; // full issue cardinality, even when evidence/items are sampled
   detail?: string; // why it matters
   evidence?: Evidence[];
   items?: CheckItem[];
@@ -410,6 +411,7 @@ function contentChecks(s: ResumeAnalysisProjection, text: string): CheckResult[]
     summary: weak.length
       ? `${weak.length} of ${p.bullets.length} bullets have no measurable result.`
       : "Your bullets consistently show measurable impact.",
+    findingCount: quantRatio >= 0.5 ? 0 : weak.length,
     detail:
       "Recruiters are far more likely to invite you in when your bullets show impact — a number, %, time saved, or scale.",
     evidence: weak.slice(0, 4).map((b) => ({ text: b })),
@@ -441,6 +443,7 @@ function contentChecks(s: ResumeAnalysisProjection, text: string): CheckResult[]
     status: overused.length ? "warning" : "pass",
     engine: "rule",
     summary: overused.length ? `Some opening verbs repeat: ${overused.join(", ")}.` : "No frequently repeated opening verbs found.",
+    findingCount: overusedEntries.length,
     detail: "Repeating the same words signals a limited vocabulary and reads flat. Vary your action verbs to sharpen each achievement.",
     evidence: overusedEntries.map(([word, count]) => ({
       text: word,
@@ -466,6 +469,7 @@ function contentChecks(s: ResumeAnalysisProjection, text: string): CheckResult[]
     status: badLen.length === 0 ? "pass" : badLen.length <= 2 ? "warning" : "fail",
     engine: "rule",
     summary: badLen.length ? `${badLen.length} bullet(s) are too short or too long.` : "Your bullets are a consistent, readable length.",
+    findingCount: badLen.length,
     detail: "Aim for roughly 10–35 words per bullet — long enough to show context and result, short enough to scan.",
     evidence: badLen.slice(0, 3).map((b) => ({ text: b, note: `${wordCount(b)} words` })),
     fix: badLen.length ? "Trim overlong bullets to one achievement each; expand one-liners with the action and the result." : undefined,
@@ -491,6 +495,7 @@ function contentChecks(s: ResumeAnalysisProjection, text: string): CheckResult[]
       actionRatio >= 0.7
         ? "Most bullets open with strong action verbs."
         : `${weakOpeners.length} bullet(s) could start with a stronger action verb.`,
+    findingCount: actionRatio >= 0.7 ? 0 : weakOpeners.length,
     detail:
       "Recruiters scan the first word of each bullet. Strong verbs make ownership clear before they read the details.",
     evidence: weakOpeners.slice(0, 4).map((b) => ({ text: b })),
@@ -522,6 +527,7 @@ function contentChecks(s: ResumeAnalysisProjection, text: string): CheckResult[]
       typoFindings.length || noisyLines.length
         ? `${typoFindings.length + noisyLines.length} writing hygiene signal(s) need review.`
         : "No obvious spelling or grammar hygiene issues found.",
+    findingCount: typoFindings.length + noisyLines.length,
     detail:
       "Typos, inconsistent spacing, and rough punctuation create doubt fast. This checker uses conservative signals so you review likely issues without noisy false positives.",
     evidence: [
@@ -547,6 +553,7 @@ function contentChecks(s: ResumeAnalysisProjection, text: string): CheckResult[]
     status: pronounMatches.length === 0 ? "pass" : pronounMatches.length <= 2 ? "warning" : "fail",
     engine: "rule",
     summary: pronounMatches.length ? `${pronounMatches.length} personal pronoun(s) found.` : "No first-person pronouns found.",
+    findingCount: pronounMatches.length,
     detail:
       "Resume bullets should be concise fragments, not first-person paragraphs. Removing pronouns usually makes bullets sharper.",
     evidence: pronounMatches.slice(0, 5).map((word) => ({ text: word })),
@@ -566,6 +573,7 @@ function contentChecks(s: ResumeAnalysisProjection, text: string): CheckResult[]
     status: buzzwordHits.length === 0 ? "pass" : buzzwordHits.length <= 2 ? "warning" : "fail",
     engine: "rule",
     summary: buzzwordHits.length ? `Generic phrases found: ${buzzwordHits.slice(0, 4).join(", ")}.` : "No obvious resume cliches found.",
+    findingCount: buzzwordHits.length,
     detail:
       "Generic personality claims take space without proving capability. Recruiters trust evidence, not adjectives.",
     evidence: buzzwordHits.slice(0, 5).map((word) => ({ text: word })),
@@ -588,6 +596,7 @@ function contentChecks(s: ResumeAnalysisProjection, text: string): CheckResult[]
     status: readable ? "pass" : longBullets.length <= 4 ? "warning" : "fail",
     engine: "rule",
     summary: readable ? "Your resume is easy to scan." : `${longBullets.length} dense bullet(s) or long sentences slow the scan.`,
+    findingCount: readable ? 0 : Math.max(1, longBullets.length),
     detail:
       "Recruiters skim first. Short, specific bullets keep the strongest evidence visible in a six-second scan.",
     evidence: longBullets.slice(0, 3).map((b) => ({ text: b, note: `${wordCount(b)} words` })),
@@ -716,6 +725,7 @@ function sectionChecks(s: ResumeAnalysisProjection): CheckResult[] {
     status: sectionDepthOk ? "pass" : thinExperience.length <= 1 ? "warning" : "fail",
     engine: "rule",
     summary: sectionDepthOk ? "Your core sections have enough supporting detail." : `${thinExperience.length || 1} section(s) look thin.`,
+    findingCount: sectionDepthOk ? 0 : Math.max(1, thinExperience.length),
     detail:
       "A section heading is not enough. Each role or major project needs enough bullets to prove what you owned, how you built it, and what changed.",
     evidence: thinExperience.slice(0, 3).map((entry) => ({ text: entry.header, note: `${entry.bullets.length} bullet(s)` })),
@@ -796,6 +806,7 @@ function atsEssentialChecks(s: ResumeAnalysisProjection, file: FileMeta | undefi
     status: designOk ? "pass" : parseRate >= 60 ? "warning" : "fail",
     engine: "rule",
     summary: designOk ? "Your layout reads like a simple ATS-friendly document." : "The layout may be too hard for ATS or recruiters to scan.",
+    findingCount: designOk ? 0 : Math.max(1, layoutNoise.length),
     detail:
       "Beautiful resumes still need a clean text layer. Single-column structure, clear section rules, and readable spacing are safer than heavy tables, images, or dense columns.",
     evidence: layoutNoise.slice(0, 3).map((line) => ({ text: line, note: "table/column-like extraction" })),
@@ -895,6 +906,7 @@ function discriminationChecks(s: ResumeAnalysisProjection, text: string, now: Da
     status: signals.length ? "warning" : "pass",
     engine: "rule",
     summary: signals.length ? `Detected ${signals.join(", ")}.` : "No outdated or age-revealing signals detected.",
+    findingCount: signals.length,
     detail: "Some details invite unconscious bias without adding value: date of birth, very old graduation years, or a dated email provider.",
     fix: signals.length ? "Remove your date of birth, drop graduation years older than ~15 years, and use a modern email domain (Gmail/Outlook)." : undefined,
     faqs: [
@@ -913,6 +925,7 @@ function discriminationChecks(s: ResumeAnalysisProjection, text: string, now: Da
     status: gaps.length ? "warning" : "pass",
     engine: "rule",
     summary: gaps.length ? `${gaps.length} timeline gap(s) may raise questions.` : "No unexplained timeline gaps detected.",
+    findingCount: gaps.length,
     detail: "Recruiters scan for continuity. An unexplained gap invites doubt — a one-line bridge (studies, projects, freelance) removes it.",
     evidence: gaps.slice(0, 2).map((g) => ({ text: g.detail })),
     fix: gaps.length ? "Add a one-line explanation for each gap in your summary — academics, certification, freelance, or personal projects. It isn't a problem; it just answers a natural question." : undefined,
@@ -971,6 +984,7 @@ function seniorityChecks(s: ResumeAnalysisProjection, now: Date, targetRole?: st
       : timelineIssues.length
         ? "Timeline issues make your progression harder to trust."
         : "Add more ownership signals to show growth over time.",
+    findingCount: progressionOk ? 0 : Math.max(1, timelineIssues.length),
     detail:
       "Recruiters look for increasing scope: stronger projects, clearer ownership, and dates that tell a clean story.",
     evidence: timelineIssues.slice(0, 2).map((finding) => ({ text: finding.raw, note: finding.detail })),
@@ -1027,6 +1041,7 @@ function seniorityChecks(s: ResumeAnalysisProjection, now: Date, targetRole?: st
     summary: orphan.length
       ? `${orphan.length} listed skill(s) aren't demonstrated anywhere in your experience or projects.`
       : "Every listed skill shows up in your experience or projects.",
+    findingCount: orphan.length,
     detail: "Recruiters look for proof: skills should appear in your bullets and projects, not just a standalone list. Unproven skills read as inflated and get probed in interviews.",
     evidence: orphan.length ? [{ text: orphan.slice(0, 10).join(", "), note: "listed but not demonstrated" }] : undefined,
     items: s.skills.slice(0, 16).map((skill) => ({
@@ -1058,6 +1073,7 @@ function seniorityChecks(s: ResumeAnalysisProjection, now: Date, targetRole?: st
       status: coverage >= 0.65 ? "pass" : coverage >= 0.35 ? "warning" : "fail",
       engine: "rule",
       summary: `${present.length}/${roleKeywords.length} key ${cleanTargetRole} signals appear in the resume.`,
+      findingCount: coverage >= 0.65 ? 0 : missing.length,
       detail:
         "A target role turns this from a generic resume scan into a role-fit scan. The resume should prove the skills and ownership that this role will screen for.",
       evidence: missing.length
@@ -1268,7 +1284,7 @@ function buildSummary(
   const narrative =
     issues.length === 0
       ? `All ${checks.length} checks passed. Keep the resume aligned with ${targetRole ?? "the role"} before you apply.`
-      : `${failed.length} critical issue${failed.length === 1 ? "" : "s"} and ${warnings.length} warning${warnings.length === 1 ? "" : "s"} found across ${categories.filter((category) => category.checks.length > 0).length} active categories${targetRole ? ` for ${targetRole}` : ""}. Fix the highest-impact items first, then rerun the scan.`;
+      : `${failed.length} critical check${failed.length === 1 ? "" : "s"} and ${warnings.length} warning check${warnings.length === 1 ? "" : "s"} found across ${categories.filter((category) => category.checks.length > 0).length} active categories${targetRole ? ` for ${targetRole}` : ""}. Fix the highest-impact items first, then rerun the scan.`;
 
   const priorityActions = issues.slice(0, 6).map((check) => actionFromCheck(check, categories));
   const quickWins = issues.filter((check) => QUICK_WIN_IDS.has(check.id)).slice(0, 5).map((check) => actionFromCheck(check, categories));

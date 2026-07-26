@@ -130,6 +130,32 @@ async function reportTests() {
   check("every check has FAQs", report.categories.every((c) => c.checks.every((k) => k.faqs.length > 0)));
   check("filename check pass", cats.ats_essentials.checks.find((c) => c.id === "filename")?.status === "pass");
 
+  const thresholdReport = buildRuleReport({
+    resumeText: `Avery Morgan
+avery.morgan@example.com | +1 202-555-0147
+
+Experience
+Frontend Developer | Jan 2025 - Present
+- Improved report speed by 20 percent
+- Increased completion by 15 percent
+- Reduced errors across 30 workflows
+- Supported 400 monthly users
+- Shipped 5 production releases
+- Built accessible dashboards
+- Designed reusable components
+- Implemented keyboard navigation
+- Collaborated with product teams
+- Documented frontend architecture
+
+Education
+B.Tech Computer Science | 2022 - 2026`,
+    now,
+  });
+  const thresholdImpact = thresholdReport.categories
+    .find((category) => category.id === "content")
+    ?.checks.find((item) => item.id === "quantify_impact");
+  check("passing threshold suppresses improvement opportunities from issue totals", thresholdImpact?.status === "pass" && thresholdImpact.findingCount === 0, thresholdImpact);
+
   const builderMd = resumeTextToMarkdown(`Yash Varpe
 yashvarpe2005@gmail.com | github.com/yash
 Experience

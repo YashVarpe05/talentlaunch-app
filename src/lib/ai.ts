@@ -70,6 +70,7 @@ import { RESUME_SKILL_NAMES } from "./resume-skill-taxonomy";
 import { structureResume, analyzeTimeline } from "./resume-structured";
 import { structureCanonicalResume } from "./resume-structured";
 import type { CanonicalResumeDocument } from "./resume-foundation";
+import type { LinkedInImportSource } from "./linkedin-intelligence";
 import type { CheckResult } from "./resume-checker";
 import { guessName } from "./profile-personalization";
 import { allowPrivateAiEndpoints, assertSafeOutboundUrl } from "./network-security";
@@ -646,14 +647,17 @@ const lowerFirst = (s: string) => (s ? s[0].toLowerCase() + s.slice(1) : s);
 // LinkedIn optimization (Phase 4) — analyze-and-advise (no write API).
 //   Contract for the AI dev:
 //   POST {AI_SERVICE_URL}/linkedin/analyze
-//     → { profile_text, resume_text?, github_evidence? }
+//     → { profile_text, profile_source, analysis_mode, resume_text?, github_evidence? }
 //     ← LinkedInResult
 // ─────────────────────────────────────────────────────────────────────
 
 export type LinkedInInput = {
   profileText: string;
+  profileSource?: LinkedInImportSource;
   resumeText?: string;
   githubEvidence?: string;
+  targetPosition?: string;
+  targetCompetencies?: string[];
   deterministicScore?: number;
   deterministicBreakdown?: LinkedInBreakdownRow[];
   deterministicContext?: string;
@@ -689,6 +693,10 @@ export type LinkedInResult = {
   };
 };
 
+function isLinkedInPlanningDraft(input: LinkedInInput): boolean {
+  return input.profileSource === "base_resume_draft";
+}
+
 export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInResult> {
   const evidenceSkills = unique(findSkills(`${input.resumeText ?? ""}\n${input.githubEvidence ?? ""}`));
 
@@ -707,8 +715,12 @@ export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInRes
         resume_text: compactAiContext(sanitizeLinkedInPromptEvidence(input.resumeText ?? ""), 12_000),
         github_evidence: compactAiContext(sanitizeLinkedInPromptEvidence(input.githubEvidence ?? ""), 4_000),
         deterministic_context: input.deterministicContext ? compactAiContext(sanitizeLinkedInPromptEvidence(input.deterministicContext), 16_000) : undefined,
+        target_position: input.targetPosition || undefined,
+        target_competencies: input.targetCompetencies?.slice(0, 12),
+        target_context_is_evidence: false,
         deterministic_score: input.deterministicScore ?? audit.score,
-        analysis_mode: "evidence_based",
+        profile_source: input.profileSource ?? "manual",
+        analysis_mode: isLinkedInPlanningDraft(input) ? "planning_draft" : "evidence_based",
       },
       "/linkedin/analyze",
       LINKEDIN_RESULT_SCHEMA,
@@ -739,37 +751,94 @@ export async function analyzeLinkedIn(input: LinkedInInput): Promise<LinkedInRes
   );
 }
 
+const LINKEDIN_EXCLUDED_INFERENCE =
+  /\b(?:appearance|attractiveness|attractive|age|aged|young|youthful|older|elderly|gender|male|female|man|woman|nonbinary|transgender|cisgender|race|racial|ethnicity|ethnic|latino|latina|hispanic|nationality|indian|pakistani|bangladeshi|american|canadian|british|english|european|asian|african|australian|chinese|japanese|korean|german|french|spanish|italian|mexican|brazilian|russian|ukrainian|religion|religious|hindu|muslim|christian|jewish|buddhist|sikh|atheist|disability|disabled|autism|autistic|adhd|neurodivergent|blind|deaf|wheelchair|health|pregnan(?:t|cy)|family status|marital status|married|divorced|widowed|mother|father|parental|sexual orientation|gay|lesbian|bisexual|queer|straight|emotion|emotional|personality|introvert|extrovert|culture fit)\b/i;
+
+const LINKEDIN_NON_CLAIM_WORDS = new Set([
+  "about", "action", "add", "already", "and", "apply", "based", "before", "between", "build", "building",
+  "clear", "clarify", "clarity", "core", "current", "currently", "decisions", "detail",
+  "details", "document", "documenting", "documents", "evidence", "experience", "experiences",
+  "fact", "facts",
+  "focus", "focused", "focusing", "for", "from", "grow", "headline", "how", "include",
+  "includes", "including", "into", "learned", "learning", "lesson", "make", "missing",
+  "keeps", "more", "naturally", "next", "only", "outcome", "outcomes", "practical", "preserve",
+  "preserves", "problem", "profile", "project",
+  "projects", "professional", "section", "sections", "shown", "skill", "skills", "strongest",
+  "readability", "result", "results", "rewrite", "scope", "strengthen", "strengthening", "support",
+  "supported", "supporting", "surface", "the",
+  "these", "through", "toward", "using", "verified", "visible", "weave", "what", "while",
+  "with", "wording", "work", "working", "would", "your", "contribution", "truthful",
+]);
+
+function containsExcludedLinkedInInference(value: string): boolean {
+  return LINKEDIN_EXCLUDED_INFERENCE.test(value);
+}
+
+function canonicalClaimToken(value: string): string {
+  const lower = value.toLowerCase().replace(/^[.-]+|[.-]+$/g, "");
+  if (lower.length > 5 && lower.endsWith("ing")) return lower.slice(0, -3);
+  if (lower.length > 4 && lower.endsWith("ed")) return lower.slice(0, -2);
+  if (lower.length > 4 && lower.endsWith("es")) return lower.slice(0, -2);
+  if (lower.length > 3 && lower.endsWith("s")) return lower.slice(0, -1);
+  return lower;
+}
+
+function unsupportedLinkedInClaimTokens(value: string, evidenceText: string): string[] {
+  const evidenceTokens = new Set(
+    (evidenceText.match(/[A-Za-z][A-Za-z0-9+#.-]*/g) ?? []).map(canonicalClaimToken),
+  );
+  return unique(
+    (value.match(/[A-Za-z][A-Za-z0-9+#.-]*/g) ?? [])
+      .map((token) => token.toLowerCase())
+      .filter((token) => token.length >= 3)
+      .filter((token) => (
+        !LINKEDIN_NON_CLAIM_WORDS.has(token)
+        && !LINKEDIN_NON_CLAIM_WORDS.has(canonicalClaimToken(token))
+      ))
+      .filter((token) => !evidenceTokens.has(canonicalClaimToken(token))),
+  );
+}
+
 function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
   const { profileText } = input;
+  const planningDraft = isLinkedInPlanningDraft(input);
   const parsed = parseLinkedIn(profileText);
   const profileSkills = findSkills(profileText);
   const externalEvidenceSkills = unique(findSkills(`${input.resumeText ?? ""}\n${input.githubEvidence ?? ""}`));
-  const required = unique([...profileSkills, ...externalEvidenceSkills]);
   const profSet = new Set(profileSkills);
-  const missing = externalEvidenceSkills.filter((skill) => !profSet.has(skill));
+  const missing = planningDraft
+    ? []
+    : externalEvidenceSkills.filter((skill) => !profSet.has(skill));
   const inferredTrack = detectTrack(`${profileText}\n${input.resumeText ?? ""}\n${input.githubEvidence ?? ""}`);
   const inferredTitle = inferredTrack === "web_dev" ? "Web Developer" : inferredTrack === "ai_ml" ? "AI/ML Engineer" : "Software Engineer";
   const title = parsed.headline?.split(/[|·•]/)[0]?.trim() || inferredTitle;
 
   const hasAbout = /\b(about|summary)\b/i.test(profileText);
   const headlineIsSpecific = Boolean(parsed.headline && parsed.headline.length >= 12 && !/^(student|fresher|graduate)\b/i.test(parsed.headline));
-  const score = auditLinkedIn(profileText, required).score;
+  const score = auditLinkedIn(profileText, externalEvidenceSkills).score;
 
   const missingKw = missing.slice(0, 8);
-  const topSkills = unique([...profileSkills, ...externalEvidenceSkills]).slice(0, 5);
+  const topSkills = externalEvidenceSkills.slice(0, 5);
 
   const suggested_headline = [title, topSkills.slice(0, 3).join(" · ")].filter(Boolean).join(" | ");
-  const coreSkills = (profileSkills.length ? profileSkills : topSkills).slice(0, 4);
+  const coreSkills = topSkills.slice(0, 4);
+  const listedSkills = coreSkills.join(", ");
   const suggested_about = parsed.summary.length >= 150
     ? parsed.summary
-    : `I build reliable software using ${coreSkills.join(", ") || "the technical skills shown in my profile"}. ${parsed.experienceCount ? `My profile includes ${parsed.experienceCount} dated experience ${parsed.experienceCount === 1 ? "entry" : "entries"} with supporting detail.` : "I am documenting my work through clear project and experience evidence."} I am currently strengthening ${missing.slice(0, 3).join(", ") || "the depth and clarity of that evidence"}.`;
+    : listedSkills
+      ? planningDraft
+        ? `This proposed profile draft uses ${listedSkills}. Verify each skill against the Base Resume before publishing the About section.`
+        : `This profile lists ${listedSkills}. Add a verified project or experience example for each skill before publishing an About rewrite.`
+      : "Add a verified project or experience example before publishing an About rewrite.";
 
   const checklist: LinkedInChecklistItem[] = [];
   if (!headlineIsSpecific) {
     checklist.push({
       section: "Headline",
       priority: "high",
-      issue: "Your headline does not clearly communicate your professional identity and strongest verified skills.",
+      issue: planningDraft
+        ? "The proposed headline should communicate only the professional identity and skills supported by the Base Resume."
+        : "Your headline does not clearly communicate your professional identity and strongest verified skills.",
       suggestion: suggested_headline,
     });
   }
@@ -784,9 +853,11 @@ function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
   checklist.push({
     section: "About",
     priority: "medium",
-    issue: hasAbout
-      ? "Your About section could surface more evidence-backed skills and outcomes."
-      : "No clear About section — it's prime keyword real estate recruiters read first.",
+    issue: planningDraft
+      ? "Review the proposed About section against your current LinkedIn profile before publishing it."
+      : hasAbout
+        ? "Your About section could surface more evidence-backed skills and outcomes."
+        : "No clear About section — it's prime keyword real estate recruiters read first.",
     suggestion: suggested_about,
   });
   if (missingKw.length) {
@@ -800,15 +871,17 @@ function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
 
   return {
     score,
-    verdict: score >= 75 ? "Strong profile" : score >= 50 ? "Solid foundation" : "Needs focused improvements",
+    verdict: planningDraft
+      ? "Proposed LinkedIn plan"
+      : score >= 75 ? "Strong profile" : score >= 50 ? "Solid foundation" : "Needs focused improvements",
     checklist,
     suggested_headline,
     suggested_about,
     missing_keywords: missingKw,
     post_ideas: [
-      `A practical lesson I learned while working with ${topSkills[0] ?? "software projects"}, and how I would apply it differently in my next build.`,
-      `A behind-the-scenes look at a project where I used ${topSkills.slice(0, 3).join(", ") || "my core technical skills"}, focusing on the problem, decisions, and evidence rather than hype.`,
-      `What I am learning next to grow toward ${title}, based on the gaps between my current project evidence and the roles I want.`,
+      `A post that explains where ${topSkills[0] ?? "a listed skill"} appears in your work, after verifying the example.`,
+      `A post that connects ${topSkills.slice(0, 3).join(", ") || "listed skills"} to one verified project, including the problem, decisions, and evidence.`,
+      "A post about the next skill you are learning, with a verified example added before publishing.",
     ],
     experience_rewrites: [],
   };
@@ -827,40 +900,72 @@ export function finalizeLinkedInResult(
   mode: "ai" | "deterministic",
   warning?: string,
 ): LinkedInResult {
+  const planningDraft = isLinkedInPlanningDraft(input);
   const fallback = buildDevelopmentLinkedInResult(input);
   const evidenceText = [input.profileText, input.resumeText, input.githubEvidence, input.deterministicContext]
     .filter(Boolean)
     .join("\n");
-  const allowedSkills = unique(findSkills(evidenceText));
   const independentlySupported = unique(findSkills(`${input.resumeText ?? ""}\n${input.githubEvidence ?? ""}`));
-  const supportedMissing = independentlySupported.filter((skill) => !textHasSkill(input.profileText, skill)).slice(0, 12);
+  const allowedSkills = independentlySupported;
+  const supportedMissing = planningDraft
+    ? []
+    : independentlySupported.filter((skill) => !textHasSkill(input.profileText, skill)).slice(0, 12);
+  const containsExcludedInference = containsExcludedLinkedInInference;
 
   const clean = (value: string, maxLength: number) => value
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, maxLength);
-  const grounded = (value: string) => {
-    const unsupportedSkill = findSkills(value).some((skill) => !allowedSkills.some((allowed) => textHasSkill(allowed, skill) || textHasSkill(skill, allowed)));
-    const unsupportedNumber = value.match(/\b\d+(?:[.,]\d+)?%?\b/g)?.some((number) => !evidenceText.includes(number)) ?? false;
+  const profileSourceLines = input.profileText
+    .split(/\r?\n/)
+    .map((line) => clean(line, 600))
+    .filter(Boolean);
+  const groundedAgainst = (value: string, groundingEvidence: string, checkTargetContext = true) => {
+    const normalizedValue = value.toLowerCase().replace(/[^a-z0-9+#.]+/g, " ").trim();
+    const normalizedEvidence = groundingEvidence.toLowerCase().replace(/[^a-z0-9+#.]+/g, " ").trim();
+    const unsupportedTargetClaim = checkTargetContext && [input.targetPosition, ...(input.targetCompetencies ?? [])]
+      .map((item) => item?.toLowerCase().replace(/[^a-z0-9+#.]+/g, " ").trim() ?? "")
+      .filter((item) => item.length >= 3)
+      .some((item) => normalizedValue.includes(item) && !normalizedEvidence.includes(item));
+    const unsupportedSkill = findSkills(value).some((skill) => !independentlySupported.some((allowed) => textHasSkill(allowed, skill) || textHasSkill(skill, allowed)));
+    const unsupportedNumber = value.match(/\b\d+(?:[.,]\d+)?%?\b/g)?.some((number) => !groundingEvidence.includes(number)) ?? false;
     const authorityClaims = value.match(/\b(?:founded|founder|led|leader|managed|manager|director|head|architect|expert|owned)\b/gi) ?? [];
-    const unsupportedAuthority = authorityClaims.some((claim) => !new RegExp(`\\b${claim}\\b`, "i").test(evidenceText));
-    return !unsupportedSkill && !unsupportedNumber && !unsupportedAuthority;
+    const unsupportedAuthority = authorityClaims.some((claim) => !new RegExp(`\\b${claim}\\b`, "i").test(groundingEvidence));
+    const unsupportedClaimToken = unsupportedLinkedInClaimTokens(value, groundingEvidence).length > 0;
+    return !containsExcludedInference(value)
+      && !unsupportedTargetClaim
+      && !unsupportedSkill
+      && !unsupportedNumber
+      && !unsupportedAuthority
+      && !unsupportedClaimToken;
   };
+  const grounded = (value: string) => groundedAgainst(value, evidenceText);
 
   const candidateHeadline = clean(candidate.suggested_headline, 220)
     .replace(/\s*[|·-]\s*(?:open to (?:work|opportunities)|seeking opportunities).*$/i, "")
     .trim();
   const candidateAbout = clean(candidate.suggested_about, 1_500);
-  const suggestedHeadline = candidateHeadline && grounded(candidateHeadline) ? candidateHeadline : fallback.suggested_headline;
-  const suggestedAbout = candidateAbout && grounded(candidateAbout) ? candidateAbout : fallback.suggested_about;
+  const safeFallbackHeadline = allowedSkills.slice(0, 3).join(" · ") || "Professional profile";
+  const fallbackSkillList = allowedSkills.slice(0, 4).join(", ");
+  const safeFallbackAbout = fallbackSkillList
+    ? planningDraft
+      ? `This proposed profile draft uses ${fallbackSkillList}. Verify each skill against the Base Resume before publishing the About section.`
+      : `This profile lists ${fallbackSkillList}. Add a verified project or experience example for each skill before publishing an About rewrite.`
+    : "Add a verified project or experience example before publishing an About rewrite.";
+  const suggestedHeadline = candidateHeadline && grounded(candidateHeadline)
+    ? candidateHeadline
+    : safeFallbackHeadline;
+  const suggestedAbout = candidateAbout && grounded(candidateAbout)
+    ? candidateAbout
+    : safeFallbackAbout;
 
   const seenChecklist = new Set<string>();
   const checklist = candidate.checklist.flatMap((item) => {
     const issue = clean(item.issue, 300);
     const suggestion = clean(item.suggestion, 1_200);
     const key = `${item.section}:${issue.toLowerCase()}`;
-    if (!issue || !suggestion || !grounded(suggestion) || seenChecklist.has(key)) return [];
+    if (!issue || !suggestion || !grounded(issue) || !grounded(suggestion) || seenChecklist.has(key)) return [];
     seenChecklist.add(key);
     return [{ ...item, issue, suggestion }];
   }).slice(0, 6);
@@ -869,30 +974,80 @@ export function finalizeLinkedInResult(
     .map((idea) => clean(idea, 320))
     .filter((idea) => idea && grounded(idea)))
     .slice(0, 3);
+  const evidenceTopic = allowedSkills[0] ?? "a skill listed in the profile";
+  const safeFallbackPostIdeas = [
+    `A post that explains where ${evidenceTopic} appears in your work, after verifying the example.`,
+    `A post that connects ${evidenceTopic} to one verified project, including the problem, decisions, and evidence.`,
+    "A post about the next skill you are learning, with a verified example added before publishing.",
+  ];
   const experienceRewrites = (candidate.experience_rewrites ?? []).flatMap((item) => {
     const source = clean(item.source, 600);
     const rewrite = clean(item.rewrite, 800);
     const reason = clean(item.reason, 240);
-    if (!source || !rewrite || !reason || !evidenceText.includes(source) || !grounded(rewrite)) return [];
+    if (
+      !source
+      || !rewrite
+      || !reason
+      || containsExcludedInference(source)
+      || containsExcludedInference(reason)
+      // Resume, GitHub, deterministic context, and target inputs may verify
+      // claims, but they can never masquerade as the LinkedIn line being edited.
+      || !profileSourceLines.includes(source)
+      || !groundedAgainst(rewrite, source, false)
+      || !groundedAgainst(reason, source, false)
+    ) return [];
     return [{ source, rewrite, reason }];
   }).slice(0, 3);
   const deterministicScore = Math.max(0, Math.min(100, Math.round(input.deterministicScore ?? audit.score)));
-  const verdict = deterministicScore >= 80
-    ? "Strong professional profile"
-    : deterministicScore >= 60
-      ? "Solid profile foundation"
-      : "Needs focused improvements";
+  const safeAuditChecks = audit.checks.map((check) => containsExcludedInference(check.evidence)
+    ? { ...check, evidence: "Protected or personal wording was omitted from coaching evidence." }
+    : check);
+  const verdict = planningDraft
+    ? "Proposed LinkedIn plan"
+    : deterministicScore >= 80
+      ? "Strong professional profile"
+      : deterministicScore >= 60
+        ? "Solid profile foundation"
+        : "Needs focused improvements";
+  const safeFallbackChecklist: LinkedInChecklistItem[] = [
+    {
+      section: "Headline",
+      priority: "high",
+      issue: planningDraft
+        ? "Review the proposed headline against your current LinkedIn profile before publishing it."
+        : "Make the headline reflect only professional skills supported by independent Resume or GitHub evidence.",
+      suggestion: safeFallbackHeadline,
+    },
+    {
+      section: "About",
+      priority: "medium",
+      issue: planningDraft
+        ? "Review the proposed About section against your current LinkedIn profile before publishing it."
+        : "Use the About section to connect existing skills with visible project and experience evidence.",
+      suggestion: safeFallbackAbout,
+    },
+  ];
+  if (supportedMissing.length) {
+    safeFallbackChecklist.push({
+      section: "Skills",
+      priority: "medium",
+      issue: "Some Resume or GitHub skills are not visible in the LinkedIn evidence.",
+      suggestion: `Add only supported skills: ${supportedMissing.join(", ")}.`,
+    });
+  }
 
   return {
     score: deterministicScore,
     verdict,
-    checklist: checklist.length ? checklist : fallback.checklist.slice(0, 6),
+    checklist: planningDraft
+      ? safeFallbackChecklist.slice(0, 6)
+      : checklist.length ? checklist : safeFallbackChecklist.slice(0, 6),
     suggested_headline: suggestedHeadline,
     suggested_about: suggestedAbout,
     missing_keywords: supportedMissing,
     breakdown: input.deterministicBreakdown ?? audit.breakdown,
-    checks: audit.checks,
-    post_ideas: postIdeas.length === 3 ? postIdeas : fallback.post_ideas,
+    checks: safeAuditChecks,
+    post_ideas: postIdeas.length === 3 ? postIdeas : safeFallbackPostIdeas,
     experience_rewrites: experienceRewrites,
     generation: { mode, ...(warning ? { warning } : {}) },
   };
@@ -1033,18 +1188,34 @@ async function llmAnalyzeLinkedIn(
     ...registeredPrompt("linkedin.analyze"),
     prompt: [
       promptBlock("linkedin_profile_draft", sanitizeLinkedInPromptEvidence(input.profileText), 12_000),
+      isLinkedInPlanningDraft(input)
+        ? promptBlock(
+            "source_boundary",
+            "This is proposed LinkedIn copy projected from the member's canonical Base Resume. It was not fetched or imported from LinkedIn and does not describe the current profile. Phrase findings as a plan to review. Never claim a section is currently present, missing, updated, verified on LinkedIn, or scored from live LinkedIn evidence.",
+            1_200,
+          )
+        : "",
       input.deterministicContext
         ? promptBlock("verified_analysis_context", sanitizeLinkedInPromptEvidence(input.deterministicContext), 16_000)
         : input.resumeText
           ? promptBlock("authoritative_base_resume", sanitizeLinkedInPromptEvidence(input.resumeText), 8_000)
           : "",
       !input.deterministicContext && input.githubEvidence ? promptBlock("github_public_evidence", sanitizeLinkedInPromptEvidence(input.githubEvidence), 3_000) : "",
+      input.targetPosition || input.targetCompetencies?.length
+        ? promptBlock(
+            "relevance_only_target_context",
+            `Target position: ${sanitizeLinkedInPromptEvidence(input.targetPosition ?? "not supplied")}\nTarget competencies: ${(input.targetCompetencies ?? []).map(sanitizeLinkedInPromptEvidence).join(", ") || "not supplied"}\nThis block controls relevance only. It is not evidence that the member has a title, skill, responsibility, or achievement.`,
+            2_000,
+          )
+        : "",
       promptBlock(
         "deterministic_audit",
         `Fixed score: ${input.deterministicScore ?? audit.score}/100\n${failedChecks.length ? failedChecks.join("\n") : "All structural checks passed."}`,
         3_500,
       ),
-      "Improve only the supplied LinkedIn draft. Follow the source authority and output rules from the system instruction. Return the fixed score unchanged.",
+      isLinkedInPlanningDraft(input)
+        ? "Improve only the proposed Resume-derived LinkedIn draft. Treat every output as copy to verify before publishing, never as an observation of the current LinkedIn profile. Return the fixed planning score unchanged."
+        : "Improve only the supplied LinkedIn draft. Follow the source authority and output rules from the system instruction. Return the fixed score unchanged.",
     ].filter(Boolean).join("\n\n"),
     schema: LINKEDIN_RESULT_SCHEMA,
     maxTokens: 2_200,
@@ -1440,6 +1611,7 @@ export async function generateResumeRedFlags(input: {
     title: "Credibility",
     status: credStatus,
     engine: "llm",
+    findingCount: cred.risks.length,
     summary: cred.verdict || (cred.risks.length ? "Some claims a recruiter would question." : "Your resume reads as credible."),
     detail: cred.what_looks_credible.length ? `What looks credible: ${cred.what_looks_credible.join("; ")}.` : undefined,
     items: cred.risks.map((r) => ({ title: r.title, evidence: r.evidence, fix: r.fix, status: "fail" as const })),
@@ -1456,6 +1628,7 @@ export async function generateResumeRedFlags(input: {
     title: "Interview Risks",
     status: out.interview_risks.length === 0 ? "pass" : "warning",
     engine: "llm",
+    findingCount: out.interview_risks.length,
     summary: out.interview_risks.length
       ? `${out.interview_risks.length} area(s) a recruiter would likely probe.`
       : "No obvious interview-risk gaps found.",

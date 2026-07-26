@@ -187,7 +187,7 @@ export function createResumeBuilderEditorState(state: ResumeBuilderState): Resum
     markdown,
     document,
     contentSource: "document",
-    settings: normalizeBuilderSettings(state.draft?.settings ?? DEFAULT_BUILDER_SETTINGS),
+    settings: normalizeBuilderSettings(state.draft?.settings ?? state.baseDocument.presentation ?? DEFAULT_BUILDER_SETTINGS),
     hiddenSections: state.draft?.hiddenSections ?? {},
     title: state.draft?.title ?? "Master Resume Draft",
     targetRole: state.targetRole ?? state.baseDocument.basics.headline ?? "",
@@ -349,7 +349,8 @@ export function transitionResumeBuilderState(
     case "RESET_TO_BASE": {
       const identitySnapshot = createResumeEditorIdentitySnapshot(command.markdown, command.document).identity;
       const events: ResumeBuilderEvent[] = [{ type: "builder.draft.reset", sequence }];
-      return finish({ ...state, markdown: command.markdown, document: command.document, contentSource: "document", settings: DEFAULT_BUILDER_SETTINGS, hiddenSections: {}, activeVariantId: null, identitySnapshot, selection: EMPTY_SELECTION, structuralHistory: { past: [], future: [] } }, events);
+      const settings = normalizeBuilderSettings(command.document.presentation ?? DEFAULT_BUILDER_SETTINGS);
+      return finish({ ...state, markdown: command.markdown, document: command.document, contentSource: "document", settings, hiddenSections: {}, activeVariantId: null, identitySnapshot, selection: EMPTY_SELECTION, structuralHistory: { past: [], future: [] } }, events);
     }
     case "UNDO_STRUCTURAL": {
       const previous = state.structuralHistory.past.at(-1);

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/api/internal/jobs/domain-events",
+      "schedule": "17 0 * * *"
+    },
+    {
+      "path": "/api/admin/reminders/run",
+      "schedule": "17 23 * * *"
+    }
+  ]
+}

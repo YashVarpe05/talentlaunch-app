@@ -239,6 +239,42 @@ async function main() {
   const reportOk = reportMagic === "%PDF-" && reportBuf.length > 1500;
   console.log(`  ${reportOk ? "ok  " : "FAIL"} checker report: ${reportBuf.length} bytes, magic=${JSON.stringify(reportMagic)}`);
   if (!reportOk) fail++;
+  const reportExtracted = await extractText(new Uint8Array(reportBuf), { mergePages: true });
+  assert.match(reportExtracted.text, /Your Score/i);
+  assert.match(reportExtracted.text, /ATS Parse Rate/i);
+  assert.match(reportExtracted.text, /Resume Tailoring/i);
+  assert.match(reportExtracted.text, /FINDING|PASSED|REVIEW/);
+  assert.doesNotMatch(reportExtracted.text, /Ã¦|ï¿½/, "checker report PDF must not contain broken glyphs");
+
+  const denseReport = structuredClone(report);
+  denseReport.jdMatchScore = 73;
+  denseReport.categories[0].checks.push({
+    id: "pdf-completeness-fixture",
+    category: "content",
+    title: "PDF Completeness Fixture",
+    status: "fail",
+    engine: "rule",
+    summary: "Seven unique findings must remain in the exported report.",
+    findingCount: 7,
+    evidence: Array.from({ length: 6 }, (_, index) => ({ text: `Unique evidence ${index + 1}` })),
+    items: Array.from({ length: 7 }, (_, index) => ({
+      title: `Unique item ${index + 1}`,
+      evidence: `Unique item evidence ${index + 1}`,
+      status: "fail" as const,
+    })),
+    faqs: Array.from({ length: 3 }, (_, index) => ({
+      q: `Unique PDF question ${index + 1}?`,
+      a: `Unique PDF answer ${index + 1}.`,
+    })),
+    weight: 1,
+  });
+  const denseReportBuf = await resumeReportToPdf(denseReport, "dense_report.pdf");
+  const denseReportExtracted = await extractText(new Uint8Array(denseReportBuf), { mergePages: true });
+  assert.match(denseReportExtracted.text, /Unique evidence 6/, "PDF must not truncate evidence");
+  assert.match(denseReportExtracted.text, /Unique item 7/, "PDF must not truncate finding items");
+  assert.match(denseReportExtracted.text, /Unique PDF question 3/, "PDF must not truncate FAQs");
+  assert.match(denseReportExtracted.text, /Current job-match score: 73%/, "PDF must use the compatibility job-match score fallback");
+  assert.ok(denseReportExtracted.totalPages > 1, "dense report content should paginate instead of disappearing");
   if (fail > 0) process.exit(1);
   console.log("Resume export verification passed");
 }

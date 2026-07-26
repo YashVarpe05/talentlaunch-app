@@ -14,6 +14,7 @@ export function buildProfileSyncReportChecks(profile: UnifiedCareerProfile | nul
     title: "Unified Career Profile",
     status: conflicts > 0 ? "warning" : score >= 75 ? "pass" : "info",
     engine: "rule",
+    findingCount: conflicts,
     summary: `${score}% complete with ${conflicts} conflict${conflicts === 1 ? "" : "s"} and ${pending} pending review${pending === 1 ? "" : "s"}.`,
     detail: "This compares the Base Resume with user-owned GitHub, LinkedIn, project, and application evidence. It never edits a source automatically.",
     evidence: [
@@ -34,6 +35,7 @@ export function buildProfileSyncReportChecks(profile: UnifiedCareerProfile | nul
     title: "Career Evidence Coverage",
     status: evidenceStatus,
     engine: "rule",
+    findingCount: evidence.summary.needsEvidenceClaims,
     summary: `${evidence.summary.verifiedClaims} verified, ${evidence.summary.supportedClaims} supported, and ${evidence.summary.needsEvidenceClaims} unsupported career claims.`,
     detail: "Resume claims are checked against visible GitHub repositories, Talent Launch projects, user-imported LinkedIn data, saved applications, and analyzed portfolio evidence when available.",
     evidence: [

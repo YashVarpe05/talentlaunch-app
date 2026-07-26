@@ -618,3 +618,19 @@ export function filterMarkdownSections(markdown: string, hiddenSections: string[
 
   return blocksToMarkdown(kept);
 }
+
+export function resumeCheckerBuilderHref(
+  reportId: string | null | undefined,
+  recommendationId: string | null | undefined,
+): string | null {
+  const savedReportId = reportId?.trim();
+  const exactRecommendationId = recommendationId?.trim();
+  if (!savedReportId || !exactRecommendationId) return null;
+
+  const query = new URLSearchParams([
+    ["panel", "review"],
+    ["reportId", savedReportId],
+    ["recommendationId", exactRecommendationId],
+  ]);
+  return `/dashboard/builder?${query.toString()}`;
+}

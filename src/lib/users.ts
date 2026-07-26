@@ -8,6 +8,7 @@ import { getAuthUserId, getCurrentServerUser } from "./server-auth";
 import { isMissingSchemaError } from "./supabase-errors";
 import { configuredPlanAllows } from "./pricing";
 import { isLocalPlaywrightRuntime } from "./runtime-mode";
+import { hasAccountDeletionTombstone } from "./account-deletion";
 
 export type { Plan };
 
@@ -82,6 +83,7 @@ export const ensureAppUser = cache(async (): Promise<AppUser | null> => {
     .eq("id", user.id)
     .maybeSingle();
   if (existing) {
+    if (existing.account_status !== "active") return null;
     const primaryEmail = user.emailAddresses.find((entry) => entry.id === user.primaryEmailAddressId) ?? user.emailAddresses[0];
     const snapshot = {
       email,
@@ -107,6 +109,12 @@ export const ensureAppUser = cache(async (): Promise<AppUser | null> => {
   }
 
   if (!readError) {
+    try {
+      if (await hasAccountDeletionTombstone(user.id)) return null;
+    } catch (error) {
+      console.error("[users] account deletion state lookup failed:", error);
+      if (process.env.NODE_ENV === "production") return null;
+    }
     // Genuinely new user — create the row.
     const { data: created, error: insertError } = await supabase
       .from("app_users")
@@ -123,7 +131,15 @@ export const ensureAppUser = cache(async (): Promise<AppUser | null> => {
       .select("id, email, name, current_plan, is_admin, account_status, subscription_status, plan_expires_at, feature_overrides")
       .single();
     if (created) return normalizeUser(created as AppUserRow);
-    if (insertError) console.error("[users] insert failed:", insertError.message);
+    if (insertError) {
+      if (
+        insertError.code === "23514"
+        && /ACCOUNT_DELETION_IN_PROGRESS/i.test(insertError.message)
+      ) {
+        return null;
+      }
+      console.error("[users] insert failed:", insertError.message);
+    }
   } else {
     if (isMissingSchemaError(readError)) {
       const { data: legacy } = await supabase

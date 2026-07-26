@@ -1,12 +1,34 @@
+import type { SpanJSON, TransactionEvent } from "@sentry/core";
 import type { ErrorEvent } from "@sentry/nextjs";
 
 const REDACTED = "[Filtered]";
 const SENSITIVE_KEY = /(?:authorization|cookie|secret|token|password|resume|job.?description|prompt|completion|content|body|email|phone|address|payment|card|razorpay)/i;
 const EMAIL = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const BEARER = /\b(?:bearer\s+|sk-|pk-)[A-Za-z0-9._-]{8,}\b/gi;
+const URL_IN_TEXT = /\bhttps?:\/\/[^\s"'<>]+/gi;
 
 function safeText(value: string): string {
-  return value.replace(EMAIL, REDACTED).replace(BEARER, REDACTED).slice(0, 1_000);
+  return value
+    .replace(EMAIL, REDACTED)
+    .replace(BEARER, REDACTED)
+    .replace(URL_IN_TEXT, (url) => stripUrlDetails(url) ?? "")
+    .slice(0, 1_000);
+}
+
+function isUrlField(key: string): boolean {
+  const normalized = key.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase();
+  return normalized === "url"
+    || normalized === "uri"
+    || normalized === "href"
+    || normalized === "url.full"
+    || /(?:^|[._-])(?:url|uri|href|url_full)$/.test(normalized);
+}
+
+function isQueryField(key: string): boolean {
+  const normalized = key.toLowerCase();
+  return normalized === "query"
+    || normalized.endsWith(".query")
+    || normalized.endsWith("_query");
 }
 
 export function sanitizeTelemetry(value: unknown, depth = 0): unknown {
@@ -18,7 +40,14 @@ export function sanitizeTelemetry(value: unknown, depth = 0): unknown {
   return Object.fromEntries(
     Object.entries(value)
       .slice(0, 40)
-      .map(([key, item]) => [key, SENSITIVE_KEY.test(key) ? REDACTED : sanitizeTelemetry(item, depth + 1)]),
+      .map(([key, item]) => [
+        key,
+        SENSITIVE_KEY.test(key) || isQueryField(key)
+          ? REDACTED
+          : isUrlField(key) && typeof item === "string"
+            ? stripUrlDetails(item)
+            : sanitizeTelemetry(item, depth + 1),
+      ]),
   );
 }
 
@@ -43,7 +72,7 @@ export function sanitizeAnalyticsPath(pathname: string): string {
     .replace(/(\/dashboard\/admin\/users)\/[^/]+/i, "$1/:id");
 }
 
-export function sanitizeSentryEvent(event: ErrorEvent): ErrorEvent {
+function sanitizeSentryEventFields<T extends ErrorEvent | TransactionEvent>(event: T): T {
   event.message = event.message ? safeText(event.message) : event.message;
   event.user = event.user?.id ? { id: event.user.id } : undefined;
   if (event.request) event.request = { method: event.request.method, url: stripUrlDetails(event.request.url) };
@@ -64,4 +93,32 @@ export function sanitizeSentryEvent(event: ErrorEvent): ErrorEvent {
     data: sanitizeTelemetry(breadcrumb.data) as typeof breadcrumb.data,
   }));
   return event;
+}
+
+export function sanitizeSentrySpan(span: SpanJSON): SpanJSON {
+  const data = Object.fromEntries(
+    Object.entries(span.data).map(([key, value]) => [
+      key,
+      isQueryField(key)
+        ? REDACTED
+        : isUrlField(key) && typeof value === "string"
+          ? stripUrlDetails(value)
+          : sanitizeTelemetry(value),
+    ]),
+  ) as SpanJSON["data"];
+  return {
+    ...span,
+    description: span.description ? safeText(span.description) : span.description,
+    data,
+  };
+}
+
+export function sanitizeSentryEvent(event: ErrorEvent): ErrorEvent {
+  return sanitizeSentryEventFields(event);
+}
+
+export function sanitizeSentryTransaction(event: TransactionEvent): TransactionEvent {
+  const sanitized = sanitizeSentryEventFields(event);
+  sanitized.spans = sanitized.spans?.map(sanitizeSentrySpan);
+  return sanitized;
 }

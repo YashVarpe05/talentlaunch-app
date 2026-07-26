@@ -1,6 +1,11 @@
 import * as Sentry from "@sentry/nextjs";
 import { markRouteTransition } from "@/lib/client-performance";
-import { sanitizeSentryEvent, telemetrySampleRate } from "@/lib/telemetry-privacy";
+import {
+  sanitizeSentryEvent,
+  sanitizeSentrySpan,
+  sanitizeSentryTransaction,
+  telemetrySampleRate,
+} from "@/lib/telemetry-privacy";
 
 const sentryDsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
 Sentry.init({
@@ -10,6 +15,8 @@ Sentry.init({
   sendDefaultPii: false,
   tracesSampleRate: telemetrySampleRate(process.env.NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE, 0.02),
   beforeSend: sanitizeSentryEvent,
+  beforeSendSpan: sanitizeSentrySpan,
+  beforeSendTransaction: sanitizeSentryTransaction,
 });
 
 export function onRouterTransitionStart(url: string, navigationType: string) {

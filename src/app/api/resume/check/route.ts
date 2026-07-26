@@ -187,7 +187,14 @@ async function POSTHandler(req: Request) {
 
   if (draftOnly) {
     if (existingReportId) {
-      const updated = await updateCheckerReportAnalysis(userId, existingReportId, resumeText, builderMarkdown, report);
+      const updated = await updateCheckerReportAnalysis(
+        userId,
+        existingReportId,
+        resumeText,
+        builderMarkdown,
+        report,
+        { resumeDocument, targetRole, jobDescription },
+      );
       if (updated) reportId = existingReportId;
     }
   } else {
