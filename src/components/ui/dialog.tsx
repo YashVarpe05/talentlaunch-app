@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useId, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useEffectEvent, useId, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button, type ButtonVariant } from "./button";
@@ -26,12 +26,12 @@ export function Dialog({ open, onClose, title, description, children, footer, in
   const canUseDom = useSyncExternalStore(subscribeToClient, getClientSnapshot, getServerSnapshot);
   const closeDialog = useEffectEvent(onClose);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || !canUseDom) return;
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const focusFrame = window.requestAnimationFrame(() => (initialFocusRef?.current ?? dialogRef.current)?.focus());
+    (initialFocusRef?.current ?? dialogRef.current)?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         closeDialog();
@@ -56,7 +56,7 @@ export function Dialog({ open, onClose, title, description, children, footer, in
       if (event.shiftKey && (document.activeElement === first || !dialogRef.current.contains(document.activeElement))) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && (document.activeElement === last || !dialogRef.current.contains(document.activeElement))) {
         event.preventDefault();
         first.focus();
       }
@@ -64,7 +64,6 @@ export function Dialog({ open, onClose, title, description, children, footer, in
     document.addEventListener("keydown", handleKeyDown, true);
     return () => {
       document.removeEventListener("keydown", handleKeyDown, true);
-      window.cancelAnimationFrame(focusFrame);
       document.body.style.overflow = previousOverflow;
       previousFocus?.focus();
     };
