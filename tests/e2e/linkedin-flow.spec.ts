@@ -153,7 +153,10 @@ test("LinkedIn data export produces an optimization report", async ({ page, cont
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByLabel("Priority competencies").fill("React, TypeScript, accessibility");
   await page.getByRole("button", { name: "Use these priorities", exact: true }).click();
-  await expect(page.getByRole("link", { name: "Connect LinkedIn" })).toBeVisible();
+  const identityConnection = page.getByRole("link", { name: "Connect LinkedIn" });
+  await expect(identityConnection).toBeVisible();
+  await expect(identityConnection).toHaveAttribute("href", "/api/linkedin/connect?intent=identity");
+  await expect(page.getByText(/requests basic identity and the current profile photo only.*cannot read your headline.*cannot publish posts/i)).toBeVisible();
   await expect(page.getByText(/standard LinkedIn sign-in connection.*does not provide banner images/i)).toBeVisible();
   const onePixelPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZyKsAAAAASUVORK5CYII=", "base64");
   await page.getByLabel("Profile photo").setInputFiles({ name: "profile.png", mimeType: "image/png", buffer: onePixelPng });
@@ -171,6 +174,8 @@ test("LinkedIn data export produces an optimization report", async ({ page, cont
   await page.getByRole("button", { name: "Analyze profile evidence" }).click();
 
   await expect(page.getByTestId("linkedin-result-overview").getByText("LinkedIn data export", { exact: true })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByTestId("linkedin-result-overview").getByText("70% source confidence", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("linkedin-result-overview").getByText("Cross-source support not measured", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "What TalentLaunch understood", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Highest-impact improvement", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Paste-ready profile improvements", exact: true })).toBeVisible();
@@ -350,8 +355,11 @@ test("LinkedIn data export produces an optimization report", async ({ page, cont
 
   await page.getByText("Priority improvement roadmap", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "Path to 90+", exact: true })).toBeVisible();
-  await expect(page.getByText("Source confidence", { exact: true })).toBeVisible();
-  await expect(page.getByText("Evidence coverage", { exact: true })).toHaveCount(0);
+  const scoreSummary = page.getByLabel("LinkedIn score summary");
+  await expect(scoreSummary.getByText("Source confidence", { exact: true })).toBeVisible();
+  await expect(scoreSummary.getByText("Cross-source skill support", { exact: true })).toBeVisible();
+  await expect(scoreSummary.getByText("Not measured", { exact: true })).toBeVisible();
+  await expect(scoreSummary.getByText("No separate Resume or GitHub evidence", { exact: true })).toBeVisible();
   await page.getByText("Diagnostics and supporting evidence", { exact: true }).click();
   await expect(page.getByText("Optimization checklist", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Professional branding", exact: true })).toBeVisible();
@@ -407,9 +415,31 @@ PostgreSQL
 Projects
 Resume Workbench
 Built an ATS checker and editor.`);
+  await page.route("**/api/linkedin/analyze", async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const payload = await response.json() as Record<string, unknown>;
+    const report = payload.data && typeof payload.data === "object"
+      ? payload.data as Record<string, unknown>
+      : payload;
+    delete report.analysisId;
+    await route.fulfill({
+      status: response.status(),
+      contentType: "application/json",
+      body: JSON.stringify(payload),
+    });
+  });
   await page.getByRole("button", { name: "Analyze profile evidence" }).click();
 
   await expect(page.getByTestId("linkedin-result-overview").getByText("Manual profile", { exact: true })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByRole("status").filter({ hasText: "Temporary report — not saved" })).toBeVisible();
+  await expect(page.getByText("Saved analysis controls", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Analysis history", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Confirm finding", exact: true })).toBeDisabled();
+  await expect(page.getByText("Save this report to email its checklist", { exact: true })).toBeVisible();
   await page.getByText("Diagnostics and supporting evidence", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "Recruiter search visibility", exact: true })).toBeVisible();
   await expect(page.getByText("Priority improvement roadmap", { exact: true })).toBeVisible();

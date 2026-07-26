@@ -164,12 +164,24 @@ export type LinkedInReportSummary = {
   disclaimer: string;
 };
 
+export type LinkedInCorroborationSource = "resume" | "github";
+
+export type LinkedInCorroboration = {
+  /** Share of imported profile skills also found in at least one independent source. */
+  score: number;
+  availableSources: LinkedInCorroborationSource[];
+  supportedProfileSkills: number;
+  profileSkillsCompared: number;
+  resumeComparisonIssues: number;
+};
+
 export type LinkedInIntelligence = {
   schemaVersion: typeof LINKEDIN_INTELLIGENCE_SCHEMA_VERSION;
   generatedAt: string;
   profile: LinkedInProfileSnapshot;
   overallScore: number;
   confidence: number;
+  corroboration?: LinkedInCorroboration;
   scores: LinkedInScore[];
   sectionScores?: LinkedInBreakdownRow[];
   reportSummary?: LinkedInReportSummary;
@@ -190,7 +202,7 @@ export type LinkedInIntelligence = {
 
 export type LinkedInIntelligenceProjection = Pick<
   LinkedInIntelligence,
-  "schemaVersion" | "generatedAt" | "overallScore" | "confidence" | "scores" | "sectionScores" | "reportSummary" | "skills" | "missingSections" | "targetKeywords"
+  "schemaVersion" | "generatedAt" | "overallScore" | "confidence" | "corroboration" | "scores" | "sectionScores" | "reportSummary" | "skills" | "missingSections" | "targetKeywords"
 > & {
   source: LinkedInImportSource;
   profileUrl: string | null;
@@ -234,6 +246,65 @@ const SCORE_WEIGHTS: Record<LinkedInScore["id"], number> = {
   visibility: 0.1,
 };
 
+const SOURCE_CONFIDENCE: Record<LinkedInImportSource, number> = {
+  manual: 0.55,
+  data_export: 0.7,
+  pdf: 0.6,
+  official_api: 0.85,
+  base_resume_draft: 0.45,
+};
+
+export function linkedInSourceConfidence(source: LinkedInImportSource): number {
+  return SOURCE_CONFIDENCE[source];
+}
+
+export function normalizeLinkedInSourceConfidence(
+  source: LinkedInImportSource,
+  _value: unknown,
+): number {
+  void _value;
+  return linkedInSourceConfidence(source);
+}
+
+export function normalizeLinkedInCorroboration(value: unknown): LinkedInCorroboration | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const candidate = value as Partial<LinkedInCorroboration>;
+  const score = candidate.score;
+  const supportedProfileSkills = candidate.supportedProfileSkills;
+  const profileSkillsCompared = candidate.profileSkillsCompared;
+  const resumeComparisonIssues = candidate.resumeComparisonIssues;
+  const availableSources = candidate.availableSources;
+  if (
+    typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 1 ||
+    !Array.isArray(availableSources) ||
+    availableSources.some((source) => source !== "resume" && source !== "github") ||
+    typeof supportedProfileSkills !== "number" || !Number.isInteger(supportedProfileSkills) || supportedProfileSkills < 0 ||
+    typeof profileSkillsCompared !== "number" || !Number.isInteger(profileSkillsCompared) || profileSkillsCompared < 0 ||
+    supportedProfileSkills > profileSkillsCompared ||
+    typeof resumeComparisonIssues !== "number" || !Number.isInteger(resumeComparisonIssues) || resumeComparisonIssues < 0
+  ) return null;
+  return {
+    score,
+    availableSources: [...new Set(availableSources)],
+    supportedProfileSkills,
+    profileSkillsCompared,
+    resumeComparisonIssues,
+  };
+}
+
+export function normalizeLinkedInEvidenceMetrics(
+  intelligence: LinkedInIntelligence,
+): LinkedInIntelligence {
+  return {
+    ...intelligence,
+    confidence: normalizeLinkedInSourceConfidence(
+      intelligence.profile.source,
+      intelligence.confidence,
+    ),
+    corroboration: normalizeLinkedInCorroboration(intelligence.corroboration) ?? undefined,
+  };
+}
+
 export function buildLinkedInIntelligence(input: IntelligenceInput): LinkedInIntelligence {
   const now = input.now ?? new Date();
   const profile = buildProfileSnapshot(input.profileText, input.profileUrl ?? null, input.source, now, input.mediaEvidence);
@@ -266,12 +337,16 @@ export function buildLinkedInIntelligence(input: IntelligenceInput): LinkedInInt
     audit,
   });
   const overallScore = audit.score;
-  const confidence = clamp(
-    45 +
-    (input.source === "data_export" ? 25 : input.source === "pdf" ? 15 : isBaseResumeDraft ? 0 : 10) +
-    (input.resumeDocument && !isBaseResumeDraft ? 20 : 0) +
-    (input.githubScan ? 10 : 0),
-  ) / 100;
+  const confidence = linkedInSourceConfidence(input.source);
+  const corroboration = buildLinkedInCorroboration({
+    isBaseResumeDraft,
+    resumeAvailable: Boolean(input.resumeDocument),
+    githubAvailable: Boolean(input.githubScan),
+    linkedinSkills,
+    resumeSkills,
+    githubSkills,
+    comparisons,
+  });
 
   const recommendations = buildRecommendations(profile, comparisons, skills.resumeOnly, missingKeywords, audit);
   const intelligence: LinkedInIntelligence = {
@@ -280,6 +355,7 @@ export function buildLinkedInIntelligence(input: IntelligenceInput): LinkedInInt
     profile,
     overallScore,
     confidence,
+    corroboration,
     scores,
     sectionScores: audit.breakdown,
     reportSummary: buildReportSummary(audit, recommendations),
@@ -328,6 +404,7 @@ export function toLinkedInIntelligenceProjection(intelligence: LinkedInIntellige
     generatedAt: intelligence.generatedAt,
     overallScore: intelligence.overallScore,
     confidence: intelligence.confidence,
+    corroboration: intelligence.corroboration,
     scores: intelligence.scores,
     sectionScores: intelligence.sectionScores,
     reportSummary: intelligence.reportSummary,
@@ -346,12 +423,16 @@ export function normalizeLinkedInIntelligenceProjection(value: unknown): LinkedI
   const sources: LinkedInImportSource[] = ["manual", "data_export", "pdf", "official_api", "base_resume_draft"];
   if (candidate.schemaVersion !== LINKEDIN_INTELLIGENCE_SCHEMA_VERSION || !source || !sources.includes(source) || !Array.isArray(candidate.scores) || !candidate.skills) return null;
   const overallScore = Number(candidate.overallScore);
-  const confidence = Number(candidate.confidence);
+  const confidence = candidate.confidence;
+  const corroboration = candidate.corroboration == null
+    ? undefined
+    : normalizeLinkedInCorroboration(candidate.corroboration);
   const skills = candidate.skills;
   const targetKeywords = candidate.targetKeywords;
   if (
     !Number.isFinite(overallScore) || overallScore < 0 || overallScore > 100 ||
-    !Number.isFinite(confidence) || confidence < 0 || confidence > 1 ||
+    typeof confidence !== "number" || !Number.isFinite(confidence) || confidence < 0 || confidence > 1 ||
+    (candidate.corroboration != null && !corroboration) ||
     !Array.isArray(skills.verified) || !Array.isArray(skills.partiallyVerified) ||
     !Array.isArray(skills.resumeOnly) || !Array.isArray(skills.linkedinOnly) || !Array.isArray(skills.githubSupported) ||
     !Array.isArray(candidate.missingSections) || !targetKeywords ||
@@ -359,7 +440,11 @@ export function normalizeLinkedInIntelligenceProjection(value: unknown): LinkedI
     candidate.scores.some((score) => !score || typeof score !== "object" || !Number.isFinite(Number(score.score)) || Number(score.score) < 0 || Number(score.score) > 100) ||
     (candidate.sectionScores != null && (!Array.isArray(candidate.sectionScores) || candidate.sectionScores.some((score) => !score || !Number.isFinite(Number(score.score)) || !Number.isFinite(Number(score.max)))))
   ) return null;
-  return candidate as LinkedInIntelligenceProjection;
+  return {
+    ...candidate,
+    confidence: normalizeLinkedInSourceConfidence(source, confidence),
+    corroboration,
+  } as LinkedInIntelligenceProjection;
 }
 
 export function buildLinkedInReportChecks(value: unknown, comparisonNeedsRefresh = false): CheckResult[] {
@@ -369,6 +454,16 @@ export function buildLinkedInReportChecks(value: unknown, comparisonNeedsRefresh
   const seo = intelligence.scores.find((score) => score.id === "seo")?.score ?? 0;
   const consistency = intelligence.scores.find((score) => score.id === "consistency")?.score ?? 0;
   const verified = intelligence.skills.verified;
+  const corroborationConfidence = intelligence.corroboration?.score ?? 0;
+  const crossSourceConfidence = corroborationConfidence >= 0.8
+    ? "high"
+    : corroborationConfidence >= 0.5
+      ? "medium"
+      : "low";
+  const resumeConsistencyConfidence = !comparisonNeedsRefresh
+    && intelligence.corroboration?.availableSources.includes("resume")
+    ? intelligence.confidence >= 0.6 ? "high" : "medium"
+    : "low";
   return [
     {
       id: "linkedin_intelligence_strength",
@@ -422,7 +517,7 @@ export function buildLinkedInReportChecks(value: unknown, comparisonNeedsRefresh
         { q: "Can LinkedIn contain more detail?", a: "Yes. Additional detail is fine when core titles, employers, dates, and claims remain consistent." },
       ],
       weight: 2,
-      confidence: intelligence.confidence >= 0.8 ? "high" : intelligence.confidence >= 0.6 ? "medium" : "low",
+      confidence: resumeConsistencyConfidence,
     },
     {
       id: "linkedin_verified_skills",
@@ -453,7 +548,7 @@ export function buildLinkedInReportChecks(value: unknown, comparisonNeedsRefresh
         { q: "Can I add a missing keyword anyway?", a: "Only when a real project, role, course, or certification supports it." },
       ],
       weight: 1,
-      confidence: intelligence.confidence >= 0.8 ? "high" : intelligence.confidence >= 0.6 ? "medium" : "low",
+      confidence: crossSourceConfidence,
     },
   ];
 }
@@ -687,6 +782,44 @@ function compareWithResume(
     issues.push(issue("broken_link", "high", resume.basics.linkedin, profile.profileUrl, "The Base Resume and imported profile use different LinkedIn URLs.", "Confirm the current public profile URL before changing the Resume link."));
   }
   return issues.slice(0, 40).map((item, index) => ({ ...item, id: `${item.id}:${index}` }));
+}
+
+function buildLinkedInCorroboration(input: {
+  isBaseResumeDraft: boolean;
+  resumeAvailable: boolean;
+  githubAvailable: boolean;
+  linkedinSkills: string[];
+  resumeSkills: string[];
+  githubSkills: string[];
+  comparisons: LinkedInComparisonIssue[];
+}): LinkedInCorroboration {
+  if (input.isBaseResumeDraft) {
+    return {
+      score: 0,
+      availableSources: [],
+      supportedProfileSkills: 0,
+      profileSkillsCompared: 0,
+      resumeComparisonIssues: 0,
+    };
+  }
+  const availableSources: LinkedInCorroborationSource[] = [
+    ...(input.resumeAvailable ? ["resume" as const] : []),
+    ...(input.githubAvailable ? ["github" as const] : []),
+  ];
+  const supportedProfileSkills = input.linkedinSkills.filter((skill) =>
+    input.resumeSkills.some((candidate) => sameSkill(candidate, skill)) ||
+    input.githubSkills.some((candidate) => sameSkill(candidate, skill)),
+  ).length;
+  const profileSkillsCompared = input.linkedinSkills.length;
+  return {
+    score: profileSkillsCompared
+      ? Math.round(supportedProfileSkills / profileSkillsCompared * 1_000) / 1_000
+      : 0,
+    availableSources,
+    supportedProfileSkills,
+    profileSkillsCompared,
+    resumeComparisonIssues: input.resumeAvailable ? input.comparisons.length : 0,
+  };
 }
 
 function verifySkills(resume: string[], linkedin: string[], github: string[]): LinkedInIntelligence["skills"] {

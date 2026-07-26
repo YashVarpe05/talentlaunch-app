@@ -2,9 +2,11 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import type { LinkedInResult } from "./ai";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
 import {
+  normalizeLinkedInEvidenceMetrics,
   normalizeLinkedInIntelligenceProjection,
   type LinkedInIntelligence,
   type LinkedInIntelligenceProjection,
@@ -69,9 +71,42 @@ type PersistInput = {
   projection: LinkedInIntelligenceProjection;
 };
 
-export async function persistLinkedInAnalysis(input: PersistInput): Promise<void> {
+export type LinkedInAnalysisPersistenceOutcome = {
+  reportSaved: boolean;
+  projectionSynced: boolean;
+};
+
+function projectionSynced(
+  operation: "user" | "base_resume",
+  error: { code?: string } | null,
+): boolean {
+  if (!error) return true;
+  if (!isMissingSchemaError(error)) {
+    console.error("[linkedin] analysis projection update failed", {
+      code: error.code ?? "unknown",
+      operation,
+    });
+  }
+  return false;
+}
+
+function logProjectionException(operation: "user" | "base_resume" | "combined", error: unknown): void {
+  console.error("[linkedin] analysis projection update failed", {
+    code: error && typeof error === "object" && "code" in error ? String(error.code) : "unknown",
+    operation,
+  });
+}
+
+export async function persistLinkedInAnalysis(input: PersistInput): Promise<LinkedInAnalysisPersistenceOutcome> {
   const supabase = getSupabaseAdmin();
-  if (!supabase) return;
+  if (!supabase) {
+    return {
+      // Local browser tests have no database by design and explicitly simulate the
+      // persisted identity exercised by the Coach UI. Production can only receive false.
+      reportSaved: isLocalPlaywrightRuntime(),
+      projectionSynced: false,
+    };
+  }
   const score = (id: LinkedInIntelligence["scores"][number]["id"]) => input.result.intelligence.scores.find((item) => item.id === id)?.score ?? null;
   const expanded = {
     id: input.analysisId,
@@ -102,31 +137,48 @@ export async function persistLinkedInAnalysis(input: PersistInput): Promise<void
 
   const now = input.result.intelligence.generatedAt;
   if (input.result.source === "base_resume_draft") {
-    if (!input.profileUrl) return;
-    const draftUserUpdate = await supabase
-      .from("app_users")
-      .update({ linkedin_url: input.profileUrl, updated_at: now })
-      .eq("id", input.userId);
-    if (draftUserUpdate.error && !isMissingSchemaError(draftUserUpdate.error)) throw draftUserUpdate.error;
-    return;
+    if (!input.profileUrl) return { reportSaved: true, projectionSynced: true };
+    try {
+      const draftUserUpdate = await supabase
+        .from("app_users")
+        .update({ linkedin_url: input.profileUrl, updated_at: now })
+        .eq("id", input.userId);
+      return {
+        reportSaved: true,
+        projectionSynced: projectionSynced("user", draftUserUpdate.error),
+      };
+    } catch (error) {
+      logProjectionException("user", error);
+      return { reportSaved: true, projectionSynced: false };
+    }
   }
-  const userUpdate = await supabase
-    .from("app_users")
-    .update({
-      ...(input.profileUrl ? { linkedin_url: input.profileUrl } : {}),
-      linkedin_scan: input.projection,
-      linkedin_scanned_at: now,
-      updated_at: now,
-    })
-    .eq("id", input.userId);
-  if (userUpdate.error && !isMissingSchemaError(userUpdate.error)) throw userUpdate.error;
-
-  const baseUpdate = await supabase
-    .from("base_resumes")
-    .update({ linkedin_scan: input.projection, updated_at: now })
-    .eq("user_id", input.userId)
-    .eq("is_current", true);
-  if (baseUpdate.error && !isMissingSchemaError(baseUpdate.error)) throw baseUpdate.error;
+  try {
+    const [userUpdate, baseUpdate] = await Promise.all([
+      supabase
+        .from("app_users")
+        .update({
+          ...(input.profileUrl ? { linkedin_url: input.profileUrl } : {}),
+          linkedin_scan: input.projection,
+          linkedin_scanned_at: now,
+          updated_at: now,
+        })
+        .eq("id", input.userId),
+      supabase
+        .from("base_resumes")
+        .update({ linkedin_scan: input.projection, updated_at: now })
+        .eq("user_id", input.userId)
+        .eq("is_current", true),
+    ]);
+    const userProjectionSynced = projectionSynced("user", userUpdate.error);
+    const baseProjectionSynced = projectionSynced("base_resume", baseUpdate.error);
+    return {
+      reportSaved: true,
+      projectionSynced: userProjectionSynced && baseProjectionSynced,
+    };
+  } catch (error) {
+    logProjectionException("combined", error);
+    return { reportSaved: true, projectionSynced: false };
+  }
 }
 
 export async function getLatestLinkedInAnalysis(userId: string): Promise<StoredLinkedInAnalysis | null> {
@@ -227,6 +279,7 @@ export async function claimLinkedInCoachEmailDelivery(input: {
     analysis: {
       ...record.checklist,
       analysisId: input.analysisId,
+      intelligence: normalizeLinkedInEvidenceMetrics(record.checklist.intelligence),
     },
   };
 }
@@ -453,7 +506,12 @@ function isStoredLinkedInAnalysis(value: unknown): value is StoredLinkedInAnalys
 }
 
 function withAnalysisIdentity(result: StoredLinkedInAnalysis, analysisId: string, analyzedAt: string): StoredLinkedInAnalysis {
-  return { ...result, analysisId, analyzedAt };
+  return {
+    ...result,
+    analysisId,
+    analyzedAt,
+    intelligence: normalizeLinkedInEvidenceMetrics(result.intelligence),
+  };
 }
 
 function parseLinkedInCoachStepUpdate(value: unknown): LinkedInCoachStepUpdate | null {

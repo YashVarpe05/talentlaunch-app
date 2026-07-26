@@ -56,6 +56,13 @@ function cleanContextValue(value: string, maxLength: number): string {
   return value.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
+function temporaryLinkedInAnalysis(result: StoredLinkedInAnalysis): StoredLinkedInAnalysis {
+  return {
+    ...result,
+    analysisId: undefined,
+  };
+}
+
 function parseCompetencies(value: string): string[] {
   const seen = new Set<string>();
   return value.split(/[,\n;]+/).map((item) => cleanContextValue(item, 120)).filter((item) => {
@@ -404,7 +411,8 @@ async function POSTHandler(req: Request) {
       : "";
     const deterministicContext = JSON.stringify({
       score: intelligence.overallScore,
-      confidence: intelligence.confidence,
+      sourceConfidence: intelligence.confidence,
+      corroboration: intelligence.corroboration,
       profile: {
         headline: intelligence.profile.headline,
         about: intelligence.profile.about,
@@ -466,8 +474,10 @@ async function POSTHandler(req: Request) {
       intelligence: enrichedIntelligence,
     };
     const userId = gate.user.id;
+    let persistenceOutcome = { reportSaved: false, projectionSynced: false };
+    let persistenceError: unknown = null;
     try {
-      await persistLinkedInAnalysis({
+      persistenceOutcome = await persistLinkedInAnalysis({
         analysisId,
         userId,
         baseResumeVersionId: baseResume?.resume_version_id ?? null,
@@ -476,9 +486,18 @@ async function POSTHandler(req: Request) {
         projection: toLinkedInIntelligenceProjection(enrichedIntelligence),
       });
     } catch (error) {
-      apiLogError(req, "linkedin.history_persist_failed", error);
+      persistenceError = error;
     }
-    if (source !== "base_resume_draft") {
+    if (!persistenceOutcome.reportSaved) {
+      apiLogError(
+        req,
+        "linkedin.history_persist_failed",
+        persistenceError ?? new Error("LinkedIn analysis storage is unavailable."),
+      );
+    } else if (!persistenceOutcome.projectionSynced) {
+      apiLogError(req, "linkedin.projection_persist_failed", new Error("LinkedIn analysis projections were not fully synchronized."));
+    }
+    if (persistenceOutcome.reportSaved && source !== "base_resume_draft") {
       after(async () => {
         try {
           await refreshCareerMemoryInBackground(userId);
@@ -487,7 +506,11 @@ async function POSTHandler(req: Request) {
         }
       });
     }
-    return NextResponse.json(persistedResult);
+    return NextResponse.json(
+      persistenceOutcome.reportSaved
+        ? persistedResult
+        : temporaryLinkedInAnalysis(persistedResult),
+    );
   } catch (e) {
     if (e instanceof AiBusyError) {
       return NextResponse.json({ error: e.message }, { status: 503 });

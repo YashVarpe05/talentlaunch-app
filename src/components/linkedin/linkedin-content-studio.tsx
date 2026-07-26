@@ -10,9 +10,21 @@ import { Input, Label, Textarea } from "@/components/ui/form";
 import type { LinkedInContentPost } from "@/lib/linkedin-publishing";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 
-export function LinkedInContentStudio({ ideas, evidence }: { ideas: string[]; evidence: string[] }) {
+export function LinkedInContentStudio({
+  ideas,
+  evidence,
+  identityConnected = false,
+  initialConnected = false,
+  onDisconnected,
+}: {
+  ideas: string[];
+  evidence: string[];
+  identityConnected?: boolean;
+  initialConnected?: boolean;
+  onDisconnected?: () => void;
+}) {
   const { authenticatedFetch } = useAuthenticatedFetch();
-  const [connected, setConnected] = useState(false);
+  const [connected, setConnected] = useState(initialConnected);
   const [posts, setPosts] = useState<LinkedInContentPost[]>([]);
   const [content, setContent] = useState(ideas[0] ?? "");
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
@@ -77,16 +89,29 @@ export function LinkedInContentStudio({ ideas, evidence }: { ideas: string[]; ev
 
   async function disconnect() {
     setBusy("disconnect");
-    await authenticatedFetch("/api/linkedin/disconnect", { method: "POST" });
-    await refresh();
-    setBusy("");
+    setError("");
+    try {
+      const response = await authenticatedFetch("/api/linkedin/disconnect", { method: "POST" });
+      const payload = await response.json().catch(() => null) as { disconnected?: boolean } | null;
+      if (!response.ok || payload?.disconnected !== true) throw new Error("Could not disconnect LinkedIn.");
+      setConnected(false);
+      onDisconnected?.();
+      await refresh();
+    } catch (disconnectError) {
+      setError(disconnectError instanceof Error ? disconnectError.message : "Could not disconnect LinkedIn.");
+    } finally {
+      setBusy("");
+    }
   }
 
   return (
     <Card as="section" className="p-5" aria-labelledby="linkedin-content-studio">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><h3 id="linkedin-content-studio" className="text-sm font-semibold text-foreground">Professional post copilot</h3><p className="mt-1 max-w-2xl text-xs leading-5 text-muted">Turn verified work into an editable post. Nothing is published until you explicitly approve it.</p></div>
-        {connected ? <Button variant="ghost" size="sm" onClick={disconnect} disabled={busy === "disconnect"}><Unplug className="h-4 w-4" />Disconnect publisher</Button> : <a href="/api/linkedin/connect" className={buttonStyles({ variant: "secondary", size: "sm" })}><Link2 className="h-4 w-4" />Connect publishing</a>}
+        <div className="flex flex-wrap gap-2">
+          {!connected && <a href="/api/linkedin/connect?intent=publishing" className={buttonStyles({ variant: "secondary", size: "sm" })}><Link2 className="h-4 w-4" />Connect publishing</a>}
+          {(connected || identityConnected) && <Button variant="ghost" size="sm" onClick={disconnect} disabled={busy === "disconnect"}><Unplug className="h-4 w-4" />Disconnect LinkedIn</Button>}
+        </div>
       </div>
 
       {ideas.length > 0 && <div className="mt-5 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{ideas.map((idea, index) => <button key={`${idea}-${index}`} type="button" onClick={() => { setContent(idea); setSelectedPostId(null); }} className="min-h-11 rounded-lg border border-ui bg-surface-raised p-3 text-left text-xs leading-5 text-muted outline-none transition-colors hover:border-brand/35 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-brand/55 focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none">{idea}</button>)}</div>}

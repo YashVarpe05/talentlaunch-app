@@ -2638,6 +2638,11 @@ create table if not exists public.linkedin_integrations (
   member_id text not null,
   access_token_encrypted text not null,
   expires_at timestamptz,
+  granted_scopes text[] not null
+    constraint linkedin_integrations_granted_scopes_check check (
+      granted_scopes @> array['openid', 'profile']::text[]
+      and granted_scopes <@ array['openid', 'profile', 'w_member_social']::text[]
+    ),
   connected_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

@@ -79,6 +79,31 @@ assert.equal(
   "Hi {{Name}}, I'm refreshing my LinkedIn profile and wanted to ask if you'd be open to writing a brief recommendation about our collaboration on {{engagement}}.",
 );
 assert.equal(email.subject, "Your LinkedIn profile is almost perfect. Here's your checklist.");
+const manualIntelligence = {
+  ...intelligence,
+  confidence: 0.55,
+  profile: {
+    ...intelligence.profile,
+    source: "manual" as const,
+  },
+};
+const manualHighScoreEmail = buildLinkedInCoachChecklistEmail({
+  analysis: {
+    analysisId: "77777777-7777-4777-8777-777777777777",
+    score: 80,
+    suggested_headline: "Full-Stack Developer | React | Shipped responsive SaaS products",
+    source: "manual",
+    coachStepProgress,
+    intelligence: manualIntelligence,
+  },
+  recipientName: "Avery",
+  appOrigin: "https://talentlaunch.example",
+});
+assert.equal(
+  manualHighScoreEmail.subject,
+  "Your LinkedIn profile is almost perfect. Here's your checklist.",
+  "the profile-quality subject must not depend on source confidence",
+);
 assert.equal(hasCompleteLinkedInCoachDecisions({
   score: 80,
   suggested_headline: "",

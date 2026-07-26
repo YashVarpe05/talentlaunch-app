@@ -25,6 +25,7 @@ import {
   ThumbsDown,
   ThumbsUp,
   TrendingUp,
+  Unplug,
   X,
 } from "lucide-react";
 import type { LinkedInResult, LinkedInChecklistItem } from "@/lib/ai";
@@ -60,6 +61,7 @@ type RecommendationStatus = "pending" | "applied" | "needs_clarification" | "dis
 type LinkedInUploadKind = "profile" | "profile_photo" | "banner";
 type LinkedInSourceMode = "base_resume" | "file" | "manual";
 type LinkedInManualCaptureMode = "guided" | "full_text";
+type LinkedInConnectionNotice = "identity" | "publishing";
 
 type LinkedInAnalysisResult = LinkedInResult & {
   analysisId?: string;
@@ -164,7 +166,10 @@ export function LinkedInFlow({
   initialProfileUrl = "",
   initialResult = null,
   initialHistory = [],
-  linkedinConnected = false,
+  linkedinConnected: initialLinkedInConnected = false,
+  linkedinPublishingConnected: initialLinkedInPublishingConnected = false,
+  initialConnectionNotice = null,
+  initialConnectionError = null,
   hasBaseResume = false,
   verifiedEmail = null,
 }: {
@@ -172,6 +177,9 @@ export function LinkedInFlow({
   initialResult?: LinkedInAnalysisResult | null;
   initialHistory?: LinkedInAnalysisResult[];
   linkedinConnected?: boolean;
+  linkedinPublishingConnected?: boolean;
+  initialConnectionNotice?: LinkedInConnectionNotice | null;
+  initialConnectionError?: string | null;
   hasBaseResume?: boolean;
   verifiedEmail?: string | null;
 }) {
@@ -196,6 +204,11 @@ export function LinkedInFlow({
   const [error, setError] = useState("");
   const [result, setResult] = useState<LinkedInAnalysisResult | null>(initialResult);
   const [history, setHistory] = useState<LinkedInAnalysisResult[]>(initialHistory);
+  const [linkedinConnected, setLinkedinConnected] = useState(initialLinkedInConnected);
+  const [linkedinPublishingConnected, setLinkedinPublishingConnected] = useState(initialLinkedInPublishingConnected);
+  const [connectionNotice, setConnectionNotice] = useState<LinkedInConnectionNotice | null>(initialConnectionNotice);
+  const [disconnectingLinkedIn, setDisconnectingLinkedIn] = useState(false);
+  const [linkedinConnectionError, setLinkedinConnectionError] = useState(initialConnectionError ?? "");
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -299,7 +312,9 @@ export function LinkedInFlow({
       setTargetPosition(data.targetRole ?? data.intelligence?.coach?.targetPosition ?? "");
       setCompetencies((data.targetCompetencies ?? data.intelligence?.coach?.competencies ?? []).join(", "));
       setPreviewAnalysisId(data.analysisId ?? null);
-      setHistory((current) => [data, ...current.filter((item) => item.analysisId !== data.analysisId)].slice(0, 6));
+      if (data.analysisId) {
+        setHistory((current) => [data, ...current.filter((item) => item.analysisId !== data.analysisId)].slice(0, 6));
+      }
       setStatus("done");
     } catch (analysisError) {
       setError(analysisError instanceof Error ? analysisError.message : "The analysis could not reach TalentLaunch. Check your connection and try again.");
@@ -328,6 +343,25 @@ export function LinkedInFlow({
     setPreviewAnalysisId(null);
     setQuestionnaireComplete(false);
     setSourceMode(hasBaseResume ? "base_resume" : "file");
+  }
+
+  async function disconnectLinkedIn() {
+    setDisconnectingLinkedIn(true);
+    setLinkedinConnectionError("");
+    try {
+      const response = await authenticatedFetch("/api/linkedin/disconnect", { method: "POST" });
+      const payload = await response.json().catch(() => null) as { disconnected?: boolean } | null;
+      if (!response.ok || payload?.disconnected !== true) throw new Error("Could not disconnect LinkedIn.");
+      setLinkedinConnected(false);
+      setLinkedinPublishingConnected(false);
+      setConnectionNotice(null);
+    } catch (disconnectError) {
+      setLinkedinConnectionError(
+        disconnectError instanceof Error ? disconnectError.message : "Could not disconnect LinkedIn.",
+      );
+    } finally {
+      setDisconnectingLinkedIn(false);
+    }
   }
 
   async function clearSavedAnalysis() {
@@ -443,41 +477,56 @@ export function LinkedInFlow({
   }
 
   if (status === "done" && result) {
+    const showLocalMediaPreview = !result.analysisId || result.analysisId === previewAnalysisId;
     return (
-      <Results
-        result={result}
-        history={history}
-        onSelectHistory={selectHistory}
-        onUpdateRecommendation={updateRecommendation}
-        onUpdateCoachStepDecision={updateCoachStepDecision}
-        onReset={reset}
-        onClear={clearSavedAnalysis}
-        profilePhotoPreviewUrl={result.analysisId && result.analysisId === previewAnalysisId ? profilePhotoPreviewUrl : null}
-        bannerPreviewUrl={result.analysisId && result.analysisId === previewAnalysisId ? bannerPreviewUrl : null}
-        verifiedEmail={verifiedEmail}
-        onSendChecklistEmail={sendChecklistEmail}
-      />
+      <>
+        <LinkedInConnectionFeedback notice={connectionNotice} error={linkedinConnectionError} />
+        <Results
+          result={result}
+          history={history}
+          onSelectHistory={selectHistory}
+          onUpdateRecommendation={updateRecommendation}
+          onUpdateCoachStepDecision={updateCoachStepDecision}
+          onReset={reset}
+          onClear={clearSavedAnalysis}
+          profilePhotoPreviewUrl={showLocalMediaPreview ? profilePhotoPreviewUrl : null}
+          bannerPreviewUrl={showLocalMediaPreview ? bannerPreviewUrl : null}
+          verifiedEmail={verifiedEmail}
+          onSendChecklistEmail={sendChecklistEmail}
+          onLinkedInDisconnected={() => {
+            setLinkedinConnected(false);
+            setLinkedinPublishingConnected(false);
+            setConnectionNotice(null);
+          }}
+          linkedinConnected={linkedinConnected}
+          linkedinPublishingConnected={linkedinPublishingConnected}
+        />
+      </>
     );
   }
 
   if (!questionnaireComplete) {
     return (
-      <LinkedInCoachIntake
-        profileUrl={profileUrl}
-        targetPosition={targetPosition}
-        competencies={competencies}
-        initialProfileUrl={initialProfileUrl}
-        disabled={status === "loading"}
-        onProfileUrlChange={setProfileUrl}
-        onTargetPositionChange={setTargetPosition}
-        onCompetenciesChange={setCompetencies}
-        onComplete={() => setQuestionnaireComplete(true)}
-      />
+      <>
+        <LinkedInConnectionFeedback notice={connectionNotice} error={linkedinConnectionError} />
+        <LinkedInCoachIntake
+          profileUrl={profileUrl}
+          targetPosition={targetPosition}
+          competencies={competencies}
+          initialProfileUrl={initialProfileUrl}
+          disabled={status === "loading"}
+          onProfileUrlChange={setProfileUrl}
+          onTargetPositionChange={setTargetPosition}
+          onCompetenciesChange={setCompetencies}
+          onComplete={() => setQuestionnaireComplete(true)}
+        />
+      </>
     );
   }
 
   return (
     <form onSubmit={onSubmit} className="space-y-6" aria-busy={status === "loading" || undefined}>
+      <LinkedInConnectionFeedback notice={connectionNotice} error={linkedinConnectionError} />
       <JourneySteps activeStep={status === "loading" ? 2 : 1} />
 
       {status === "loading" && (
@@ -827,20 +876,33 @@ export function LinkedInFlow({
                 </span>
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-foreground">
-                    {linkedinConnected ? "LinkedIn connected — photo import will be attempted" : "Connect LinkedIn for automatic photo sync"}
+                    {linkedinConnected ? "LinkedIn basic identity connected — photo import will be attempted" : "Connect LinkedIn for automatic photo sync"}
                   </p>
                   <p className="mt-0.5 text-xs leading-5 text-muted">
                     {linkedinConnected
-                      ? "TalentLaunch attempts to fetch the current photo only when you run this review. If LinkedIn cannot return it, analysis continues and you can use the upload fallback."
-                      : "The authorization also enables optional publishing tools, but TalentLaunch never posts without your explicit approval."}
+                      ? "LinkedIn can provide basic identity and the current profile photo only. It cannot give TalentLaunch your headline, About, experience, skills, or banner; those still come from the evidence you provide."
+                      : "This connection requests basic identity and the current profile photo only. It cannot read your headline, About, experience, skills, or banner, and it cannot publish posts."}
                   </p>
                 </div>
               </div>
               {!linkedinConnected && (
-                <a href="/api/linkedin/connect" className={buttonStyles({ variant: "secondary", size: "sm", className: "shrink-0" })}>
+                <a href="/api/linkedin/connect?intent=identity" className={buttonStyles({ variant: "secondary", size: "sm", className: "shrink-0" })}>
                   <Link2 className="h-4 w-4" aria-hidden="true" />
                   Connect LinkedIn
                 </a>
+              )}
+              {linkedinConnected && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0"
+                  disabled={disconnectingLinkedIn}
+                  onClick={disconnectLinkedIn}
+                >
+                  <Unplug className="h-4 w-4" aria-hidden="true" />
+                  {disconnectingLinkedIn ? "Disconnecting..." : "Disconnect LinkedIn"}
+                </Button>
               )}
             </div>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -941,6 +1003,35 @@ export function LinkedInFlow({
         </aside>
       </Card>
     </form>
+  );
+}
+
+function LinkedInConnectionFeedback({
+  notice,
+  error,
+}: {
+  notice: LinkedInConnectionNotice | null;
+  error: string;
+}) {
+  if (!notice && !error) return null;
+  return (
+    <div className="space-y-3">
+      {notice === "identity" && (
+        <Alert tone="success" title="LinkedIn profile connected">
+          Basic identity and current profile-photo access is enabled. This connection cannot read your headline, About, experience, skills, or banner, and it cannot publish posts.
+        </Alert>
+      )}
+      {notice === "publishing" && (
+        <Alert tone="success" title="LinkedIn publishing connected">
+          Publishing permission is enabled, but profile content still comes from your PDF, data export, or guided copy. TalentLaunch posts only after your explicit approval.
+        </Alert>
+      )}
+      {error && (
+        <Alert tone="danger" title="LinkedIn connection failed">
+          {error}
+        </Alert>
+      )}
+    </div>
   );
 }
 
@@ -1092,6 +1183,9 @@ function Results({
   bannerPreviewUrl,
   verifiedEmail,
   onSendChecklistEmail,
+  onLinkedInDisconnected,
+  linkedinConnected,
+  linkedinPublishingConnected,
 }: {
   result: LinkedInAnalysisResult;
   history: LinkedInAnalysisResult[];
@@ -1104,6 +1198,9 @@ function Results({
   bannerPreviewUrl?: string | null;
   verifiedEmail?: string | null;
   onSendChecklistEmail: () => Promise<{ email: string; sentAt: string | null; alreadySent: boolean }>;
+  onLinkedInDisconnected: () => void;
+  linkedinConnected: boolean;
+  linkedinPublishingConnected: boolean;
 }) {
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearError, setClearError] = useState("");
@@ -1122,6 +1219,12 @@ function Results({
     <div className="space-y-10">
       <JourneySteps activeStep={2} />
 
+      {!result.analysisId && (
+        <Alert tone="warning" title="Temporary report — not saved">
+          TalentLaunch completed the analysis, but report storage was unavailable. Review or copy the suggestions now, then re-analyze to save progress, email a checklist, or hand this report to Resume Builder.
+        </Alert>
+      )}
+
       <section data-testid="linkedin-result-overview" className="grid gap-6 border-y border-ui bg-surface py-6 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(17rem,0.55fr)] lg:items-center" aria-labelledby="linkedin-result-heading">
         <div className="flex justify-center lg:justify-start">
           <ScoreGauge value={result.score} />
@@ -1135,6 +1238,13 @@ function Results({
           <div className="mt-3 flex flex-wrap justify-center gap-2 lg:justify-start">
             <StatusBadge tone="info">{sourceLabel(result.source)}</StatusBadge>
             <StatusBadge>{Math.round(result.intelligence.confidence * 100)}% source confidence</StatusBadge>
+            {result.intelligence.corroboration && (
+              <StatusBadge tone={corroborationMeasured(result.intelligence.corroboration) && result.intelligence.corroboration.score >= 0.75 ? "success" : "neutral"}>
+                {corroborationMeasured(result.intelligence.corroboration)
+                  ? `${Math.round(result.intelligence.corroboration.score * 100)}% cross-source skill support`
+                  : "Cross-source support not measured"}
+              </StatusBadge>
+            )}
             {appliedCount > 0 && <StatusBadge tone="success">{appliedCount} marked applied</StatusBadge>}
           </div>
           <p className="mt-3 text-xs text-subtle">
@@ -1231,7 +1341,13 @@ function Results({
         </div>
         <div className="mt-4 border-y border-ui">
           <Disclosure title="Priority improvement roadmap" description={`${result.intelligence.recommendations.length} recommendations ranked by available score impact`}>
-            {summary && <ReportSummary summary={summary} confidence={result.intelligence.confidence} />}
+            {summary && (
+              <ReportSummary
+                summary={summary}
+                confidence={result.intelligence.confidence}
+                corroboration={result.intelligence.corroboration}
+              />
+            )}
             {summary && <PathToTarget summary={summary} currentScore={result.score} />}
             <Recommendations
               recommendations={remainingRecommendations}
@@ -1258,13 +1374,18 @@ function Results({
             </section>
           </Disclosure>
 
-          <Disclosure title="Analysis history" description="Compare fresh imports and confirm which measured signals changed">
-            <AnalysisHistory history={history} current={result} onSelect={onSelectHistory} />
-          </Disclosure>
+          {history.length > 0 && (
+            <Disclosure title="Analysis history" description="Compare fresh imports and confirm which measured signals changed">
+              <AnalysisHistory history={history} current={result} onSelect={onSelectHistory} />
+            </Disclosure>
+          )}
 
           <Disclosure lazy title="Optional publishing tools" description="Draft a professional post from verified work after the profile review is complete">
             <LinkedInContentStudio
               ideas={result.post_ideas ?? []}
+              identityConnected={linkedinConnected}
+              initialConnected={linkedinPublishingConnected}
+              onDisconnected={onLinkedInDisconnected}
               evidence={[
                 ...result.intelligence.skills.verified,
                 ...result.intelligence.skills.githubSupported,
@@ -1273,29 +1394,31 @@ function Results({
             />
           </Disclosure>
 
-          <Disclosure title="Saved analysis controls" description="Clear stored LinkedIn analysis history from TalentLaunch">
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                variant="danger"
-                onClick={async () => {
-                  if (!confirmClear) {
-                    setConfirmClear(true);
-                    return;
-                  }
-                  try {
-                    await onClear();
-                  } catch (clearActionError) {
-                    setClearError(clearActionError instanceof Error ? clearActionError.message : "Could not clear the saved analysis.");
-                  }
-                }}
-              >
-                {confirmClear ? "Confirm clear" : "Clear saved analysis"}
-              </Button>
-              {confirmClear && <Button variant="ghost" onClick={() => setConfirmClear(false)}>Cancel</Button>}
-              <span className="sr-only" role="status" aria-live="polite">{confirmClear ? "Confirm clearing saved LinkedIn analysis or cancel." : ""}</span>
-            </div>
-            {clearError && <Alert tone="danger" className="mt-3">{clearError}</Alert>}
-          </Disclosure>
+          {history.length > 0 && (
+            <Disclosure title="Saved analysis controls" description="Clear stored LinkedIn analysis history from TalentLaunch">
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  variant="danger"
+                  onClick={async () => {
+                    if (!confirmClear) {
+                      setConfirmClear(true);
+                      return;
+                    }
+                    try {
+                      await onClear();
+                    } catch (clearActionError) {
+                      setClearError(clearActionError instanceof Error ? clearActionError.message : "Could not clear the saved analysis.");
+                    }
+                  }}
+                >
+                  {confirmClear ? "Confirm clear" : "Clear saved analysis"}
+                </Button>
+                {confirmClear && <Button variant="ghost" onClick={() => setConfirmClear(false)}>Cancel</Button>}
+                <span className="sr-only" role="status" aria-live="polite">{confirmClear ? "Confirm clearing saved LinkedIn analysis or cancel." : ""}</span>
+              </div>
+              {clearError && <Alert tone="danger" className="mt-3">{clearError}</Alert>}
+            </Disclosure>
+          )}
         </div>
       </section>
 
@@ -1347,7 +1470,9 @@ function ProfileUnderstanding({ result }: { result: LinkedInAnalysisResult }) {
           <EvidenceCount label="Projects" value={projects} detail="projects detected" />
         </dl>
       </Card>
-      <p className="mt-2 text-xs leading-5 text-subtle">Detected counts reflect available import data. Source confidence reflects import strength and independent source availability; neither certifies that every imported statement is accurate.</p>
+      <p className="mt-2 text-xs leading-5 text-subtle">
+        Detected counts reflect available import data. Source confidence measures only how the LinkedIn evidence was supplied. Cross-source skill support reports overlap with separately supplied Resume or GitHub evidence; neither measure certifies every profile statement.
+      </p>
     </section>
   );
 }
@@ -1567,18 +1692,45 @@ function StatusBadge({ children, tone = "neutral" }: { children: React.ReactNode
   return <span className={cn("inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium", styles[tone])}>{children}</span>;
 }
 
-function ReportSummary({ summary, confidence }: { summary: NonNullable<LinkedInIntelligence["reportSummary"]>; confidence: number }) {
+function ReportSummary({
+  summary,
+  confidence,
+  corroboration,
+}: {
+  summary: NonNullable<LinkedInIntelligence["reportSummary"]>;
+  confidence: number;
+  corroboration?: LinkedInIntelligence["corroboration"];
+}) {
   return (
     <section aria-label="LinkedIn score summary" className="border-y border-ui py-4">
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className={cn("grid gap-4 sm:grid-cols-2", corroboration ? "lg:grid-cols-4" : "lg:grid-cols-3")}>
         <SummaryMetric icon={<TrendingUp className="h-4 w-4" />} label="Attainable after top fixes" value={`${summary.projectedScore}/100`} detail={`Up to +${summary.projectedGain} available points`} />
         <SummaryMetric icon={<ShieldCheck className="h-4 w-4" />} label="Scoring signals passed" value={`${summary.passedSignals}/${summary.totalSignals}`} detail="Quality checks passed" />
-        <SummaryMetric icon={<SearchCheck className="h-4 w-4" />} label="Source confidence" value={`${Math.round(confidence * 100)}%`} detail="Import strength and independent source availability" />
+        <SummaryMetric icon={<SearchCheck className="h-4 w-4" />} label="Source confidence" value={`${Math.round(confidence * 100)}%`} detail="Strength of the import method only" />
+        {corroboration && (
+          <SummaryMetric
+            icon={<FileCheck2 className="h-4 w-4" />}
+            label="Cross-source skill support"
+            value={corroborationMeasured(corroboration) ? `${Math.round(corroboration.score * 100)}%` : "Not measured"}
+            detail={corroborationDetail(corroboration)}
+          />
+        )}
       </div>
       {summary.strengths.length > 0 && <p className="mt-4 text-xs text-muted">Strongest sections: <span className="text-foreground">{summary.strengths.join(", ")}</span></p>}
       <p className="mt-2 text-xs leading-5 text-subtle">{summary.methodology} {summary.disclaimer}</p>
     </section>
   );
+}
+
+function corroborationDetail(corroboration: NonNullable<LinkedInIntelligence["corroboration"]>): string {
+  if (!corroboration.availableSources.length) return "No separate Resume or GitHub evidence";
+  const sourceNames = corroboration.availableSources.map((source) => source === "resume" ? "Resume" : "GitHub").join(" + ");
+  if (!corroboration.profileSkillsCompared) return `${sourceNames} available; no profile skills to compare`;
+  return `${corroboration.supportedProfileSkills}/${corroboration.profileSkillsCompared} profile skills supported by ${sourceNames}`;
+}
+
+function corroborationMeasured(corroboration: NonNullable<LinkedInIntelligence["corroboration"]>): boolean {
+  return corroboration.availableSources.length > 0 && corroboration.profileSkillsCompared > 0;
 }
 
 function SummaryMetric({ icon, label, value, detail }: { icon: React.ReactNode; label: string; value: string; detail: string }) {
@@ -1872,8 +2024,10 @@ function ProfileStructure({ checks }: { checks: NonNullable<LinkedInAnalysisResu
 
 function AnalysisHistory({ history, current, onSelect }: { history: LinkedInAnalysisResult[]; current: LinkedInAnalysisResult; onSelect: (analysis: LinkedInAnalysisResult) => void }) {
   if (!history.length) return <p className="text-sm text-muted">No saved analyses are available yet.</p>;
-  const currentIndex = Math.max(0, history.findIndex((item) => item.analysisId === current.analysisId));
-  const previous = history[currentIndex + 1] ?? null;
+  const currentIndex = current.analysisId
+    ? history.findIndex((item) => item.analysisId === current.analysisId)
+    : -1;
+  const previous = currentIndex >= 0 ? history[currentIndex + 1] ?? null : null;
   const previousSections = new Map((previous?.intelligence.sectionScores ?? []).map((section) => [section.section, section.score]));
 
   return (
@@ -1906,7 +2060,7 @@ function AnalysisHistory({ history, current, onSelect }: { history: LinkedInAnal
           const older = history[index + 1];
           const delta = older ? analysis.score - older.score : null;
           const applied = Object.values(analysis.recommendationProgress ?? {}).filter((entry) => entry.status === "applied").length;
-          const selected = analysis.analysisId === current.analysisId;
+          const selected = Boolean(current.analysisId) && analysis.analysisId === current.analysisId;
           return (
             <div key={analysis.analysisId ?? `${analysis.intelligence.generatedAt}-${index}`} className="flex flex-wrap items-center gap-3 py-3 text-xs">
               <div className="min-w-0 flex-1">

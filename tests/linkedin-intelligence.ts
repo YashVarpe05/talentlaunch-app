@@ -4,7 +4,18 @@ import path from "node:path";
 import { finalizeLinkedInResult, type LinkedInResult } from "../src/lib/ai";
 import { buildCanonicalResumeDocument } from "../src/lib/resume-foundation";
 import { buildLinkedInGuidedCaptureText } from "../src/lib/linkedin-guided-capture";
-import { buildLinkedInIntelligence, buildLinkedInReportChecks, buildLinkedInScoreBreakdown, normalizeLinkedInIntelligenceProjection, toLinkedInIntelligenceProjection, withLinkedInCoachSuggestions } from "../src/lib/linkedin-intelligence";
+import {
+  buildLinkedInIntelligence,
+  buildLinkedInReportChecks,
+  buildLinkedInScoreBreakdown,
+  linkedInSourceConfidence,
+  normalizeLinkedInCorroboration,
+  normalizeLinkedInEvidenceMetrics,
+  normalizeLinkedInIntelligenceProjection,
+  normalizeLinkedInSourceConfidence,
+  toLinkedInIntelligenceProjection,
+  withLinkedInCoachSuggestions,
+} from "../src/lib/linkedin-intelligence";
 import { linkedInPdfItemsToProfileText } from "../src/lib/linkedin-pdf";
 import { auditLinkedIn, parseLinkedIn } from "../src/lib/linkedin-parse";
 import type { GithubPublicScan } from "../src/lib/github-public-scan";
@@ -152,6 +163,12 @@ const report = buildLinkedInIntelligence({
 
 assert.equal(report.schemaVersion, "1.0");
 assert.equal(report.profile.source, "manual");
+assert.equal(report.confidence, 0.55, "independent sources must not inflate manual import confidence");
+assert.deepEqual(report.corroboration?.availableSources, ["resume", "github"]);
+assert.equal(report.corroboration?.supportedProfileSkills, report.profile.skills.length);
+assert.equal(report.corroboration?.profileSkillsCompared, report.profile.skills.length);
+assert.equal(report.corroboration?.resumeComparisonIssues, report.comparison.length);
+assert.equal(report.corroboration?.score, 1);
 assert.equal(report.profile.customUrl, true);
 assert.equal(report.profile.accessibility, "unknown");
 assert.equal(report.profile.publicInformationAvailable, true);
@@ -183,6 +200,74 @@ for (const checkId of ["headline-keywords", "about-keywords", "experience-keywor
 }
 assert.equal(buildLinkedInScoreBreakdown(report).reduce((sum, item) => sum + item.score, 0), report.overallScore);
 assert.equal(buildLinkedInScoreBreakdown(report).reduce((sum, item) => sum + item.max, 0), 100);
+assert.deepEqual(
+  {
+    manual: linkedInSourceConfidence("manual"),
+    data_export: linkedInSourceConfidence("data_export"),
+    pdf: linkedInSourceConfidence("pdf"),
+    official_api: linkedInSourceConfidence("official_api"),
+    base_resume_draft: linkedInSourceConfidence("base_resume_draft"),
+  },
+  {
+    manual: 0.55,
+    data_export: 0.7,
+    pdf: 0.6,
+    official_api: 0.85,
+    base_resume_draft: 0.45,
+  },
+);
+assert.equal(normalizeLinkedInSourceConfidence("manual", 0.85), 0.55);
+assert.equal(normalizeLinkedInSourceConfidence("manual", 0.4), 0.55);
+assert.equal(normalizeLinkedInSourceConfidence("manual", "invalid"), 0.55);
+assert.equal(normalizeLinkedInSourceConfidence("manual", null), 0.55);
+assert.equal(
+  normalizeLinkedInSourceConfidence("official_api", 0.55),
+  0.85,
+  "legacy official-API confidence must be recomputed from acquisition source alone",
+);
+assert.equal(
+  normalizeLinkedInEvidenceMetrics({ ...report, confidence: 0.85 }).confidence,
+  0.55,
+  "legacy full reports are capped at their intrinsic source confidence",
+);
+const legacyProjection = {
+  ...toLinkedInIntelligenceProjection(report),
+  confidence: 0.85,
+  corroboration: undefined,
+};
+assert.equal(normalizeLinkedInIntelligenceProjection(legacyProjection)?.confidence, 0.55);
+assert.equal(normalizeLinkedInIntelligenceProjection(legacyProjection)?.corroboration, undefined);
+assert.equal(normalizeLinkedInCorroboration({ score: 2 }), null);
+assert.equal(normalizeLinkedInCorroboration({
+  score: 0,
+  availableSources: [],
+  supportedProfileSkills: null,
+  profileSkillsCompared: 0,
+  resumeComparisonIssues: 0,
+}), null);
+assert.equal(
+  buildLinkedInReportChecks(toLinkedInIntelligenceProjection(report))
+    .find((item) => item.id === "linkedin_intelligence_strength")?.confidence,
+  "low",
+);
+assert.equal(
+  buildLinkedInReportChecks(toLinkedInIntelligenceProjection(report))
+    .find((item) => item.id === "linkedin_intelligence_consistency")?.confidence,
+  "medium",
+  "Resume consistency confidence requires a Resume source and respects the profile import method",
+);
+assert.equal(
+  buildLinkedInReportChecks(toLinkedInIntelligenceProjection(report))
+    .find((item) => item.id === "linkedin_verified_skills")?.confidence,
+  "high",
+  "cross-profile skill confidence must use recorded skill corroboration",
+);
+assert.equal(
+  buildLinkedInReportChecks(legacyProjection)
+    .find((item) => item.id === "linkedin_verified_skills")?.confidence,
+  "low",
+  "legacy reports without recorded corroboration must not imply strong cross-source support",
+);
 for (const scoreValue of [0, 1, 49, 50, 99, 100]) {
   const synthetic = {
     ...report,
@@ -223,7 +308,14 @@ const baseResumeDraft = buildLinkedInIntelligence({
   now: new Date("2026-07-11T00:00:00.000Z"),
 });
 assert.equal(baseResumeDraft.profile.source, "base_resume_draft");
-assert.ok(baseResumeDraft.confidence <= 0.55, "a Resume-derived plan must not claim current-profile confidence");
+assert.equal(baseResumeDraft.confidence, 0.45, "a Resume-derived plan must not claim current-profile confidence");
+assert.deepEqual(baseResumeDraft.corroboration, {
+  score: 0,
+  availableSources: [],
+  supportedProfileSkills: 0,
+  profileSkillsCompared: 0,
+  resumeComparisonIssues: 0,
+});
 assert.deepEqual(baseResumeDraft.comparison, [], "a draft must not compare the Base Resume against itself");
 assert.equal(baseResumeDraft.skills.verified.length, 0, "Resume skills are not verified as current LinkedIn skills");
 assert.ok(baseResumeDraft.skills.resumeOnly.includes("React"));
@@ -740,6 +832,11 @@ Skills
 React
 TypeScript
 `);
+assert.equal(manualOnlySkillReport.confidence, 0.55);
+assert.deepEqual(manualOnlySkillReport.corroboration?.availableSources, []);
+assert.equal(manualOnlySkillReport.corroboration?.score, 0);
+assert.equal(manualOnlySkillReport.corroboration?.supportedProfileSkills, 0);
+assert.equal(manualOnlySkillReport.corroboration?.profileSkillsCompared, 2);
 assert.deepEqual(manualOnlySkillReport.targetKeywords, { present: [], missing: [] });
 assert.deepEqual(manualOnlySkillReport.skills.verified, []);
 assert.deepEqual(manualOnlySkillReport.skills.linkedinOnly.sort(), ["React", "TypeScript"]);
@@ -791,6 +888,11 @@ TypeScript
   githubScan,
   now: new Date("2026-07-11T00:00:00.000Z"),
 });
+assert.equal(profileAndGithubSkills.confidence, 0.55);
+assert.deepEqual(profileAndGithubSkills.corroboration?.availableSources, ["github"]);
+assert.equal(profileAndGithubSkills.corroboration?.score, 0.5);
+assert.equal(profileAndGithubSkills.corroboration?.supportedProfileSkills, 1);
+assert.equal(profileAndGithubSkills.corroboration?.profileSkillsCompared, 2);
 assert.deepEqual(profileAndGithubSkills.skills.verified, []);
 assert.ok(
   profileAndGithubSkills.skills.partiallyVerified.includes("TypeScript"),
@@ -959,12 +1061,14 @@ const intake = fs.readFileSync(path.join(process.cwd(), "src/components/linkedin
 const checklistEmailRoute = fs.readFileSync(path.join(process.cwd(), "src/app/api/linkedin/checklist-email/route.ts"), "utf8");
 const linkedinPage = fs.readFileSync(path.join(process.cwd(), "src/app/dashboard/linkedin/page.tsx"), "utf8");
 const signedUpload = fs.readFileSync(path.join(process.cwd(), "src/lib/browser-signed-upload.ts"), "utf8");
-assert.match(linkedinPage, /isLinkedInPublishingConnected/);
-assert.match(linkedinPage, /linkedinConnected=\{linkedinConnected\}/);
+assert.match(linkedinPage, /getLinkedInConnectionCapabilities/);
+assert.match(linkedinPage, /linkedinConnected=\{linkedinCapabilities\.identity\}/);
+assert.match(linkedinPage, /linkedinPublishingConnected=\{linkedinCapabilities\.publishing\}/);
 assert.match(linkedinPage, /hasBaseResume=\{Boolean\(baseResume\?\.resume_text\)\}/);
 assert.match(linkedinPage, /params\.publishingConnected === "1"/);
-assert.match(linkedinPage, /title="LinkedIn connected"/);
-assert.match(linkedinPage, /title="LinkedIn connection failed"/);
+assert.match(flow, /title="LinkedIn profile connected"/);
+assert.match(flow, /title="LinkedIn publishing connected"/);
+assert.match(flow, /title="LinkedIn connection failed"/);
 assert.match(linkedinPage, /LinkedIn could not complete the connection\. Start the connection again\./);
 assert.doesNotMatch(
   linkedinPage,
@@ -979,6 +1083,9 @@ assert.match(flow, /useBaseResumeDraft/);
 assert.match(flow, /Build my LinkedIn plan/);
 assert.match(flow, /Optional visual evidence/);
 assert.match(flow, /Connect LinkedIn for automatic photo sync/);
+assert.match(flow, /\/api\/linkedin\/connect\?intent=identity/);
+assert.match(flow, /requests basic identity and the current profile photo only/);
+assert.match(flow, /cannot read your headline, About, experience, skills, or banner/);
 assert.match(flow, /Leave empty to use the connected photo when LinkedIn returns one/);
 assert.match(flow, /standard LinkedIn sign-in connection available to TalentLaunch does not provide banner images/);
 assert.match(flow, /LinkedIn profile-data export is the best source/);
@@ -997,6 +1104,10 @@ assert.match(flow, /scheduled cleanup removes blockers and abandoned uploads aft
 assert.match(flow, /LinkedInCoachReport/);
 assert.match(flow, /Evidence-backed skill coverage/);
 assert.match(flow, /Analysis history/);
+assert.match(flow, /Temporary report — not saved/);
+assert.match(flow, /if \(data\.analysisId\)/, "temporary analyses must never be added to saved history");
+assert.match(flow, /Cross-source skill support/);
+assert.match(flow, /Source confidence measures only how the LinkedIn evidence was supplied/);
 assert.match(flow, /Mark applied/);
 assert.match(flow, /Path to 90\+/);
 assert.match(flow, /\/dashboard\/builder\?panel=review&source=linkedin/);

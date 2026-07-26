@@ -192,9 +192,58 @@ const analyzeRoute = fs.readFileSync(
   path.join(process.cwd(), "src/app/api/linkedin/analyze/route.ts"),
   "utf8",
 );
+const linkedinRepository = fs.readFileSync(
+  path.join(process.cwd(), "src/lib/linkedin-repository.ts"),
+  "utf8",
+);
 assert.match(analyzeRoute, /buildLinkedInCoachDraftFromBaseResume\(resumeDocument!\)/);
 assert.doesNotMatch(analyzeRoute, /resumeDocumentToText/);
 assert.match(analyzeRoute, /profileSource:\s*source/);
+assert.match(
+  linkedinRepository,
+  /export type LinkedInAnalysisPersistenceOutcome = \{[\s\S]*reportSaved: boolean;[\s\S]*projectionSynced: boolean;/,
+  "LinkedIn persistence must distinguish the canonical audit from its derived projections",
+);
+assert.match(
+  linkedinRepository,
+  /if \(!supabase\) \{[\s\S]*reportSaved: isLocalPlaywrightRuntime\(\),[\s\S]*projectionSynced: false/,
+  "only the explicit local Playwright fixture may simulate a saved analysis without database storage",
+);
+assert.match(
+  linkedinRepository,
+  /if \(error\) throw error;[\s\S]*reportSaved: true/,
+  "the canonical audit insert must succeed before database persistence reports a saved analysis",
+);
+assert.match(
+  linkedinRepository,
+  /reportSaved: true,[\s\S]*projectionSynced: userProjectionSynced && baseProjectionSynced/,
+  "projection-only failure must preserve the identity of an already-saved audit",
+);
+assert.match(
+  linkedinRepository,
+  /catch \(error\) \{[\s\S]*logProjectionException\("combined", error\);[\s\S]*return \{ reportSaved: true, projectionSynced: false \};/,
+  "a thrown projection dependency failure must not erase a successfully inserted audit",
+);
+assert.match(
+  analyzeRoute,
+  /function temporaryLinkedInAnalysis[\s\S]*analysisId: undefined/,
+  "an unsaved analysis response must not expose a phantom analysis ID",
+);
+assert.match(
+  analyzeRoute,
+  /persistenceOutcome\.reportSaved[\s\S]*\? persistedResult[\s\S]*: temporaryLinkedInAnalysis\(persistedResult\)/,
+  "the response must expose saved identity only after canonical persistence succeeds",
+);
+assert.match(
+  analyzeRoute,
+  /if \(persistenceOutcome\.reportSaved && source !== "base_resume_draft"\)/,
+  "Career Memory refresh must not run for an unsaved LinkedIn analysis",
+);
+assert.match(
+  fs.readFileSync(path.join(process.cwd(), "src/components/linkedin/linkedin-flow.tsx"), "utf8"),
+  /Temporary report — not saved[\s\S]*report storage was unavailable/,
+  "the UI must explain that a temporary analysis was not saved",
+);
 
 const aiModule = fs.readFileSync(path.join(process.cwd(), "src/lib/ai.ts"), "utf8");
 assert.match(aiModule, /profile_source:\s*input\.profileSource/);

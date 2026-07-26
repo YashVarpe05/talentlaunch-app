@@ -91,6 +91,19 @@ const MIGRATION_BY_FUNCTION: Record<string, string> = {
   deliver_application_follow_up_notifications: "20260711210000_application_intelligence_platform.sql",
 };
 
+const MIGRATION_BY_MISSING_COLUMN: Record<string, Record<string, string>> = {
+  linkedin_integrations: {
+    granted_scopes: "20260726030813_linkedin_oauth_least_privilege.sql",
+  },
+};
+
+function migrationForTableFailure(table: string, error: { message?: string } | null): string | undefined {
+  const message = (error?.message ?? "").toLowerCase();
+  const columnMigration = Object.entries(MIGRATION_BY_MISSING_COLUMN[table] ?? {})
+    .find(([column]) => message.includes(column))?.[1];
+  return columnMigration ?? MIGRATION_BY_TABLE[table];
+}
+
 const REQUIRED_ADMIN_TABLES: RequiredAdminTable[] = [
   { table: "app_users", column: "id, account_status, role, feature_overrides" },
   { table: "admin_project_templates", column: "id, deleted_at, deleted_by" },
@@ -136,7 +149,7 @@ const REQUIRED_ADMIN_TABLES: RequiredAdminTable[] = [
   { table: "resume_variants", column: "id, base_resume_id, base_version_id" },
   { table: "payment_webhook_events", column: "event_id, status, processed_at" },
   { table: "career_guidance_bookings", column: "id, user_id, payment_id, status, scheduled_at" },
-  { table: "linkedin_integrations", column: "user_id, member_id, expires_at" },
+  { table: "linkedin_integrations", column: "user_id, member_id, expires_at, granted_scopes" },
   { table: "linkedin_content_posts", column: "id, user_id, status, scheduled_at, provider_post_urn" },
   { table: "applications", column: "id, resume_variant_id, tailoring_report, stage_key, intelligence_version, match_score" },
   { table: "application_stages", column: "id, user_id, stage_key, position" },
@@ -239,9 +252,11 @@ export async function getAdminSchemaHealth(): Promise<AdminSchemaHealth> {
   const missingFunctions = functionChecks.filter((check) => isMissingSchemaError(check.error)).map((check) => check.name);
   const inaccessibleFunctions = functionChecks.filter((check) => check.error && !isMissingSchemaError(check.error)).map((check) => check.name);
   const pendingMigrations = [...new Set([
-    ...missingTables.map((table) => MIGRATION_BY_TABLE[table]),
+    ...checks
+      .filter((check) => isMissingSchemaError(check.error))
+      .map((check) => migrationForTableFailure(check.table, check.error)),
     ...missingFunctions.map((name) => MIGRATION_BY_FUNCTION[name]),
-  ].filter(Boolean))];
+  ].filter((migration): migration is string => Boolean(migration)))];
   const integrityResult = functionChecks.find((check) => check.name === "database_integrity_report");
   const databaseIssues = integrityResult && !integrityResult.error
     ? parseDatabaseIssues("data" in integrityResult ? integrityResult.data : null)

@@ -5,7 +5,7 @@ import { isUsingMockAi } from "@/lib/ai";
 import { LinkedInFlow } from "@/components/linkedin/linkedin-flow";
 import { getCurrentBaseResume } from "@/lib/base-resume";
 import { getLinkedInAnalysisById, listLinkedInAnalysisHistory } from "@/lib/linkedin-repository";
-import { isLinkedInPublishingConnected } from "@/lib/linkedin-publishing";
+import { getLinkedInConnectionCapabilities } from "@/lib/linkedin-publishing";
 import { getVerifiedServerContact } from "@/lib/server-auth";
 import { isResumeUuid } from "@/lib/resume-api";
 import { buttonStyles } from "@/components/ui/button";
@@ -20,6 +20,8 @@ export const metadata = {
 
 type LinkedInSearchParams = {
   analysisId?: string | string[];
+  linkedinConnected?: string | string[];
+  linkedinError?: string | string[];
   publishingConnected?: string | string[];
   publishingError?: string | string[];
 };
@@ -32,28 +34,42 @@ export default async function LinkedInPage({ searchParams }: { searchParams: Pro
   const user = await ensureAppUser();
   const canUse = await appUserAllowsConfiguredFeature(user, "linkedin");
   const usingMockAi = await isUsingMockAi();
-  const [baseResume, recentHistory, linkedinConnected, verifiedContact, requestedAnalysis] = user
+  const [baseResume, recentHistory, linkedinCapabilities, verifiedContact, requestedAnalysis] = user
     ? await Promise.all([
         getCurrentBaseResume(user.id),
         canUse ? listLinkedInAnalysisHistory(user.id, 6) : Promise.resolve([]),
-        canUse ? isLinkedInPublishingConnected(user.id) : Promise.resolve(false),
+        canUse
+          ? getLinkedInConnectionCapabilities(user.id)
+          : Promise.resolve({ identity: false, publishing: false }),
         getVerifiedServerContact(),
         canUse && requestedAnalysisId ? getLinkedInAnalysisById(user.id, requestedAnalysisId) : Promise.resolve(null),
       ])
-    : [null, [], false, null, null];
+    : [null, [], { identity: false, publishing: false }, null, null];
   const initialHistory = requestedAnalysis && !recentHistory.some((item) => item.analysisId === requestedAnalysis.analysisId)
     ? [requestedAnalysis, ...recentHistory].slice(0, 6)
     : recentHistory;
   const initialProfileUrl = baseResume?.links?.linkedin?.url ?? "";
   const initialResult = requestedAnalysis ?? initialHistory[0] ?? null;
-  const publishingConnectedNow = linkedinConnected && params.publishingConnected === "1";
-  const publishingError = !linkedinConnected && typeof params.publishingError === "string" && params.publishingError.trim()
+  const connectedIntent = typeof params.linkedinConnected === "string" ? params.linkedinConnected : null;
+  const identityConnectedNow = linkedinCapabilities.identity && connectedIntent === "identity";
+  const publishingConnectedNow = linkedinCapabilities.publishing
+    && (connectedIntent === "publishing" || params.publishingConnected === "1");
+  const connectionErrorParam = typeof params.linkedinError === "string"
+    ? params.linkedinError
+    : typeof params.publishingError === "string"
+      ? params.publishingError
+      : "";
+  const connectionError = connectionErrorParam.trim()
     ? {
+        "LinkedIn connection is not configured": "Add the LinkedIn app credentials in Admin > Integrations, then try again.",
+        "LinkedIn identity is not configured": "Add the LinkedIn app credentials in Admin > Integrations, then try again.",
         "LinkedIn publishing is not configured": "Add the LinkedIn app credentials in Admin > Integrations, then try again.",
         "LinkedIn authorization did not complete safely. Try again.": "The authorization session expired or could not be verified. Start the connection again.",
         "LinkedIn connected, but the secure token could not be saved.": "LinkedIn approved the connection, but TalentLaunch could not store it securely. Try again or contact support.",
+        "LinkedIn authorization failed. Try again.": "LinkedIn did not complete the authorization. Check the app callback and requested permissions, then try again.",
+        "LinkedIn identity authorization failed. Try again.": "LinkedIn did not complete profile authorization. Check the app callback and OpenID permissions, then try again.",
         "LinkedIn publishing authorization failed. Try again.": "LinkedIn did not complete the authorization. Check the app callback and permissions, then try again.",
-      }[params.publishingError.trim()] ?? "LinkedIn could not complete the connection. Start the connection again."
+      }[connectionErrorParam.trim()] ?? "LinkedIn could not complete the connection. Start the connection again."
     : null;
 
   return (
@@ -89,16 +105,6 @@ export default async function LinkedInPage({ searchParams }: { searchParams: Pro
         </Card>
       ) : (
         <>
-          {publishingConnectedNow && (
-            <Alert tone="success" title="LinkedIn connected">
-              Your current profile photo will be imported when LinkedIn returns one. LinkedIn does not provide banner images through this connection.
-            </Alert>
-          )}
-          {publishingError && (
-            <Alert tone="danger" title="LinkedIn connection failed">
-              {publishingError}
-            </Alert>
-          )}
           {usingMockAi && (
             <Alert tone="warning" title="Deterministic development analysis">
               The profile audit is fully available. Configure an enabled provider and model in Admin &gt; AI to add generated rewrite wording.
@@ -108,7 +114,10 @@ export default async function LinkedInPage({ searchParams }: { searchParams: Pro
             initialProfileUrl={initialProfileUrl ?? ""}
             initialResult={initialResult}
             initialHistory={initialHistory}
-            linkedinConnected={linkedinConnected}
+            linkedinConnected={linkedinCapabilities.identity}
+            linkedinPublishingConnected={linkedinCapabilities.publishing}
+            initialConnectionNotice={publishingConnectedNow ? "publishing" : identityConnectedNow ? "identity" : null}
+            initialConnectionError={connectionError}
             hasBaseResume={Boolean(baseResume?.resume_text)}
             verifiedEmail={verifiedContact?.email ?? null}
           />

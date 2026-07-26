@@ -364,7 +364,7 @@ export function LinkedInCoachReport({
               />
             )}
           </div>
-          {reviewComplete && (
+          {(reviewComplete || !onDecision) && (
             <CoachEmailAction
               email={emailRecipient}
               status={emailStatus}
@@ -493,6 +493,13 @@ function CoachEmailAction({
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
             <p className="mt-2 text-[11px] leading-4 text-subtle">Nothing is sent until you press this button.</p>
+          </>
+        ) : email ? (
+          <>
+            <p className="text-sm font-semibold text-foreground">Save this report to email its checklist</p>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              Re-analyze when report storage is available. Email delivery and saved decisions require a persisted analysis.
+            </p>
           </>
         ) : (
           <>

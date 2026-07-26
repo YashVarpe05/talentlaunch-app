@@ -30,7 +30,7 @@ type ChecklistAnalysis = Pick<LinkedInResult, "score" | "suggested_headline"> & 
   analysisId?: string;
   source: LinkedInImportSource;
   coachStepProgress?: LinkedInCoachStepProgress;
-  intelligence: Pick<LinkedInIntelligence, "coach" | "confidence" | "profile" | "targetKeywords">;
+  intelligence: Pick<LinkedInIntelligence, "coach" | "profile" | "targetKeywords">;
 };
 
 export function hasCompleteLinkedInCoachDecisions(analysis: ChecklistAnalysis): boolean {
@@ -92,7 +92,7 @@ export function buildLinkedInCoachChecklistEmail(input: {
     .filter((item): item is { label: string; action: string } => Boolean(item.action));
   const subject = isDraft
     ? "Your proposed LinkedIn profile plan is ready."
-    : input.analysis.score >= 70 && input.analysis.intelligence.confidence >= 0.7
+    : input.analysis.score >= 70
       ? "Your LinkedIn profile is almost perfect. Here's your checklist."
       : "Your LinkedIn optimization checklist is ready.";
   const resumeDestination = new URL("/dashboard/builder", input.appOrigin);
