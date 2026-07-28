@@ -147,10 +147,17 @@ test("LinkedIn data export produces an optimization report", async ({ page, cont
   await signInAsMockUser(context);
   await page.goto("/dashboard/linkedin");
   await expect(page.getByTestId("linkedin-coach-intake")).toBeVisible();
+  await expect(page.getByTestId("linkedin-coach-active-question")).toHaveText("What is your LinkedIn profile?");
   await page.getByPlaceholder("linkedin.com/in/your-name").fill("linkedin.com/in/avery-morgan-example");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByPlaceholder("linkedin.com/in/your-name").press("Enter");
+  await expect(page.getByTestId("linkedin-coach-active-question")).toHaveText("What position are you targeting?");
+  await expect(page.getByLabel("Target position")).toBeFocused();
+  await expect(page.getByText("linkedin.com/in/avery-morgan-example", { exact: true })).toBeVisible();
   await page.getByLabel("Target position").fill("Frontend Developer");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Target position").press("Enter");
+  await expect(page.getByTestId("linkedin-coach-active-question")).toHaveText("Which competencies should your profile emphasize?");
+  await expect(page.getByLabel("Priority competencies")).toBeFocused();
+  await expect(page.getByText("Frontend Developer", { exact: true })).toBeVisible();
   await page.getByLabel("Priority competencies").fill("React, TypeScript, accessibility");
   await page.getByRole("button", { name: "Use these priorities", exact: true }).click();
   const identityConnection = page.getByRole("link", { name: "Connect LinkedIn" });
@@ -203,6 +210,10 @@ test("LinkedIn data export produces an optimization report", async ({ page, cont
   await expect(coachSummary.getByText("Needs verification", { exact: true })).toBeVisible();
   await expect(coachReport.getByTestId("linkedin-coach-active-finding")).toHaveCount(1);
   await expect(coachReport.getByTestId("linkedin-coach-progress")).toHaveText("Finding 1 of 14");
+  await expect(coachReport.getByTestId("linkedin-coach-conversation-finding")).toBeVisible();
+  await expect(coachReport.getByTestId("linkedin-coach-question")).toHaveText(
+    "Does this still match what is currently on your LinkedIn profile?",
+  );
 
   const firstCoachStep = coachReport.getByTestId("linkedin-coach-step-1");
   const secondCoachStep = coachReport.getByTestId("linkedin-coach-step-2");

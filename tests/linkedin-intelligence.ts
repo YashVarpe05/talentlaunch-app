@@ -1058,6 +1058,8 @@ assert.doesNotMatch(route, /form\.get\(["'](?:jd|category)["']\)/, "LinkedIn ana
 
 const flow = fs.readFileSync(path.join(process.cwd(), "src/components/linkedin/linkedin-flow.tsx"), "utf8");
 const intake = fs.readFileSync(path.join(process.cwd(), "src/components/linkedin/linkedin-coach-intake.tsx"), "utf8");
+const coachReport = fs.readFileSync(path.join(process.cwd(), "src/components/linkedin/linkedin-coach-report.tsx"), "utf8");
+const coachConversation = fs.readFileSync(path.join(process.cwd(), "src/components/linkedin/linkedin-coach-conversation.tsx"), "utf8");
 const checklistEmailRoute = fs.readFileSync(path.join(process.cwd(), "src/app/api/linkedin/checklist-email/route.ts"), "utf8");
 const linkedinPage = fs.readFileSync(path.join(process.cwd(), "src/app/dashboard/linkedin/page.tsx"), "utf8");
 const signedUpload = fs.readFileSync(path.join(process.cwd(), "src/lib/browser-signed-upload.ts"), "utf8");
@@ -1079,6 +1081,12 @@ assert.doesNotMatch(flow, /Target track|Job description keywords/);
 assert.match(intake, /What position are you targeting/);
 assert.match(intake, /What is your LinkedIn profile/);
 assert.match(intake, /Which competencies should your profile emphasize/);
+assert.match(intake, /linkedin-coach-active-question/);
+assert.match(intake, /LinkedInMemberTurn/);
+assert.match(coachConversation, /TalentLaunch Coach/);
+assert.match(coachReport, /linkedin-coach-conversation-finding/);
+assert.match(coachReport, /linkedin-coach-question/);
+assert.match(coachReport, /Would you like to add this improvement to your checklist/);
 assert.match(flow, /useBaseResumeDraft/);
 assert.match(flow, /Build my LinkedIn plan/);
 assert.match(flow, /Optional visual evidence/);

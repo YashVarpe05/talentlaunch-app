@@ -1271,8 +1271,6 @@ function Results({
         </Alert>
       )}
 
-      <ProfileUnderstanding result={result} />
-
       {result.intelligence.coach && (
         <LinkedInCoachReport
           key={result.analysisId ?? result.intelligence.generatedAt}
@@ -1299,6 +1297,8 @@ function Results({
           <Button variant="primary" onClick={onReset} className="w-full sm:w-auto">Start fresh review</Button>
         </Card>
       )}
+
+      <ProfileUnderstanding result={result} />
 
       {primaryRecommendation && (
         <PrimaryRecommendation
