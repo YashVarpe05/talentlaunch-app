@@ -30,6 +30,10 @@ assert.deepEqual(
   parseLinkedInGrantedScopes("openid+profile+profile"),
   ["openid", "profile"],
 );
+assert.deepEqual(
+  parseLinkedInGrantedScopes("profile,openid,w_member_social"),
+  ["openid", "profile", "w_member_social"],
+);
 assert.deepEqual(parseLinkedInGrantedScopes("openid%ZZprofile"), []);
 
 assert.deepEqual(validateLinkedInPostContent("short"), { ok: false, error: "Write at least 20 characters before saving a post." });
