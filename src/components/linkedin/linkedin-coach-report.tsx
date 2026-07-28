@@ -32,6 +32,10 @@ import type {
   LinkedInCoachStepDecision,
   LinkedInCoachStepProgress,
 } from "@/lib/linkedin-coach-progress";
+import {
+  LinkedInCoachTurn,
+  LinkedInMemberTurn,
+} from "@/components/linkedin/linkedin-coach-conversation";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
@@ -668,9 +672,15 @@ function CoachFinding({
         </div>
 
         <div className="space-y-5 p-4 sm:p-5">
-          <ReportField label="Problem or signal">
-            <p className="text-sm leading-6 text-foreground">{step.summary}</p>
-          </ReportField>
+          <LinkedInCoachTurn>
+            <p
+              data-testid="linkedin-coach-conversation-finding"
+              className="text-sm font-semibold text-foreground"
+            >
+              Here&apos;s what I found about {step.label.toLowerCase()}.
+            </p>
+            <p className="mt-1 text-sm leading-6 text-muted">{step.summary}</p>
+          </LinkedInCoachTurn>
 
           <MediaPreview
             stepId={step.id}
@@ -704,89 +714,106 @@ function CoachFinding({
             <p className="text-sm leading-6 text-muted">{step.why}</p>
           </ReportField>
 
-          <div className="grid gap-3 md:grid-cols-2">
-            <ReportField label="Suggestion" emphasized>
-              <p className="whitespace-pre-line text-sm leading-6 text-foreground">
-                {step.suggestion ?? (step.status === "pass"
-                  ? "No change is needed based on the current evidence."
-                  : "No wording change is suggested until stronger evidence is available.")}
-              </p>
-              {step.suggestion && (
-                <Button variant="ghost" size="sm" className="mt-3" onClick={() => onCopy(step)}>
-                  {copied ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />}
-                  {copied ? "Copied" : "Copy suggestion"}
-                </Button>
-              )}
-            </ReportField>
-            <ReportField label="Next action" emphasized>
-              <p className="whitespace-pre-line text-sm leading-6 text-foreground">
-                {step.action ?? (step.status === "pass"
-                  ? "No action is required for this check. Re-run it after a meaningful profile change."
-                  : "Keep this item under review and verify it with updated member-provided evidence.")}
-              </p>
-            </ReportField>
-          </div>
+          <LinkedInCoachTurn>
+            <p className="text-sm font-semibold text-foreground">My suggestion</p>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <ReportField label="Suggested change" emphasized>
+                <p className="whitespace-pre-line text-sm leading-6 text-foreground">
+                  {step.suggestion ?? (step.status === "pass"
+                    ? "No change is needed based on the current evidence."
+                    : "No wording change is suggested until stronger evidence is available.")}
+                </p>
+                {step.suggestion && (
+                  <Button variant="ghost" size="sm" className="mt-3" onClick={() => onCopy(step)}>
+                    {copied ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />}
+                    {copied ? "Copied" : "Copy suggestion"}
+                  </Button>
+                )}
+              </ReportField>
+              <ReportField label="Next action" emphasized>
+                <p className="whitespace-pre-line text-sm leading-6 text-foreground">
+                  {step.action ?? (step.status === "pass"
+                    ? "No action is required for this check. Re-run it after a meaningful profile change."
+                    : "Keep this item under review and verify it with updated member-provided evidence.")}
+                </p>
+              </ReportField>
+            </div>
+          </LinkedInCoachTurn>
 
           <section
             className="border-t border-ui pt-5"
             aria-labelledby={`${anchor}-decision-heading`}
           >
-            <p className="text-xs font-medium uppercase tracking-wide text-brand-light">Your decision</p>
-            <h4 id={`${anchor}-decision-heading`} className="mt-1 text-sm font-semibold text-foreground">
-              What should TalentLaunch remember for this finding?
-            </h4>
-            <p className="mt-1 text-xs leading-5 text-muted">
-              {isDraft
-                ? "This records how you want to handle the proposal. It does not prove that the draft matches your live LinkedIn profile."
-                : "This records your review choice only. It does not change LinkedIn or alter the evidence-based score."}
-            </p>
-            <div
-              className={cn("mt-3 grid gap-2", step.status === "pass" ? "sm:grid-cols-3" : "sm:grid-cols-2")}
-              role="group"
-              aria-label={`Decision for ${step.label}`}
-            >
-              <Button
-                variant={decision === "add_to_checklist" ? "primary" : "secondary"}
-                className="w-full"
-                aria-pressed={decision === "add_to_checklist"}
-                pending={savingDecision === "add_to_checklist"}
-                pendingLabel="Saving"
-                disabled={!canSaveDecision || Boolean(savingDecision)}
-                onClick={() => onDecision("add_to_checklist")}
+            <LinkedInCoachTurn>
+              <p className="text-xs font-medium uppercase tracking-wide text-brand-light">Your decision</p>
+              <h4
+                id={`${anchor}-decision-heading`}
+                data-testid="linkedin-coach-question"
+                className="mt-1 text-sm font-semibold text-foreground"
               >
-                Add to checklist
-              </Button>
-              <Button
-                variant={decision === "keep_current" ? "primary" : "secondary"}
-                className="w-full"
-                aria-pressed={decision === "keep_current"}
-                pending={savingDecision === "keep_current"}
-                pendingLabel="Saving"
-                disabled={!canSaveDecision || Boolean(savingDecision)}
-                onClick={() => onDecision("keep_current")}
+                {coachQuestion(step, isDraft)}
+              </h4>
+              <p className="mt-1 text-xs leading-5 text-muted">
+                {isDraft
+                  ? "Your answer records how you want to handle this proposal. It does not prove that the draft matches your live profile."
+                  : "Your answer records the review choice only. It does not change LinkedIn or alter the evidence-based score."}
+              </p>
+            </LinkedInCoachTurn>
+            <div className="mt-3 rounded-lg border border-ui bg-surface-raised p-3 sm:ml-11">
+              <div
+                className={cn("grid gap-2", step.status === "pass" ? "sm:grid-cols-3" : "sm:grid-cols-2")}
+                role="group"
+                aria-label={`Decision for ${step.label}`}
               >
-                {isDraft ? "No draft change" : "Keep current"}
-              </Button>
-              {step.status === "pass" && (
                 <Button
-                  variant={decision === "confirmed" ? "primary" : "secondary"}
+                  variant={decision === "add_to_checklist" ? "primary" : "secondary"}
                   className="w-full"
-                  aria-pressed={decision === "confirmed"}
-                  pending={savingDecision === "confirmed"}
+                  aria-pressed={decision === "add_to_checklist"}
+                  pending={savingDecision === "add_to_checklist"}
                   pendingLabel="Saving"
                   disabled={!canSaveDecision || Boolean(savingDecision)}
-                  onClick={() => onDecision("confirmed")}
+                  onClick={() => onDecision("add_to_checklist")}
                 >
-                  {isDraft ? "Confirm as context" : "Confirm finding"}
+                  Add to checklist
                 </Button>
-              )}
+                <Button
+                  variant={decision === "keep_current" ? "primary" : "secondary"}
+                  className="w-full"
+                  aria-pressed={decision === "keep_current"}
+                  pending={savingDecision === "keep_current"}
+                  pendingLabel="Saving"
+                  disabled={!canSaveDecision || Boolean(savingDecision)}
+                  onClick={() => onDecision("keep_current")}
+                >
+                  {isDraft ? "No draft change" : "Keep current"}
+                </Button>
+                {step.status === "pass" && (
+                  <Button
+                    variant={decision === "confirmed" ? "primary" : "secondary"}
+                    className="w-full"
+                    aria-pressed={decision === "confirmed"}
+                    pending={savingDecision === "confirmed"}
+                    pendingLabel="Saving"
+                    disabled={!canSaveDecision || Boolean(savingDecision)}
+                    onClick={() => onDecision("confirmed")}
+                  >
+                    {isDraft ? "Confirm as context" : "Confirm finding"}
+                  </Button>
+                )}
+              </div>
             </div>
             {decision && !savingDecision && (
-              <p role="status" className="mt-3 flex items-center gap-2 text-xs leading-5 text-success-light">
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                Saved decision: {decisionLabel(decision, isDraft)}.
-                {decisionsLocked ? " Checklist delivery has locked this decision." : " You can change it before sending."}
-              </p>
+              <div role="status" aria-live="polite">
+                <LinkedInMemberTurn label="Your decision" className="mt-3">
+                  <span className="inline-flex items-center gap-2">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success-light" aria-hidden="true" />
+                    {decisionLabel(decision, isDraft)}
+                  </span>
+                  <span className="mt-1 block text-xs text-muted">
+                    {decisionsLocked ? "Checklist delivery has locked this decision." : "You can change this answer before sending."}
+                  </span>
+                </LinkedInMemberTurn>
+              </div>
             )}
             {!canSaveDecision && (
               <p className="mt-3 text-xs leading-5 text-warning-light">
@@ -1001,6 +1028,20 @@ function decisionLabel(decision: LinkedInCoachStepDecision, isDraft: boolean): s
   if (decision === "add_to_checklist") return "Added to checklist";
   if (decision === "keep_current") return isDraft ? "No draft change" : "Keep current";
   return isDraft ? "Confirmed as context" : "Confirmed finding";
+}
+
+function coachQuestion(step: LinkedInCoachStep, isDraft: boolean): string {
+  if (step.status === "pass") {
+    return isDraft
+      ? "Does this proposal match the professional story you want to verify?"
+      : "Does this still match what is currently on your LinkedIn profile?";
+  }
+  if (step.status === "warning") {
+    return "Would you like to add this improvement to your checklist or keep the profile as it is?";
+  }
+  return isDraft
+    ? "Should this proposal stay as context, or do you want to review it later?"
+    : "Should this finding stay on your review checklist or remain as currently recorded?";
 }
 
 function ReportField({ label, emphasized = false, children }: { label: string; emphasized?: boolean; children: ReactNode }) {
