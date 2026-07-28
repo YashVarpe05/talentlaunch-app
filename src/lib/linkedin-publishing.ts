@@ -91,7 +91,7 @@ export function parseLinkedInGrantedScopes(value: unknown): string[] {
     return [];
   }
   return [...new Set(decoded
-    .split(/\s+/)
+    .split(/[\s,]+/)
     .map((scope) => scope.trim())
     .filter((scope) => (
       scope.length >= 1
