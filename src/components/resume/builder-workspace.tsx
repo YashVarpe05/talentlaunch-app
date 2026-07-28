@@ -124,7 +124,9 @@ type AppliedImprovementSnapshot = {
   document: CanonicalResumeDocument;
   markdown: string;
   source: "document" | "markdown";
+  recommendationId: string | null;
   recommendationTitle: string;
+  suggestion: ResumeImprovementSuggestion;
   scoreScope: "resume_quality" | "job_fit";
   scoreBefore: number | null;
   scoreAfter: number | null;
@@ -1149,7 +1151,9 @@ export function BuilderWorkspace({
     const snapshot: Omit<AppliedImprovementSnapshot, "source"> = {
       document: resumeDocumentRef.current,
       markdown,
+      recommendationId: selectedRecommendation?.recommendationId ?? null,
       recommendationTitle: selectedRecommendation?.title ?? suggestion.problem,
+      suggestion,
       scoreScope,
       scoreBefore: scoreScope === "job_fit" ? analysis?.jobMatch?.score ?? null : analysis?.overallScore.value ?? null,
       scoreAfter: null,
@@ -2153,6 +2157,9 @@ export function BuilderWorkspace({
                     : improvementPlan?.items.find((item) => item.recommendationId === selectedRecommendation.recommendationId) ?? null}
                   evidenceContext={initialState.evidenceContext?.resumeVersionId === baseVersionId ? initialState.evidenceContext : null}
                   resumeVersionId={baseVersionId}
+                  appliedSuggestion={lastAppliedImprovement?.recommendationId === selectedRecommendation.recommendationId
+                    ? lastAppliedImprovement.suggestion
+                    : null}
                   saveMode={activeTailoringItem?.recommendation.recommendationId === selectedRecommendation.recommendationId || activeJourneyContext?.source === "github" ? "external" : "automatic"}
                   saving={saveState === "saving" || saveState === "sync_pending"}
                   versioning={busy}
