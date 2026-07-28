@@ -118,6 +118,7 @@ export function ResumeImprovementStudio({
   planItem = null,
   evidenceContext = null,
   resumeVersionId = null,
+  appliedSuggestion = null,
   saveMode = "automatic",
   saving,
   versioning,
@@ -141,6 +142,7 @@ export function ResumeImprovementStudio({
   planItem?: ResumeImprovementPlanItem | null;
   evidenceContext?: ResumeBuilderEvidenceContext | null;
   resumeVersionId?: string | null;
+  appliedSuggestion?: ResumeImprovementSuggestion | null;
   saveMode?: "automatic" | "external" | "unavailable";
   saving: boolean;
   versioning: boolean;
@@ -161,9 +163,10 @@ export function ResumeImprovementStudio({
   const [technique, setTechnique] = useState<ResumeImprovementTechnique>("direct");
   const [summaryStyle, setSummaryStyle] = useState<ResumeSummaryStyle>("professional");
   const [confirmedFacts, setConfirmedFacts] = useState<Record<ResumeImprovementFactLabel, string>>(EMPTY_CONFIRMED_FACTS);
-  const [suggestion, setSuggestion] = useState<ResumeImprovementSuggestion | null>(null);
-  const [selectedContent, setSelectedContent] = useState("");
-  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "deciding" | "accepted" | "rejected" | "error">("idle");
+  const restoredSuggestion = onReviewDecision ? null : appliedSuggestion;
+  const [suggestion, setSuggestion] = useState<ResumeImprovementSuggestion | null>(restoredSuggestion);
+  const [selectedContent, setSelectedContent] = useState(restoredSuggestion?.suggestedContent ?? "");
+  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "deciding" | "accepted" | "rejected" | "error">(restoredSuggestion ? "accepted" : "idle");
   const [error, setError] = useState("");
   const [rejecting, setRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState<TailoringRejectionReason | null>(null);
@@ -172,8 +175,8 @@ export function ResumeImprovementStudio({
   const [automationReady, setAutomationReady] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
   const cache = useRef(new Map<string, ResumeImprovementSuggestion>());
-  const automaticGenerationAttempted = useRef(false);
-  const automaticSaveRequested = useRef<string | null>(null);
+  const automaticGenerationAttempted = useRef(Boolean(restoredSuggestion));
+  const automaticSaveRequested = useRef<string | null>(restoredSuggestion?.id ?? null);
   const generationRevision = useRef(0);
 
   const target = useMemo(
@@ -183,9 +186,11 @@ export function ResumeImprovementStudio({
   const factEntries = useMemo(() => RESUME_IMPROVEMENT_FACT_LABELS
     .map((label) => ({ label, value: confirmedFacts[label].trim() }))
     .filter((fact) => fact.value), [confirmedFacts]);
-  const activeSuggestion = useMemo(() => suggestion
-    ? reviewResumeImprovementSuggestionEdit(suggestion, selectedContent, factEntries)
-    : null, [factEntries, selectedContent, suggestion]);
+  const activeSuggestion = useMemo(() => status === "accepted" && restoredSuggestion
+    ? restoredSuggestion
+    : suggestion
+      ? reviewResumeImprovementSuggestionEdit(suggestion, selectedContent, factEntries)
+      : null, [factEntries, restoredSuggestion, selectedContent, status, suggestion]);
   const diff = useMemo(
     () => activeSuggestion ? buildResumeWordDiff(activeSuggestion.currentContent, activeSuggestion.suggestedContent) : [],
     [activeSuggestion],
