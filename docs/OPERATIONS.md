@@ -25,6 +25,10 @@ re-run migrations already recorded or paste the complete schema snapshot over a 
 `supabase/schema.sql` is the idempotent bootstrap baseline for a new project; apply every migration
 that is not already represented in the target database after loading it.
 
+If migration history disagrees with the live catalog, stop normal deployment. Do not bulk-repair
+history or run an ambiguous `db push`. Use the staging-first, evidence-gated procedure in
+[`SUPABASE_MIGRATION_RECOVERY_RUNBOOK.md`](./SUPABASE_MIGRATION_RECOVERY_RUNBOOK.md).
+
 After migrations run:
 
 ```bash
