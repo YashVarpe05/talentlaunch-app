@@ -1,6 +1,9 @@
 # Supabase Migration History Recovery Runbook
 
-Status: rehearsal plan only. No production database change is authorized by this document.
+Status: Free-plan staging rehearsal completed; production execution remains unapproved. No
+production database change is authorized by this document. See
+[`SUPABASE_MIGRATION_RECOVERY_STAGING_EVIDENCE.md`](./SUPABASE_MIGRATION_RECOVERY_STAGING_EVIDENCE.md)
+for the accepted rehearsal evidence.
 
 ## Incident summary
 
@@ -250,6 +253,7 @@ Run the relevant deterministic application suites with the application configure
 staging clone and non-production integrations:
 
 ```powershell
+$env:SUPABASE_QA_PROJECT_REF = '<staging project ref>'
 npm run qa:checker-db
 npm run qa:db
 npm run qa:providers
@@ -259,6 +263,10 @@ npm run test:recruiter
 npm run test:security
 npm run test:admin
 ```
+
+All three live QA commands validate that `SUPABASE_QA_PROJECT_REF` matches `SUPABASE_URL` before
+creating a client. They always reject project `mbxgcncckytllkmjycpw`, even if both environment
+values point to it.
 
 Then use disposable staging users for one manual smoke path per affected module:
 
@@ -301,12 +309,14 @@ record as each gate passes.
    baseline and testing all migrations from zero in CI.
 2. Add a migration-history reconciliation check to release gates.
 3. Review the 42 unindexed foreign keys as a separate performance task.
-4. Repair newer-user default-stage drift through a reviewed data migration.
+4. The newer-user default-stage drift is repaired by
+   `20260731194751_seed_default_application_stages.sql`; it was rehearsed on staging after the
+   recovery and still requires the separate production gate.
 5. Repair the two Base Resume GitHub projection mismatches through the owning service workflow.
 6. Keep Career Memory and Enterprise application features gated until product acceptance is complete,
    even after their database schema exists.
-7. Test Storage buckets and object flows separately because database clones/backups do not include
-   Storage objects.
+7. Repeat the private Storage bucket/object smoke test in every target environment because database
+   clones/backups do not include object binaries.
 
 ## Recovery is complete when
 

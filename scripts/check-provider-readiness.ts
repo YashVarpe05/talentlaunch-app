@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+import { assertSupabaseQaTarget } from "./supabase-qa-target";
+
 type Status = "ok" | "warn" | "fail";
 
 type Check = {
@@ -113,9 +115,11 @@ async function main(): Promise<void> {
     return;
   }
 
+  const projectRef = assertSupabaseQaTarget(env.SUPABASE_URL, env.SUPABASE_QA_PROJECT_REF);
   const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false },
   });
+  add(checks, "ok", "supabase qa target", `${projectRef} (explicit non-production target)`);
 
   for (const table of REQUIRED_TABLES) {
     checks.push(await tableCount(supabase, table));

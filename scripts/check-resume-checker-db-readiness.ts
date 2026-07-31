@@ -8,6 +8,7 @@ import {
   RESUME_CHECKER_MIGRATION_PATH,
   type ReadinessClient,
 } from "../src/lib/checker-db-readiness";
+import { assertSupabaseQaTarget } from "./supabase-qa-target";
 
 function readEnvFile(filePath: string): Record<string, string> {
   if (!fs.existsSync(filePath)) return {};
@@ -31,14 +32,11 @@ function loadLocalEnv(): Record<string, string> {
   };
 }
 
-function projectRef(url: string): string {
-  return url.match(/^https:\/\/([^.]+)\.supabase\.co/)?.[1] ?? "unknown";
-}
-
 async function main(): Promise<void> {
   const localEnv = loadLocalEnv();
   const url = process.env.SUPABASE_URL ?? localEnv.SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? localEnv.SUPABASE_SERVICE_ROLE_KEY;
+  const expectedProjectRef = process.env.SUPABASE_QA_PROJECT_REF ?? localEnv.SUPABASE_QA_PROJECT_REF;
 
   if (!url || !serviceRoleKey) {
     console.error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY. Add them to .env.local or the shell environment.");
@@ -46,10 +44,11 @@ async function main(): Promise<void> {
     return;
   }
 
+  const projectRef = assertSupabaseQaTarget(url, expectedProjectRef);
   const supabase = createClient(url, serviceRoleKey, { auth: { persistSession: false } });
   const readiness = await checkResumeCheckerDbReadiness(supabase as unknown as ReadinessClient);
 
-  console.log(`Supabase project ref: ${projectRef(url)}`);
+  console.log(`Supabase QA project ref: ${projectRef}`);
   console.log(
     formatResumeCheckerReadiness(readiness, {
       migrationPath: RESUME_CHECKER_MIGRATION_PATH,

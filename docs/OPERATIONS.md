@@ -32,10 +32,15 @@ history or run an ambiguous `db push`. Use the staging-first, evidence-gated pro
 After migrations run:
 
 ```bash
+SUPABASE_QA_PROJECT_REF=<non-production-project-ref>
 npm run qa:checker-db
 npm run qa:db
 npm run qa:providers
 ```
+
+The live QA commands require the explicit project ref to match `SUPABASE_URL` and hard-block the
+TalentLaunch production project. `qa:db` creates and cleans up disposable database and private
+Storage records, so run it only against an isolated non-production project.
 
 Run this in the Supabase SQL editor when investigating catalog health:
 

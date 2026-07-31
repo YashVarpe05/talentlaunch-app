@@ -26,7 +26,7 @@
     "test:database": "tsx tests/database-production-readiness.ts",
     "test:ui": "tsx tests/design-system.ts",
     "test:performance": "tsx tests/performance-audit.ts && tsx tests/client-performance.ts",
-    "test:db-readiness": "tsx tests/checker-db-readiness.ts",
+    "test:db-readiness": "tsx tests/checker-db-readiness.ts && tsx tests/supabase-qa-target.ts",
     "test:security": "tsx --require ./tests/_stub-server-only.cjs tests/production-readiness.ts && tsx --require ./tests/_stub-server-only.cjs tests/telemetry-privacy.ts && tsx --require ./tests/_stub-server-only.cjs tests/account-deletion.ts && tsx --require ./tests/_stub-server-only.cjs tests/transactional-email.ts",
     "qa:checker-db": "tsx scripts/check-resume-checker-db-readiness.ts",
     "qa:linkedin-calibration": "tsx --require ./tests/_stub-server-only.cjs scripts/calibrate-linkedin.ts",
