@@ -364,7 +364,7 @@ async function extractPdf(bytes: Uint8Array, fileHash: string): Promise<Extracte
     },
   };
   } finally {
-    await pdf.destroy().catch(() => undefined);
+    await pdf.loadingTask.destroy().catch(() => undefined);
   }
 }
 

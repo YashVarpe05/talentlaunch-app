@@ -9,6 +9,13 @@ updates:
         dependency-type: production
       development-dependencies:
         dependency-type: development
+    # Next 16.2.x still bundles lint plugins that require ESLint 9 and the
+    # TypeScript 6 compiler API. Revisit these guards when those peer ranges move.
+    ignore:
+      - dependency-name: eslint
+        versions: [">=10"]
+      - dependency-name: typescript
+        versions: [">=7"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

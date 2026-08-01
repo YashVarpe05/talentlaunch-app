@@ -98,6 +98,6 @@ export async function extractLinkedInPdfText(
     if (text.length > MAX_TEXT_CHARS) throw new Error("LinkedIn profile content is too large to analyze safely.");
     return text;
   } finally {
-    await pdf.destroy().catch(() => undefined);
+    await pdf.loadingTask.destroy().catch(() => undefined);
   }
 }
