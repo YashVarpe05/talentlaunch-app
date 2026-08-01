@@ -135,4 +135,16 @@ assert.match(migration, /deliver_application_follow_up_notifications[\s\S]+for u
 assert.match(migration, /enable row level security/g);
 assert.match(migration, /revoke all on table[\s\S]+anon, authenticated/i);
 
+const defaultStageMigration = fs.readFileSync(
+  path.join(process.cwd(), "supabase/migrations/20260731194751_seed_default_application_stages.sql"),
+  "utf8",
+);
+assert.match(defaultStageMigration, /create or replace function public\.seed_default_application_stages\(\)/i);
+assert.match(defaultStageMigration, /security invoker[\s\S]+set search_path = ''/i);
+assert.match(defaultStageMigration, /after insert on public\.app_users[\s\S]+for each row/i);
+assert.match(defaultStageMigration, /on conflict \(user_id, stage_key\) do nothing/gi);
+assert.equal((defaultStageMigration.match(/\('(?:wishlist|preparing|resume_tailored|applied|application_viewed|assessment|recruiter_call|technical_interview|manager_interview|hr_interview|offer|accepted|rejected|archived)'/g) ?? []).length, 28);
+assert.match(defaultStageMigration, /revoke all on function public\.seed_default_application_stages\(\) from public, anon, authenticated/i);
+assert.match(defaultStageMigration, /grant execute on function public\.seed_default_application_stages\(\) to service_role/i);
+
 console.log("application intelligence tests passed");

@@ -25,13 +25,22 @@ re-run migrations already recorded or paste the complete schema snapshot over a 
 `supabase/schema.sql` is the idempotent bootstrap baseline for a new project; apply every migration
 that is not already represented in the target database after loading it.
 
+If migration history disagrees with the live catalog, stop normal deployment. Do not bulk-repair
+history or run an ambiguous `db push`. Use the staging-first, evidence-gated procedure in
+[`SUPABASE_MIGRATION_RECOVERY_RUNBOOK.md`](./SUPABASE_MIGRATION_RECOVERY_RUNBOOK.md).
+
 After migrations run:
 
 ```bash
+SUPABASE_QA_PROJECT_REF=<non-production-project-ref>
 npm run qa:checker-db
 npm run qa:db
 npm run qa:providers
 ```
+
+The live QA commands require the explicit project ref to match `SUPABASE_URL` and hard-block the
+TalentLaunch production project. `qa:db` creates and cleans up disposable database and private
+Storage records, so run it only against an isolated non-production project.
 
 Run this in the Supabase SQL editor when investigating catalog health:
 
