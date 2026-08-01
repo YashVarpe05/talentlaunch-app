@@ -89,6 +89,43 @@ Supported bootstrap providers are listed in `.env.local.example`. `AI_SERVICE_UR
 override. Keep `ALLOW_PRIVATE_AI_ENDPOINTS=false` unless the service is intentionally hosted on a
 trusted private network.
 
+### LinkedIn Coach
+
+- Apply `20260723223523_linkedin_upload_manifest.sql` before enabling direct LinkedIn Coach uploads.
+  It creates the service-role-only upload manifest, atomic capacity reservation, replay protection,
+  account-deletion reservation, and Resume quarantine safeguards.
+- The service creates or hardens three private buckets when first used:
+  `linkedin-coach-archive-staging`, `linkedin-coach-document-staging`, and
+  `linkedin-coach-media-staging`. Confirm they remain private and retain their configured MIME and
+  size limits after infrastructure changes.
+- Signed upload targets last two hours and their manifests last three hours. Analysis claims each
+  target once, verifies exact MIME and byte size, and replaces the raw object with a tiny private
+  blocker. Keep `/api/admin/reminders/run` scheduled so expired blockers and abandoned objects
+  are removed from database-indexed batches.
+- The analysis request itself is capped below the platform function-body limit. Browser uploads use
+  private Storage directly; the inline fallback is intentionally limited to 3 MiB and is only for a
+  temporary Storage outage.
+- Profile evidence must come from the member's data-export ZIP, saved profile PDF, manual input, or
+  a future approved official API. A supplied LinkedIn URL is normalized but never fetched. Apply
+  `20260724093000_linkedin_base_resume_draft_source.sql` to enable the explicitly unverified
+  `base_resume_draft` URL-first planning source. Optional
+  photo and banner review stores technical metadata and findings only; raw images, original image
+  filenames, and file hashes are not saved in analysis history.
+- Checklist email requires all Coach findings to have persisted decisions, a verified primary
+  account address, plus an Admin Integrations email
+  configuration with provider `resend`, a valid From address, and an encrypted API key. Sending is
+  user-triggered after the full review. Each analysis UUID claims one `notification_deliveries` row
+  under a two-minute pre-provider processing lease and becomes the provider idempotency key. The
+  same migration installs a service-role-only, row-locked progress RPC so decisions cannot race or
+  change after delivery starts. Delivered requests are idempotent and explicit failed/skipped
+  requests may be retried up to the safe limit. Immediately before contacting the provider, the
+  delivery receives a durable attempt fence. An ambiguous outcome or a failure to persist the
+  provider result remains fenced and is never retried automatically; an operator must reconcile it
+  against the Resend message log before marking the row delivered or failed.
+- Run `npm run qa:linkedin-calibration` before activating a new LinkedIn prompt version. Prompt
+  activation remains an explicit admin operation; a deploy must not silently replace the active
+  production prompt.
+
 ### Portfolio Intelligence
 
 - `BROWSERLESS_URL` and `BROWSERLESS_TOKEN` enable the bounded rendered-HTML fallback for
@@ -138,16 +175,53 @@ trusted private network.
 - Completing a session schedules a Career Memory refresh after the response. Opening Career Memory
   repairs a missed derived refresh from source records.
 
+### Account deletion lifecycle
+
+- Apply `20260723223523_linkedin_upload_manifest.sql` before enabling self-service account deletion.
+  The service-role-only reservation function deactivates the app account and creates its durable
+  cleanup tombstone atomically.
+- Deletion seals outstanding private resume upload paths until their conservative three-hour token
+  window expires. After Clerk identity removal, the raw tombstone remains for at least 15 minutes
+  so the scheduled finalizer performs another storage sweep after ordinary in-flight writes stop.
+- Finalization deletes product rows and replaces the raw Clerk user ID with a SHA-256-only deletion
+  receipt. The receipt expires after 30 days and blocks accidental account re-creation during that
+  window; it is never exposed to browser roles.
+- Immutable admin, recruiter, and enterprise ledgers retain their event structure for operational
+  integrity, but finalization removes direct user foreign keys and recursively scrubs the raw Clerk
+  user ID from identifiers, text, and JSON payloads before deleting the account row. AI request and
+  configuration actor fields use `ON DELETE SET NULL` foreign keys so delayed attempts cannot restore
+  a deleted identity.
+- Expired admin-audit movement runs only through the service-role archive RPC in batches of at most
+  1,000. The source copy, secret-key redaction, archive insert, and active-ledger delete are one
+  transaction under the same global and per-user locks as account finalization; the archive table is
+  otherwise read-only to the service role.
+- Keep `/api/admin/reminders/run` scheduled. Its response reports account-deletion
+  `completed`, `deferred`, and `failed` counts; investigate repeated failures without logging raw
+  user IDs or storage tokens.
+
 ### Scheduled work
 
 - `CRON_SECRET`: bearer credential for reminder and domain-event worker endpoints.
 
 Configure a scheduler for:
 
-- `POST /api/internal/jobs/domain-events`
-- `POST /api/admin/reminders/run`
+- `GET /api/internal/jobs/domain-events`
+- `GET /api/admin/reminders/run`
 
-Both calls require `Authorization: Bearer <CRON_SECRET>`.
+Both calls require `Authorization: Bearer <CRON_SECRET>`. Authenticated `POST` remains available for
+external scheduler compatibility.
+
+The checked-in `vercel.json` uses one daily invocation per route so the project remains deployable on
+Vercel Hobby. Reminder delivery uses the rule's UTC timestamp and a bounded 72-hour catch-up window,
+so a daily invocation never sends early and can recover a delayed or missed invocation before a
+delivery row is reserved. This is a low-volume fallback: each worker uses bounded batches, and
+sustained daily arrivals above those limits create backlog rather than merely a one-day delay.
+Failed, skipped, or interrupted subscription-delivery rows are retained for operator review and are
+not automatically retried.
+
+For production-scale or user-visible scheduled publishing, use Vercel Pro/Enterprise or another
+reliable authenticated scheduler. Change domain events to `*/5 * * * *` and reminders to
+`*/15 * * * *`, then monitor backlog, duration, failures, and overlapping invocations.
 
 ### Recruiter Workspace
 

@@ -353,6 +353,12 @@ for measured expansion.
 - **LI-07 P1:** Suggest exactly grounded post ideas based on named projects, skills, decisions, or lessons.
 - **LI-08 P1:** Publishing assistance requires an approved integration and explicit per-post user action.
 - **LI-09 P0:** Store versioned analyses and preserve the source type, timestamp, score, and history.
+- **LI-10 P0:** Start the Coach with URL, target position, and competencies. A Base Resume-derived
+  plan must be labeled unverified and must not be presented as fetched current-profile evidence.
+- **LI-11 P0:** Email the final optimization checklist only after explicit confirmation to the live
+  verified account email, with idempotent delivery and no address inferred from LinkedIn.
+- **LI-12 P0:** Require an explicit decision for every Coach finding. Navigation is not acceptance,
+  and the emailed checklist contains only actions the member chose to add.
 
 ### 9.6 GitHub Intelligence and project library
 

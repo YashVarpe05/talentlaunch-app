@@ -3,6 +3,7 @@ import "server-only";
 import { listApplications } from "./applications";
 import type { GithubPublicScan } from "./github-public-scan";
 import { getLatestLinkedInAnalysis } from "./linkedin-repository";
+import { observedLinkedInIntelligence } from "./linkedin-source-policy";
 import { getLatestPortfolioIntelligence } from "./portfolio-intelligence-service";
 import { buildUnifiedCareerProfile, UNIFIED_PROFILE_SCHEMA_VERSION } from "./profile-sync";
 import { refineProfileSyncSuggestions } from "./profile-sync-ai";
@@ -47,6 +48,7 @@ export async function getProfileSyncState(userId: string): Promise<ProfileSyncSt
     ]);
     if (userSignals.error || generatedProjects.error) throw new ProfileSyncError("DEPENDENCY_UNAVAILABLE", "Connected profile evidence could not be loaded.", 503);
     const github = githubScan(userSignals.data?.github_scan);
+    const linkedinEvidence = observedLinkedInIntelligence(linkedin?.intelligence);
     const projects = (generatedProjects.data ?? []).map((row) => ({
       id: String(row.id),
       name: String(row.repo_name ?? "Generated project"),
@@ -60,7 +62,7 @@ export async function getProfileSyncState(userId: string): Promise<ProfileSyncSt
       resumeVersionId: version.id,
       resumeDocumentHash: version.documentHash,
       github,
-      linkedin: linkedin?.intelligence ?? null,
+      linkedin: linkedinEvidence,
       portfolio: portfolio ? { fingerprint: portfolio.sourceFingerprint, generatedAt: portfolio.generatedAt } : null,
       applications: applications.map((application) => ({ id: application.id, company: application.company, role: application.role_title, status: application.status, stage: application.stage_key, matchScore: application.match_score, intelligenceVersion: application.intelligence_version, jdHash: sha256Hex(application.jd_text), updatedAt: application.updated_at })),
       projects,
@@ -75,7 +77,7 @@ export async function getProfileSyncState(userId: string): Promise<ProfileSyncSt
       resumeVersionNumber: version.versionNumber,
       document: version.document,
       github,
-      linkedin: linkedin?.intelligence ?? null,
+      linkedin: linkedinEvidence,
       portfolio,
       applications,
       generatedProjects: projects,

@@ -9,7 +9,7 @@ import {
   type ResumeBuilderCommand,
 } from "../src/lib/resume-builder-state";
 import { buildCanonicalResumeDocument } from "../src/lib/resume-foundation";
-import { DEFAULT_BUILDER_SETTINGS } from "../src/lib/resume-templates";
+import { DEFAULT_BUILDER_SETTINGS, normalizeBuilderSettings } from "../src/lib/resume-templates";
 
 const markdown = `Yash Varpe
 yash@example.com
@@ -43,6 +43,15 @@ assert.equal(editor.document, document, "the canonical Resume document must rema
 assert.equal(editor.markdown, markdown);
 assert.equal(editor.targetRole, "Software Engineer");
 assert.equal(editor.selection.activeInspector, "document");
+
+const publishedSettings = normalizeBuilderSettings({ templateId: "engineering" });
+const publishedDocument = { ...structuredClone(document), presentation: publishedSettings };
+const publishedEditor = createResumeBuilderEditorState({ ...initial, baseDocument: publishedDocument });
+assert.deepEqual(
+  publishedEditor.settings,
+  publishedSettings,
+  "opening a Base Resume without a draft must preserve its published presentation",
+);
 
 const editedMarkdown = markdown.replace("200 customers", "500 customers");
 const textTransition = transitionResumeBuilderState(editor, {
@@ -135,5 +144,16 @@ assert.equal(reset.state.document, document);
 assert.equal(reset.state.markdown, markdown);
 assert.deepEqual(reset.state.hiddenSections, {});
 assert.equal(reset.state.activeVariantId, null);
+
+const resetToPublished = transitionResumeBuilderState(hydrated.state, {
+  type: "RESET_TO_BASE",
+  markdown,
+  document: publishedDocument,
+});
+assert.deepEqual(
+  resetToPublished.state.settings,
+  publishedSettings,
+  "resetting to Base must restore the Base Resume presentation instead of the global default",
+);
 
 console.log("Resume Builder state tests passed");

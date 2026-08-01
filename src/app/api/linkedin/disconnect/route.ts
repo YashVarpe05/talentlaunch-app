@@ -7,7 +7,10 @@ import { getAuthUserId } from "@/lib/server-auth";
 async function POSTHandler() {
   const userId = await getAuthUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  return NextResponse.json({ disconnected: await disconnectLinkedInPublishing(userId) });
+  const disconnected = await disconnectLinkedInPublishing(userId);
+  return disconnected
+    ? NextResponse.json({ disconnected: true })
+    : NextResponse.json({ error: "LinkedIn could not be disconnected." }, { status: 503 });
 }
 
 export const POST = withApiContract(POSTHandler);

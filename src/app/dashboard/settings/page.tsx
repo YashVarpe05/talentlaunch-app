@@ -193,7 +193,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                 id="danger-zone-heading"
                 icon={<TriangleAlert className="h-4 w-4" />}
                 title="Danger zone"
-                description="Permanently delete your account and all associated data. This action cannot be undone."
+                description="Permanently disable sign-in and delete your private files and product data. Durable scheduled cleanup waits for in-flight operations and short-lived upload tokens to expire; a one-way deletion receipt remains for 30 days to prevent accidental re-creation. This cannot be undone."
                 tone="danger"
               />
               <div className="mt-5 border-t border-danger/20 pt-5">

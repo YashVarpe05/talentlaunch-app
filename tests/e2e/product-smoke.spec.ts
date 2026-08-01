@@ -118,11 +118,13 @@ test("polished journeys remain structurally consistent across supported breakpoi
 
 test("dashboard shell exposes route context and accessible mobile navigation", async ({ page, context }) => {
   await signInAsMockUser(context, "test_playwright_dashboard_shell");
-  await page.goto("/dashboard/resume", { waitUntil: "domcontentloaded" });
+  await gotoWithDevRetry(page, "/dashboard/resume");
+  await expect(page).toHaveURL(/\/dashboard\/applications\?start=job$/, { timeout: 30_000 });
 
   await expect(page.getByRole("banner")).toContainText("Opportunities");
   await expect(page.getByRole("banner")).toContainText("Applications");
-  await expect(page.getByRole("link", { name: "Applications", exact: true }).first()).toHaveAttribute("aria-current", "page");
+  const primaryNavigation = page.getByRole("navigation", { name: "Primary navigation" });
+  await expect(primaryNavigation.locator("a[aria-current='page']")).toHaveText("Applications");
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForLoadState("load");

@@ -1,4 +1,5 @@
 import type { BuilderJobTarget } from "./role-discovery-contract";
+import type { LinkedInComparisonIssue } from "./linkedin-intelligence";
 import type { CanonicalResumeDocument } from "./resume-foundation";
 import type { ResumeBuilderEvidenceContext } from "./resume-improvement-plan";
 import type { IntelligenceRecommendation } from "./resume-intelligence-types";
@@ -149,6 +150,16 @@ export type ResumeBuilderJourneyContext = {
     profileVersionId: string;
     decision: GithubResumeReviewDecision | null;
   };
+};
+
+export type LinkedInResumeReviewContext = {
+  analysisId: string;
+  generatedAt: string;
+  targetRole: string | null;
+  stepId: "resume-match";
+  stepTitle: string;
+  stepSummary: string;
+  issues: LinkedInComparisonIssue[];
 };
 
 function normalizedJourneyEvidence(value: string | null | undefined): string {

@@ -42,6 +42,7 @@ import {
   isDeterministicCheckerFix,
   moveMarkdownSection,
   previewLocalCheckerFix,
+  resumeCheckerBuilderHref,
   resumeTextToMarkdown,
 } from "@/lib/resume-checker-builder";
 import { Dialog } from "@/components/ui/dialog";
@@ -49,7 +50,6 @@ import { Alert, Skeleton } from "@/components/ui/feedback";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/form";
 import { ReportExplanation } from "./report-explanation";
-import { EnhancvReport } from "./enhancv-report";
 import type { IntelligenceRecommendation } from "@/lib/resume-intelligence-types";
 import {
   applyResumeImprovementSuggestion,
@@ -80,6 +80,10 @@ const DocumentEditor = dynamic(() => import("./document-editor").then((module) =
 const ResumeImprovementStudio = dynamic(
   () => import("./resume-improvement-studio").then((module) => module.ResumeImprovementStudio),
   { loading: () => <Skeleton className="h-80 w-full" /> },
+);
+const EnhancvReport = dynamic(
+  () => import("./enhancv-report").then((module) => module.EnhancvReport),
+  { loading: () => <Skeleton className="h-[720px] w-full" /> },
 );
 
 type Status = "idle" | "loading" | "done" | "error";
@@ -430,6 +434,7 @@ export function CheckerFlow({
         historyWarning={historyWarning}
         targetRole={targetRole}
         jobDescription={jobDescription}
+        onJobDescriptionChange={setJobDescription}
         initialBaseResume={baseResume}
         initialGithubScan={githubScan}
         apiFetch={authenticatedFetch}
@@ -1027,6 +1032,7 @@ function Report({
   historyWarning,
   targetRole,
   jobDescription,
+  onJobDescriptionChange,
   initialBaseResume,
   initialGithubScan,
   apiFetch,
@@ -1046,6 +1052,7 @@ function Report({
   historyWarning: string;
   targetRole: string;
   jobDescription: string;
+  onJobDescriptionChange: (value: string) => void;
   initialBaseResume: BaseResumeView | null;
   initialGithubScan: GithubScanView | null;
   apiFetch: AuthenticatedFetch;
@@ -1089,10 +1096,14 @@ function Report({
   const autosaveStarted = useRef(false);
   const draftSaveQueue = useRef<Promise<void>>(Promise.resolve());
   const displayRole = targetRole || report.targetRole || "";
-  const primaryAction = report.summary.priorityActions[0] ?? null;
-  const primaryRecommendation = report.intelligence?.recommendations.find(
-    (recommendation) => recommendation.recommendationId === primaryAction?.id,
-  ) ?? null;
+  const activeReportRecommendation = selectedRecommendation
+    ? report.intelligence?.recommendations.find(
+        (recommendation) => recommendation.recommendationId === selectedRecommendation.recommendationId,
+      ) ?? null
+    : report.intelligence?.recommendations[0] ?? null;
+  const standaloneBuilderHref = historyAvailable
+    ? resumeCheckerBuilderHref(reportId, activeReportRecommendation?.recommendationId)
+    : null;
   const saveStatus = DRAFT_SAVE_STATUS[saveState];
 
   const visibleMarkdown = filterMarkdownSections(builderMarkdown, hiddenSections);
@@ -1217,17 +1228,10 @@ function Report({
     });
   }, [setSelectedRecommendation]);
 
-  function reviewPriorityAction() {
-    if (!primaryAction) return;
-    if (primaryRecommendation) {
-      openImprovementStudio(primaryRecommendation);
-      return;
-    }
+  function reviewReportFinding(check: CheckResult) {
     setSeverityFilter("all");
     window.setTimeout(() => {
-      const target = document.getElementById(checkElementId(primaryAction.id));
-      target?.scrollIntoView({ behavior: "smooth", block: "center" });
-      target?.focus({ preventScroll: true });
+      window.dispatchEvent(new CustomEvent(REVEAL_CHECK_EVENT, { detail: { checkId: check.id } }));
     }, 0);
   }
 
@@ -1333,7 +1337,10 @@ function Report({
     if (jobDescription.trim().length >= 20) form.append("jobDescription", jobDescription.trim());
 
     try {
-      const res = await apiFetch("/api/resume/check", { method: "POST", body: form });
+      const runAnalysis = () => apiFetch("/api/resume/check", { method: "POST", body: form });
+      const queuedAnalysis = draftSaveQueue.current.then(runAnalysis, runAnalysis);
+      draftSaveQueue.current = queuedAnalysis.then(() => undefined, () => undefined);
+      const res = await queuedAnalysis;
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.report) {
         setMessage(data.error ?? "The edited draft could not be re-analyzed.");
@@ -1732,7 +1739,14 @@ function Report({
       </nav>
 
       <section id="report-enhancv" className="scroll-mt-28" aria-label="Resume report breakdown">
-        <EnhancvReport report={report} onReview={reviewPriorityAction} />
+        <EnhancvReport
+          report={report}
+          onReview={reviewReportFinding}
+          jobDescription={jobDescription}
+          onJobDescriptionChange={onJobDescriptionChange}
+          onTailor={reanalyzeDraft}
+          tailoring={reanalyzing}
+        />
       </section>
 
       {reanalyzing && (
@@ -1879,6 +1893,7 @@ function Report({
             onSaveDraft={() => void saveDraft()}
             onCreateVersion={() => void createResumeVersion()}
             onDiscard={discardDraftChanges}
+            standaloneBuilderHref={standaloneBuilderHref}
           />
         </div>
       )}
@@ -2234,6 +2249,8 @@ function DiagnosticPanel({
   );
 }
 
+const REVEAL_CHECK_EVENT = "talentlaunch:reveal-resume-check";
+
 function checkElementId(checkId: string): string {
   return `resume-check-${checkId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 }
@@ -2378,6 +2395,22 @@ function CheckCard({
     ...(check.evidence ?? []).map((item) => item.text),
     ...(check.items ?? []).map((item) => item.evidence).filter((item): item is string => Boolean(item)),
   ].slice(0, 2).join(" | ") || "No direct resume quote was required for this check.";
+
+  useEffect(() => {
+    function revealCheck(event: Event) {
+      const { checkId } = (event as CustomEvent<{ checkId: string }>).detail;
+      if (checkId !== check.id) return;
+      setOpen(true);
+      window.requestAnimationFrame(() => {
+        const target = document.getElementById(checkElementId(check.id));
+        target?.scrollIntoView({ behavior: "auto", block: "center" });
+        target?.focus({ preventScroll: true });
+      });
+    }
+
+    window.addEventListener(REVEAL_CHECK_EVENT, revealCheck);
+    return () => window.removeEventListener(REVEAL_CHECK_EVENT, revealCheck);
+  }, [check.id]);
 
   return (
     <article

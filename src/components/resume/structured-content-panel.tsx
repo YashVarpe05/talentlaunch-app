@@ -1,231 +1,709 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Plus, RotateCcw, Trash2 } from "lucide-react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Input, Label, Textarea } from "@/components/ui/form";
-import { synchronizeBuilderSections, validateBuilderDocument } from "@/lib/resume-builder-document";
+import { Input, Textarea } from "@/components/ui/form";
+import {
+  synchronizeBuilderSections,
+  validateBuilderDocument,
+} from "@/lib/resume-builder-document";
+import type { ResumeBuilderContentReason } from "@/lib/resume-builder-state";
+import {
+  createStructuredResumeId,
+  parseStructuredLinks,
+  restoreRemovedResumeEntry,
+  resumeFieldText,
+} from "@/lib/resume-structured-editor";
 import { normalizeGithubUrl, normalizeLinkedInUrl } from "@/lib/resume-links";
 import type {
-  CanonicalBullet,
-  CanonicalCustomSection,
-  CanonicalDateRange,
-  CanonicalEducation,
-  CanonicalExperience,
-  CanonicalLink,
-  CanonicalNamedEntry,
-  CanonicalProject,
   CanonicalResumeDocument,
   CanonicalSkill,
 } from "@/lib/resume-foundation";
+import {
+  CredentialsEditor,
+  type StructuredRemovalAction,
+} from "./structured-content-credentials-editor";
+import {
+  entryCountLabel,
+  Field,
+  type EntryEditorProps,
+} from "./structured-content-editor-fields";
+import {
+  EducationEditor,
+  ExperienceEditor,
+  ProjectEditor,
+} from "./structured-content-repeatable-editors";
 
-export type StructuredContentSection = "basics" | "summary" | "experience" | "projects" | "education" | "skills" | "credentials";
+export type StructuredContentSection =
+  | "basics"
+  | "summary"
+  | "experience"
+  | "projects"
+  | "education"
+  | "skills"
+  | "credentials";
 
-const SECTIONS: Array<{ id: StructuredContentSection; label: string }> = [
-  { id: "basics", label: "Contact" },
-  { id: "summary", label: "Summary" },
-  { id: "experience", label: "Experience" },
-  { id: "projects", label: "Projects" },
-  { id: "education", label: "Education" },
-  { id: "skills", label: "Skills" },
-  { id: "credentials", label: "More" },
+type SectionDefinition = {
+  id: StructuredContentSection;
+  label: string;
+  description: string;
+};
+
+const SECTIONS: SectionDefinition[] = [
+  {
+    id: "basics",
+    label: "Contact",
+    description: "Name, headline, contact details, and recruiter-ready profile links.",
+  },
+  {
+    id: "summary",
+    label: "Summary",
+    description: "A concise professional introduction tailored to the work you want.",
+  },
+  {
+    id: "experience",
+    label: "Experience",
+    description: "Roles, responsibilities, and evidence-backed achievements.",
+  },
+  {
+    id: "projects",
+    label: "Projects",
+    description: "Selected work that demonstrates your skills and outcomes.",
+  },
+  {
+    id: "education",
+    label: "Education",
+    description: "Degrees, training, coursework, and relevant academic details.",
+  },
+  {
+    id: "skills",
+    label: "Skills",
+    description: "Searchable capabilities grouped in the order recruiters should see them.",
+  },
+  {
+    id: "credentials",
+    label: "More",
+    description: "Volunteering, certifications, awards, publications, languages, and custom sections.",
+  },
 ];
 
-const newId = () => globalThis.crypto.randomUUID();
-const text = (value: string | null | undefined) => value ?? "";
+type DocumentMutation = (current: CanonicalResumeDocument) => CanonicalResumeDocument;
+type RemovalAction = StructuredRemovalAction & {
+  apply: DocumentMutation;
+  undo: DocumentMutation;
+};
 
-function dateRange(start: string, end: string, isCurrent: boolean): CanonicalDateRange | null {
-  if (!start && !end && !isCurrent) return null;
-  const point = (value: string) => value ? { value, precision: value.length > 4 ? "month" as const : "year" as const } : null;
-  return { start: point(start), end: isCurrent ? null : point(end), isCurrent, display: null };
+export function structuredContentSectionLabel(section: StructuredContentSection): string {
+  return SECTIONS.find((entry) => entry.id === section)?.label ?? "Content";
 }
 
-function bulletsFromText(value: string, previous: CanonicalBullet[]): CanonicalBullet[] {
-  return value.split(/\r?\n/).map((entry) => entry.replace(/^[-*]\s*/, "").trim()).filter(Boolean).map((entry, index) => ({
-    id: previous[index]?.id ?? newId(), text: entry,
-    evidenceRefs: previous[index]?.text === entry ? previous[index].evidenceRefs : [],
-    sourceRefs: previous[index]?.text === entry ? previous[index].sourceRefs : [],
-  }));
+export function structuredContentSectionForHeading(heading: string): StructuredContentSection {
+  const normalized = heading.toLowerCase();
+  if (/summary|objective|profile/.test(normalized)) return "summary";
+  if (/volunteer/.test(normalized)) return "credentials";
+  if (/experience|employment|work/.test(normalized)) return "experience";
+  if (/project/.test(normalized)) return "projects";
+  if (/education|academic/.test(normalized)) return "education";
+  if (/skill|technology|competenc/.test(normalized)) return "skills";
+  return "credentials";
 }
 
-function customItemsFromText(value: string, previous: CanonicalCustomSection["items"]): CanonicalCustomSection["items"] {
-  return value.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean).map((entry, index) => {
-    const bullet = /^[-*]\s+/.test(entry);
-    return {
-      id: previous[index]?.id ?? newId(),
-      kind: bullet ? "bullet" : "line",
-      text: entry.replace(/^[-*]\s+/, ""),
-      position: index,
-    };
-  });
+function sectionMetric(
+  document: CanonicalResumeDocument,
+  section: StructuredContentSection,
+): string {
+  if (section === "basics") {
+    const values = [
+      document.basics.name,
+      document.basics.headline,
+      document.basics.email,
+      document.basics.phone,
+      document.basics.location?.display,
+      document.basics.linkedin,
+      document.basics.github,
+    ];
+    return `${values.filter(Boolean).length}/7`;
+  }
+  if (section === "summary") {
+    const words = resumeFieldText(document.summary?.text)
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean).length;
+    return words ? `${words} words` : "Empty";
+  }
+  if (section === "experience") return entryCountLabel(document.experience?.length ?? 0);
+  if (section === "projects") return entryCountLabel(document.projects?.length ?? 0);
+  if (section === "education") return entryCountLabel(document.education?.length ?? 0);
+  if (section === "skills") return entryCountLabel(document.skills?.length ?? 0, "skill");
+  const count = (document.volunteering?.length ?? 0)
+    + (document.certifications?.length ?? 0)
+    + (document.awards?.length ?? 0)
+    + (document.publications?.length ?? 0)
+    + (document.languages?.length ?? 0)
+    + (document.customSections?.length ?? 0);
+  return entryCountLabel(count);
 }
 
-function linkType(url: string): CanonicalLink["type"] {
-  if (/linkedin\.com/i.test(url)) return "linkedin";
-  if (/github\.com/i.test(url)) return "github";
-  return "website";
+function firstEntryId(
+  document: CanonicalResumeDocument,
+  section: StructuredContentSection,
+): string | null {
+  if (section === "experience") return document.experience?.[0]?.id ?? null;
+  if (section === "projects") return document.projects?.[0]?.id ?? null;
+  if (section === "education") return document.education?.[0]?.id ?? null;
+  if (section === "credentials") {
+    return document.volunteering?.[0]?.id
+      ?? document.certifications?.[0]?.id
+      ?? document.awards?.[0]?.id
+      ?? document.publications?.[0]?.id
+      ?? document.languages?.[0]?.id
+      ?? document.customSections?.[0]?.id
+      ?? null;
+  }
+  return null;
 }
 
-function linksFromText(value: string, previous: CanonicalLink[]): CanonicalLink[] {
-  return value.split(/[\n,]+/).map((entry) => entry.trim()).filter(Boolean).map((url, index) => {
-    const before = previous.find((entry) => entry.url === url) ?? previous[index];
-    return { id: before?.id ?? newId(), type: linkType(url), url, label: before?.label || linkType(url), verificationStatus: before?.url === url ? before.verificationStatus : "user_confirmed", sourceRefs: before?.url === url ? before.sourceRefs : [] };
-  });
+function createRemovalAction<T extends { id: string }>({
+  label,
+  entry,
+  index,
+  read,
+  write,
+}: {
+  label: string;
+  entry: T;
+  index: number;
+  read: (document: CanonicalResumeDocument) => readonly T[];
+  write: (document: CanonicalResumeDocument, entries: T[]) => CanonicalResumeDocument;
+}): RemovalAction {
+  return {
+    label,
+    entryId: entry.id,
+    apply: (current) => write(
+      current,
+      read(current).filter((candidate) => candidate.id !== entry.id),
+    ),
+    undo: (current) => write(
+      current,
+      restoreRemovedResumeEntry(read(current), entry, index),
+    ),
+  };
 }
 
-function blankExperience(): CanonicalExperience {
-  return { id: newId(), organization: null, role: null, employmentType: "", location: null, dateRange: null, summary: null, bullets: [], skills: [], links: [], sourceRefs: [] };
-}
-
-function blankProject(): CanonicalProject {
-  return { id: newId(), name: "", role: null, organization: null, dateRange: null, description: null, bullets: [], technologies: [], links: [], sourceRefs: [] };
-}
-
-function blankEducation(): CanonicalEducation {
-  return { id: newId(), institution: null, credential: null, fieldOfStudy: null, location: null, dateRange: null, grade: null, honors: [], coursework: [], bullets: [], sourceRefs: [] };
-}
-
-function blankNamed(): CanonicalNamedEntry {
-  return { id: newId(), name: "", issuer: null, date: null, description: null, links: [], sourceRefs: [] };
-}
-
-export function StructuredContentPanel({ document, syncing, selectedSection, onChange }: {
+export function StructuredContentPanel({
+  document,
+  syncing,
+  selectedSection = "basics",
+  onSectionChange,
+  onChange,
+}: {
   document: CanonicalResumeDocument;
   syncing: boolean;
   selectedSection?: StructuredContentSection;
-  onChange: (document: CanonicalResumeDocument) => void;
+  onSectionChange?: (section: StructuredContentSection) => void;
+  onChange: (
+    document: CanonicalResumeDocument,
+    reason?: ResumeBuilderContentReason,
+  ) => void;
 }) {
-  const [section, setSection] = useState<StructuredContentSection>(selectedSection ?? "basics");
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [pendingDelete, setPendingDelete] = useState<{ label: string; apply: () => CanonicalResumeDocument } | null>(null);
-  const [undoDocument, setUndoDocument] = useState<CanonicalResumeDocument | null>(null);
+  const [expandedEntryId, setExpandedEntryId] = useState<string | null>(
+    () => firstEntryId(document, selectedSection),
+  );
+  const [focusEntryId, setFocusEntryId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<RemovalAction | null>(null);
+  const [undoRemoval, setUndoRemoval] = useState<
+    (RemovalAction & { message: string }) | null
+  >(null);
+  const sectionTabs = useRef<Array<HTMLButtonElement | null>>([]);
+  const documentRef = useRef(document);
   const errors = useMemo(() => validateBuilderDocument(document), [document]);
+  const definition = SECTIONS.find((entry) => entry.id === selectedSection) ?? SECTIONS[0];
 
-  function commit(next: CanonicalResumeDocument) {
-    onChange(synchronizeBuilderSections(next));
+  useEffect(() => {
+    documentRef.current = document;
+  }, [document]);
+
+  useEffect(() => {
+    setExpandedEntryId(firstEntryId(documentRef.current, selectedSection));
+    setFocusEntryId(null);
+  }, [selectedSection]);
+
+  function commit(
+    next: CanonicalResumeDocument,
+    reason: ResumeBuilderContentReason = "structured_edit",
+  ) {
+    onChange(synchronizeBuilderSections(next), reason);
   }
 
-  function remove(label: string, apply: () => CanonicalResumeDocument) {
-    setPendingDelete({ label, apply });
+  function selectSection(next: StructuredContentSection) {
+    onSectionChange?.(next);
+    setExpandedEntryId(firstEntryId(document, next));
+    setFocusEntryId(null);
+  }
+
+  function handleSectionKeyDown(
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    const last = SECTIONS.length - 1;
+    const nextIndex = event.key === "ArrowLeft" || event.key === "ArrowUp"
+      ? (index === 0 ? last : index - 1)
+      : event.key === "ArrowRight" || event.key === "ArrowDown"
+        ? (index === last ? 0 : index + 1)
+        : event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? last
+            : null;
+    if (nextIndex == null) return;
+    event.preventDefault();
+    selectSection(SECTIONS[nextIndex].id);
+    window.requestAnimationFrame(() => sectionTabs.current[nextIndex]?.focus());
+  }
+
+  function expandEntry(entryId: string | null, focus = false) {
+    setExpandedEntryId(entryId);
+    setFocusEntryId(focus ? entryId : null);
   }
 
   function confirmDelete() {
     if (!pendingDelete) return;
-    setUndoDocument(document);
-    commit(pendingDelete.apply());
+    commit(pendingDelete.apply(document), "section_removed");
+    if (expandedEntryId === pendingDelete.entryId) setExpandedEntryId(null);
+    setUndoRemoval({ ...pendingDelete, message: `${pendingDelete.label} removed.` });
     setPendingDelete(null);
   }
 
-  const toggle = (key: string) => setCollapsed((current) => {
-    const next = new Set(current);
-    if (next.has(key)) next.delete(key); else next.add(key);
-    return next;
-  });
+  function undoDelete() {
+    if (!undoRemoval) return;
+    commit(undoRemoval.undo(document), "undo");
+    setExpandedEntryId(undoRemoval.entryId);
+    setFocusEntryId(undoRemoval.entryId);
+    setUndoRemoval(null);
+  }
+
+  const sharedEntryProps: EntryEditorProps = {
+    expandedEntryId,
+    focusEntryId,
+    onExpand: expandEntry,
+    onFocusHandled: () => setFocusEntryId(null),
+  };
+  const tabId = `structured-content-tab-${selectedSection}`;
+  const panelId = `structured-content-panel-${selectedSection}`;
 
   return (
-    <div className="py-4" data-testid="builder-structured-content" aria-busy={syncing}>
-      <div className="flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Resume content</h2><p className="mt-1 text-[11px] text-muted">Structured fields and canvas stay synchronized.</p></div>{syncing && <span className="text-[10px] text-brand-light">Syncing</span>}</div>
-      <div className="mt-3 grid grid-cols-4 gap-1 border-b border-ui pb-2">
-        {SECTIONS.map((item) => <button type="button" key={item.id} onClick={() => setSection(item.id)} aria-pressed={section === item.id} className={`min-w-0 rounded-md px-1 py-1.5 text-[10px] ${section === item.id ? "bg-brand/15 text-brand-light" : "text-muted hover:bg-surface-hover"}`}>{item.label}</button>)}
+    <section
+      className="structured-editor"
+      data-testid="builder-structured-content"
+      aria-busy={syncing}
+      aria-labelledby="structured-editor-title"
+    >
+      <header className="structured-editor-heading">
+        <div>
+          <h2 id="structured-editor-title">Resume content</h2>
+          <p>Changes update the live resume and autosave when every entry is valid.</p>
+        </div>
+        {syncing && (
+          <span role="status" aria-live="polite" className="structured-editor-sync">
+            Syncing
+          </span>
+        )}
+      </header>
+
+      <div
+        className="structured-section-tabs"
+        role="tablist"
+        aria-label="Resume content sections"
+        aria-orientation="horizontal"
+      >
+        {SECTIONS.map((item, index) => {
+          const selected = selectedSection === item.id;
+          return (
+            <button
+              key={item.id}
+              ref={(node) => { sectionTabs.current[index] = node; }}
+              type="button"
+              id={`structured-content-tab-${item.id}`}
+              role="tab"
+              aria-selected={selected}
+              aria-controls={`structured-content-panel-${item.id}`}
+              tabIndex={selected ? 0 : -1}
+              data-selected={selected}
+              onClick={() => selectSection(item.id)}
+              onKeyDown={(event) => handleSectionKeyDown(event, index)}
+            >
+              <span>{item.label}</span>
+              <span>{sectionMetric(document, item.id)}</span>
+            </button>
+          );
+        })}
       </div>
-      {errors.length > 0 && <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-2 text-[10px] leading-4 text-warning-light">{errors[0]}{errors.length > 1 ? ` +${errors.length - 1} more` : ""}</div>}
-      {undoDocument && <div className="mt-3 flex items-center justify-between gap-3 rounded-md border border-ui p-2 text-[10px]"><span>Entry removed.</span><Button size="sm" variant="ghost" onClick={() => { commit(undoDocument); setUndoDocument(null); }}><RotateCcw className="h-3.5 w-3.5" />Undo</Button></div>}
 
-      <fieldset className="mt-4" disabled={syncing}>
-        {section === "basics" && <BasicsEditor document={document} onChange={commit} />}
-        {section === "summary" && <SummaryEditor document={document} onChange={commit} />}
-        {section === "experience" && <ExperienceEditor entries={document.experience ?? []} collapsed={collapsed} toggle={toggle} onChange={(entries) => commit({ ...document, experience: entries })} onRemove={(index, label) => remove(label, () => ({ ...document, experience: (document.experience ?? []).filter((_, item) => item !== index) }))} />}
-        {section === "projects" && <ProjectEditor entries={document.projects ?? []} collapsed={collapsed} toggle={toggle} onChange={(entries) => commit({ ...document, projects: entries })} onRemove={(index, label) => remove(label, () => ({ ...document, projects: (document.projects ?? []).filter((_, item) => item !== index) }))} />}
-        {section === "education" && <EducationEditor entries={document.education ?? []} collapsed={collapsed} toggle={toggle} onChange={(entries) => commit({ ...document, education: entries })} onRemove={(index, label) => remove(label, () => ({ ...document, education: (document.education ?? []).filter((_, item) => item !== index) }))} />}
-        {section === "skills" && <SkillsEditor entries={document.skills ?? []} onChange={(skills) => commit({ ...document, skills })} />}
-        {section === "credentials" && <CredentialsEditor document={document} collapsed={collapsed} toggle={toggle} onChange={commit} onRemove={remove} />}
-      </fieldset>
+      {errors.length > 0 && (
+        <div className="structured-editor-warning" role="status" aria-live="polite">
+          <strong>Finish this entry before autosave.</strong>
+          <span>
+            {errors[0]}
+            {errors.length > 1 ? ` +${errors.length - 1} more` : ""}
+          </span>
+        </div>
+      )}
 
-      <Dialog open={Boolean(pendingDelete)} onClose={() => setPendingDelete(null)} title="Remove resume entry" description={`Remove ${pendingDelete?.label ?? "this entry"} from the working draft?`} footer={<><Button variant="ghost" onClick={() => setPendingDelete(null)}>Cancel</Button><Button variant="danger" onClick={confirmDelete}><Trash2 className="h-4 w-4" />Remove</Button></>}><p className="text-sm leading-6 text-muted">You can undo this change until another entry is removed or the page reloads.</p></Dialog>
+      {undoRemoval && (
+        <div className="structured-editor-undo" role="status" aria-live="polite">
+          <span>{undoRemoval.message}</span>
+          <Button size="sm" variant="ghost" onClick={undoDelete}>
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            Undo
+          </Button>
+        </div>
+      )}
+
+      <section
+        id={panelId}
+        role="tabpanel"
+        aria-labelledby={tabId}
+        className="structured-section-panel"
+      >
+        <header className="structured-section-heading">
+          <div>
+            <h3>{definition.label}</h3>
+            <p>{definition.description}</p>
+          </div>
+          <span>{sectionMetric(document, selectedSection)}</span>
+        </header>
+
+        <fieldset disabled={syncing}>
+          <legend className="sr-only">Edit {definition.label}</legend>
+          {selectedSection === "basics" && (
+            <BasicsEditor document={document} onChange={commit} />
+          )}
+          {selectedSection === "summary" && (
+            <SummaryEditor document={document} onChange={commit} />
+          )}
+          {selectedSection === "experience" && (
+            <ExperienceEditor
+              {...sharedEntryProps}
+              entries={document.experience ?? []}
+              onChange={(experience, reason) => commit({ ...document, experience }, reason)}
+              onRemove={(index, entry, label) => setPendingDelete(createRemovalAction({
+                label,
+                entry,
+                index,
+                read: (current) => current.experience ?? [],
+                write: (current, experience) => ({ ...current, experience }),
+              }))}
+            />
+          )}
+          {selectedSection === "projects" && (
+            <ProjectEditor
+              {...sharedEntryProps}
+              entries={document.projects ?? []}
+              onChange={(projects, reason) => commit({ ...document, projects }, reason)}
+              onRemove={(index, entry, label) => setPendingDelete(createRemovalAction({
+                label,
+                entry,
+                index,
+                read: (current) => current.projects ?? [],
+                write: (current, projects) => ({ ...current, projects }),
+              }))}
+            />
+          )}
+          {selectedSection === "education" && (
+            <EducationEditor
+              {...sharedEntryProps}
+              entries={document.education ?? []}
+              onChange={(education, reason) => commit({ ...document, education }, reason)}
+              onRemove={(index, entry, label) => setPendingDelete(createRemovalAction({
+                label,
+                entry,
+                index,
+                read: (current) => current.education ?? [],
+                write: (current, education) => ({ ...current, education }),
+              }))}
+            />
+          )}
+          {selectedSection === "skills" && (
+            <SkillsEditor
+              entries={document.skills ?? []}
+              onChange={(skills) => commit({ ...document, skills })}
+            />
+          )}
+          {selectedSection === "credentials" && (
+            <CredentialsEditor
+              {...sharedEntryProps}
+              document={document}
+              onChange={commit}
+              onRemove={setPendingDelete}
+            />
+          )}
+        </fieldset>
+      </section>
+
+      <Dialog
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+        title="Remove resume entry"
+        description={`Remove ${pendingDelete?.label ?? "this entry"} from the working draft?`}
+        privacy="resume-editor"
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => setPendingDelete(null)}>
+              Cancel
+            </Button>
+            <Button variant="danger" onClick={confirmDelete}>
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              Remove
+            </Button>
+          </>
+        )}
+      >
+        <p className="text-sm leading-6 text-muted">
+          Undo restores only this entry, so edits you make elsewhere remain intact.
+        </p>
+      </Dialog>
+    </section>
+  );
+}
+
+function BasicsEditor({
+  document,
+  onChange,
+}: {
+  document: CanonicalResumeDocument;
+  onChange: (value: CanonicalResumeDocument) => void;
+}) {
+  const update = (key: keyof CanonicalResumeDocument["basics"], value: unknown) => {
+    onChange({ ...document, basics: { ...document.basics, [key]: value } });
+  };
+  const email = resumeFieldText(document.basics.email).trim();
+  const phone = resumeFieldText(document.basics.phone).trim();
+  const nonProfileLinks = (document.basics.links ?? []).filter(
+    (entry) => entry.type !== "linkedin" && entry.type !== "github",
+  );
+  const profileError = (value: string, kind: "linkedin" | "github") => {
+    if (!value) return null;
+    const normalized = kind === "linkedin"
+      ? normalizeLinkedInUrl(value)
+      : normalizeGithubUrl(value);
+    return normalized
+      ? null
+      : kind === "linkedin"
+        ? "Use linkedin.com/in/username."
+        : "Use github.com/username.";
+  };
+  const emailError = email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    ? "Enter a valid email address."
+    : null;
+  const phoneError = phone && !/^[+()\d\s.-]{7,40}$/.test(phone)
+    ? "Use 7-40 digits and standard phone punctuation."
+    : null;
+  const linkedinError = profileError(
+    resumeFieldText(document.basics.linkedin),
+    "linkedin",
+  );
+  const githubError = profileError(resumeFieldText(document.basics.github), "github");
+
+  return (
+    <div className="structured-field-stack">
+      <section className="structured-field-group" aria-labelledby="structured-identity-heading">
+        <h4 id="structured-identity-heading">Identity</h4>
+        <Field label="Full name">
+          <Input
+            value={resumeFieldText(document.basics.name)}
+            maxLength={120}
+            autoComplete="name"
+            onChange={(event) => update("name", event.target.value || null)}
+          />
+        </Field>
+        <Field
+          label="Professional headline"
+          help="Lead with the role and strengths recruiters should remember."
+        >
+          <Input
+            value={resumeFieldText(document.basics.headline)}
+            maxLength={160}
+            onChange={(event) => update("headline", event.target.value || null)}
+          />
+        </Field>
+        <Field label="Location">
+          <Input
+            value={resumeFieldText(document.basics.location?.display)}
+            maxLength={160}
+            autoComplete="address-level2"
+            onChange={(event) => update(
+              "location",
+              event.target.value
+                ? { ...document.basics.location, display: event.target.value }
+                : null,
+            )}
+          />
+        </Field>
+      </section>
+
+      <section className="structured-field-group" aria-labelledby="structured-contact-heading">
+        <h4 id="structured-contact-heading">Contact</h4>
+        <Field label="Email" error={emailError}>
+          <Input
+            type="email"
+            aria-invalid={Boolean(emailError)}
+            value={email}
+            maxLength={254}
+            autoComplete="email"
+            onChange={(event) => update("email", event.target.value || null)}
+          />
+        </Field>
+        <Field label="Phone" error={phoneError}>
+          <Input
+            type="tel"
+            aria-invalid={Boolean(phoneError)}
+            value={phone}
+            maxLength={40}
+            autoComplete="tel"
+            onChange={(event) => update("phone", event.target.value || null)}
+          />
+        </Field>
+      </section>
+
+      <section className="structured-field-group" aria-labelledby="structured-profiles-heading">
+        <h4 id="structured-profiles-heading">Profiles</h4>
+        <Field label="LinkedIn URL" error={linkedinError}>
+          <Input
+            type="url"
+            aria-invalid={Boolean(linkedinError)}
+            value={resumeFieldText(document.basics.linkedin)}
+            onChange={(event) => update("linkedin", event.target.value || null)}
+          />
+        </Field>
+        <Field label="GitHub URL" error={githubError}>
+          <Input
+            type="url"
+            aria-invalid={Boolean(githubError)}
+            value={resumeFieldText(document.basics.github)}
+            onChange={(event) => update("github", event.target.value || null)}
+          />
+        </Field>
+        <Field
+          label="Portfolio and website links"
+          help="Add one complete URL per line."
+        >
+          <Textarea
+            rows={3}
+            value={nonProfileLinks.map((entry) => entry.url).join("\n")}
+            onChange={(event) => update(
+              "links",
+              [
+                ...(document.basics.links ?? []).filter(
+                  (entry) => entry.type === "linkedin" || entry.type === "github",
+                ),
+                ...parseStructuredLinks(event.target.value, nonProfileLinks),
+              ],
+            )}
+          />
+        </Field>
+      </section>
     </div>
   );
 }
 
-function Field({ label, error, children }: { label: string; error?: string | null; children: React.ReactNode }) {
-  return <div><Label>{label}</Label>{children}{error && <p role="alert" className="mt-1 text-[10px] leading-4 text-danger-light">{error}</p>}</div>;
+function SummaryEditor({
+  document,
+  onChange,
+}: {
+  document: CanonicalResumeDocument;
+  onChange: (value: CanonicalResumeDocument) => void;
+}) {
+  const value = resumeFieldText(document.summary?.text);
+  const words = value.trim().split(/\s+/).filter(Boolean).length;
+  return (
+    <Field
+      label="Professional summary"
+      help={`${words} words · Aim for 40-80 words grounded in your actual experience.`}
+    >
+      <Textarea
+        rows={10}
+        maxLength={2_000}
+        value={value}
+        onChange={(event) => onChange({
+          ...document,
+          summary: event.target.value
+            ? {
+              id: document.summary?.id ?? createStructuredResumeId(),
+              text: event.target.value,
+              evidenceRefs: document.summary?.text === event.target.value
+                ? document.summary.evidenceRefs
+                : [],
+              sourceRefs: document.summary?.text === event.target.value
+                ? document.summary.sourceRefs
+                : [],
+            }
+            : null,
+        })}
+      />
+    </Field>
+  );
 }
 
-function BasicsEditor({ document, onChange }: { document: CanonicalResumeDocument; onChange: (value: CanonicalResumeDocument) => void }) {
-  const update = (key: keyof CanonicalResumeDocument["basics"], value: unknown) => onChange({ ...document, basics: { ...document.basics, [key]: value } });
-  const email = text(document.basics.email).trim();
-  const phone = text(document.basics.phone).trim();
-  const profileError = (value: string, kind: "linkedin" | "github") => {
-    if (!value) return null;
-    const normalized = kind === "linkedin" ? normalizeLinkedInUrl(value) : normalizeGithubUrl(value);
-    return normalized ? null : kind === "linkedin" ? "Use linkedin.com/in/username." : "Use github.com/username.";
-  };
-  const emailError = email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? "Enter a valid email address." : null;
-  const phoneError = phone && !/^[+()\d\s.-]{7,40}$/.test(phone) ? "Use 7-40 digits and standard phone punctuation." : null;
-  const linkedinError = profileError(text(document.basics.linkedin), "linkedin");
-  const githubError = profileError(text(document.basics.github), "github");
-  return <div className="space-y-3">
-    <Field label="Full name"><Input value={text(document.basics.name)} maxLength={120} onChange={(event) => update("name", event.target.value || null)} /></Field>
-    <Field label="Professional headline"><Input value={text(document.basics.headline)} maxLength={160} onChange={(event) => update("headline", event.target.value || null)} /></Field>
-    <Field label="Email" error={emailError}><Input type="email" aria-invalid={Boolean(emailError)} value={email} maxLength={254} onChange={(event) => update("email", event.target.value || null)} /></Field>
-    <Field label="Phone" error={phoneError}><Input type="tel" aria-invalid={Boolean(phoneError)} value={phone} maxLength={40} onChange={(event) => update("phone", event.target.value || null)} /></Field>
-    <Field label="Location"><Input value={text(document.basics.location?.display)} maxLength={160} onChange={(event) => update("location", event.target.value ? { ...document.basics.location, display: event.target.value } : null)} /></Field>
-    <Field label="LinkedIn URL" error={linkedinError}><Input type="url" aria-invalid={Boolean(linkedinError)} value={text(document.basics.linkedin)} onChange={(event) => update("linkedin", event.target.value || null)} /></Field>
-    <Field label="GitHub URL" error={githubError}><Input type="url" aria-invalid={Boolean(githubError)} value={text(document.basics.github)} onChange={(event) => update("github", event.target.value || null)} /></Field>
-  </div>;
-}
-
-function SummaryEditor({ document, onChange }: { document: CanonicalResumeDocument; onChange: (value: CanonicalResumeDocument) => void }) {
-  return <Field label="Professional summary"><Textarea rows={8} maxLength={2_000} value={text(document.summary?.text)} onChange={(event) => onChange({ ...document, summary: event.target.value ? { id: document.summary?.id ?? newId(), text: event.target.value, evidenceRefs: document.summary?.text === event.target.value ? document.summary.evidenceRefs : [], sourceRefs: document.summary?.text === event.target.value ? document.summary.sourceRefs : [] } : null })} /></Field>;
-}
-
-function EntryShell({ id, title, collapsed, onToggle, onRemove, children }: { id: string; title: string; collapsed: boolean; onToggle: () => void; onRemove: () => void; children: React.ReactNode }) {
-  return <div className="border-b border-ui py-3" data-entry-id={id}><div className="flex items-center gap-2"><button type="button" onClick={onToggle} className="icon-command h-7 w-7" aria-label={`${collapsed ? "Expand" : "Collapse"} ${title}`}>{collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}</button><span className="min-w-0 flex-1 truncate text-xs font-medium">{title}</span><button type="button" onClick={onRemove} className="icon-command h-7 w-7 text-danger-light" aria-label={`Remove ${title}`}><Trash2 className="h-3.5 w-3.5" /></button></div>{!collapsed && <div className="mt-3 space-y-3 pl-1">{children}</div>}</div>;
-}
-
-function DateFields({ value, onChange }: { value: CanonicalDateRange | null; onChange: (value: CanonicalDateRange | null) => void }) {
-  const start = value?.start?.value ?? "";
-  const end = value?.end?.value ?? "";
-  const validDate = (date: string) => !date || /^(?:19|20)\d{2}(?:-(?:0[1-9]|1[0-2]))?$/.test(date);
-  const startError = validDate(start) ? null : "Use YYYY or YYYY-MM.";
-  const endError = validDate(end) ? null : "Use YYYY or YYYY-MM.";
-  const rangeError = !startError && !endError && start && end && !value?.isCurrent && end < start ? "End date must not precede start date." : null;
-  return <div className="grid grid-cols-2 gap-2"><Field label="Start" error={startError}><Input aria-invalid={Boolean(startError)} placeholder="YYYY or YYYY-MM" value={start} onChange={(event) => onChange(dateRange(event.target.value, end, Boolean(value?.isCurrent)))} /></Field><Field label="End" error={endError ?? rangeError}><Input aria-invalid={Boolean(endError ?? rangeError)} disabled={value?.isCurrent} placeholder="YYYY or YYYY-MM" value={end} onChange={(event) => onChange(dateRange(start, event.target.value, Boolean(value?.isCurrent)))} /></Field><label className="col-span-2 flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={Boolean(value?.isCurrent)} onChange={(event) => onChange(dateRange(start, end, event.target.checked))} />Current position</label></div>;
-}
-
-function ExperienceEditor({ entries, collapsed, toggle, onChange, onRemove, entryLabel = "Experience", addLabel = "Add experience" }: { entries: CanonicalExperience[]; collapsed: Set<string>; toggle: (id: string) => void; onChange: (entries: CanonicalExperience[]) => void; onRemove: (index: number, label: string) => void; entryLabel?: string; addLabel?: string }) {
-  const update = (index: number, value: CanonicalExperience) => onChange(entries.map((entry, item) => item === index ? value : entry));
-  return <div>{entries.map((entry, index) => <EntryShell key={entry.id} id={entry.id} title={entry.role || entry.organization || `${entryLabel} ${index + 1}`} collapsed={collapsed.has(entry.id)} onToggle={() => toggle(entry.id)} onRemove={() => onRemove(index, entry.role || entry.organization || `${entryLabel} ${index + 1}`)}><Field label="Role"><Input value={text(entry.role)} onChange={(event) => update(index, { ...entry, role: event.target.value || null })} /></Field><Field label="Organization"><Input value={text(entry.organization)} onChange={(event) => update(index, { ...entry, organization: event.target.value || null })} /></Field><Field label="Employment type"><Input value={text(entry.employmentType)} onChange={(event) => update(index, { ...entry, employmentType: event.target.value })} /></Field><Field label="Location"><Input value={text(entry.location)} onChange={(event) => update(index, { ...entry, location: event.target.value || null })} /></Field><DateFields value={entry.dateRange} onChange={(value) => update(index, { ...entry, dateRange: value })} /><Field label="Summary"><Textarea rows={3} value={text(entry.summary)} onChange={(event) => update(index, { ...entry, summary: event.target.value || null })} /></Field><Field label="Skills (comma-separated)"><Input value={entry.skills.join(", ")} onChange={(event) => update(index, { ...entry, skills: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) })} /></Field><Field label="Links"><Textarea rows={2} value={entry.links.map((value) => value.url).join("\n")} onChange={(event) => update(index, { ...entry, links: linksFromText(event.target.value, entry.links) })} /></Field><Field label="Bullets (one per line)"><Textarea rows={7} value={entry.bullets.map((value) => value.text).join("\n")} onChange={(event) => update(index, { ...entry, bullets: bulletsFromText(event.target.value, entry.bullets) })} /></Field></EntryShell>)}<Button className="mt-3 w-full" variant="secondary" onClick={() => onChange([...entries, blankExperience()])}><Plus className="h-4 w-4" />{addLabel}</Button></div>;
-}
-
-function ProjectEditor({ entries, collapsed, toggle, onChange, onRemove }: { entries: CanonicalProject[]; collapsed: Set<string>; toggle: (id: string) => void; onChange: (entries: CanonicalProject[]) => void; onRemove: (index: number, label: string) => void }) {
-  const update = (index: number, value: CanonicalProject) => onChange(entries.map((entry, item) => item === index ? value : entry));
-  return <div>{entries.map((entry, index) => <EntryShell key={entry.id} id={entry.id} title={entry.name || `Project ${index + 1}`} collapsed={collapsed.has(entry.id)} onToggle={() => toggle(entry.id)} onRemove={() => onRemove(index, entry.name || `Project ${index + 1}`)}><Field label="Project name"><Input value={entry.name} onChange={(event) => update(index, { ...entry, name: event.target.value })} /></Field><Field label="Role"><Input value={text(entry.role)} onChange={(event) => update(index, { ...entry, role: event.target.value || null })} /></Field><Field label="Organization"><Input value={text(entry.organization)} onChange={(event) => update(index, { ...entry, organization: event.target.value || null })} /></Field><DateFields value={entry.dateRange} onChange={(value) => update(index, { ...entry, dateRange: value })} /><Field label="Description"><Textarea rows={3} value={text(entry.description)} onChange={(event) => update(index, { ...entry, description: event.target.value || null })} /></Field><Field label="Technologies"><Input value={entry.technologies.join(", ")} onChange={(event) => update(index, { ...entry, technologies: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) })} /></Field><Field label="Links"><Textarea rows={2} value={entry.links.map((value) => value.url).join("\n")} onChange={(event) => update(index, { ...entry, links: linksFromText(event.target.value, entry.links) })} /></Field><Field label="Bullets"><Textarea rows={6} value={entry.bullets.map((value) => value.text).join("\n")} onChange={(event) => update(index, { ...entry, bullets: bulletsFromText(event.target.value, entry.bullets) })} /></Field></EntryShell>)}<Button className="mt-3 w-full" variant="secondary" onClick={() => onChange([...entries, blankProject()])}><Plus className="h-4 w-4" />Add project</Button></div>;
-}
-
-function EducationEditor({ entries, collapsed, toggle, onChange, onRemove }: { entries: CanonicalEducation[]; collapsed: Set<string>; toggle: (id: string) => void; onChange: (entries: CanonicalEducation[]) => void; onRemove: (index: number, label: string) => void }) {
-  const update = (index: number, value: CanonicalEducation) => onChange(entries.map((entry, item) => item === index ? value : entry));
-  return <div>{entries.map((entry, index) => <EntryShell key={entry.id} id={entry.id} title={entry.credential || entry.institution || `Education ${index + 1}`} collapsed={collapsed.has(entry.id)} onToggle={() => toggle(entry.id)} onRemove={() => onRemove(index, entry.credential || entry.institution || `Education ${index + 1}`)}><Field label="Institution"><Input value={text(entry.institution)} onChange={(event) => update(index, { ...entry, institution: event.target.value || null })} /></Field><Field label="Credential"><Input value={text(entry.credential)} onChange={(event) => update(index, { ...entry, credential: event.target.value || null })} /></Field><Field label="Field of study"><Input value={text(entry.fieldOfStudy)} onChange={(event) => update(index, { ...entry, fieldOfStudy: event.target.value || null })} /></Field><Field label="Location"><Input value={text(entry.location)} onChange={(event) => update(index, { ...entry, location: event.target.value || null })} /></Field><DateFields value={entry.dateRange} onChange={(value) => update(index, { ...entry, dateRange: value })} /><Field label="Grade"><Input value={text(entry.grade)} onChange={(event) => update(index, { ...entry, grade: event.target.value || null })} /></Field><Field label="Honors"><Input value={entry.honors.join(", ")} onChange={(event) => update(index, { ...entry, honors: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) })} /></Field><Field label="Coursework"><Input value={entry.coursework.join(", ")} onChange={(event) => update(index, { ...entry, coursework: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) })} /></Field><Field label="Bullets"><Textarea rows={5} value={entry.bullets.map((value) => value.text).join("\n")} onChange={(event) => update(index, { ...entry, bullets: bulletsFromText(event.target.value, entry.bullets) })} /></Field></EntryShell>)}<Button className="mt-3 w-full" variant="secondary" onClick={() => onChange([...entries, blankEducation()])}><Plus className="h-4 w-4" />Add education</Button></div>;
-}
-
-function SkillsEditor({ entries, onChange }: { entries: CanonicalSkill[]; onChange: (entries: CanonicalSkill[]) => void }) {
-  const duplicates = entries.map((entry) => entry.displayName.trim().toLowerCase()).filter((value, index, values) => value && values.indexOf(value) !== index);
-  return <div><Field label="One skill per line" error={duplicates.length ? `Remove duplicate skill: ${duplicates[0]}.` : null}><Textarea aria-invalid={duplicates.length > 0} rows={14} value={entries.map((entry) => entry.category && entry.category !== "Technical" ? `${entry.category} | ${entry.displayName}` : entry.displayName).join("\n")} onChange={(event) => { const previous = new Map(entries.map((entry) => [entry.displayName.toLowerCase(), entry])); const next = event.target.value.split(/\r?\n/).map((value) => value.trim()).filter(Boolean).map((value) => { const [maybeCategory, ...parts] = value.split("|").map((part) => part.trim()); const displayName = parts.length ? parts.join(" | ") : maybeCategory; const category = parts.length ? maybeCategory : "Technical"; const before = previous.get(displayName.toLowerCase()); return { id: before?.id ?? newId(), canonicalName: displayName.toLowerCase(), displayName, category, evidenceRefs: before?.evidenceRefs ?? [], sourceRefs: before?.sourceRefs ?? [], verificationStatus: before?.verificationStatus ?? "user_confirmed" } satisfies CanonicalSkill; }); onChange(next); }} /></Field><p className="mt-2 text-[10px] leading-4 text-subtle">Use Category | Skill to preserve skill groups. Reorder the lines to change the displayed order.</p></div>;
-}
-
-function CredentialsEditor({ document, collapsed, toggle, onChange, onRemove }: { document: CanonicalResumeDocument; collapsed: Set<string>; toggle: (id: string) => void; onChange: (document: CanonicalResumeDocument) => void; onRemove: (label: string, apply: () => CanonicalResumeDocument) => void }) {
-  const groups: Array<{ key: "certifications" | "awards" | "publications" | "languages"; label: string }> = [{ key: "certifications", label: "Certification" }, { key: "awards", label: "Award" }, { key: "publications", label: "Publication" }, { key: "languages", label: "Language" }];
-  return <div className="space-y-5">
-    <section>
-      <h3 className="text-xs font-semibold">Volunteering</h3>
-      <ExperienceEditor entries={document.volunteering ?? []} collapsed={collapsed} toggle={toggle} entryLabel="Volunteer role" addLabel="Add volunteer role" onChange={(volunteering) => onChange({ ...document, volunteering })} onRemove={(index, label) => onRemove(label, () => ({ ...document, volunteering: (document.volunteering ?? []).filter((_, item) => item !== index) }))} />
-    </section>
-    {groups.map((group) => { const entries = document[group.key] ?? []; return <section key={group.key}><h3 className="text-xs font-semibold">{group.label}s</h3>{entries.map((entry, index) => <EntryShell key={entry.id} id={entry.id} title={entry.name || `${group.label} ${index + 1}`} collapsed={collapsed.has(entry.id)} onToggle={() => toggle(entry.id)} onRemove={() => onRemove(entry.name || group.label, () => ({ ...document, [group.key]: entries.filter((_, item) => item !== index) }))}><Field label="Name"><Input value={entry.name} onChange={(event) => onChange({ ...document, [group.key]: entries.map((value, item) => item === index ? { ...value, name: event.target.value } : value) })} /></Field><Field label="Issuer"><Input value={text(entry.issuer)} onChange={(event) => onChange({ ...document, [group.key]: entries.map((value, item) => item === index ? { ...value, issuer: event.target.value || null } : value) })} /></Field><Field label="Date"><Input placeholder="YYYY or YYYY-MM" value={entry.date?.value ?? ""} onChange={(event) => onChange({ ...document, [group.key]: entries.map((value, item) => item === index ? { ...value, date: event.target.value ? { value: event.target.value, precision: event.target.value.length > 4 ? "month" : "year" } : null } : value) })} /></Field><Field label="Description"><Textarea rows={3} value={text(entry.description)} onChange={(event) => onChange({ ...document, [group.key]: entries.map((value, item) => item === index ? { ...value, description: event.target.value || null } : value) })} /></Field></EntryShell>)}<Button className="mt-2 w-full" size="sm" variant="secondary" onClick={() => onChange({ ...document, [group.key]: [...entries, blankNamed()] })}><Plus className="h-3.5 w-3.5" />Add {group.label.toLowerCase()}</Button></section>; })}
-    <CustomSectionsEditor document={document} collapsed={collapsed} toggle={toggle} onChange={onChange} onRemove={onRemove} />
-  </div>;
-}
-
-function CustomSectionsEditor({ document, collapsed, toggle, onChange, onRemove }: { document: CanonicalResumeDocument; collapsed: Set<string>; toggle: (id: string) => void; onChange: (document: CanonicalResumeDocument) => void; onRemove: (label: string, apply: () => CanonicalResumeDocument) => void }) {
-  const entries = document.customSections ?? [];
-  return <section><h3 className="text-xs font-semibold">Custom sections</h3>{entries.map((entry, index) => <EntryShell key={entry.id} id={entry.id} title={entry.title || `Custom section ${index + 1}`} collapsed={collapsed.has(entry.id)} onToggle={() => toggle(entry.id)} onRemove={() => onRemove(entry.title || "custom section", () => ({ ...document, customSections: entries.filter((_, item) => item !== index) }))}><Field label="Section title"><Input maxLength={80} value={entry.title} onChange={(event) => onChange({ ...document, customSections: entries.map((value, item) => item === index ? { ...value, title: event.target.value } : value) })} /></Field><Field label="Content (one item per line)"><Textarea rows={6} value={entry.items.map((item) => `${item.kind === "bullet" ? "- " : ""}${item.text}`).join("\n")} onChange={(event) => onChange({ ...document, customSections: entries.map((value, item) => item === index ? { ...value, items: customItemsFromText(event.target.value, value.items) } : value) })} /></Field></EntryShell>)}<Button className="mt-2 w-full" size="sm" variant="secondary" onClick={() => onChange({ ...document, customSections: [...entries, { id: newId(), title: "Additional Information", position: entries.length, items: [{ id: newId(), kind: "line", text: "Add details here.", position: 0 }], sourceRefs: [] }] })}><Plus className="h-3.5 w-3.5" />Add custom section</Button></section>;
+function SkillsEditor({
+  entries,
+  onChange,
+}: {
+  entries: CanonicalSkill[];
+  onChange: (entries: CanonicalSkill[]) => void;
+}) {
+  const duplicates = entries
+    .map((entry) => entry.displayName.trim().toLowerCase())
+    .filter((value, index, values) => value && values.indexOf(value) !== index);
+  return (
+    <Field
+      label="Skills"
+      error={duplicates.length ? `Remove duplicate skill: ${duplicates[0]}.` : null}
+      help={`${entries.length} skills · Use “Category | Skill” when you want grouped headings. Reorder lines to change display order.`}
+    >
+      <Textarea
+        aria-invalid={duplicates.length > 0}
+        rows={16}
+        value={entries.map((entry) => (
+          entry.category && entry.category !== "Technical"
+            ? `${entry.category} | ${entry.displayName}`
+            : entry.displayName
+        )).join("\n")}
+        onChange={(event) => {
+          const previous = new Map(
+            entries.map((entry) => [entry.displayName.toLowerCase(), entry]),
+          );
+          const next = event.target.value
+            .split(/\r?\n/)
+            .map((value) => value.trim())
+            .filter(Boolean)
+            .map((value) => {
+              const [maybeCategory, ...parts] = value
+                .split("|")
+                .map((part) => part.trim());
+              const displayName = parts.length ? parts.join(" | ") : maybeCategory;
+              const category = parts.length ? maybeCategory : "Technical";
+              const before = previous.get(displayName.toLowerCase());
+              return {
+                id: before?.id ?? createStructuredResumeId(),
+                canonicalName: displayName.toLowerCase(),
+                displayName,
+                category,
+                evidenceRefs: before?.evidenceRefs ?? [],
+                sourceRefs: before?.sourceRefs ?? [],
+                verificationStatus: before?.verificationStatus ?? "user_confirmed",
+              } satisfies CanonicalSkill;
+            });
+          onChange(next);
+        }}
+      />
+    </Field>
+  );
 }

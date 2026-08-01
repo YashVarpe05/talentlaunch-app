@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  apiData,
   ApiError,
   decodeApiOffsetCursor,
   encodeApiOffsetCursor,
@@ -27,6 +28,24 @@ async function verifyResponses(): Promise<void> {
   assert.ok(!Number.isNaN(Date.parse(successBody.meta.timestamp)));
   assert.equal(successResponse.headers.get("x-request-id"), "test-request-1234");
   assert.ok(successResponse.headers.has("server-timing"));
+
+  const canonical = withApiContract(async (request) => apiData(request, {
+    uploadTargets: [{ kind: "profile", objectPath: "private/profile.pdf" }],
+  }, 201));
+  const canonicalResponse = await canonical(new Request("https://talentlaunch.test/api/linkedin/uploads", {
+    headers: { "x-request-id": "test-request-5678" },
+  }));
+  const canonicalBody = await canonicalResponse.json();
+  assert.equal(canonicalResponse.status, 201);
+  assert.deepEqual(
+    canonicalBody.uploadTargets,
+    [{ kind: "profile", objectPath: "private/profile.pdf" }],
+    "apiData compatibility fields survive contract normalization",
+  );
+  assert.deepEqual(canonicalBody.data, {
+    uploadTargets: [{ kind: "profile", objectPath: "private/profile.pdf" }],
+  });
+  assert.equal(canonicalBody.meta.requestId, "test-request-5678");
 
   const failure = withApiContract(async () => Response.json(
     { error: "Invalid value." },
@@ -169,8 +188,41 @@ function verifyRouteArchitecture(): void {
     if (exceptionSignal) {
       assert.ok(source.includes(exceptionSignal), `${relative} verifies its non-user credential`);
     } else {
-      assert.match(source, /getAuthUserId|requiredFeature|requireFeature|requireAdminApi|requireInterviewApiAccess|recruiterApiUser|enterpriseApiUser/, `${relative} declares authentication or authorization`);
+      assert.match(source, /getAuthUserId|getIdentityUserId|requiredFeature|requireFeature|requireAdminApi|requireInterviewApiAccess|recruiterApiUser|enterpriseApiUser/, `${relative} declares authentication or authorization`);
     }
+  }
+}
+
+async function verifyCronAuthentication(): Promise<void> {
+  const previousSecret = process.env.CRON_SECRET;
+  try {
+    delete process.env.CRON_SECRET;
+    const routes = await Promise.all([
+      import("../src/app/api/admin/reminders/run/route"),
+      import("../src/app/api/internal/jobs/domain-events/route"),
+    ]);
+    for (const [index, route] of routes.entries()) {
+      const path = index === 0 ? "/api/admin/reminders/run" : "/api/internal/jobs/domain-events";
+      for (const [method, handler] of [["GET", route.GET], ["POST", route.POST]] as const) {
+        const missing = await handler(new Request(`https://talentlaunch.test${path}`, { method }));
+        assert.equal(missing.status, 503, `${method} ${path} fails closed without CRON_SECRET`);
+      }
+    }
+
+    process.env.CRON_SECRET = "test-cron-secret";
+    for (const [index, route] of routes.entries()) {
+      const path = index === 0 ? "/api/admin/reminders/run" : "/api/internal/jobs/domain-events";
+      for (const [method, handler] of [["GET", route.GET], ["POST", route.POST]] as const) {
+        const unauthorized = await handler(new Request(`https://talentlaunch.test${path}`, {
+          method,
+          headers: { Authorization: "Bearer wrong-secret" },
+        }));
+        assert.equal(unauthorized.status, 401, `${method} ${path} rejects the wrong cron credential`);
+      }
+    }
+  } finally {
+    if (previousSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = previousSecret;
   }
 }
 
@@ -179,6 +231,7 @@ async function main(): Promise<void> {
   await verifyInputs();
   await verifyMutationOriginProtection();
   verifyRouteArchitecture();
+  await verifyCronAuthentication();
   console.log("API contract tests passed.");
 }
 

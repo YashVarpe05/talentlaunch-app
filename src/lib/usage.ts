@@ -16,6 +16,8 @@ export type UsageFeature =
   | "resume_variant_create"
   | "resume_variant_update"
   | "linkedin_analyze"
+  | "linkedin_upload"
+  | "linkedin_upload_cleanup"
   | "linkedin_connect"
   | "linkedin_content"
   | "application_kit"
@@ -64,6 +66,46 @@ export async function enforceDailyLimit(
   if (!limit) return null;
 
   return consumeUsageEvent(userId, feature, limit, startOfUtcDay(), "day");
+}
+
+/**
+ * Read-only daily-limit preflight for work that may incur storage or parsing
+ * cost before it is safe to consume the user's actual feature allowance.
+ * Callers must still use `enforceDailyLimit` immediately before the feature
+ * runs because this check deliberately does not reserve capacity.
+ */
+export async function checkDailyLimit(
+  userId: string,
+  plan: Plan,
+  feature: UsageFeature,
+): Promise<NextResponse | null> {
+  const limit = await configuredDailyLimit(plan, feature)
+    ?? DEFAULT_DAILY_LIMITS[plan]?.[feature]
+    ?? null;
+  if (!limit) return null;
+
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    return process.env.NODE_ENV === "production" && !isLocalPlaywrightRuntime()
+      ? NextResponse.json({ error: "Usage validation is temporarily unavailable." }, { status: 503 })
+      : null;
+  }
+
+  const windowStart = startOfUtcDay();
+  const { count, error } = await supabase
+    .from("usage_events")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("feature", feature)
+    .gte("created_at", windowStart);
+
+  if (error) {
+    console.error("[usage] preflight failed:", error.message);
+    return process.env.NODE_ENV === "production"
+      ? NextResponse.json({ error: "Usage validation is temporarily unavailable." }, { status: 503 })
+      : null;
+  }
+  return (count ?? 0) >= limit ? rateLimitResponse(limit, "day") : null;
 }
 
 export async function enforceFixedWindowLimit(

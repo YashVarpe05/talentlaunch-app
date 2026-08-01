@@ -60,8 +60,17 @@ assert.ok(
 );
 
 const accountRoute = source("src/app/api/account/delete/route.ts");
-assert.ok(accountRoute.includes("deleteResumeFilesForUser(userId)"), "account deletion removes private files");
-assert.ok(accountRoute.includes("client.users.deleteUser(userId)"), "account deletion removes Clerk identity");
+const accountDeletion = source("src/lib/account-deletion.ts");
+assert.ok(
+  accountDeletion.includes("prepareResumeStorageForAccountDeletion")
+    && accountDeletion.includes("finalizeResumeStorageAfterIdentityDeletion"),
+  "account deletion protects private files before identity removal and sweeps them afterward",
+);
+assert.match(
+  `${accountRoute}\n${accountDeletion}`,
+  /clerk\.users\.deleteUser\(validUserId\(userId\)\)/,
+  "account deletion removes Clerk identity through its durable finalizer",
+);
 
 const baseResume = source("src/lib/base-resume.ts");
 const migration = source("supabase/migrations/20260709225546_atomic_base_resume_replacement.sql");
@@ -181,6 +190,11 @@ const nextConfig = source("next.config.ts");
 const securityMigration = source("supabase/migrations/20260711170000_application_security_hardening.sql");
 assert.ok(apiContract.includes("enforceSameOrigin(request)"), "unsafe API methods share same-origin enforcement");
 assert.ok(proxy.includes("contentSecurityPolicy") && proxy.includes('"frame-ancestors"'), "Clerk-compatible CSP blocks framing");
+assert.ok(
+  proxy.includes("supabaseStorageOrigins(process.env.SUPABASE_URL)")
+    && proxy.includes("...privateStorageOrigins"),
+  "CSP connect-src allows only the configured private Supabase Storage origin",
+);
 assert.ok(nextConfig.includes("X-Content-Type-Options") && nextConfig.includes("Strict-Transport-Security"), "production browser security headers are configured");
 assert.ok(securityMigration.includes("payment_webhook_events") && securityMigration.includes("consume_usage_event"), "security migration includes replay and atomic rate-limit state");
 assert.ok(securityMigration.includes("pg_advisory_xact_lock") && securityMigration.includes("set search_path = ''"), "security database functions serialize and pin their search path");

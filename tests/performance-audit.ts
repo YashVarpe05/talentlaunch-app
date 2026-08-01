@@ -62,7 +62,7 @@ assert.doesNotMatch(marketingPage, /talentlaunch-robot\.webp[\s\S]{0,180}unoptim
 
 const checker = read("src/components/resume/checker-flow.tsx");
 assert.match(checker, /dynamic\(\(\) => import\("\.\/document-editor"\)/);
-assert.match(checker, /dynamic\([\s\S]*resume-intelligence-dashboard/);
+assert.match(checker, /dynamic\([\s\S]*enhancv-report/, "the expanded report experience must remain lazy-loaded");
 
 const projectUpload = read("src/components/admin/project-upload-panel.tsx");
 assert.doesNotMatch(projectUpload, /^import JSZip from "jszip"/m);

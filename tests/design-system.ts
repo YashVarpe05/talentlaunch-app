@@ -45,6 +45,9 @@ const adminConfirmation = read("src/components/admin/confirm-submit-button.tsx")
 const builderWorkspace = read("src/components/resume/builder-workspace.tsx");
 const checkerFlow = read("src/components/resume/checker-flow.tsx");
 const checkerReport = read("src/components/resume/enhancv-report.tsx");
+const checkerReportCard = read("src/components/resume/report-check-card.tsx");
+const checkerReportSidebar = read("src/components/resume/report-score-sidebar.tsx");
+const checkerReportPresentation = read("src/lib/resume-report-presentation.ts");
 const checkerDetails = read("src/components/resume/report-check-details.tsx");
 const checkerDetailViews = [
   "report-check-core-details.tsx",
@@ -133,9 +136,16 @@ assert.match(builderWorkspace, /<ConfirmationDialog/);
 assert.match(builderWorkspace, /<ProcessingState/);
 assert.match(checkerFlow, /<CheckerAnalysisState/);
 assert.match(checkerFlow, /data-testid="checker-analysis-state"/);
-assert.match(checkerFlow, /<EnhancvReport report=\{report\}/, "the checker should render one primary report from the canonical report contract");
+assert.match(checkerFlow, /<EnhancvReport[\s\S]*report=\{report\}/, "the checker should render one primary report from the canonical report contract");
+assert.match(checkerFlow, /onReview=\{reviewReportFinding\}/, "report findings should hand off the exact clicked check");
+assert.match(checkerFlow, /onTailor=\{reanalyzeDraft\}/, "report tailoring should reuse the canonical checker analysis path");
 assert.match(checkerReport, /data-testid="enhancv-report"/);
 assert.match(checkerReport, /<ReportScoreSidebar report=\{report\}/);
+assert.match(checkerReport, /id="report-job-description"/, "the report should accept job context without leaving the report");
+assert.match(checkerReportCard, /<details[\s\S]*data-finding-count=\{count\}/, "report checks should expose real native disclosure");
+assert.match(checkerReportCard, /onReview\(check\)/, "report CTAs should preserve the clicked check context");
+assert.match(checkerReportSidebar, /getReportFindingCount\(report\)/, "the sidebar should use additive finding counts");
+assert.match(checkerReportPresentation, /getCategoryFindingCount/);
 for (const checkId of [
   "quantify_impact",
   "repetition",

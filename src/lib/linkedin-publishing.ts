@@ -22,7 +22,43 @@ export type LinkedInContentPost = {
   updatedAt: string;
 };
 
-type LinkedInIntegration = { memberId: string; token: string; expiresAt: string | null };
+export const LINKEDIN_OAUTH_INTENTS = ["identity", "publishing"] as const;
+export type LinkedInOAuthIntent = (typeof LINKEDIN_OAUTH_INTENTS)[number];
+export type LinkedInConnectionCapabilities = {
+  identity: boolean;
+  publishing: boolean;
+};
+
+const LINKEDIN_OAUTH_SCOPE_VALUES = {
+  identity: "openid profile",
+  publishing: "openid profile w_member_social",
+} as const satisfies Record<LinkedInOAuthIntent, string>;
+const LEGACY_LINKEDIN_GRANTED_SCOPES = LINKEDIN_OAUTH_SCOPE_VALUES.publishing.split(" ");
+const SUPPORTED_LINKEDIN_OAUTH_SCOPES = new Set(LEGACY_LINKEDIN_GRANTED_SCOPES);
+const MAX_LINKEDIN_OAUTH_SCOPES = 20;
+const MAX_LINKEDIN_OAUTH_SCOPE_LENGTH = 100;
+const MAX_LINKEDIN_TOKEN_RESPONSE_BYTES = 64 * 1024;
+
+type LinkedInIntegrationRecord = {
+  memberId: string;
+  accessTokenEncrypted: string;
+  expiresAt: string | null;
+  grantedScopes: string[];
+};
+type LinkedInIntegration = {
+  memberId: string;
+  token: string;
+  expiresAt: string | null;
+  grantedScopes: string[];
+};
+export type LinkedInOidcProfile = {
+  memberId: string;
+  name: string | null;
+  pictureUrl: string | null;
+};
+
+const LINKEDIN_USERINFO_URL = "https://api.linkedin.com/v2/userinfo";
+const MAX_LINKEDIN_USERINFO_BYTES = 64 * 1024;
 
 export function validateLinkedInPostContent(value: unknown): { ok: true; content: string } | { ok: false; error: string } {
   if (typeof value !== "string") return { ok: false, error: "Post content is required." };
@@ -36,65 +72,188 @@ export function makeLinkedInOAuthState(): string {
   return randomBytes(24).toString("hex");
 }
 
+export function parseLinkedInOAuthIntent(value: unknown): LinkedInOAuthIntent | null {
+  return typeof value === "string" && LINKEDIN_OAUTH_INTENTS.includes(value as LinkedInOAuthIntent)
+    ? value as LinkedInOAuthIntent
+    : null;
+}
+
+export function linkedinOAuthScopesForIntent(intent: LinkedInOAuthIntent): string[] {
+  return LINKEDIN_OAUTH_SCOPE_VALUES[intent].split(" ");
+}
+
+export function parseLinkedInGrantedScopes(value: unknown): string[] {
+  if (typeof value !== "string" || value.length < 1 || value.length > 2_048) return [];
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(value.replace(/\+/g, " "));
+  } catch {
+    return [];
+  }
+  return [...new Set(decoded
+    .split(/[\s,]+/)
+    .map((scope) => scope.trim())
+    .filter((scope) => (
+      scope.length >= 1
+      && scope.length <= MAX_LINKEDIN_OAUTH_SCOPE_LENGTH
+      && /^[a-z][a-z0-9._:-]*$/i.test(scope)
+    )))]
+    .slice(0, MAX_LINKEDIN_OAUTH_SCOPES)
+    .sort();
+}
+
+function hasLinkedInScopes(grantedScopes: readonly string[], intent: LinkedInOAuthIntent): boolean {
+  return linkedinOAuthScopesForIntent(intent).every((scope) => grantedScopes.includes(scope));
+}
+
+function hasOnlySupportedLinkedInScopes(grantedScopes: readonly string[]): boolean {
+  return grantedScopes.length > 0
+    && grantedScopes.every((scope) => SUPPORTED_LINKEDIN_OAUTH_SCOPES.has(scope));
+}
+
+function isMissingGrantedScopesColumn(error: { code?: string; message?: string } | null | undefined): boolean {
+  return isMissingSchemaError(error)
+    && (error?.message ?? "").toLowerCase().includes("granted_scopes");
+}
+
 export async function linkedinCallbackUrl(requestUrl: string): Promise<string> {
   const config = await getIntegrationRuntimeConfig("linkedin");
   const origin = config.app_url || new URL(requestUrl).origin;
   return new URL("/api/linkedin/callback", origin).toString();
 }
 
-export async function linkedinAuthorizationUrl(state: string, redirectUri: string): Promise<string> {
+export async function linkedinAuthorizationUrl(
+  state: string,
+  redirectUri: string,
+  intent: LinkedInOAuthIntent,
+): Promise<string> {
   const config = await getIntegrationRuntimeConfig("linkedin");
-  if (!config.client_id) throw new Error("LinkedIn publishing is not configured.");
+  if (!config.client_id) throw new Error("LinkedIn OAuth is not configured.");
   const url = new URL("https://www.linkedin.com/oauth/v2/authorization");
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", config.client_id);
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("state", state);
-  url.searchParams.set("scope", "openid profile w_member_social");
+  url.searchParams.set("scope", LINKEDIN_OAUTH_SCOPE_VALUES[intent]);
   return url.toString();
 }
 
-export async function exchangeLinkedInCode(code: string, redirectUri: string): Promise<{ token: string; expiresAt: string | null; memberId: string }> {
-  const config = await getIntegrationRuntimeConfig("linkedin");
-  if (!config.client_id || !config.client_secret) throw new Error("LinkedIn publishing is not configured.");
-  const response = await fetch("https://www.linkedin.com/oauth/v2/accessToken", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id: config.client_id, client_secret: config.client_secret }),
-    signal: AbortSignal.timeout(15_000),
-    cache: "no-store",
-  });
-  if (!response.ok) throw new Error(`LinkedIn token exchange returned ${response.status}.`);
-  const tokenPayload = await response.json() as { access_token?: string; expires_in?: number };
-  if (!tokenPayload.access_token) throw new Error("LinkedIn did not return an access token.");
-  const profileResponse = await fetch("https://api.linkedin.com/v2/userinfo", {
-    headers: { Authorization: `Bearer ${tokenPayload.access_token}` },
+export function parseLinkedInOidcProfile(value: unknown): LinkedInOidcProfile | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const profile = value as Record<string, unknown>;
+  const memberId = typeof profile.sub === "string" ? profile.sub.trim() : "";
+  if (!memberId || memberId.length > 256) return null;
+  const name = typeof profile.name === "string" ? profile.name.replace(/\s+/g, " ").trim().slice(0, 200) || null : null;
+  const rawPictureUrl = typeof profile.picture === "string" ? profile.picture.trim() : "";
+  const pictureUrl = rawPictureUrl && rawPictureUrl.length <= 2_048 ? rawPictureUrl : null;
+  return { memberId, name, pictureUrl };
+}
+
+async function fetchLinkedInOidcProfile(token: string): Promise<LinkedInOidcProfile> {
+  const profileResponse = await fetch(LINKEDIN_USERINFO_URL, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    redirect: "error",
     signal: AbortSignal.timeout(10_000),
     cache: "no-store",
   });
   if (!profileResponse.ok) throw new Error(`LinkedIn profile lookup returned ${profileResponse.status}.`);
-  const profile = await profileResponse.json() as { sub?: string };
-  if (!profile.sub) throw new Error("LinkedIn member identity is missing.");
+  const contentType = profileResponse.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("json")) throw new Error("LinkedIn profile lookup returned an unexpected response.");
+  const profile = parseLinkedInOidcProfile(JSON.parse(await readBoundedResponseText(profileResponse, MAX_LINKEDIN_USERINFO_BYTES)) as unknown);
+  if (!profile) throw new Error("LinkedIn member identity is missing.");
+  return profile;
+}
+
+export async function exchangeLinkedInCode(
+  code: string,
+  redirectUri: string,
+  intent: LinkedInOAuthIntent,
+): Promise<{
+  token: string;
+  expiresAt: string | null;
+  memberId: string;
+  grantedScopes: string[];
+}> {
+  const config = await getIntegrationRuntimeConfig("linkedin");
+  if (!config.client_id || !config.client_secret) throw new Error("LinkedIn OAuth is not configured.");
+  const response = await fetch("https://www.linkedin.com/oauth/v2/accessToken", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id: config.client_id, client_secret: config.client_secret }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(`LinkedIn token exchange returned ${response.status}.`);
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("json")) throw new Error("LinkedIn token exchange returned an unexpected response.");
+  const tokenPayload = JSON.parse(
+    await readBoundedResponseText(response, MAX_LINKEDIN_TOKEN_RESPONSE_BYTES),
+  ) as { access_token?: unknown; expires_in?: unknown; scope?: unknown };
+  const token = typeof tokenPayload.access_token === "string" ? tokenPayload.access_token.trim() : "";
+  if (!token || token.length > 4_096) throw new Error("LinkedIn did not return a valid access token.");
+  const grantedScopes = parseLinkedInGrantedScopes(tokenPayload.scope);
+  if (
+    !hasLinkedInScopes(grantedScopes, intent)
+    || !hasOnlySupportedLinkedInScopes(grantedScopes)
+  ) {
+    throw new Error("LinkedIn did not grant the requested permissions.");
+  }
+  const profile = await fetchLinkedInOidcProfile(token);
+  const expiresIn = typeof tokenPayload.expires_in === "number"
+    && Number.isSafeInteger(tokenPayload.expires_in)
+    && tokenPayload.expires_in > 0
+    ? tokenPayload.expires_in
+    : null;
   return {
-    token: tokenPayload.access_token,
-    memberId: profile.sub,
-    expiresAt: tokenPayload.expires_in ? new Date(Date.now() + tokenPayload.expires_in * 1_000).toISOString() : null,
+    token,
+    memberId: profile.memberId,
+    expiresAt: expiresIn ? new Date(Date.now() + expiresIn * 1_000).toISOString() : null,
+    grantedScopes,
   };
 }
 
-export async function saveLinkedInPublishingIntegration(userId: string, integration: { token: string; memberId: string; expiresAt: string | null }): Promise<boolean> {
+export async function saveLinkedInOAuthIntegration(userId: string, integration: {
+  token: string;
+  memberId: string;
+  expiresAt: string | null;
+  grantedScopes: string[];
+}): Promise<boolean> {
+  if (
+    !hasLinkedInScopes(integration.grantedScopes, "identity")
+    || !hasOnlySupportedLinkedInScopes(integration.grantedScopes)
+  ) return false;
   const supabase = getSupabaseAdmin();
   if (!supabase) return false;
-  const { error } = await supabase.from("linkedin_integrations").upsert({
+  const row = {
     user_id: userId,
     member_id: integration.memberId,
     access_token_encrypted: encryptToken(integration.token),
     expires_at: integration.expiresAt,
+    granted_scopes: integration.grantedScopes,
     updated_at: new Date().toISOString(),
-  }, { onConflict: "user_id" });
+  };
+  let { error } = await supabase.from("linkedin_integrations").upsert(row, { onConflict: "user_id" });
+  if (
+    error
+    && isMissingGrantedScopesColumn(error)
+    && hasLinkedInScopes(integration.grantedScopes, "publishing")
+  ) {
+    const legacy = await supabase.from("linkedin_integrations").upsert({
+      user_id: row.user_id,
+      member_id: row.member_id,
+      access_token_encrypted: row.access_token_encrypted,
+      expires_at: row.expires_at,
+      updated_at: row.updated_at,
+    }, { onConflict: "user_id" });
+    error = legacy.error;
+  }
   if (error && !isMissingSchemaError(error)) console.error("[linkedin-publishing] integration save failed:", error.message);
   return !error;
 }
+
+/** @deprecated Use saveLinkedInOAuthIntegration. Both names require explicit granted scopes. */
+export const saveLinkedInPublishingIntegration = saveLinkedInOAuthIntegration;
 
 export async function disconnectLinkedInPublishing(userId: string): Promise<boolean> {
   const supabase = getSupabaseAdmin();
@@ -103,12 +262,28 @@ export async function disconnectLinkedInPublishing(userId: string): Promise<bool
   return !error;
 }
 
+export async function getLinkedInConnectionCapabilities(userId: string): Promise<LinkedInConnectionCapabilities> {
+  const integration = await getLinkedInIntegrationRecord(userId);
+  if (!integration) return { identity: false, publishing: false };
+  return {
+    identity: hasLinkedInScopes(integration.grantedScopes, "identity"),
+    publishing: hasLinkedInScopes(integration.grantedScopes, "publishing"),
+  };
+}
+
 export async function isLinkedInPublishingConnected(userId: string): Promise<boolean> {
-  const supabase = getSupabaseAdmin();
-  if (!supabase) return false;
-  const { data, error } = await supabase.from("linkedin_integrations").select("expires_at").eq("user_id", userId).maybeSingle();
-  if (error || !data) return false;
-  return !data.expires_at || Date.parse(String(data.expires_at)) > Date.now() + 60_000;
+  return (await getLinkedInConnectionCapabilities(userId)).publishing;
+}
+
+export async function getConnectedLinkedInOidcProfile(userId: string): Promise<LinkedInOidcProfile | null> {
+  try {
+    const integration = await getLinkedInIntegration(userId, "identity");
+    if (!integration) return null;
+    const profile = await fetchLinkedInOidcProfile(integration.token);
+    return profile.memberId === integration.memberId ? profile : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function listLinkedInContentPosts(userId: string, limit = 20): Promise<LinkedInContentPost[]> {
@@ -172,7 +347,7 @@ export async function updateLinkedInContentPost(input: { userId: string; postId:
 export async function publishLinkedInContentPost(userId: string, postId: string): Promise<{ ok: true; post: LinkedInContentPost } | { ok: false; error: string }> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return { ok: false, error: "LinkedIn publishing is unavailable." };
-  const integration = await getLinkedInIntegration(userId);
+  const integration = await getLinkedInIntegration(userId, "publishing");
   if (!integration) return { ok: false, error: "Connect LinkedIn publishing before posting." };
   const { data: claimed, error: claimError } = await supabase.from("linkedin_content_posts").update({ status: "publishing", approved_at: new Date().toISOString(), error_message: null, updated_at: new Date().toISOString() }).eq("id", postId).eq("user_id", userId).in("status", ["draft", "scheduled", "failed"]).select("id, content, evidence, status, scheduled_at, approved_at, published_at, provider_post_urn, error_message, created_at, updated_at").maybeSingle();
   if (claimError || !claimed) return { ok: false, error: "This post is already publishing or cannot be changed." };
@@ -205,16 +380,74 @@ export async function publishDueLinkedInPosts(): Promise<{ attempted: number; pu
   return { attempted: (data ?? []).length, published, failed };
 }
 
-async function getLinkedInIntegration(userId: string): Promise<LinkedInIntegration | null> {
+async function getLinkedInIntegrationRecord(userId: string): Promise<LinkedInIntegrationRecord | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
-  const { data, error } = await supabase.from("linkedin_integrations").select("member_id, access_token_encrypted, expires_at").eq("user_id", userId).maybeSingle();
-  if (error || !data || (data.expires_at && Date.parse(String(data.expires_at)) <= Date.now() + 60_000)) return null;
+  let { data, error } = await supabase
+    .from("linkedin_integrations")
+    .select("member_id, access_token_encrypted, expires_at, granted_scopes")
+    .eq("user_id", userId)
+    .maybeSingle();
+  let legacySchema = false;
+  if (error && isMissingGrantedScopesColumn(error)) {
+    const legacy = await supabase
+      .from("linkedin_integrations")
+      .select("member_id, access_token_encrypted, expires_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+    data = legacy.data ? { ...legacy.data, granted_scopes: null } : null;
+    error = legacy.error;
+    legacySchema = !legacy.error;
+  }
+  if (error || !data) return null;
+  const expiresAt = data.expires_at ? String(data.expires_at) : null;
+  const expiresAtMs = expiresAt ? Date.parse(expiresAt) : null;
+  if (expiresAtMs !== null && (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now() + 60_000)) {
+    return null;
+  }
+  const memberId = String(data.member_id ?? "").trim();
+  const accessTokenEncrypted = String(data.access_token_encrypted ?? "").trim();
+  if (!memberId || !accessTokenEncrypted) return null;
+  const grantedScopes = legacySchema
+    ? [...LEGACY_LINKEDIN_GRANTED_SCOPES]
+    : normalizeStoredLinkedInScopes(data.granted_scopes);
+  return {
+    memberId,
+    accessTokenEncrypted,
+    expiresAt,
+    grantedScopes,
+  };
+}
+
+async function getLinkedInIntegration(
+  userId: string,
+  intent: LinkedInOAuthIntent,
+): Promise<LinkedInIntegration | null> {
+  const record = await getLinkedInIntegrationRecord(userId);
+  if (!record || !hasLinkedInScopes(record.grantedScopes, intent)) return null;
   try {
-    return { memberId: String(data.member_id), token: decryptToken(String(data.access_token_encrypted)), expiresAt: data.expires_at ? String(data.expires_at) : null };
+    return {
+      memberId: record.memberId,
+      token: decryptToken(record.accessTokenEncrypted),
+      expiresAt: record.expiresAt,
+      grantedScopes: record.grantedScopes,
+    };
   } catch {
     return null;
   }
+}
+
+function normalizeStoredLinkedInScopes(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value
+    .filter((scope): scope is string => (
+      typeof scope === "string"
+      && scope.length >= 1
+      && scope.length <= MAX_LINKEDIN_OAUTH_SCOPE_LENGTH
+      && /^[a-z][a-z0-9._:-]*$/i.test(scope)
+    )))]
+    .slice(0, MAX_LINKEDIN_OAUTH_SCOPES)
+    .sort();
 }
 
 async function publishToLinkedIn(integration: LinkedInIntegration, content: string): Promise<string> {
@@ -236,6 +469,7 @@ async function publishToLinkedIn(integration: LinkedInIntegration, content: stri
       lifecycleState: "PUBLISHED",
       isReshareDisabledByAuthor: false,
     }),
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error(`LinkedIn publishing returned ${response.status}. Reconnect and try again.`);
@@ -258,4 +492,37 @@ function normalizePost(row: Record<string, unknown>): LinkedInContentPost {
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
+}
+
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
+  const declaredHeader = response.headers.get("content-length");
+  const declared = declaredHeader === null ? null : Number(declaredHeader);
+  if (
+    declared !== null
+    && (!Number.isSafeInteger(declared) || declared < 0 || declared > maxBytes)
+  ) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error("LinkedIn profile lookup returned an invalid content length.");
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw new Error("LinkedIn profile lookup returned too much data.");
+    }
+    chunks.push(value);
+  }
+  const output = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(output);
 }

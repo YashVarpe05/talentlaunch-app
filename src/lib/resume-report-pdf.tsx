@@ -1,6 +1,12 @@
 import "server-only";
 import { Document, Font, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import type { CategoryReport, CheckResult, ResumeReport } from "./resume-checker";
+import {
+  formatFindingCount,
+  getCategoryFindingCount,
+  getCheckFindingCount,
+  getReportFindingCount,
+} from "./resume-report-presentation";
 
 Font.registerHyphenationCallback((word) => [word]);
 
@@ -11,8 +17,8 @@ const palette = {
   page: "#f4f6fc",
   category: "#e9edf8",
   card: "#ffffff",
-  violet: "#6650d8",
-  violetSoft: "#eeeafd",
+  brand: "#4e85bf",
+  brandSoft: "#eaf2fb",
   good: "#1f9d72",
   goodSoft: "#e9f8f1",
   warn: "#b7791f",
@@ -22,24 +28,25 @@ const palette = {
 };
 
 const styles = StyleSheet.create({
-  page: { fontFamily: "Helvetica", fontSize: 8.5, color: palette.ink, backgroundColor: palette.page, paddingTop: 24, paddingRight: 24, paddingBottom: 30, paddingLeft: 166 },
-  rail: { position: "absolute", left: 24, top: 24, width: 128, padding: 10, borderWidth: 1, borderColor: palette.border, borderRadius: 10, backgroundColor: palette.card },
-  railTitle: { textAlign: "center", fontFamily: "Helvetica-Bold", fontSize: 10, color: palette.ink },
-  railScore: { marginTop: 3, textAlign: "center", fontFamily: "Helvetica-Bold", fontSize: 24, color: palette.violet },
-  railIssues: { marginTop: 2, textAlign: "center", fontSize: 7.5, color: palette.muted },
-  railDivider: { marginTop: 9, paddingTop: 7, borderTopWidth: 1, borderTopColor: palette.border },
-  railCategory: { marginBottom: 7 },
-  railCategoryRow: { flexDirection: "row", justifyContent: "space-between", gap: 4 },
-  railCategoryName: { flex: 1, fontFamily: "Helvetica-Bold", fontSize: 7.2, color: palette.muted },
-  railCategoryScore: { fontFamily: "Helvetica-Bold", fontSize: 7.2, color: palette.violet },
-  railBar: { marginTop: 3, height: 3, borderRadius: 2, backgroundColor: "#edf0f5" },
-  railBarFill: { height: 3, borderRadius: 2, backgroundColor: palette.violet },
-  railCheck: { marginTop: 3, flexDirection: "row", alignItems: "center", gap: 4 },
-  railDot: { width: 4, height: 4, borderRadius: 2 },
-  railCheckText: { flex: 1, fontSize: 5.8, color: palette.muted },
-  header: { marginBottom: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  brand: { fontFamily: "Helvetica-Bold", fontSize: 8, letterSpacing: 0.8, textTransform: "uppercase", color: palette.violet },
+  page: { fontFamily: "Helvetica", fontSize: 8.5, color: palette.ink, backgroundColor: palette.page, paddingTop: 42, paddingRight: 24, paddingBottom: 30, paddingLeft: 24 },
+  header: { position: "absolute", left: 24, right: 24, top: 18, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  brand: { fontFamily: "Helvetica-Bold", fontSize: 8, letterSpacing: 0.8, textTransform: "uppercase", color: palette.brand },
   meta: { fontSize: 7, color: palette.muted },
+  overview: { marginBottom: 12, padding: 12, borderWidth: 1, borderColor: "#cbd9ea", borderRadius: 9, backgroundColor: palette.card },
+  overviewTop: { flexDirection: "row", alignItems: "center", gap: 12 },
+  overviewScore: { width: 76, paddingVertical: 9, borderWidth: 1, borderColor: "#b8d1ed", borderRadius: 7, backgroundColor: palette.brandSoft, alignItems: "center" },
+  overviewScoreValue: { fontFamily: "Helvetica-Bold", fontSize: 22, color: palette.brand },
+  overviewScoreLabel: { marginTop: 2, fontFamily: "Helvetica-Bold", fontSize: 6.5, letterSpacing: 0.55, textTransform: "uppercase", color: palette.muted },
+  overviewCopy: { flex: 1 },
+  overviewHeadline: { fontFamily: "Helvetica-Bold", fontSize: 13, color: palette.ink },
+  overviewNarrative: { marginTop: 4, lineHeight: 1.45, color: palette.muted },
+  overviewIssues: { marginTop: 4, fontFamily: "Helvetica-Bold", fontSize: 7, color: palette.brand },
+  overviewCategories: { marginTop: 10, paddingTop: 9, borderTopWidth: 1, borderTopColor: palette.border, flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  overviewCategory: { width: "24%", padding: 6, borderWidth: 1, borderColor: palette.border, borderRadius: 5, backgroundColor: "#f8fafc" },
+  overviewCategoryRow: { flexDirection: "row", justifyContent: "space-between", gap: 4 },
+  overviewCategoryName: { flex: 1, fontFamily: "Helvetica-Bold", fontSize: 6.8, color: palette.ink },
+  overviewCategoryScore: { fontFamily: "Helvetica-Bold", fontSize: 7.2, color: palette.brand },
+  overviewCategoryMeta: { marginTop: 3, fontSize: 6.2, color: palette.muted },
   category: { marginBottom: 12, padding: 9, borderWidth: 1, borderColor: "#dce3f3", borderRadius: 10, backgroundColor: palette.category },
   categoryHeader: { marginBottom: 8, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   categoryName: { fontFamily: "Helvetica-Bold", fontSize: 10, letterSpacing: 0.6, textTransform: "uppercase", color: palette.ink },
@@ -61,14 +68,14 @@ const styles = StyleSheet.create({
   compareColumn: { flex: 1, padding: 5, borderWidth: 1, borderColor: palette.border, backgroundColor: "#f8fafc" },
   compareLabel: { fontFamily: "Helvetica-Bold", fontSize: 6, textTransform: "uppercase", color: palette.muted },
   compareText: { marginTop: 2, fontSize: 7, lineHeight: 1.35, color: palette.ink },
-  fix: { marginTop: 6, padding: 7, borderWidth: 1, borderColor: "#d9d1fa", borderRadius: 5, backgroundColor: palette.violetSoft, lineHeight: 1.4, color: "#43358e" },
+  fix: { marginTop: 6, padding: 7, borderWidth: 1, borderColor: "#bfd3e9", borderRadius: 5, backgroundColor: palette.brandSoft, lineHeight: 1.4, color: "#234f7d" },
   faq: { marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: palette.border },
-  faqQuestion: { fontFamily: "Helvetica-Bold", fontSize: 7.2, color: palette.violet },
+  faqQuestion: { fontFamily: "Helvetica-Bold", fontSize: 7.2, color: palette.brand },
   faqAnswer: { marginTop: 2, lineHeight: 1.4, color: palette.muted },
   tailoring: { padding: 12, borderWidth: 1, borderColor: "#dce3f3", borderRadius: 10, backgroundColor: palette.category, alignItems: "center" },
   tailoringTitle: { fontFamily: "Helvetica-Bold", fontSize: 10, textTransform: "uppercase", color: palette.ink },
   tailoringBody: { marginTop: 5, maxWidth: 300, textAlign: "center", lineHeight: 1.45, color: palette.muted },
-  footer: { position: "absolute", left: 166, right: 24, bottom: 14, flexDirection: "row", justifyContent: "space-between", borderTopWidth: 1, borderTopColor: "#d7dce7", paddingTop: 5, fontSize: 6.5, color: "#8c94a3" },
+  footer: { position: "absolute", left: 24, right: 24, bottom: 14, flexDirection: "row", justifyContent: "space-between", borderTopWidth: 1, borderTopColor: "#d7dce7", paddingTop: 5, fontSize: 6.5, color: "#8c94a3" },
 });
 
 function text(value: string | null | undefined): string {
@@ -80,10 +87,10 @@ function text(value: string | null | undefined): string {
 }
 
 function statusMeta(status: CheckResult["status"]) {
-  if (status === "pass") return { label: "NO ISSUES", color: palette.good, backgroundColor: palette.goodSoft, headline: "Great!" };
+  if (status === "pass") return { label: "PASSED", color: palette.good, backgroundColor: palette.goodSoft, headline: "Great!" };
   if (status === "warning") return { label: "REVIEW", color: palette.warn, backgroundColor: palette.warnSoft, headline: "Heads up!" };
   if (status === "fail") return { label: "ISSUE", color: palette.bad, backgroundColor: palette.badSoft, headline: "Oh, no!" };
-  return { label: "INFO", color: palette.violet, backgroundColor: palette.violetSoft, headline: "Good to know" };
+  return { label: "INFO", color: palette.brand, backgroundColor: palette.brandSoft, headline: "Good to know" };
 }
 
 function percentFromSummary(summary: string): number | null {
@@ -91,31 +98,30 @@ function percentFromSummary(summary: string): number | null {
   return match ? Math.max(0, Math.min(100, Number(match[1]))) : null;
 }
 
-function ScoreRail({ report }: { report: ResumeReport }) {
+function ScoreOverview({ report }: { report: ResumeReport }) {
   const categories = report.categories.filter((category) => category.checks.length > 0);
-  const issues = report.summary.failedChecks + report.summary.warningChecks;
+  const issues = getReportFindingCount(report);
   return (
-    <View style={styles.rail} fixed>
-      <Text style={styles.railTitle}>Your Score</Text>
-      <Text style={styles.railScore}>{report.overallScore}/100</Text>
-      <Text style={styles.railIssues}>{issues} issue{issues === 1 ? "" : "s"}</Text>
-      <View style={styles.railDivider}>
+    <View style={styles.overview} wrap={false}>
+      <View style={styles.overviewTop}>
+        <View style={styles.overviewScore}>
+          <Text style={styles.overviewScoreValue}>{report.overallScore}/100</Text>
+          <Text style={styles.overviewScoreLabel}>Your Score</Text>
+        </View>
+        <View style={styles.overviewCopy}>
+          <Text style={styles.overviewHeadline}>{text(report.summary.headline)}</Text>
+          <Text style={styles.overviewNarrative}>{text(report.summary.narrative)}</Text>
+          <Text style={styles.overviewIssues}>{formatFindingCount(issues)} across {categories.length} report sections</Text>
+        </View>
+      </View>
+      <View style={styles.overviewCategories}>
         {categories.map((category) => (
-          <View key={category.id} style={styles.railCategory}>
-            <View style={styles.railCategoryRow}>
-              <Text style={styles.railCategoryName}>{text(category.name)}</Text>
-              <Text style={styles.railCategoryScore}>{category.score}%</Text>
+          <View key={category.id} style={styles.overviewCategory}>
+            <View style={styles.overviewCategoryRow}>
+              <Text style={styles.overviewCategoryName}>{text(category.name)}</Text>
+              <Text style={styles.overviewCategoryScore}>{category.score}%</Text>
             </View>
-            <View style={styles.railBar}><View style={[styles.railBarFill, { width: `${Math.max(3, category.score)}%` }]} /></View>
-            {category.checks.slice(0, 5).map((check) => {
-              const meta = statusMeta(check.status);
-              return (
-                <View key={check.id} style={styles.railCheck}>
-                  <View style={[styles.railDot, { backgroundColor: meta.color }]} />
-                  <Text style={styles.railCheckText}>{text(check.title)}</Text>
-                </View>
-              );
-            })}
+            <Text style={styles.overviewCategoryMeta}>{formatFindingCount(getCategoryFindingCount(category))}</Text>
           </View>
         ))}
       </View>
@@ -124,7 +130,7 @@ function ScoreRail({ report }: { report: ResumeReport }) {
 }
 
 function Evidence({ check }: { check: CheckResult }) {
-  const evidence = check.evidence?.slice(0, 4) ?? [];
+  const evidence = check.evidence ?? [];
   return (
     <>
       {evidence.map((item, index) => (
@@ -139,7 +145,7 @@ function Evidence({ check }: { check: CheckResult }) {
 function Items({ check }: { check: CheckResult }) {
   return (
     <>
-      {(check.items ?? []).slice(0, 5).map((item, index) => (
+      {(check.items ?? []).map((item, index) => (
         <View key={`${check.id}-item-${index}`} style={styles.item} wrap={false}>
           {item.title ? <Text style={styles.itemTitle}>{text(item.title)}</Text> : null}
           {item.evidence ? <Text style={styles.itemBody}>{text(item.evidence)}</Text> : null}
@@ -159,23 +165,28 @@ function Items({ check }: { check: CheckResult }) {
 
 function CheckCard({ check }: { check: CheckResult }) {
   const meta = statusMeta(check.status);
+  const findingCount = getCheckFindingCount(check);
   const parseRate = check.id === "ats_parse_rate" ? percentFromSummary(check.summary) : null;
   return (
-    <View style={styles.check} wrap={false}>
-      <Text style={styles.checkTitle}>{text(check.title)}</Text>
-      {check.detail ? <Text style={styles.detail}>{text(check.detail)}</Text> : null}
-      <View style={styles.verdict}>
-        <Text style={[styles.statusBadge, { color: meta.color, backgroundColor: meta.backgroundColor }]}>{meta.label}</Text>
-        <Text style={styles.verdictTitle}>{meta.headline}</Text>
-        <Text style={styles.verdictSummary}>{text(check.summary)}</Text>
+    <View style={styles.check}>
+      <View wrap={false}>
+        <Text style={styles.checkTitle}>{text(check.title)}</Text>
+        {check.detail ? <Text style={styles.detail}>{text(check.detail)}</Text> : null}
+        <View style={styles.verdict}>
+          <Text style={[styles.statusBadge, { color: meta.color, backgroundColor: meta.backgroundColor }]}>
+            {findingCount > 0 ? `${meta.label} - ${findingCount} ${findingCount === 1 ? "FINDING" : "FINDINGS"}` : meta.label}
+          </Text>
+          <Text style={styles.verdictTitle}>{meta.headline}</Text>
+          <Text style={styles.verdictSummary}>{text(check.summary)}</Text>
+        </View>
+        {parseRate != null ? <View style={styles.parseTrack}><View style={[styles.parseFill, { width: `${parseRate}%` }]} /></View> : null}
       </View>
-      {parseRate != null ? <View style={styles.parseTrack}><View style={[styles.parseFill, { width: `${parseRate}%` }]} /></View> : null}
       <Evidence check={check} />
       <Items check={check} />
       {check.fix ? <Text style={styles.fix}>Recommended fix: {text(check.fix)}</Text> : null}
       {check.suggestedRewrite ? <Text style={styles.fix}>Example: {text(check.suggestedRewrite)}</Text> : null}
-      {check.faqs.slice(0, 2).map((faq, index) => (
-        <View key={`${check.id}-faq-${index}`} style={styles.faq}>
+      {check.faqs.map((faq, index) => (
+        <View key={`${check.id}-faq-${index}`} style={styles.faq} wrap={false}>
           <Text style={styles.faqQuestion}>{text(faq.q)}</Text>
           <Text style={styles.faqAnswer}>{text(faq.a)}</Text>
         </View>
@@ -185,11 +196,12 @@ function CheckCard({ check }: { check: CheckResult }) {
 }
 
 function CategorySection({ category }: { category: CategoryReport }) {
+  const findings = getCategoryFindingCount(category);
   return (
     <View style={styles.category} minPresenceAhead={90}>
       <View style={styles.categoryHeader}>
         <Text style={styles.categoryName}>{text(category.name)}</Text>
-        <Text style={styles.issuePill}>{category.issues} issue{category.issues === 1 ? "" : "s"} found</Text>
+        <Text style={styles.issuePill}>{findings} issue{findings === 1 ? "" : "s"} found</Text>
       </View>
       {category.checks.map((check) => <CheckCard key={check.id} check={check} />)}
     </View>
@@ -199,20 +211,21 @@ function CategorySection({ category }: { category: CategoryReport }) {
 function ReportDocument({ report, filename }: { report: ResumeReport; filename?: string }) {
   const categories = report.categories.filter((category) => category.checks.length > 0);
   const generated = new Date(report.generatedAt).toLocaleDateString("en-IN", { dateStyle: "medium" });
+  const jobMatchScore = report.jobMatch?.score ?? report.jdMatchScore;
   return (
     <Document title="Talent Launch Resume Checker Report" author="Talent Launch">
       <Page size="A4" style={styles.page} wrap>
-        <ScoreRail report={report} />
-        <View style={styles.header}>
+        <View style={styles.header} fixed>
           <Text style={styles.brand}>Talent Launch Resume Report</Text>
           <Text style={styles.meta}>{text(filename) || "Resume"} - {generated}</Text>
         </View>
+        <ScoreOverview report={report} />
         {categories.map((category) => <CategorySection key={category.id} category={category} />)}
         <View style={styles.tailoring} wrap={false}>
           <Text style={styles.tailoringTitle}>Resume Tailoring</Text>
           <Text style={styles.tailoringBody}>
-            {report.jobMatch?.score != null
-              ? `Current job-match score: ${Math.round(report.jobMatch.score)}%. Review missing evidence and keywords in the Talent Launch editor.`
+            {jobMatchScore != null
+              ? `Current job-match score: ${Math.round(jobMatchScore)}%. Review missing evidence and keywords in the Talent Launch editor.`
               : "Add a target job in Talent Launch to compare required skills, missing evidence, and role-specific keywords."}
           </Text>
         </View>

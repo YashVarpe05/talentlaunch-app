@@ -66,6 +66,7 @@ export type PaymentOperationsData = {
 
 const CHANNELS = new Set(["email", "in_app", "push", "sms", "whatsapp"]);
 const PROOF_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "application/pdf"]);
+const REMINDER_CATCH_UP_WINDOW_MS = 72 * 60 * 60 * 1_000;
 
 function detectedProofMime(bytes: Uint8Array): string | null {
   const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -394,16 +395,21 @@ export async function runDueReminders(source: "manual" | "scheduled_job" = "sche
     supabase.from("app_users").select("id, email, name, current_plan, plan_expires_at, subscription_metadata").not("plan_expires_at", "is", null),
   ]);
   const templateMap = new Map((templates ?? []).map((row) => [String(row.key), row]));
-  const today = utcDay(Date.now());
+  const now = Date.now();
   const emailConfig = await getIntegrationRuntimeConfig("email");
   for (const user of users ?? []) {
     const expiry = Date.parse(String(user.plan_expires_at));
     if (Number.isNaN(expiry)) continue;
-    const offset = Math.round((utcDay(expiry) - today) / 86_400_000);
-    for (const rule of (rules ?? []).filter((entry) => Number(entry.offset_days) === offset)) {
+    for (const rule of rules ?? []) {
       const template = templateMap.get(String(rule.template_key));
       if (!template) continue;
-      const scheduledFor = scheduledUtc(today, String(rule.delivery_time_utc));
+      const scheduledFor = scheduledReminderFor(
+        expiry,
+        Number(rule.offset_days),
+        String(rule.delivery_time_utc),
+      );
+      if (!scheduledFor) continue;
+      if (!isScheduledReminderDue(scheduledFor, now)) continue;
       const variables = {
         user_name: String(user.name ?? "there"),
         plan_name: String(user.current_plan ?? "your plan").replaceAll("_", " "),
@@ -450,6 +456,31 @@ export async function runDueReminders(source: "manual" | "scheduled_job" = "sche
     severity: totals.failed ? "warning" : "info",
   });
   return totals;
+}
+
+export function scheduledReminderFor(
+  expiry: number,
+  offsetDays: number,
+  deliveryTimeUtc: string,
+): string | null {
+  const time = deliveryTimeUtc.slice(0, 5);
+  if (
+    !Number.isFinite(expiry)
+    || !Number.isInteger(offsetDays)
+    || offsetDays < -365
+    || offsetDays > 365
+    || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)
+  ) {
+    return null;
+  }
+  return scheduledUtc(utcDay(expiry) - offsetDays * 86_400_000, time);
+}
+
+export function isScheduledReminderDue(scheduledFor: string, now = Date.now()): boolean {
+  const scheduledAt = Date.parse(scheduledFor);
+  return Number.isFinite(scheduledAt)
+    && scheduledAt <= now
+    && now - scheduledAt <= REMINDER_CATCH_UP_WINDOW_MS;
 }
 
 async function deliverNotification(
