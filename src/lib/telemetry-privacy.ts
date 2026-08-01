@@ -1,11 +1,27 @@
-import type { SpanJSON, TransactionEvent } from "@sentry/core";
-import type { ErrorEvent } from "@sentry/nextjs";
-
 const REDACTED = "[Filtered]";
 const SENSITIVE_KEY = /(?:authorization|cookie|secret|token|password|resume|job.?description|prompt|completion|content|body|email|phone|address|payment|card|razorpay)/i;
 const EMAIL = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const BEARER = /\b(?:bearer\s+|sk-|pk-)[A-Za-z0-9._-]{8,}\b/gi;
 const URL_IN_TEXT = /\bhttps?:\/\/[^\s"'<>]+/gi;
+
+type SentryEventPayload = {
+  message?: string;
+  user?: { id?: string | number };
+  request?: { method?: string; url?: string };
+  extra?: Record<string, unknown>;
+  contexts?: Record<string, unknown>;
+  exception?: { values?: Array<{ value?: string }> };
+  breadcrumbs?: Array<{ message?: string; data?: Record<string, unknown> }>;
+};
+
+type SentrySpanPayload = {
+  data: Record<string, unknown>;
+  description?: string;
+};
+
+type SentryTransactionPayload = SentryEventPayload & {
+  spans?: SentrySpanPayload[];
+};
 
 function safeText(value: string): string {
   return value
@@ -72,7 +88,7 @@ export function sanitizeAnalyticsPath(pathname: string): string {
     .replace(/(\/dashboard\/admin\/users)\/[^/]+/i, "$1/:id");
 }
 
-function sanitizeSentryEventFields<T extends ErrorEvent | TransactionEvent>(event: T): T {
+function sanitizeSentryEventFields<T extends SentryEventPayload>(event: T): T {
   event.message = event.message ? safeText(event.message) : event.message;
   event.user = event.user?.id ? { id: event.user.id } : undefined;
   if (event.request) event.request = { method: event.request.method, url: stripUrlDetails(event.request.url) };
@@ -95,7 +111,7 @@ function sanitizeSentryEventFields<T extends ErrorEvent | TransactionEvent>(even
   return event;
 }
 
-export function sanitizeSentrySpan(span: SpanJSON): SpanJSON {
+export function sanitizeSentrySpan<T extends SentrySpanPayload>(span: T): T {
   const data = Object.fromEntries(
     Object.entries(span.data).map(([key, value]) => [
       key,
@@ -105,19 +121,19 @@ export function sanitizeSentrySpan(span: SpanJSON): SpanJSON {
           ? stripUrlDetails(value)
           : sanitizeTelemetry(value),
     ]),
-  ) as SpanJSON["data"];
+  );
   return {
     ...span,
     description: span.description ? safeText(span.description) : span.description,
     data,
-  };
+  } as T;
 }
 
-export function sanitizeSentryEvent(event: ErrorEvent): ErrorEvent {
+export function sanitizeSentryEvent<T extends SentryEventPayload>(event: T): T {
   return sanitizeSentryEventFields(event);
 }
 
-export function sanitizeSentryTransaction(event: TransactionEvent): TransactionEvent {
+export function sanitizeSentryTransaction<T extends SentryTransactionPayload>(event: T): T {
   const sanitized = sanitizeSentryEventFields(event);
   sanitized.spans = sanitized.spans?.map(sanitizeSentrySpan);
   return sanitized;
