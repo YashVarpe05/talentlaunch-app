@@ -245,8 +245,8 @@ const GROUPS: readonly SkillGroup[] = [
     skills: [
       { name: "Data Structures", aliases: ["DSA", "Data Structures and Algorithms", "Data Structures & Algorithms"] },
       { name: "Algorithms" },
-      { name: "OOP", aliases: ["Object-Oriented Programming", "Object Oriented Programming", "Object-Oriented Design", "Object Oriented Design"] },
-      { name: "Operating Systems" },
+      { name: "OOP", aliases: ["Object-Oriented Programming", "Object Oriented Programming", "Object-Oriented Design", "Object Oriented Design", "OOPS", "OOPs"] },
+      { name: "Operating Systems", aliases: ["Operating System"] },
       { name: "Computer Networks", aliases: ["Computer Networking"] },
       { name: "DBMS" },
       { name: "Distributed Systems" },

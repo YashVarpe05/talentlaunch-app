@@ -96,6 +96,11 @@ const ALIAS_CASES: LabeledCase[] = [
   { group: "alias", text: "Handled Cyber Security reviews", expect: ["Security"] },
   { group: "alias", text: "Time-Series forecasting for demand", expect: ["Time Series"] },
   { group: "alias", text: "Owned Data Modeling for the warehouse", expect: ["Database Design"] },
+  // Found by qa:taxonomy-corpus against real resumes: both are spellings of
+  // entries the vocabulary already had, so they were near-misses rather than
+  // missing vocabulary. "OOPS" is near-universal on Indian campus resumes.
+  { group: "alias", text: "Core subjects: DSA, OOPS, DBMS", expect: ["Data Structures", "OOP", "DBMS"] },
+  { group: "alias", text: "Studied Operating System and Computer Networks", expect: ["Operating Systems", "Computer Networks"] },
 ];
 
 // ── 2. Boundary true-negatives ─────────────────────────────────────────
