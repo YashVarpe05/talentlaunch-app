@@ -24,6 +24,59 @@ function scoreTone(category: CategoryReport): string {
   return "bg-danger/15 text-danger-light";
 }
 
+/**
+ * The categories listed further down this sidebar come from the rule checker,
+ * which no longer produces the number at the top — applyResumeIntelligence
+ * replaces the overall score with the intelligence engine's. Four of the eight
+ * scoring categories (55% of the weight, including Impact and Evidence at 20%)
+ * had no checker counterpart and so appeared nowhere on this surface, even
+ * though the Builder renders all eight. A user could clear every visible issue
+ * and watch the score refuse to move.
+ *
+ * This block shows what the score is actually made of. It reads the report's
+ * own intelligence payload — no recomputation, no second source of truth.
+ */
+function ScoreComposition({ report }: { report: ResumeReport }) {
+  const categories = report.intelligence?.categoryScores;
+  if (!categories?.length) return null;
+
+  return (
+    <section className="border-t border-ui px-4 py-3 lg:px-5" aria-label="What makes up this score">
+      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-subtle">What makes up this score</h3>
+      <ul className="mt-2.5 space-y-2">
+        {categories.map((category) => {
+          const scored = category.score != null;
+          return (
+            <li key={category.categoryId}>
+              <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                <span className="min-w-0 truncate text-muted" title={category.name}>
+                  {category.name}
+                </span>
+                <span className="shrink-0 tabular-nums text-subtle">
+                  <span className={scored ? "font-semibold text-foreground" : "text-subtle"}>
+                    {scored ? Math.round(category.score!) : "N/A"}
+                  </span>
+                  <span className="ml-1.5 text-[10px]">{category.weight}%</span>
+                </span>
+              </div>
+              <div className="mt-1 h-1 overflow-hidden rounded bg-control">
+                <span
+                  className="block h-full w-full origin-left rounded bg-brand transition-transform duration-300 motion-reduce:transition-none"
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(100, category.score ?? 0)) / 100})` }}
+                />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-2.5 text-[10px] leading-4 text-subtle">
+        Weights are fixed and never renormalized. Checks below help you find issues; only these
+        categories move the score.
+      </p>
+    </section>
+  );
+}
+
 function revealReportTarget(targetId: string) {
   const target = document.getElementById(targetId);
   if (!target) return;
@@ -53,6 +106,8 @@ export function ReportScoreSidebar({ report }: { report: ResumeReport }) {
             {report.overallScore}<span className="text-base font-semibold text-brand-light">/100</span>
           </p>
         </div>
+
+        <ScoreComposition report={report} />
 
         <nav className="flex gap-2 overflow-x-auto border-t border-ui px-3 py-3 lg:hidden" aria-label="Report categories">
           {categories.map((category) => {
