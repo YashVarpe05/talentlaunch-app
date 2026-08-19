@@ -181,6 +181,7 @@ const ENV_PROVIDERS: Record<
   xai: { name: "xAI", adapter: "openai_compatible", baseUrl: "https://api.x.ai/v1", keyEnv: "XAI_API_KEY", modelEnv: "XAI_MODEL" },
   mistral: { name: "Mistral AI", adapter: "openai_compatible", baseUrl: "https://api.mistral.ai/v1", keyEnv: "MISTRAL_API_KEY", modelEnv: "MISTRAL_MODEL" },
   groq: { name: "Groq", adapter: "openai_compatible", baseUrl: "https://api.groq.com/openai/v1", keyEnv: "GROQ_API_KEY", modelEnv: "GROQ_MODEL" },
+  cerebras: { name: "Cerebras", adapter: "openai_compatible", baseUrl: "https://api.cerebras.ai/v1", keyEnv: "CEREBRAS_API_KEY", modelEnv: "CEREBRAS_MODEL" },
   together: { name: "Together AI", adapter: "openai_compatible", baseUrl: "https://api.together.xyz/v1", keyEnv: "TOGETHER_API_KEY", modelEnv: "TOGETHER_MODEL" },
   openrouter: { name: "OpenRouter", adapter: "openai_compatible", baseUrl: "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY", modelEnv: "OPENROUTER_MODEL" },
   cohere: { name: "Cohere", adapter: "openai_compatible", baseUrl: "https://api.cohere.ai/compatibility/v1", keyEnv: "COHERE_API_KEY", modelEnv: "COHERE_MODEL" },
@@ -242,11 +243,21 @@ function fallbackCandidate(
   };
 }
 
+// A real provider key is never this short. Placeholder values left in a shell
+// profile (a 6-character "freecc" stub, a "changeme", an empty-ish string) would
+// otherwise register as a working provider, win a slot in the failover chain by
+// priority, and turn every fallback attempt into an instant 401 — leaving the
+// app with no usable provider behind the primary and no obvious reason why.
+function usableKey(value: string | undefined): string {
+  const key = value?.trim() ?? "";
+  return key.length >= 20 ? key : "";
+}
+
 async function loadEnvironmentCandidates(): Promise<RuntimeCandidate[]> {
   const legacy = await getIntegrationRuntimeConfig("llm");
   const candidates: RuntimeCandidate[] = [];
-  const anthropicKey = legacy.anthropic_api_key?.trim();
-  const geminiKey = legacy.gemini_api_key?.trim();
+  const anthropicKey = usableKey(legacy.anthropic_api_key);
+  const geminiKey = usableKey(legacy.gemini_api_key);
 
   if (anthropicKey) {
     candidates.push(
@@ -272,7 +283,7 @@ async function loadEnvironmentCandidates(): Promise<RuntimeCandidate[]> {
   }
 
   for (const [slug, provider] of Object.entries(ENV_PROVIDERS)) {
-    const key = provider.keyEnv ? process.env[provider.keyEnv]?.trim() : "";
+    const key = provider.keyEnv ? usableKey(process.env[provider.keyEnv]) : "";
     const model = (provider.modelEnv ? process.env[provider.modelEnv]?.trim() : "") || provider.defaultModel || "";
     if ((!key && slug !== "ollama") || !model) continue;
     candidates.push(
