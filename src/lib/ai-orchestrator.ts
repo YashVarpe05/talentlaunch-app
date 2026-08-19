@@ -286,7 +286,7 @@ async function loadEnvironmentCandidates(): Promise<RuntimeCandidate[]> {
 // Anthropic candidates sit at 20 and 30, so anything meant to outrank them must
 // be below 20. Groq leads because it is the only provider currently passing all
 // four safety cases in `npm run qa:compare-models` — change this when that changes.
-const ENV_PROVIDER_PRIORITY: Record<string, number> = { groq: 10, cerebras: 15, openai: 25, cohere: 100 };
+const ENV_PROVIDER_PRIORITY: Record<string, number> = { groq: 5, cerebras: 15, openai: 25, cohere: 100 };
 
   for (const [slug, provider] of Object.entries(ENV_PROVIDERS)) {
     const key = provider.keyEnv ? usableKey(process.env[provider.keyEnv]) : "";
@@ -334,7 +334,11 @@ async function loadDatabaseRouting(
   }
 
   const allProviderRows = (providers ?? []) as ProviderRow[];
-  const knownProviderSlugs = allProviderRows.map((provider) => provider.slug);
+  // Only ENABLED rows shadow an environment provider. Including disabled rows
+  // here meant a row switched off in the database also blocked the matching
+  // .env.local key, so the provider could not serve from either source and
+  // nothing said why. Disabling a row should hand over to env, not black-hole it.
+  const knownProviderSlugs = allProviderRows.filter((provider) => provider.enabled).map((provider) => provider.slug);
   const providerRows = allProviderRows.filter((provider) =>
     (options.includeDisabled || (provider.enabled && !isCircuitOpen(provider.circuit_open_until)))
     && provider.adapter !== "custom"
