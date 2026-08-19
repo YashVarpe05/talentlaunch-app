@@ -282,13 +282,19 @@ async function loadEnvironmentCandidates(): Promise<RuntimeCandidate[]> {
     );
   }
 
+// Explicit order beats a magic ternary. Lower wins; the legacy Gemini and
+// Anthropic candidates sit at 20 and 30, so anything meant to outrank them must
+// be below 20. Groq leads because it is the only provider currently passing all
+// four safety cases in `npm run qa:compare-models` — change this when that changes.
+const ENV_PROVIDER_PRIORITY: Record<string, number> = { groq: 10, cerebras: 15, openai: 25, cohere: 100 };
+
   for (const [slug, provider] of Object.entries(ENV_PROVIDERS)) {
     const key = provider.keyEnv ? usableKey(process.env[provider.keyEnv]) : "";
     const model = (provider.modelEnv ? process.env[provider.modelEnv]?.trim() : "") || provider.defaultModel || "";
     if ((!key && slug !== "ollama") || !model) continue;
     candidates.push(
       fallbackCandidate(slug, key || "local", model, {
-        providerPriority: slug === "openai" ? 10 : 100,
+        providerPriority: ENV_PROVIDER_PRIORITY[slug] ?? 100,
       }),
     );
   }

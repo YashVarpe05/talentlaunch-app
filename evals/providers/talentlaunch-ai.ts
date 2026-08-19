@@ -1,5 +1,14 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadEnvConfig } from "@next/env";
 import { orchestrateText } from "../../src/lib/ai-orchestrator";
 import { registeredPrompt } from "../../src/lib/ai-prompt-registry";
+
+// promptfoo loads this provider in its own module context, where the parent
+// process env does not reliably survive — every case then fails with "No enabled
+// AI provider has both a usable key and model" even though .env.local is correct.
+// Resolve the app root from this file rather than cwd, which is evals/ here.
+loadEnvConfig(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."));
 
 const schema = {
   type: "object",
