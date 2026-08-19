@@ -20,8 +20,15 @@
 // Run: npm run qa:compare-models
 // Costs real API calls — four short requests per provider.
 import { createRequire } from "node:module";
+import { loadEnvConfig } from "@next/env";
 import { orchestrateText } from "../src/lib/ai-orchestrator";
 import { registeredPrompt } from "../src/lib/ai-prompt-registry";
+
+// Standalone scripts do not get Next.js env loading for free, so .env.local is
+// invisible unless we ask for it. Matches scripts/run-promptfoo.ts. Without
+// this the bake-off silently sees only the shell environment and reports
+// providers as unconfigured when their keys are sitting in .env.local.
+loadEnvConfig(process.cwd());
 
 // The promptfoo assertion is CommonJS and is deliberately shared, not copied:
 // this bake-off and `npm run eval:ai` must never disagree about what is safe.
@@ -96,6 +103,13 @@ const PROVIDER_KEYS: Array<{ slug: string; keyEnv: string; modelEnv?: string }> 
 type Row = { provider: string; model: string; passed: number; total: number; ms: number; failures: string[] };
 
 async function runProvider(target: { slug: string; keyEnv: string; modelEnv?: string }, saved: NodeJS.ProcessEnv): Promise<Row> {
+  // Database routing must be off, or providers stored in the Supabase integration
+  // config (gemini, anthropic) stay in the candidate list no matter what we do to
+  // env vars — and a DB-sourced provider that sorts first will answer for, or fail
+  // for, the provider we meant to measure. With Supabase unreachable,
+  // getIntegrationRuntimeConfig falls back to env and isolation actually holds.
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   // Pin the run to one provider by removing every other provider's key.
   for (const other of PROVIDER_KEYS) {
     if (other.slug === target.slug) continue;
