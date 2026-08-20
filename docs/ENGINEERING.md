@@ -248,13 +248,13 @@ and no accepted wording updates Career evidence until the existing Resume lifecy
 ## LinkedIn intelligence
 
 LinkedIn is an external branding and verification layer. It never replaces canonical Resume JSON.
-The preferred global source is an official LinkedIn data-export ZIP containing only selected
-career-profile categories supported by the allowlisted parser; the UI tells members not to include
-messages, connections, or unrelated activity. Saved profile PDFs, text-based browser-print PDFs,
-guided section capture, and full-text paste remain first-class fallbacks because LinkedIn's own
-Save-to-PDF action is desktop/English dependent and is not available to every member.
-Screenshot-only PDFs are rejected with a route back to the ZIP or guided capture instead of
-pretending that missing text was analyzed. Talent Launch does not scrape profile pages.
+The default member path is a normalized profile URL followed by one full-text paste or guided
+section capture. An official LinkedIn data-export ZIP containing only selected career-profile
+categories supported by the allowlisted parser gives wider coverage when a member already has one;
+the UI tells members not to include messages, connections, or unrelated activity. Existing saved
+profile PDFs and text-based browser-print PDFs remain supported fallbacks. Screenshot-only PDFs are
+rejected with a route back to paste or guided capture instead of pretending that missing text was
+analyzed. Talent Launch does not scrape profile pages.
 A member-authorized OIDC connection may supply the current profile-photo rendition during analysis;
 this does not import the member's headline, experience, skills, banner, or other full-profile
 content. The deterministic engine compares member-provided profile evidence with the Base Resume
@@ -272,23 +272,37 @@ third-party profile provider.
 
 The public profile URL is normalized as an identifier and consistency signal; the analysis route
 never fetches it. The URL-first Coach asks for target position and competencies before evidence
-selection. When a canonical Base Resume exists, `base_resume_draft` builds an explicitly unverified
+selection. Suggested roles and competencies are derived deterministically from the member's Base
+Resume, saved applications, and the existing role profiles. They are one-click context controls,
+remain editable, and are never treated as verified career evidence or scoring inputs. When a
+canonical Base Resume exists, `base_resume_draft` builds an explicitly unverified
 planning draft from that Resume and stored GitHub evidence; it never presents the draft as current
 LinkedIn content, independent cross-source verification, or a fetched profile. The audit remains in
 LinkedIn Coach history, but it does not replace `app_users.linkedin_scan`,
 `base_resumes.linkedin_scan`, Unified Profile evidence, or Career Memory evidence. Large profile
-archives and optional photo or banner files upload directly to a
-private, manifest-backed staging area. A staged object is claimed once, replaced with a small blocker
+archives upload directly to a private, manifest-backed staging area. A staged object is claimed
+once, replaced with a small blocker
 after inspection, and removed by bounded scheduled cleanup after its signed-upload window expires.
 Analysis history stores no raw upload bytes, filenames, or file hashes.
+
+The URL-only and `base_resume_draft` states are novice-safe by contract: neither may display a
+numeric profile score or imply that current LinkedIn content was checked. The result opens on a
+short “not checked” explanation with one primary action to provide current profile text and one
+secondary action to inspect Resume-derived starter suggestions. The secondary 14-step Coach stays
+collapsed until explicitly opened. Returning to current-profile import preserves the already
+answered profile URL, target job, and priority skills instead of repeating setup. Numeric scores and
+the “profile content checked” badge are reserved for member-provided profile text, a supported file,
+or an approved API payload that actually contains profile content.
 
 Photo and banner review is deliberately non-biometric. It verifies the declared and detected image
 type, decoded dimensions, aspect ratio, resolution, and crop readiness only. A connected profile
 photo is downloaded from LinkedIn's allowlisted CDN into memory with public-network, redirect,
 timeout, MIME, byte, and dimension checks; its raw bytes and expiring provider URL are discarded.
 OIDC thumbnails prove current photo presence but do not prove the original upload's resolution.
-LinkedIn's open API does not expose the profile banner, so banner review remains an optional
-member-provided upload. The analyzer never identifies a person or infers appearance, attractiveness,
+LinkedIn's open API does not expose the profile banner, so the current UI does not solicit a banner
+or profile-photo upload. Legacy staged-media payloads remain readable for compatibility, while a
+connected profile photo is used automatically when LinkedIn returns one. The analyzer never
+identifies a person or infers appearance, attractiveness,
 age, gender, ethnicity, nationality, disability, emotion, personality, or another protected or
 personal trait. The persisted report contains only technical metadata, provenance, and findings.
 
@@ -308,6 +322,21 @@ updates, verifies every decision, stores a one-use claim token, and returns the 
 snapshot that becomes the message. The analysis UUID is the stable provider idempotency key.
 Provider start and completion both compare the claim token; ambiguous outcomes stay locked for
 operator reconciliation instead of risking a duplicate message.
+
+Every persisted Coach audit also carries a versioned, user-scoped evidence snapshot for the Base
+Resume, public GitHub scan, Project Library, Portfolio analysis, and application demand context.
+The snapshot contains semantic digests only, never raw Resume, job-description, GitHub, or
+Portfolio content. Report reads compare that snapshot with current server-side evidence and expose
+one of four states: `current`, `historical`, `source_changed`, or `unknown`. Historical reports,
+legacy reports without a valid snapshot, reports whose sources changed, and reports whose current
+sources cannot be loaded remain readable but are non-actionable. The UI directs the member to run a
+fresh analysis, and the PATCH and checklist-email routes repeat the same strict comparison before
+any decision, recommendation progress, or delivery claim. Client-supplied fingerprints are never
+trusted. Fenced service-role RPCs then lock the member and latest audit rows, compare the
+server-produced fingerprint with the frozen audit snapshot, and bind checklist-provider fencing to
+that fingerprint and its one-use claim token. The older unfenced RPCs are owner-only implementation
+details. External LinkedIn changes remain unknown until the member supplies or imports fresh
+LinkedIn evidence; age alone does not make a report stale.
 
 ## Unified career profile
 

@@ -4,6 +4,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { ORGANIZATION_TYPES, WORKSPACE_TYPES, type EnterpriseAnalytics, type EnterpriseStudent, type EnterpriseWorkspaceState, type OrganizationType, type WorkspaceType } from "./enterprise-contract";
 import { RECRUITER_PERMISSIONS, RECRUITER_ROLES, type RecruiterPermission, type RecruiterRole } from "./recruiter-contract";
 import { getRecruiterWorkspaceState, requireRecruiterWorkspacePermission } from "./recruiter-workspace";
+import { normalizeGithubPublicScan } from "./github-public-scan";
+import { normalizeObservedLinkedInIntelligenceProjection } from "./linkedin-source-policy";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { isMissingSchemaError } from "./supabase-errors";
 import { sanitizeTelemetry } from "./telemetry-privacy";
@@ -357,7 +359,7 @@ async function loadStudents(members: EnterpriseWorkspaceState["members"], depart
   const apps = groupBy(applications, (row) => String(row.user_id));
   return members.map((member) => {
     const profile = profileMap.get(member.userId) ?? {}; const resume = latestResume.get(member.userId); const portfolio = latestPortfolio.get(member.userId); const interview = latestInterview.get(member.userId); const userApps = apps.get(member.userId) ?? [];
-    const resumeScore = numeric(resume?.overall_score); const githubScore = githubHealth(profile.github_scan); const linkedinScore = nestedScore(profile.linkedin_scan, ["overallScore", "score"]); const portfolioScore = numeric(portfolio?.overall_score); const interviewScore = nestedScore(interview?.final_report, ["readinessScore", "score", "overallScore"]);
+    const resumeScore = numeric(resume?.overall_score); const githubScore = githubHealth(profile.github_scan); const linkedinScore = normalizeObservedLinkedInIntelligenceProjection(profile.linkedin_scan)?.overallScore ?? null; const portfolioScore = numeric(portfolio?.overall_score); const interviewScore = nestedScore(interview?.final_report, ["readinessScore", "score", "overallScore"]);
     const scores = [resumeScore, githubScore, linkedinScore, portfolioScore, interviewScore].filter((value): value is number => value !== null); const readinessScore = scores.length ? Math.round(scores.reduce((sum, value) => sum + value, 0) / scores.length) : 0;
     const stages = userApps.map((item) => String(item.stage_key ?? item.status));
     return { memberId: member.id, userId: member.userId, name: String(profile.name ?? member.name), email: profile.email ? String(profile.email) : member.email, department: member.departmentId ? departmentMap.get(member.departmentId) ?? null : null, branch: member.branchId ? branchMap.get(member.branchId) ?? null : null, graduationYear: member.graduationYear, cohort: member.cohort, resumeScore, githubScore, linkedinScore, portfolioScore, interviewScore, readinessScore, applications: userApps.length, interviews: stages.filter((stage) => /interview|assessment/.test(stage)).length, offers: stages.filter((stage) => /offer|accepted/.test(stage)).length, placed: stages.some((stage) => /accepted|hired/.test(stage)), skills: strings(profile.skills, 100) };
@@ -426,7 +428,7 @@ function latestBy(rows: RecordValue[], key: string, dateKey: string): Map<string
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> { const map = new Map<string, T[]>(); for (const row of rows) map.set(key(row), [...(map.get(key(row)) ?? []), row]); return map; }
 function countBy(values: string[]): Map<string, number> { const map = new Map<string, number>(); for (const value of values) map.set(value, (map.get(value) ?? 0) + 1); return map; }
 function percentage(value: number, total: number): number { return total ? Math.round(value / total * 100) : 0; }
-function githubHealth(value: unknown): number | null { const scan = object(value); if (!Object.keys(scan).length) return null; const repos = Number(scan.repoCount) || 0; const stats = object(scan.contributionStats); return Math.min(100, 35 + Math.min(35, repos * 3) + Math.min(30, (Number(stats.pushesLast90Days) || 0) * 2)); }
+function githubHealth(value: unknown): number | null { const scan = normalizeGithubPublicScan(value); if (!scan) return null; return Math.min(100, 35 + Math.min(35, scan.repoCount * 3) + Math.min(30, scan.contributionStats.pushesLast90Days * 2)); }
 function nestedScore(value: unknown, keys: string[]): number | null { const row = object(value); for (const key of keys) { const score = numeric(row[key]); if (score !== null) return score; } const nested = object(row.intelligence); for (const key of keys) { const score = numeric(nested[key]); if (score !== null) return score; } return null; }
 function numeric(value: unknown): number | null { const number = Number(value); return Number.isFinite(number) && number >= 0 && number <= 100 ? Math.round(number) : null; }
 function permissions(value: unknown): RecruiterPermission[] { const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : []; return RECRUITER_PERMISSIONS.filter((permission) => list.includes(permission)); }

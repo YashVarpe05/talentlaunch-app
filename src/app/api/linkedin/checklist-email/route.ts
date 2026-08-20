@@ -8,9 +8,12 @@ import {
 import {
   claimLinkedInCoachEmailDelivery,
   finishLinkedInCoachEmailDelivery,
+  getLatestLinkedInCoachAnalysisId,
   getLinkedInAnalysisById,
   markLinkedInCoachEmailProviderAttempt,
 } from "@/lib/linkedin-repository";
+import { resolveLinkedInEvidenceFreshness, type LinkedInEvidenceFreshness } from "@/lib/linkedin-evidence-freshness";
+import { loadCurrentLinkedInEvidenceSnapshot } from "@/lib/linkedin-evidence-sources";
 import { getVerifiedServerContact } from "@/lib/server-auth";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
 import { requireFeature } from "@/lib/users";
@@ -33,6 +36,45 @@ async function POSTHandler(request: Request) {
   if (!analysis) {
     return NextResponse.json({ error: "This LinkedIn analysis was not found." }, { status: 404 });
   }
+  let currentSnapshot: Awaited<ReturnType<typeof loadCurrentLinkedInEvidenceSnapshot>>;
+  let latestAnalysisId: string | null;
+  try {
+    [currentSnapshot, latestAnalysisId] = await Promise.all([
+      loadCurrentLinkedInEvidenceSnapshot(gate.user.id, { strict: true }),
+      getLatestLinkedInCoachAnalysisId(gate.user.id),
+    ]);
+  } catch {
+    return NextResponse.json({
+      error: "Current LinkedIn evidence could not be verified. No email was sent.",
+      code: "LINKEDIN_FRESHNESS_UNAVAILABLE",
+    }, { status: 503 });
+  }
+  if (!latestAnalysisId) {
+    return NextResponse.json({
+      error: "Current LinkedIn evidence could not be verified. No email was sent.",
+      code: "LINKEDIN_FRESHNESS_UNAVAILABLE",
+    }, { status: 503 });
+  }
+  const evidenceFreshness = resolveLinkedInEvidenceFreshness({
+    storedSnapshot: analysis.evidenceSnapshot,
+    currentSnapshot,
+    analysisId,
+    latestAnalysisId,
+  });
+  if (!evidenceFreshness.actionable) {
+    return NextResponse.json({
+      error: "Re-analyze with current evidence before emailing this LinkedIn checklist.",
+      code: "LINKEDIN_ANALYSIS_NOT_CURRENT",
+      evidenceFreshness,
+    }, { status: 409 });
+  }
+  const expectedFingerprint = analysis.evidenceSnapshot?.fingerprint;
+  if (!expectedFingerprint) {
+    return NextResponse.json({
+      error: "Current LinkedIn evidence could not be verified. No email was sent.",
+      code: "LINKEDIN_FRESHNESS_UNAVAILABLE",
+    }, { status: 503 });
+  }
   if (!contact) {
     return NextResponse.json(
       { error: "Verify a primary account email before sending your checklist." },
@@ -54,6 +96,7 @@ async function POSTHandler(request: Request) {
   const claim = await claimLinkedInCoachEmailDelivery({
     userId: gate.user.id,
     analysisId,
+    expectedFingerprint,
     recipient: contact.email,
     subject: emailPreview.subject,
   });
@@ -107,6 +150,41 @@ async function POSTHandler(request: Request) {
       { status: 409 },
     );
   }
+  if (claim.status === "stale") {
+    let refreshedEvidenceFreshness: LinkedInEvidenceFreshness = {
+      status: "unknown" as const,
+      changedSources: [],
+      actionable: false,
+      reason: "freshness_check_unavailable" as const,
+    };
+    try {
+      const [refreshedSnapshot, refreshedLatestId] = await Promise.all([
+        loadCurrentLinkedInEvidenceSnapshot(gate.user.id, { strict: true }),
+        getLatestLinkedInCoachAnalysisId(gate.user.id),
+      ]);
+      refreshedEvidenceFreshness = resolveLinkedInEvidenceFreshness({
+        storedSnapshot: analysis.evidenceSnapshot,
+        currentSnapshot: refreshedSnapshot,
+        analysisId,
+        latestAnalysisId: refreshedLatestId,
+      });
+      if (refreshedEvidenceFreshness.actionable) {
+        refreshedEvidenceFreshness = {
+          status: "unknown",
+          changedSources: [],
+          actionable: false,
+          reason: "freshness_check_unavailable",
+        };
+      }
+    } catch {
+      // Keep the fail-closed fallback above.
+    }
+    return NextResponse.json({
+      error: "Re-analyze with current evidence before emailing this LinkedIn checklist.",
+      code: "LINKEDIN_ANALYSIS_NOT_CURRENT",
+      evidenceFreshness: refreshedEvidenceFreshness,
+    }, { status: 409 });
+  }
   if (claim.status === "unavailable") {
     return NextResponse.json(
       { error: "Email delivery is unavailable until the notification schema is configured." },
@@ -123,6 +201,7 @@ async function POSTHandler(request: Request) {
     userId: gate.user.id,
     analysisId,
     claimToken: claim.claimToken,
+    expectedFingerprint,
   });
   if (!providerAttemptFenced) {
     return NextResponse.json(
@@ -154,6 +233,7 @@ async function POSTHandler(request: Request) {
     userId: gate.user.id,
     analysisId,
     claimToken: claim.claimToken,
+    expectedFingerprint,
     status: outcome.status,
     message: outcome.message,
     providerMessageId: outcome.providerMessageId,

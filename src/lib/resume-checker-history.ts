@@ -1,6 +1,6 @@
 import "server-only";
 import type { BaseResumeSummary } from "./base-resume";
-import type { GithubPublicScan } from "./github-public-scan";
+import { normalizeGithubPublicScan, type GithubPublicScan } from "./github-public-scan";
 import type { ResumeReport } from "./resume-checker";
 import { buildCanonicalResumeDocument, normalizeCanonicalResumeDocument, type CanonicalResumeDocument } from "./resume-foundation";
 import { normalizeResumeProfileLinks, type ResumeProfileLinks } from "./resume-links";
@@ -150,10 +150,7 @@ function readMetadataObject(metadata: unknown, key: string): Record<string, unkn
 }
 
 function readGithubScan(metadata: unknown): GithubPublicScan | null {
-  const value = readMetadataObject(metadata, "githubScan");
-  return value && typeof value.username === "string" && typeof value.profileUrl === "string"
-    ? value as GithubPublicScan
-    : null;
+  return normalizeGithubPublicScan(readMetadataObject(metadata, "githubScan"));
 }
 
 function readResumeDocument(metadata: unknown): CanonicalResumeDocument | null {

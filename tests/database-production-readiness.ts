@@ -21,6 +21,18 @@ const integrityCleanupMigration = readFileSync(
   resolve(root, "supabase/migrations/20260711190001_release_integrity_cleanup.sql"),
   "utf8",
 );
+const linkedinCoachSelectionsMigration = readFileSync(
+  resolve(root, "supabase/migrations/20260801192453_linkedin_coach_selections.sql"),
+  "utf8",
+);
+const linkedinCoachSelectionFixMigration = readFileSync(
+  resolve(root, "supabase/migrations/20260803183820_fix_linkedin_coach_selection_functions.sql"),
+  "utf8",
+);
+const linkedinEvidenceFreshnessMigration = readFileSync(
+  resolve(root, "supabase/migrations/20260804153000_linkedin_evidence_freshness_fences.sql"),
+  "utf8",
+);
 const schema = readFileSync(resolve(root, "supabase/schema.sql"), "utf8");
 
 for (const required of [
@@ -46,6 +58,68 @@ assert.match(workerMigration, /revoke all on function public\.claim_domain_event
 assert.match(workerMigration, /grant execute on function public\.claim_domain_events\(text, integer\) to service_role/i);
 assert.doesNotMatch(securityMigration, /alter function if exists/i, "Postgres ALTER FUNCTION has no IF EXISTS form");
 assert.doesNotMatch(schema, /alter function if exists/i, "schema snapshot cannot contain invalid ALTER FUNCTION syntax");
+for (const linkedinCoachMigration of [
+  linkedinCoachSelectionsMigration,
+  linkedinCoachSelectionFixMigration,
+  linkedinEvidenceFreshnessMigration,
+]) {
+  assert.doesNotMatch(
+    linkedinCoachMigration,
+    /\b(?:if|and)\s+not\s+case\b/i,
+    "PL/pgSQL IF conditions must parenthesize CASE expressions",
+  );
+}
+assert.match(linkedinEvidenceFreshnessMigration, /create or replace function public\.linkedin_current_analysis_fence/);
+assert.match(linkedinEvidenceFreshnessMigration, /from public\.app_users[\s\S]*for update/);
+assert.match(linkedinEvidenceFreshnessMigration, /order by created_at desc, id desc[\s\S]*for update/);
+assert.match(linkedinEvidenceFreshnessMigration, /evidenceSnapshot,fingerprint/);
+assert.match(linkedinEvidenceFreshnessMigration, /p_expected_fingerprint !~ '\^\[0-9a-f\]\{64\}\$'/);
+for (const functionName of [
+  "update_current_linkedin_analysis_progress",
+  "update_current_linkedin_coach_step_progress",
+  "claim_current_linkedin_coach_email_delivery",
+]) {
+  assert.match(
+    linkedinEvidenceFreshnessMigration,
+    new RegExp(`revoke all on function public\\.${functionName}[\\s\\S]*from public, anon, authenticated, service_role`),
+  );
+  assert.match(
+    linkedinEvidenceFreshnessMigration,
+    new RegExp(`grant execute on function public\\.${functionName}[\\s\\S]*to service_role`),
+  );
+}
+for (const legacyFunction of [
+  "update_linkedin_analysis_progress",
+  "update_linkedin_coach_step_progress",
+  "claim_linkedin_coach_email_delivery",
+]) {
+  assert.match(
+    linkedinEvidenceFreshnessMigration,
+    new RegExp(`revoke execute on function public\\.${legacyFunction}[\\s\\S]*from service_role`),
+    `${legacyFunction} must not remain a service-role freshness bypass`,
+  );
+}
+assert.match(linkedinEvidenceFreshnessMigration, /notify pgrst, 'reload schema'/);
+for (const functionName of [
+  "linkedin_current_analysis_fence",
+  "update_current_linkedin_analysis_progress",
+  "update_current_linkedin_coach_step_progress",
+  "claim_current_linkedin_coach_email_delivery",
+]) {
+  const pattern = new RegExp(
+    `create or replace function public\\.${functionName}\\([\\s\\S]*?\\n\\$function\\$;`,
+  );
+  assert.equal(
+    schema.match(pattern)?.[0].replace(/\r\n/g, "\n"),
+    linkedinEvidenceFreshnessMigration.match(pattern)?.[0].replace(/\r\n/g, "\n"),
+    `${functionName} must stay aligned between the forward migration and bootstrap schema`,
+  );
+}
+assert.doesNotMatch(
+  schema,
+  /\b(?:if|and)\s+not\s+case\b/i,
+  "schema snapshot must parenthesize CASE expressions inside PL/pgSQL IF conditions",
+);
 assert.match(securityMigration, /to_regprocedure\('public\.record_ai_attempt_result\(uuid,uuid,boolean,text\)'\)/i);
 assert.match(integrityCleanupMigration, /drop constraint payments_order_id_unique/i);
 for (const required of [

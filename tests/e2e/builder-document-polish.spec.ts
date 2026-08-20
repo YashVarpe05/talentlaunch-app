@@ -26,7 +26,12 @@ B.Tech in Computer Science | 2026`;
 test("active Resume block supports keyboard review, rejection, and acceptance", async ({ page, context }) => {
   seedMockPlans({ [MOCK_USER_ID]: "resume_ats" });
   await signInAsMockUser(context);
+  let improveRequestCount = 0;
   await page.route("**/api/resume/improve", async (route) => {
+    const payload = route.request().postDataJSON() as {
+      recommendation?: { id?: string };
+    };
+    if (payload.recommendation?.id?.startsWith("builder-")) improveRequestCount += 1;
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -61,11 +66,13 @@ test("active Resume block supports keyboard review, rejection, and acceptance", 
   const activeBlock = editor.locator("[data-resume-id]").first();
   await expect(page.getByTestId("resume-document-page")).toHaveAttribute("data-active-block-id", await activeBlock.getAttribute("data-resume-id") ?? "");
   await expect(activeBlock).toHaveAttribute("data-editor-active", "true");
-  await editor.focus();
+  await activeBlock.click();
+  await expect(editor).toBeFocused();
 
-  await page.keyboard.press("Alt+Enter");
+  await editor.press("Alt+Enter");
+  await expect.poll(() => improveRequestCount).toBe(1);
   const review = page.getByTestId("editor-line-suggestion");
-  await expect(review).toBeVisible();
+  await expect(review).toBeVisible({ timeout: 15_000 });
   await expect(review.getByTestId("editor-line-diff")).toContainText("Software Engineer");
   await expect(review.getByRole("button", { name: /Reject/ })).toContainText("Esc");
   await expect(review.getByRole("button", { name: /Accept/ })).toContainText("Ctrl");
@@ -75,8 +82,8 @@ test("active Resume block supports keyboard review, rejection, and acceptance", 
   await expect(editor).toContainText("Yash Varpe");
   await expect(editor).not.toContainText("Yash Varpe | Software Engineer");
 
-  await page.keyboard.press("Alt+Enter");
-  await expect(review).toBeVisible();
+  await editor.press("Alt+Enter");
+  await expect(review).toBeVisible({ timeout: 15_000 });
   await page.keyboard.press("Control+Enter");
   await expect(review).toBeHidden();
   await expect(editor).toContainText("Yash Varpe | Software Engineer");

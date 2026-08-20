@@ -1,11 +1,25 @@
 import { createHash } from "node:crypto";
 import type { Application, ApplicationEvent } from "./applications";
 import type { GithubPublicScan } from "./github-public-scan";
+import { isInspectableCareerProjectArtifact, normalizeCareerArtifactUrl, uniqueInspectableCareerProjectArtifacts } from "./career-skill-evidence";
 import type { UnifiedCareerProfile, VerificationStatus } from "./profile-sync";
 import type { CanonicalResumeDocument } from "./resume-foundation";
 
 export const CAREER_MEMORY_SCHEMA_VERSION = "1.0";
-export const CAREER_MEMORY_ENGINE_VERSION = "1.0.0";
+export const CAREER_MEMORY_ENGINE_VERSION = "1.1.0";
+export const CAREER_AI_CONTEXT_SCHEMA_VERSION = "1.1";
+
+const CAREER_AI_CONTEXT_SECTION_BUDGETS = {
+  identity: 400,
+  goals: 600,
+  verifiedSkills: 1_000,
+  supportedSkills: 1_000,
+  evidenceGaps: 1_200,
+  projects: 900,
+  applications: 1_000,
+  learning: 900,
+  preferences: 400,
+} as const;
 
 export type CareerMemorySource = "resume" | "github" | "linkedin" | "portfolio" | "project_library" | "applications" | "interviews" | "goals" | "learning" | "recommendations" | "system";
 export type CareerGraphNodeType = "user" | "skill" | "technology" | "project" | "company" | "application" | "repository" | "portfolio_project" | "experience" | "interview" | "certification" | "goal" | "role" | "achievement";
@@ -21,7 +35,7 @@ export type CareerRecommendationMemory = { sourceType: string; sourceKey: string
 export type CareerSkillEvolution = { skill: string; nodeId: string; firstSeenAt: string; lastSeenAt: string; verifiedAt: string | null; confidence: number; status: VerificationStatus; sources: CareerMemorySource[]; projects: string[]; applications: number; history: Array<{ at: string; confidence: number; status: VerificationStatus }> };
 export type CareerProjectEvolution = { project: string; nodeId: string; firstSeenAt: string; lastSeenAt: string; confidence: number; sources: CareerMemorySource[]; technologies: string[]; history: Array<{ at: string; confidence: number; sources: number }> };
 export type CareerMemoryInsight = { id: string; kind: "growth" | "risk" | "trend" | "preference"; title: string; explanation: string; evidence: string[]; confidence: number };
-export type CareerAiContext = { schemaVersion: "1.0"; fingerprint: string; generatedAt: string; tokenEstimate: number; sections: Record<string, string>; text: string };
+export type CareerAiContext = { schemaVersion: typeof CAREER_AI_CONTEXT_SCHEMA_VERSION; fingerprint: string; generatedAt: string; tokenEstimate: number; sections: Record<string, string>; text: string };
 
 export type CareerMemory = {
   schemaVersion: typeof CAREER_MEMORY_SCHEMA_VERSION;
@@ -57,7 +71,7 @@ export type CareerMemoryInput = {
   resumeVersions: Array<{ id: string; version: number; createdAt: string; reason: string }>;
   portfolioVersions: Array<{ id: string; url: string; score: number; generatedAt: string }>;
   linkedinVersions: Array<{ id: string; score: number; createdAt: string }>;
-  generatedProjects: Array<{ id: string; name: string; url: string | null; skills: string[]; createdAt: string }>;
+  generatedProjects: Array<{ id: string; name: string; url: string | null; skills: string[]; mock?: boolean; commitSha?: string | null; createdAt: string }>;
   interviews: Array<{ id: string; applicationId: string | null; role: string | null; interviewType: string; score: number | null; completedAt: string | null; createdAt: string }>;
   goals: CareerGoal[];
   learning: CareerLearningRecord[];
@@ -67,27 +81,38 @@ export type CareerMemoryInput = {
 
 export function buildCareerMemory(input: CareerMemoryInput): CareerMemory {
   const generatedAt = input.generatedAt ?? new Date().toISOString();
+  const previous = isCompatiblePreviousMemory(input.previous) ? input.previous : null;
   const nodes = new Map<string, CareerGraphNode>();
   const edges = new Map<string, CareerGraphEdge>();
   const userNode = addNode(nodes, "user", input.userId, input.profile.identity.name || "Career profile", 100, "not_applicable", { profileVersionId: input.profileVersionId }, [ref("system", input.profileVersionId, "Unified Career Profile", generatedAt)]);
   const skillNodes = new Map<string, CareerGraphNode>();
 
   for (const skill of input.profile.skills) {
-    const node = addNode(nodes, "skill", skill.name, skill.name, skill.confidence, skill.status, { sources: skill.sources, evidenceCount: skill.evidence.length }, skill.evidence.map((item) => ref(item.source, null, item.value, input.profile.sourceFreshness[item.source] ?? generatedAt)));
+    const confidence = unitConfidenceToPercent(skill.confidence);
+    const node = addNode(nodes, "skill", skill.name, skill.name, confidence, skill.status, { sources: skill.sources, evidenceCount: skill.evidence.length }, skill.evidence.map((item) => ref(item.source, null, item.value, input.profile.sourceFreshness[item.source] ?? generatedAt)));
     skillNodes.set(normalize(skill.name), node);
-    addEdge(edges, "HAS_SKILL", userNode, node, skill.confidence, node.evidence);
+    addEdge(edges, "HAS_SKILL", userNode, node, confidence, node.evidence);
   }
   for (const experience of input.profile.experiences) {
     const label = [experience.role, experience.organization].filter(Boolean).join(" at ") || "Experience";
-    const node = addNode(nodes, "experience", experience.id, label, statusConfidence(experience.status), experience.status, { role: experience.role, organization: experience.organization, date: experience.dateRange?.display ?? null }, experience.evidence.map((item) => ref(item.source, null, item.value, input.profile.sourceFreshness[item.source] ?? generatedAt)));
+    const node = addNode(nodes, "experience", experience.id, label, unitConfidenceToPercent(experience.confidence), experience.status, { role: experience.role, organization: experience.organization, date: experience.dateRange?.display ?? null }, experience.evidence.map((item) => ref(item.source, null, item.value, input.profile.sourceFreshness[item.source] ?? generatedAt)));
     addEdge(edges, "HAS_EXPERIENCE", userNode, node, node.confidence, node.evidence);
     if (experience.organization) {
       const company = addNode(nodes, "company", experience.organization, experience.organization, node.confidence, "partially_verified", {}, node.evidence);
       addEdge(edges, "EVIDENCED_BY", node, company, node.confidence, node.evidence);
     }
   }
+  const projectNodesByName = new Map<string, CareerGraphNode>();
+  const projectNodesByArtifact = new Map<string, CareerGraphNode>();
   for (const project of input.profile.projects) {
-    const node = addNode(nodes, "project", project.id, project.name, statusConfidence(project.status), project.status, { technologies: project.technologies }, project.evidence.map((item) => ref(item.source, null, item.value, input.profile.sourceFreshness[item.source] ?? generatedAt)));
+    const node = addNode(nodes, "project", project.id, project.name, unitConfidenceToPercent(project.confidence), project.status, { technologies: project.technologies }, project.evidence.map((item) => ref(item.source, null, item.value, input.profile.sourceFreshness[item.source] ?? generatedAt)));
+    projectNodesByName.set(normalize(project.name), node);
+    for (const evidence of project.evidence) {
+      for (const value of evidence.value.match(/https?:\/\/[^\s|]+/gi) ?? []) {
+        const identity = normalizeCareerArtifactUrl(value)?.identity;
+        if (identity) projectNodesByArtifact.set(identity, node);
+      }
+    }
     addEdge(edges, "HAS_PROJECT", userNode, node, node.confidence, node.evidence);
     for (const technology of project.technologies) {
       const tech = addNode(nodes, "technology", technology, technology, 65, "partially_verified", {}, node.evidence);
@@ -95,8 +120,22 @@ export function buildCareerMemory(input: CareerMemoryInput): CareerMemory {
       const skill = skillNodes.get(normalize(technology)); if (skill) addEdge(edges, "EVIDENCED_BY", skill, node, node.confidence, node.evidence);
     }
   }
-  for (const project of input.generatedProjects) {
-    const node = addNode(nodes, "project", `generated:${project.id}`, project.name, 75, "partially_verified", { technologies: project.skills, url: project.url }, [ref("project_library", project.id, project.url ?? project.name, project.createdAt)]);
+  for (const project of uniqueInspectableCareerProjectArtifacts(input.generatedProjects)) {
+    const identity = normalizeCareerArtifactUrl(project.url!)?.identity;
+    const existing = (identity ? projectNodesByArtifact.get(identity) : null)
+      ?? projectNodesByName.get(normalize(project.name));
+    const node = existing ?? addNode(nodes, "project", `generated:${project.id}`, project.name, 75, "partially_verified", { technologies: project.skills, url: project.url, mock: false, commitSha: project.commitSha ?? null }, []);
+    node.confidence = Math.max(node.confidence, 75);
+    node.evidence = dedupeEvidence([...node.evidence, ref("project_library", project.id, project.url!, project.createdAt)]);
+    node.metadata = {
+      ...node.metadata,
+      technologies: unique([...(Array.isArray(node.metadata.technologies) ? node.metadata.technologies.map(String) : []), ...project.skills]),
+      url: project.url,
+      mock: false,
+      commitSha: project.commitSha ?? null,
+    };
+    projectNodesByName.set(normalize(project.name), node);
+    if (identity) projectNodesByArtifact.set(identity, node);
     addEdge(edges, "HAS_PROJECT", userNode, node, 75, node.evidence);
     for (const technology of project.skills) { const tech = addNode(nodes, "technology", technology, technology, 65, "partially_verified", {}, node.evidence); addEdge(edges, "USES_TECHNOLOGY", node, tech, 70, node.evidence); }
   }
@@ -137,14 +176,14 @@ export function buildCareerMemory(input: CareerMemoryInput): CareerMemory {
   const keptNodeIds = new Set(keptNodes.map((node) => node.id));
   const graph = { nodes: keptNodes, edges: [...edges.values()].filter((edge) => keptNodeIds.has(edge.from) && keptNodeIds.has(edge.to)).slice(0, 5_000) };
   const timeline = buildTimeline(input, generatedAt);
-  const skillEvolution = buildSkillEvolution(graph.nodes, input.previous, generatedAt, input.applications);
-  const projectEvolution = buildProjectEvolution(graph.nodes, input.previous, generatedAt);
+  const skillEvolution = buildSkillEvolution(graph.nodes, previous, generatedAt, input.applications);
+  const projectEvolution = buildProjectEvolution(graph.nodes, previous, generatedAt);
   const graphHealth = calculateGraphHealth(graph);
-  const careerGrowth = input.previous ? clamp(graphHealth - input.previous.summary.graphHealth + 50) : 50;
+  const careerGrowth = previous ? clamp(graphHealth - previous.summary.graphHealth + 50) : 50;
   const decided = input.recommendations.filter((item) => item.status !== "pending" && item.status !== "ignored");
   const acceptanceRate = decided.length ? percent(decided.filter((item) => ["accepted", "completed"].includes(item.status)).length, decided.length) : 0;
   const memoryBase = { graph, timeline, skillEvolution, projectEvolution };
-  const insights = buildInsights(input, memoryBase, graphHealth, careerGrowth);
+  const insights = buildInsights(input, memoryBase, graphHealth, careerGrowth, previous);
   const aiContext = buildCareerAiContext({ generatedAt, sourceFingerprint: input.sourceFingerprint, profile: input.profile, goals: input.goals, learning: input.learning, applications: input.applications, skillEvolution, projectEvolution, recommendations: input.recommendations });
   return {
     schemaVersion: CAREER_MEMORY_SCHEMA_VERSION, engineVersion: CAREER_MEMORY_ENGINE_VERSION,
@@ -164,20 +203,22 @@ export function validateCareerGraph(graph: CareerMemory["graph"]): { valid: bool
 
 export function buildCareerAiContext(input: { generatedAt: string; sourceFingerprint: string; profile: UnifiedCareerProfile; goals: CareerGoal[]; learning: CareerLearningRecord[]; applications: Application[]; skillEvolution: CareerSkillEvolution[]; projectEvolution: CareerProjectEvolution[]; recommendations: CareerRecommendationMemory[] }): CareerAiContext {
   const activeGoals = input.goals.filter((goal) => goal.status === "active");
-  const verified = input.skillEvolution.filter((skill) => ["verified", "partially_verified"].includes(skill.status)).slice(0, 25);
+  const verified = input.skillEvolution.filter((skill) => skill.status === "verified").slice(0, 25);
+  const supported = input.skillEvolution.filter((skill) => skill.status === "partially_verified").slice(0, 25);
   const gaps = input.profile.evidenceGraph.claims.filter((claim) => claim.status === "needs_evidence").slice(0, 15);
   const sections = {
-    identity: [input.profile.identity.name, input.profile.identity.headline].filter(Boolean).join(" | ") || "Identity not supplied",
-    goals: activeGoals.map((goal) => [goal.targetRole, goal.targetCompany, goal.targetIndustry].filter(Boolean).join(" at ")).filter(Boolean).join("; ") || "No active career goal",
-    verifiedSkills: verified.map((skill) => `${skill.skill} (${skill.confidence}%, ${skill.sources.join("+")})`).join("; ") || "No cross-source verified skills",
-    evidenceGaps: gaps.map((claim) => `${claim.claim}: ${claim.nextAction ?? claim.explanation}`).join("; ") || "No priority evidence gaps",
-    projects: input.projectEvolution.slice(0, 15).map((project) => `${project.project} [${project.technologies.join(", ")}]`).join("; ") || "No projects",
-    applications: input.applications.slice(0, 12).map((application) => `${application.role_title} at ${application.company}: ${application.stage_key}, ${application.match_score ?? "unscored"}% match`).join("; ") || "No applications",
-    learning: input.learning.filter((item) => item.status !== "completed").slice(0, 12).map((item) => `${item.skill}: ${item.activity} (${item.progress}%)`).join("; ") || "No active learning records",
-    preferences: recommendationPreference(input.recommendations),
+    identity: boundedSection([[input.profile.identity.name, input.profile.identity.headline].filter(Boolean).join(" | ")], "Identity not supplied", CAREER_AI_CONTEXT_SECTION_BUDGETS.identity),
+    goals: boundedSection(activeGoals.map((goal) => [goal.targetRole, goal.targetCompany, goal.targetIndustry].filter(Boolean).join(" at ")).filter(Boolean), "No active career goal", CAREER_AI_CONTEXT_SECTION_BUDGETS.goals),
+    verifiedSkills: boundedSection(verified.map((skill) => `${skill.skill} (${skill.confidence}%, ${skill.sources.join("+")})`), "No cross-source verified skills", CAREER_AI_CONTEXT_SECTION_BUDGETS.verifiedSkills),
+    supportedSkills: boundedSection(supported.map((skill) => `${skill.skill} (${skill.confidence}%, ${skill.sources.join("+")})`), "No independently supported skills", CAREER_AI_CONTEXT_SECTION_BUDGETS.supportedSkills),
+    evidenceGaps: boundedSection(gaps.map((claim) => `${claim.claim}: ${claim.nextAction ?? claim.explanation}`), "No priority evidence gaps", CAREER_AI_CONTEXT_SECTION_BUDGETS.evidenceGaps),
+    projects: boundedSection(input.projectEvolution.slice(0, 15).map((project) => `${project.project} [${project.technologies.join(", ")}]`), "No projects", CAREER_AI_CONTEXT_SECTION_BUDGETS.projects),
+    applications: boundedSection(input.applications.slice(0, 12).map((application) => `${application.role_title} at ${application.company}: ${application.stage_key}, ${application.match_score ?? "unscored"}% match`), "No applications", CAREER_AI_CONTEXT_SECTION_BUDGETS.applications),
+    learning: boundedSection(input.learning.filter((item) => item.status !== "completed").slice(0, 12).map((item) => `${item.skill}: ${item.activity} (${item.progress}%)`), "No active learning records", CAREER_AI_CONTEXT_SECTION_BUDGETS.learning),
+    preferences: boundedSection([recommendationPreference(input.recommendations)], "No recommendation decisions recorded", CAREER_AI_CONTEXT_SECTION_BUDGETS.preferences),
   };
-  const text = Object.entries(sections).map(([key, value]) => `${key}: ${value}`).join("\n").slice(0, 8_000);
-  return { schemaVersion: "1.0", fingerprint: hash(`${input.sourceFingerprint}:${text}`), generatedAt: input.generatedAt, tokenEstimate: Math.ceil(text.length / 4), sections, text };
+  const text = Object.entries(sections).map(([key, value]) => `${key}: ${value}`).join("\n");
+  return { schemaVersion: CAREER_AI_CONTEXT_SCHEMA_VERSION, fingerprint: hash(`${CAREER_AI_CONTEXT_SCHEMA_VERSION}:${input.sourceFingerprint}:${text}`), generatedAt: input.generatedAt, tokenEstimate: Math.ceil(text.length / 4), sections, text };
 }
 
 function buildTimeline(input: CareerMemoryInput, generatedAt: string): CareerTimelineEvent[] {
@@ -188,7 +229,7 @@ function buildTimeline(input: CareerMemoryInput, generatedAt: string): CareerTim
   for (const item of input.applicationEvents) add(item.type, item.title, item.summary, item.occurredAt, item.type.includes("interview") ? "interviews" : "applications", item.id);
   for (const item of input.portfolioVersions) add("portfolio_update", "Portfolio analysis", `${item.score}% health`, item.generatedAt, "portfolio", item.id);
   for (const item of input.linkedinVersions) add("linkedin_update", "LinkedIn analysis", `${item.score}% profile score`, item.createdAt, "linkedin", item.id);
-  for (const item of input.generatedProjects) add("project", item.name, item.url, item.createdAt, "project_library", item.id);
+  for (const item of uniqueInspectableCareerProjectArtifacts(input.generatedProjects)) add("project", item.name, item.url, item.createdAt, "project_library", item.id);
   if (input.github) add("github_activity", `${input.github.username} GitHub activity`, `${input.github.contributionStats.pushesLast90Days} pushes in 90 days`, input.github.contributionStats.lastEventAt ?? input.github.lastScannedAt, "github", input.github.username, 80);
   for (const item of input.interviews) add("interview", item.role ?? "Interview", item.score == null ? null : `${item.score}% readiness`, item.completedAt ?? item.createdAt, "interviews", item.id, item.score ?? 70);
   for (const item of input.goals) add("career_goal", item.targetRole || item.targetCompany || "Career goal", `${item.progress}% progress`, item.createdAt, "goals", item.id);
@@ -207,9 +248,9 @@ function buildProjectEvolution(nodes: CareerGraphNode[], previous: CareerMemory 
   return nodes.filter((node) => node.type === "project").map((node) => { const old = prior.get(normalize(node.label)); const sources = unique(node.evidence.map((item) => item.source)); const technologies = Array.isArray(node.metadata.technologies) ? node.metadata.technologies.map(String) : []; return { project: node.label, nodeId: node.id, firstSeenAt: old?.firstSeenAt ?? at, lastSeenAt: at, confidence: node.confidence, sources, technologies, history: [...(old?.history ?? []), { at, confidence: node.confidence, sources: sources.length }].slice(-20) }; }).sort((a, b) => b.confidence - a.confidence || a.project.localeCompare(b.project));
 }
 
-function buildInsights(input: CareerMemoryInput, memory: Pick<CareerMemory, "skillEvolution" | "projectEvolution">, graphHealth: number, careerGrowth: number): CareerMemoryInsight[] {
+function buildInsights(input: CareerMemoryInput, memory: Pick<CareerMemory, "skillEvolution" | "projectEvolution">, graphHealth: number, careerGrowth: number, previous: CareerMemory | null): CareerMemoryInsight[] {
   const values: CareerMemoryInsight[] = [];
-  if (input.previous) values.push({ id: hash("graph-growth"), kind: careerGrowth >= 50 ? "growth" : "risk", title: careerGrowth >= 50 ? "Evidence graph strengthened" : "Evidence graph needs attention", explanation: `Graph health moved from ${input.previous.summary.graphHealth}% to ${graphHealth}%.`, evidence: [`${memory.skillEvolution.length} tracked skills`, `${memory.projectEvolution.length} tracked projects`], confidence: 90 });
+  if (previous) values.push({ id: hash("graph-growth"), kind: careerGrowth >= 50 ? "growth" : "risk", title: careerGrowth >= 50 ? "Evidence graph strengthened" : "Evidence graph needs attention", explanation: `Graph health moved from ${previous.summary.graphHealth}% to ${graphHealth}%.`, evidence: [`${memory.skillEvolution.length} tracked skills`, `${memory.projectEvolution.length} tracked projects`], confidence: 90 });
   const growing = memory.skillEvolution.filter((item) => item.history.length >= 2 && item.history.at(-1)!.confidence > item.history.at(-2)!.confidence).slice(0, 8); if (growing.length) values.push({ id: hash("skill-growth"), kind: "growth", title: "Skills gained evidence", explanation: `${growing.length} skills increased in evidence confidence.`, evidence: growing.map((item) => item.skill), confidence: 85 });
   const recurring = frequency(input.applications.flatMap((item) => item.intelligence?.missingRequirements ?? [])).slice(0, 8); if (recurring.length) values.push({ id: hash("recurring-gaps"), kind: "risk", title: "Requirements recur across applications", explanation: "These gaps appear repeatedly in saved job targets.", evidence: recurring, confidence: 80 });
   const rejected = input.recommendations.filter((item) => item.status === "rejected"); if (rejected.length) values.push({ id: hash("recommendation-preference"), kind: "preference", title: "Recommendation preferences remembered", explanation: "Future AI context includes prior recommendation decisions without treating rejection as failure.", evidence: [`${rejected.length} rejected suggestions`, `${input.recommendations.filter((item) => item.status === "accepted").length} accepted suggestions`], confidence: 100 });
@@ -222,9 +263,11 @@ function addEdge(edges: Map<string, CareerGraphEdge>, type: CareerGraphEdgeType,
 function nodeId(type: CareerGraphNodeType, key: string): string { return `${type}-${hash(normalize(key)).slice(0, 20)}`; }
 function ref(source: string, sourceId: string | null, label: string, observedAt: string | null): CareerEvidenceReference { return { source: source as CareerMemorySource, sourceId, label: label.replace(/\s+/g, " ").trim().slice(0, 300), observedAt }; }
 function dedupeEvidence(values: CareerEvidenceReference[]): CareerEvidenceReference[] { const seen = new Set<string>(); return values.filter((item) => { const key = `${item.source}:${item.sourceId}:${item.label}`; if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 20); }
-function uniqueRepos(github: GithubPublicScan | null) { const seen = new Set<string>(); return [...(github?.featuredRepos ?? []), ...(github?.pinnedRepos ?? [])].filter((repo) => { const key = repo.url.toLowerCase(); if (seen.has(key)) return false; seen.add(key); return true; }); }
-function statusConfidence(status: VerificationStatus): number { return status === "verified" ? 92 : status === "partially_verified" ? 72 : status === "conflict" ? 35 : 45; }
+function uniqueRepos(github: GithubPublicScan | null) { const seen = new Set<string>(); return [...(github?.featuredRepos ?? []), ...(github?.pinnedRepos ?? [])].filter((repo) => { if (!isInspectableCareerProjectArtifact({ url: repo.url, mock: false })) return false; const key = normalizeCareerArtifactUrl(repo.url)?.identity; if (!key || seen.has(key)) return false; seen.add(key); return true; }); }
 function recommendationPreference(values: CareerRecommendationMemory[]): string { const decided = values.filter((item) => item.status !== "pending"); if (!decided.length) return "No recommendation decisions recorded"; return `${values.filter((item) => ["accepted", "completed"].includes(item.status)).length} accepted/completed, ${values.filter((item) => item.status === "rejected").length} rejected, ${values.filter((item) => item.status === "ignored").length} ignored`; }
+function boundedSection(values: string[], fallback: string, maxChars: number): string { const normalized = values.map((value) => value.replace(/\s+/g, " ").trim()).filter(Boolean); if (!normalized.length) return fallback.slice(0, maxChars); const joined = normalized.join("; "); return joined.length <= maxChars ? joined : `${joined.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`; }
+function isCompatiblePreviousMemory(previous: CareerMemory | null): previous is CareerMemory { return previous?.schemaVersion === CAREER_MEMORY_SCHEMA_VERSION && previous.engineVersion === CAREER_MEMORY_ENGINE_VERSION && previous.aiContext?.schemaVersion === CAREER_AI_CONTEXT_SCHEMA_VERSION; }
+function unitConfidenceToPercent(value: number): number { return clamp(value * 100); }
 function frequency(values: string[]): string[] { const counts = new Map<string, { label: string; count: number }>(); for (const raw of values) { const label = raw.trim(); const key = normalize(label); if (!key) continue; const current = counts.get(key) ?? { label, count: 0 }; current.count += 1; counts.set(key, current); } return [...counts.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)).map((item) => item.label); }
 function unique<T>(values: T[]): T[] { return [...new Set(values)]; }
 function normalize(value: string): string { return value.toLowerCase().replace(/[^a-z0-9+#.]+/g, " ").trim(); }

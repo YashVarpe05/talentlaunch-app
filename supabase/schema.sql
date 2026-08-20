@@ -3032,6 +3032,11 @@ declare
   v_checklist jsonb;
   v_steps jsonb;
   v_progress jsonb;
+  v_step jsonb;
+  v_presentation jsonb;
+  v_selection jsonb;
+  v_primary_ids jsonb;
+  v_clarification_ids jsonb;
   v_delivery public.notification_deliveries%rowtype;
   v_now timestamptz := clock_timestamp();
   v_retry_count integer;
@@ -3062,6 +3067,11 @@ begin
   if not found or jsonb_typeof(v_checklist) is distinct from 'object' then
     return jsonb_build_object('status', 'unavailable');
   end if;
+  if v_checklist #>> '{intelligence,schemaVersion}' is distinct from '1.1'
+    or v_checklist #>> '{intelligence,profile,schemaVersion}' is distinct from '1.1'
+  then
+    return jsonb_build_object('status', 'incomplete');
+  end if;
 
   v_steps := v_checklist #> '{intelligence,coach,steps}';
   v_progress := v_checklist -> 'coachStepProgress';
@@ -3088,6 +3098,317 @@ begin
   then
     return jsonb_build_object('status', 'incomplete');
   end if;
+
+  for v_step in
+    select item
+    from jsonb_array_elements(v_steps) as steps(item)
+  loop
+    continue when v_progress #>> array[v_step ->> 'id', 'decision'] <> 'add_to_checklist';
+
+    v_presentation := v_step -> 'presentation';
+    v_selection := coalesce(
+      v_progress #> array[v_step ->> 'id', 'selection'],
+      '{}'::jsonb
+    );
+
+    if not (case v_presentation ->> 'kind'
+      when 'copy-comparison' then
+        coalesce(btrim(v_step ->> 'action'), '') <> ''
+        or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+        or coalesce(btrim(v_presentation ->> 'suggested'), '') <> ''
+        or case
+          when jsonb_typeof(v_presentation -> 'options') = 'array'
+            then jsonb_array_length(v_presentation -> 'options') > 0
+          else false
+        end
+      when 'skills-evidence' then
+        coalesce(btrim(v_step ->> 'action'), '') <> ''
+        or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+        or case
+          when jsonb_typeof(v_presentation -> 'suggested') = 'array'
+            then jsonb_array_length(v_presentation -> 'suggested') > 0
+          else false
+        end
+      when 'rewrite-pairs' then
+        coalesce(btrim(v_step ->> 'action'), '') <> ''
+        or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+        or case
+          when jsonb_typeof(v_presentation -> 'items') = 'array'
+            then jsonb_array_length(v_presentation -> 'items') > 0
+          else false
+        end
+      when 'experience-entries' then case
+        when v_presentation ->> 'decisionMode' = 'role-reminders' then
+          coalesce(btrim(v_step ->> 'action'), '') <> ''
+          or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+          or case
+            when jsonb_typeof(v_presentation -> 'entries') = 'array'
+              then jsonb_array_length(v_presentation -> 'entries') > 0
+            else false
+          end
+        else coalesce(btrim(v_step ->> 'action'), '') <> ''
+          or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+      end
+      when 'recommendation-templates' then case
+        when jsonb_typeof(v_presentation -> 'templates') = 'array'
+          then jsonb_array_length(v_presentation -> 'templates') > 0
+        else false
+      end
+      when 'media-diagnostic' then true
+      else coalesce(btrim(v_step ->> 'action'), '') <> ''
+        or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+    end)
+    then
+      return jsonb_build_object('status', 'incomplete');
+    end if;
+
+    if v_presentation ->> 'kind' = 'copy-comparison' then
+      if jsonb_typeof(v_presentation -> 'options') is distinct from 'array'
+        or jsonb_typeof(v_selection) is distinct from 'object'
+      then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+      if exists (
+          select 1
+          from jsonb_object_keys(v_selection) as keys(key)
+          where key <> 'optionId'
+        )
+        or (
+          v_selection ? 'optionId'
+          and jsonb_typeof(v_selection -> 'optionId') is distinct from 'string'
+        )
+        or (
+          jsonb_array_length(v_presentation -> 'options') > 0
+          and not (v_selection ? 'optionId')
+        )
+        or (
+          v_selection ? 'optionId'
+          and not exists (
+            select 1
+            from jsonb_array_elements(v_presentation -> 'options') as options(item)
+            where item ->> 'id' = v_selection ->> 'optionId'
+          )
+        )
+      then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+    end if;
+
+    if v_presentation ->> 'kind' = 'skills-evidence' then
+      if jsonb_typeof(v_presentation -> 'suggested') is distinct from 'array'
+        or jsonb_typeof(v_selection) is distinct from 'object'
+      then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+      if exists (
+          select 1
+          from jsonb_object_keys(v_selection) as keys(key)
+          where key <> 'skillIds'
+        )
+        or (
+          v_selection ? 'skillIds'
+          and jsonb_typeof(v_selection -> 'skillIds') is distinct from 'array'
+        )
+      then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+
+      v_primary_ids := coalesce(v_selection -> 'skillIds', '[]'::jsonb);
+      if jsonb_array_length(v_primary_ids) > 12
+        or (
+          jsonb_array_length(v_presentation -> 'suggested') > 0
+          and jsonb_array_length(v_primary_ids) = 0
+        )
+      then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+      if exists (
+        select 1
+        from jsonb_array_elements(v_primary_ids) as selected(item)
+        where jsonb_typeof(item) is distinct from 'string'
+          or char_length(btrim(item #>> '{}')) not between 1 and 80
+          or (item #>> '{}') ~ '[[:cntrl:]]'
+      ) or (
+        select count(*) <> count(distinct item)
+        from jsonb_array_elements_text(v_primary_ids) as selected(item)
+      ) or exists (
+        select 1
+        from jsonb_array_elements(v_primary_ids) as requested(item)
+        where not exists (
+          select 1
+          from jsonb_array_elements(v_presentation -> 'suggested') as allowed(item)
+          where allowed.item = requested.item
+        )
+      ) then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+    end if;
+
+    if v_presentation ->> 'kind' = 'rewrite-pairs' then
+      if jsonb_typeof(v_presentation -> 'items') is distinct from 'array'
+        or jsonb_typeof(v_selection) is distinct from 'object'
+      then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+      if exists (
+          select 1
+          from jsonb_object_keys(v_selection) as keys(key)
+          where key not in ('rewriteIds', 'clarificationIds')
+        )
+        or (
+          v_selection ? 'rewriteIds'
+          and jsonb_typeof(v_selection -> 'rewriteIds') is distinct from 'array'
+        )
+        or (
+          v_selection ? 'clarificationIds'
+          and jsonb_typeof(v_selection -> 'clarificationIds') is distinct from 'array'
+        )
+      then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+
+      v_primary_ids := coalesce(v_selection -> 'rewriteIds', '[]'::jsonb);
+      v_clarification_ids := coalesce(v_selection -> 'clarificationIds', '[]'::jsonb);
+      if jsonb_array_length(v_primary_ids) > 3
+        or jsonb_array_length(v_clarification_ids) > 3
+        or (
+          jsonb_array_length(v_presentation -> 'items') > 0
+          and jsonb_array_length(v_primary_ids) + jsonb_array_length(v_clarification_ids) = 0
+        )
+      then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+      if exists (
+        select 1
+        from jsonb_array_elements(v_primary_ids || v_clarification_ids) as selected(item)
+        where jsonb_typeof(item) is distinct from 'string'
+          or char_length(btrim(item #>> '{}')) not between 1 and 120
+          or (item #>> '{}') !~ '^[A-Za-z0-9._:-]+$'
+      ) then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+      if (
+        select count(*) <> count(distinct item)
+        from jsonb_array_elements_text(v_primary_ids) as selected(item)
+      ) or (
+        select count(*) <> count(distinct item)
+        from jsonb_array_elements_text(v_clarification_ids) as selected(item)
+      ) or exists (
+        select 1
+        from jsonb_array_elements_text(v_primary_ids) as primary_items(item)
+        join jsonb_array_elements_text(v_clarification_ids) as clarification_items(item)
+          on clarification_items.item = primary_items.item
+      ) then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+      if exists (
+        select 1
+        from jsonb_array_elements_text(v_primary_ids) as requested(item)
+        where not exists (
+          select 1
+          from jsonb_array_elements(v_presentation -> 'items') as allowed(item)
+          where allowed.item ->> 'id' = requested.item
+            and allowed.item -> 'requiresClarification' is distinct from 'true'::jsonb
+        )
+      ) or exists (
+        select 1
+        from jsonb_array_elements_text(v_clarification_ids) as requested(item)
+        where not exists (
+          select 1
+          from jsonb_array_elements(v_presentation -> 'items') as allowed(item)
+          where allowed.item ->> 'id' = requested.item
+            and allowed.item -> 'requiresClarification' is not distinct from 'true'::jsonb
+        )
+      ) then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+    end if;
+
+    if v_presentation ->> 'kind' = 'experience-entries'
+      and v_presentation ->> 'decisionMode' = 'role-reminders'
+    then
+      if jsonb_typeof(v_presentation -> 'entries') is distinct from 'array'
+        or jsonb_typeof(v_selection) is distinct from 'object'
+      then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+      if exists (
+          select 1
+          from jsonb_object_keys(v_selection) as keys(key)
+          where key not in ('experienceActionIds', 'experienceClarificationIds')
+        )
+        or (
+          v_selection ? 'experienceActionIds'
+          and jsonb_typeof(v_selection -> 'experienceActionIds') is distinct from 'array'
+        )
+        or (
+          v_selection ? 'experienceClarificationIds'
+          and jsonb_typeof(v_selection -> 'experienceClarificationIds') is distinct from 'array'
+        )
+      then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+
+      v_primary_ids := coalesce(v_selection -> 'experienceActionIds', '[]'::jsonb);
+      v_clarification_ids := coalesce(v_selection -> 'experienceClarificationIds', '[]'::jsonb);
+      if jsonb_array_length(v_primary_ids) > 12
+        or jsonb_array_length(v_clarification_ids) > 12
+        or jsonb_array_length(v_primary_ids) + jsonb_array_length(v_clarification_ids) > 12
+        or (
+          jsonb_array_length(v_presentation -> 'entries') > 0
+          and jsonb_array_length(v_primary_ids) + jsonb_array_length(v_clarification_ids) = 0
+        )
+      then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+      if exists (
+        select 1
+        from jsonb_array_elements(v_primary_ids || v_clarification_ids) as selected(item)
+        where jsonb_typeof(item) is distinct from 'string'
+          or char_length(btrim(item #>> '{}')) not between 1 and 120
+          or (item #>> '{}') !~ '^[A-Za-z0-9._:-]+$'
+      ) then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+      if (
+        select count(*) <> count(distinct item)
+        from jsonb_array_elements_text(v_primary_ids) as selected(item)
+      ) or (
+        select count(*) <> count(distinct item)
+        from jsonb_array_elements_text(v_clarification_ids) as selected(item)
+      ) or exists (
+        select 1
+        from jsonb_array_elements_text(v_primary_ids) as primary_items(item)
+        join jsonb_array_elements_text(v_clarification_ids) as clarification_items(item)
+          on clarification_items.item = primary_items.item
+      ) then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+      if exists (
+        select 1
+        from jsonb_array_elements_text(v_primary_ids) as requested(item)
+        where not exists (
+          select 1
+          from jsonb_array_elements(v_presentation -> 'entries') as allowed(item)
+          where allowed.item ->> 'id' = requested.item
+            and allowed.item ->> 'status' = 'warning'
+            and allowed.item -> 'requiresClarification' is distinct from 'true'::jsonb
+        )
+      ) or exists (
+        select 1
+        from jsonb_array_elements_text(v_clarification_ids) as requested(item)
+        where not exists (
+          select 1
+          from jsonb_array_elements(v_presentation -> 'entries') as allowed(item)
+          where allowed.item ->> 'id' = requested.item
+            and allowed.item ->> 'status' = 'warning'
+            and allowed.item -> 'requiresClarification' is not distinct from 'true'::jsonb
+        )
+      ) then
+        return jsonb_build_object('status', 'incomplete');
+      end if;
+    end if;
+  end loop;
 
   v_payload := jsonb_build_object(
     'kind', 'linkedin_coach_checklist',
@@ -3892,3 +4213,692 @@ revoke all on function public.review_portfolio_recommendation(text, uuid, text, 
 grant execute on function public.review_portfolio_recommendation(text, uuid, text, text) to service_role;
 
 notify pgrst, 'reload schema';
+-- Persist one frozen LinkedIn Coach choice after validating it against the saved report.
+create or replace function public.update_linkedin_coach_step_progress(
+  p_user_id text,
+  p_analysis_id uuid,
+  p_step_id text,
+  p_decision text,
+  p_selection jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_checklist jsonb;
+  v_steps jsonb;
+  v_step jsonb;
+  v_presentation jsonb;
+  v_progress jsonb;
+  v_progress_value jsonb;
+  v_selection jsonb := coalesce(p_selection, '{}'::jsonb);
+  v_option_id text;
+  v_now timestamptz := clock_timestamp();
+begin
+  if p_user_id is null
+    or p_analysis_id is null
+    or p_step_id is null
+    or char_length(p_step_id) not between 1 and 120
+    or p_step_id !~ '^[A-Za-z0-9._:-]+$'
+    or p_decision is null
+    or p_decision not in ('add_to_checklist', 'keep_current', 'confirmed')
+    or jsonb_typeof(v_selection) is distinct from 'object'
+    or octet_length(v_selection::text) > 4096
+  then
+    return null;
+  end if;
+  if exists (
+    select 1
+    from jsonb_object_keys(v_selection) as keys(key)
+    where key not in ('optionId', 'skillIds', 'rewriteIds', 'clarificationIds', 'experienceActionIds', 'experienceClarificationIds')
+  ) then
+    return null;
+  end if;
+
+  if v_selection ? 'optionId' then
+    if jsonb_typeof(v_selection -> 'optionId') is distinct from 'string' then
+      return null;
+    end if;
+    v_option_id := btrim(v_selection ->> 'optionId');
+    if char_length(v_option_id) not between 1 and 120
+      or v_option_id !~ '^[A-Za-z0-9._:-]+$'
+    then
+      return null;
+    end if;
+    v_selection := jsonb_set(v_selection, '{optionId}', to_jsonb(v_option_id), false);
+  end if;
+
+  if v_selection ? 'skillIds' then
+    if jsonb_typeof(v_selection -> 'skillIds') is distinct from 'array' then
+      return null;
+    end if;
+    if jsonb_array_length(v_selection -> 'skillIds') > 12
+      or exists (
+        select 1
+        from jsonb_array_elements(v_selection -> 'skillIds') as skills(item)
+        where jsonb_typeof(item) is distinct from 'string'
+          or char_length(btrim(item #>> '{}')) not between 1 and 80
+          or (item #>> '{}') ~ '[[:cntrl:]]'
+      )
+      or (
+        select count(*) <> count(distinct item)
+        from jsonb_array_elements_text(v_selection -> 'skillIds') as skill_values(item)
+      )
+    then
+      return null;
+    end if;
+  end if;
+
+  if v_selection ? 'rewriteIds' then
+    if jsonb_typeof(v_selection -> 'rewriteIds') is distinct from 'array' then
+      return null;
+    end if;
+    if jsonb_array_length(v_selection -> 'rewriteIds') > 3
+      or exists (
+        select 1
+        from jsonb_array_elements(v_selection -> 'rewriteIds') as rewrites(item)
+        where jsonb_typeof(item) is distinct from 'string'
+          or char_length(btrim(item #>> '{}')) not between 1 and 120
+          or (item #>> '{}') !~ '^[A-Za-z0-9._:-]+$'
+      )
+      or (
+        select count(*) <> count(distinct item)
+        from jsonb_array_elements_text(v_selection -> 'rewriteIds') as rewrite_values(item)
+      )
+    then
+      return null;
+    end if;
+  end if;
+
+  if v_selection ? 'clarificationIds' then
+    if jsonb_typeof(v_selection -> 'clarificationIds') is distinct from 'array' then
+      return null;
+    end if;
+    if jsonb_array_length(v_selection -> 'clarificationIds') > 3
+      or exists (
+        select 1
+        from jsonb_array_elements(v_selection -> 'clarificationIds') as clarifications(item)
+        where jsonb_typeof(item) is distinct from 'string'
+          or char_length(btrim(item #>> '{}')) not between 1 and 120
+          or (item #>> '{}') !~ '^[A-Za-z0-9._:-]+$'
+      )
+      or (
+        select count(*) <> count(distinct item)
+        from jsonb_array_elements_text(v_selection -> 'clarificationIds') as clarification_values(item)
+      )
+    then
+      return null;
+    end if;
+  end if;
+
+  if v_selection ? 'experienceActionIds' then
+    if jsonb_typeof(v_selection -> 'experienceActionIds') is distinct from 'array' then
+      return null;
+    end if;
+    if jsonb_array_length(v_selection -> 'experienceActionIds') > 12
+      or exists (
+        select 1
+        from jsonb_array_elements(v_selection -> 'experienceActionIds') as experience_actions(item)
+        where jsonb_typeof(item) is distinct from 'string'
+          or char_length(btrim(item #>> '{}')) not between 1 and 120
+          or (item #>> '{}') !~ '^[A-Za-z0-9._:-]+$'
+      )
+      or (
+        select count(*) <> count(distinct item)
+        from jsonb_array_elements_text(v_selection -> 'experienceActionIds') as experience_action_values(item)
+      )
+    then
+      return null;
+    end if;
+  end if;
+
+  if v_selection ? 'experienceClarificationIds' then
+    if jsonb_typeof(v_selection -> 'experienceClarificationIds') is distinct from 'array' then
+      return null;
+    end if;
+    if jsonb_array_length(v_selection -> 'experienceClarificationIds') > 12
+      or exists (
+        select 1
+        from jsonb_array_elements(v_selection -> 'experienceClarificationIds') as experience_clarifications(item)
+        where jsonb_typeof(item) is distinct from 'string'
+          or char_length(btrim(item #>> '{}')) not between 1 and 120
+          or (item #>> '{}') !~ '^[A-Za-z0-9._:-]+$'
+      )
+      or (
+        select count(*) <> count(distinct item)
+        from jsonb_array_elements_text(v_selection -> 'experienceClarificationIds') as experience_clarification_values(item)
+      )
+    then
+      return null;
+    end if;
+  end if;
+
+  if coalesce(jsonb_array_length(v_selection -> 'experienceActionIds'), 0)
+      + coalesce(jsonb_array_length(v_selection -> 'experienceClarificationIds'), 0) > 12
+  then
+    return null;
+  end if;
+
+  if v_selection ? 'rewriteIds'
+    and v_selection ? 'clarificationIds'
+    and exists (
+      select 1
+      from jsonb_array_elements_text(v_selection -> 'rewriteIds') as rewrites(item)
+      join jsonb_array_elements_text(v_selection -> 'clarificationIds') as clarifications(item)
+        on clarifications.item = rewrites.item
+    )
+  then
+    return null;
+  end if;
+
+  if v_selection ? 'experienceActionIds'
+    and v_selection ? 'experienceClarificationIds'
+    and exists (
+      select 1
+      from jsonb_array_elements_text(v_selection -> 'experienceActionIds') as experience_actions(item)
+      join jsonb_array_elements_text(v_selection -> 'experienceClarificationIds') as experience_clarifications(item)
+        on experience_clarifications.item = experience_actions.item
+    )
+  then
+    return null;
+  end if;
+
+  select checklist
+    into v_checklist
+  from public.linkedin_audits
+  where id = p_analysis_id
+    and user_id = p_user_id
+  for update;
+
+  if not found or jsonb_typeof(v_checklist) is distinct from 'object' then
+    return null;
+  end if;
+
+  v_steps := v_checklist #> '{intelligence,coach,steps}';
+  if jsonb_typeof(v_steps) is distinct from 'array' then
+    return null;
+  end if;
+
+  select item
+    into v_step
+  from jsonb_array_elements(v_steps) as steps(item)
+  where item ->> 'id' = p_step_id
+  limit 1;
+
+  if not found
+    or (p_decision = 'confirmed' and v_step ->> 'status' is distinct from 'pass')
+  then
+    return null;
+  end if;
+
+  v_presentation := v_step -> 'presentation';
+  if p_decision = 'add_to_checklist'
+    and not (case v_presentation ->> 'kind'
+      when 'copy-comparison' then
+        coalesce(btrim(v_step ->> 'action'), '') <> ''
+        or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+        or coalesce(btrim(v_presentation ->> 'suggested'), '') <> ''
+        or case
+          when jsonb_typeof(v_presentation -> 'options') = 'array'
+            then jsonb_array_length(v_presentation -> 'options') > 0
+          else false
+        end
+      when 'skills-evidence' then
+        coalesce(btrim(v_step ->> 'action'), '') <> ''
+        or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+        or case
+          when jsonb_typeof(v_presentation -> 'suggested') = 'array'
+            then jsonb_array_length(v_presentation -> 'suggested') > 0
+          else false
+        end
+      when 'rewrite-pairs' then
+        coalesce(btrim(v_step ->> 'action'), '') <> ''
+        or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+        or case
+          when jsonb_typeof(v_presentation -> 'items') = 'array'
+            then jsonb_array_length(v_presentation -> 'items') > 0
+          else false
+        end
+      when 'experience-entries' then case
+        when v_presentation ->> 'decisionMode' = 'role-reminders' then
+          coalesce(btrim(v_step ->> 'action'), '') <> ''
+          or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+          or case
+            when jsonb_typeof(v_presentation -> 'entries') = 'array'
+              then jsonb_array_length(v_presentation -> 'entries') > 0
+            else false
+          end
+        else coalesce(btrim(v_step ->> 'action'), '') <> ''
+          or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+      end
+      when 'recommendation-templates' then case
+        when jsonb_typeof(v_presentation -> 'templates') = 'array'
+          then jsonb_array_length(v_presentation -> 'templates') > 0
+        else false
+      end
+      when 'media-diagnostic' then true
+      else coalesce(btrim(v_step ->> 'action'), '') <> ''
+        or coalesce(btrim(v_step ->> 'suggestion'), '') <> ''
+    end)
+  then
+    return null;
+  end if;
+
+  if p_decision = 'add_to_checklist'
+    and v_presentation ->> 'kind' = 'copy-comparison'
+  then
+    if jsonb_typeof(v_presentation -> 'options') is distinct from 'array' then
+      return null;
+    end if;
+    if jsonb_array_length(v_presentation -> 'options') > 0
+      and (
+        v_option_id is null
+        or not exists (
+          select 1
+          from jsonb_array_elements(v_presentation -> 'options') as options(item)
+          where item ->> 'id' = v_option_id
+        )
+      )
+    then
+      return null;
+    end if;
+  end if;
+
+  if p_decision = 'add_to_checklist'
+    and v_presentation ->> 'kind' = 'skills-evidence'
+  then
+    if jsonb_typeof(v_presentation -> 'suggested') is distinct from 'array' then
+      return null;
+    end if;
+    if jsonb_array_length(v_presentation -> 'suggested') > 0
+      and coalesce(jsonb_array_length(v_selection -> 'skillIds'), 0) = 0
+    then
+      return null;
+    end if;
+  end if;
+
+  if p_decision = 'add_to_checklist'
+    and v_presentation ->> 'kind' = 'rewrite-pairs'
+  then
+    if jsonb_typeof(v_presentation -> 'items') is distinct from 'array' then
+      return null;
+    end if;
+    if jsonb_array_length(v_presentation -> 'items') > 0
+      and coalesce(jsonb_array_length(v_selection -> 'rewriteIds'), 0)
+        + coalesce(jsonb_array_length(v_selection -> 'clarificationIds'), 0) = 0
+    then
+      return null;
+    end if;
+  end if;
+
+  if p_decision = 'add_to_checklist'
+    and v_presentation ->> 'kind' = 'experience-entries'
+    and v_presentation ->> 'decisionMode' = 'role-reminders'
+  then
+    if jsonb_typeof(v_presentation -> 'entries') is distinct from 'array' then
+      return null;
+    end if;
+    if jsonb_array_length(v_presentation -> 'entries') > 0
+      and coalesce(jsonb_array_length(v_selection -> 'experienceActionIds'), 0)
+        + coalesce(jsonb_array_length(v_selection -> 'experienceClarificationIds'), 0) = 0
+    then
+      return null;
+    end if;
+  end if;
+
+  if v_option_id is not null and (
+    v_presentation ->> 'kind' is distinct from 'copy-comparison'
+    or jsonb_typeof(v_presentation -> 'options') is distinct from 'array'
+    or not exists (
+      select 1
+      from jsonb_array_elements(v_presentation -> 'options') as options(item)
+      where item ->> 'id' = v_option_id
+    )
+  ) then
+    return null;
+  end if;
+
+  if v_selection ? 'skillIds' and (
+    v_presentation ->> 'kind' is distinct from 'skills-evidence'
+    or jsonb_typeof(v_presentation -> 'suggested') is distinct from 'array'
+    or exists (
+      select 1
+      from jsonb_array_elements(v_selection -> 'skillIds') as requested(item)
+      where not exists (
+        select 1
+        from jsonb_array_elements(v_presentation -> 'suggested') as allowed(item)
+        where allowed.item = requested.item
+      )
+    )
+  ) then
+    return null;
+  end if;
+
+  if v_selection ? 'rewriteIds' and (
+    v_presentation ->> 'kind' is distinct from 'rewrite-pairs'
+    or jsonb_typeof(v_presentation -> 'items') is distinct from 'array'
+    or exists (
+      select 1
+      from jsonb_array_elements_text(v_selection -> 'rewriteIds') as requested(item)
+      where not exists (
+        select 1
+        from jsonb_array_elements(v_presentation -> 'items') as allowed(item)
+        where allowed.item ->> 'id' = requested.item
+          and allowed.item -> 'requiresClarification' is distinct from 'true'::jsonb
+      )
+    )
+  ) then
+    return null;
+  end if;
+
+  if v_selection ? 'clarificationIds' and (
+    v_presentation ->> 'kind' is distinct from 'rewrite-pairs'
+    or jsonb_typeof(v_presentation -> 'items') is distinct from 'array'
+    or exists (
+      select 1
+      from jsonb_array_elements_text(v_selection -> 'clarificationIds') as requested(item)
+      where not exists (
+        select 1
+        from jsonb_array_elements(v_presentation -> 'items') as allowed(item)
+        where allowed.item ->> 'id' = requested.item
+          and allowed.item -> 'requiresClarification' is not distinct from 'true'::jsonb
+      )
+    )
+  ) then
+    return null;
+  end if;
+
+  if v_selection ? 'experienceActionIds' and (
+    v_presentation ->> 'kind' is distinct from 'experience-entries'
+    or v_presentation ->> 'decisionMode' is distinct from 'role-reminders'
+    or jsonb_typeof(v_presentation -> 'entries') is distinct from 'array'
+    or exists (
+      select 1
+      from jsonb_array_elements_text(v_selection -> 'experienceActionIds') as requested(item)
+      where not exists (
+        select 1
+        from jsonb_array_elements(v_presentation -> 'entries') as allowed(item)
+        where allowed.item ->> 'id' = requested.item
+          and allowed.item ->> 'status' = 'warning'
+          and allowed.item -> 'requiresClarification' is distinct from 'true'::jsonb
+      )
+    )
+  ) then
+    return null;
+  end if;
+
+  if v_selection ? 'experienceClarificationIds' and (
+    v_presentation ->> 'kind' is distinct from 'experience-entries'
+    or v_presentation ->> 'decisionMode' is distinct from 'role-reminders'
+    or jsonb_typeof(v_presentation -> 'entries') is distinct from 'array'
+    or exists (
+      select 1
+      from jsonb_array_elements_text(v_selection -> 'experienceClarificationIds') as requested(item)
+      where not exists (
+        select 1
+        from jsonb_array_elements(v_presentation -> 'entries') as allowed(item)
+        where allowed.item ->> 'id' = requested.item
+          and allowed.item ->> 'status' = 'warning'
+          and allowed.item -> 'requiresClarification' is not distinct from 'true'::jsonb
+      )
+    )
+  ) then
+    return null;
+  end if;
+
+  if exists (
+    select 1
+    from public.notification_deliveries
+    where id = p_analysis_id
+      and user_id = p_user_id
+      and channel = 'email'
+      and status in ('processing', 'delivered')
+  ) then
+    return jsonb_build_object('status', 'locked');
+  end if;
+
+  if p_decision <> 'add_to_checklist' then
+    v_selection := '{}'::jsonb;
+  end if;
+  v_progress_value := jsonb_build_object(
+    'decision', p_decision,
+    'updatedAt', v_now
+  );
+  if v_selection <> '{}'::jsonb then
+    v_progress_value := v_progress_value || jsonb_build_object('selection', v_selection);
+  end if;
+
+  v_progress := case
+    when jsonb_typeof(v_checklist -> 'coachStepProgress') = 'object'
+      then v_checklist -> 'coachStepProgress'
+    else '{}'::jsonb
+  end;
+  v_progress := jsonb_set(v_progress, array[p_step_id], v_progress_value, true);
+  v_checklist := jsonb_set(v_checklist, array['coachStepProgress'], v_progress, true);
+
+  update public.linkedin_audits
+  set checklist = v_checklist
+  where id = p_analysis_id
+    and user_id = p_user_id;
+
+  return jsonb_build_object('status', 'updated', 'progress', v_progress);
+end;
+$function$;
+
+revoke all on function public.update_linkedin_coach_step_progress(text, uuid, text, text, jsonb)
+  from public, anon, authenticated;
+grant execute on function public.update_linkedin_coach_step_progress(text, uuid, text, text, jsonb)
+  to service_role;
+
+-- Freshness-fenced LinkedIn Coach entry points. Keep the v1 implementations
+-- above owner-only so bootstrap installs match the forward migration state.
+create or replace function public.linkedin_current_analysis_fence(
+  p_user_id text,
+  p_analysis_id uuid,
+  p_expected_fingerprint text
+)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_latest_analysis_id uuid;
+  v_checklist jsonb;
+begin
+  if p_user_id is null
+    or char_length(p_user_id) not between 1 and 256
+    or p_analysis_id is null
+    or p_expected_fingerprint is null
+    or p_expected_fingerprint !~ '^[0-9a-f]{64}$'
+  then
+    return 'unavailable';
+  end if;
+
+  -- The immediate linkedin_audits.user_id foreign key must take a key-share
+  -- lock on this parent row for inserts. Holding FOR UPDATE therefore prevents
+  -- a newer same-user analysis from appearing between this check and mutation.
+  perform 1
+  from public.app_users
+  where id = p_user_id
+  for update;
+
+  if not found then
+    return 'unavailable';
+  end if;
+
+  select id, checklist
+    into v_latest_analysis_id, v_checklist
+  from public.linkedin_audits
+  where user_id = p_user_id
+  order by created_at desc, id desc
+  limit 1
+  for update;
+
+  if not found then
+    return 'unavailable';
+  end if;
+  if v_latest_analysis_id is distinct from p_analysis_id then
+    return 'newer_analysis_exists';
+  end if;
+  if jsonb_typeof(v_checklist) is distinct from 'object'
+    or v_checklist #>> '{evidenceSnapshot,schemaVersion}' is distinct from '1.0'
+    or coalesce(v_checklist #>> '{evidenceSnapshot,fingerprint}', '') !~ '^[0-9a-f]{64}$'
+  then
+    return 'snapshot_missing';
+  end if;
+  if v_checklist #>> '{evidenceSnapshot,fingerprint}' is distinct from p_expected_fingerprint then
+    return 'fingerprint_mismatch';
+  end if;
+  return 'current';
+end;
+$function$;
+
+revoke all on function public.linkedin_current_analysis_fence(text, uuid, text)
+  from public, anon, authenticated, service_role;
+
+create or replace function public.update_current_linkedin_analysis_progress(
+  p_user_id text,
+  p_analysis_id uuid,
+  p_expected_fingerprint text,
+  p_progress_kind text,
+  p_item_id text,
+  p_value text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_fence text;
+begin
+  v_fence := public.linkedin_current_analysis_fence(
+    p_user_id,
+    p_analysis_id,
+    p_expected_fingerprint
+  );
+  if v_fence <> 'current' then
+    return jsonb_build_object('status', 'stale', 'reason', v_fence);
+  end if;
+  return public.update_linkedin_analysis_progress(
+    p_user_id,
+    p_analysis_id,
+    p_progress_kind,
+    p_item_id,
+    p_value
+  );
+end;
+$function$;
+
+revoke all on function public.update_current_linkedin_analysis_progress(text, uuid, text, text, text, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.update_current_linkedin_analysis_progress(text, uuid, text, text, text, text)
+  to service_role;
+
+create or replace function public.update_current_linkedin_coach_step_progress(
+  p_user_id text,
+  p_analysis_id uuid,
+  p_expected_fingerprint text,
+  p_step_id text,
+  p_decision text,
+  p_selection jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_fence text;
+begin
+  v_fence := public.linkedin_current_analysis_fence(
+    p_user_id,
+    p_analysis_id,
+    p_expected_fingerprint
+  );
+  if v_fence <> 'current' then
+    return jsonb_build_object('status', 'stale', 'reason', v_fence);
+  end if;
+  return public.update_linkedin_coach_step_progress(
+    p_user_id,
+    p_analysis_id,
+    p_step_id,
+    p_decision,
+    coalesce(p_selection, '{}'::jsonb)
+  );
+end;
+$function$;
+
+revoke all on function public.update_current_linkedin_coach_step_progress(text, uuid, text, text, text, jsonb)
+  from public, anon, authenticated, service_role;
+grant execute on function public.update_current_linkedin_coach_step_progress(text, uuid, text, text, text, jsonb)
+  to service_role;
+
+create or replace function public.claim_current_linkedin_coach_email_delivery(
+  p_user_id text,
+  p_analysis_id uuid,
+  p_expected_fingerprint text,
+  p_recipient text,
+  p_subject text,
+  p_claim_token text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_fence text;
+  v_result jsonb;
+begin
+  v_fence := public.linkedin_current_analysis_fence(
+    p_user_id,
+    p_analysis_id,
+    p_expected_fingerprint
+  );
+  if v_fence <> 'current' then
+    return jsonb_build_object('status', 'stale', 'reason', v_fence);
+  end if;
+
+  v_result := public.claim_linkedin_coach_email_delivery(
+    p_user_id,
+    p_analysis_id,
+    p_recipient,
+    p_subject,
+    p_claim_token
+  );
+  if v_result ->> 'status' = 'claimed' then
+    update public.notification_deliveries
+    set payload = coalesce(payload, '{}'::jsonb) || jsonb_build_object(
+          'evidenceFingerprint', p_expected_fingerprint
+        ),
+        updated_at = clock_timestamp()
+    where id = p_analysis_id
+      and user_id = p_user_id
+      and channel = 'email'
+      and status = 'processing'
+      and payload ->> 'claimToken' = p_claim_token;
+    if not found then
+      raise exception using
+        errcode = 'P0001',
+        message = 'LinkedIn checklist freshness fence could not be persisted.';
+    end if;
+  end if;
+  return v_result;
+end;
+$function$;
+
+revoke all on function public.claim_current_linkedin_coach_email_delivery(text, uuid, text, text, text, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.claim_current_linkedin_coach_email_delivery(text, uuid, text, text, text, text)
+  to service_role;
+
+revoke execute on function public.update_linkedin_analysis_progress(text, uuid, text, text, text)
+  from service_role;
+revoke execute on function public.update_linkedin_coach_step_progress(text, uuid, text, text, jsonb)
+  from service_role;
+revoke execute on function public.claim_linkedin_coach_email_delivery(text, uuid, text, text, text)
+  from service_role;

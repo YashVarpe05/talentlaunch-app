@@ -32,8 +32,8 @@ const profile = buildUnifiedCareerProfile({
   resumeVersionId: "22222222-2222-4222-8222-222222222222",
   resumeVersionNumber: 1, document, github: null, linkedin: null, applications: [], generatedProjects: [],
 });
-profile.skills.push({ name: "SecretLang", sources: ["github"], evidence: [{ source: "github", label: "Private repository", value: "SecretLang" }], status: "verified", confidence: 92 });
-profile.projects.push({ id: "private-project", name: "Secret Portfolio Project", technologies: ["SecretLang"], status: "verified", evidence: [{ source: "portfolio", label: "Private portfolio", value: "Secret Portfolio Project" }] });
+profile.skills.push({ name: "SecretLang", sources: ["github"], evidence: [{ source: "github", label: "Private repository", value: "SecretLang" }], status: "verified", confidence: 0.92 });
+profile.projects.push({ id: "private-project", name: "Secret Portfolio Project", technologies: ["SecretLang"], status: "verified", confidence: 0.92, evidence: [{ source: "portfolio", label: "Private portfolio", value: "Secret Portfolio Project" }] });
 profile.sourceFreshness.github = generatedAt;
 profile.sourceFreshness.linkedin = generatedAt;
 profile.portfolio = { connected: true, analyzed: true, url: "https://private.example", overallScore: 90, performance: 90, accessibility: 90, seo: 90, verifiedProjects: 1 };

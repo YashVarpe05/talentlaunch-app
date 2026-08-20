@@ -7,7 +7,9 @@ import { getResumeBuilderSourceContext } from "@/lib/resume-builder-sources";
 import { getCheckerReport } from "@/lib/resume-checker-history";
 import { loadApplicationTailoringJourney } from "@/lib/application-tailoring-review";
 import { loadGithubResumeBuilderJourney } from "@/lib/github-resume-review-service";
-import { getLinkedInAnalysisById } from "@/lib/linkedin-repository";
+import { getLatestLinkedInCoachAnalysisId, getLinkedInAnalysisById } from "@/lib/linkedin-repository";
+import { withLinkedInEvidenceFreshness } from "@/lib/linkedin-evidence-freshness";
+import { loadCurrentLinkedInEvidenceSnapshot } from "@/lib/linkedin-evidence-sources";
 import type { LinkedInResumeReviewContext, ResumeBuilderJourneyContext } from "@/lib/resume-builder-contract";
 import { getAuthUserId } from "@/lib/server-auth";
 import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
@@ -122,17 +124,25 @@ export default async function BuilderPage({ searchParams }: { searchParams: Prom
 
   let linkedinReviewContext: LinkedInResumeReviewContext | null = null;
   if (linkedinAnalysisId && linkedinStep) {
-    const analysis = await getLinkedInAnalysisById(userId, linkedinAnalysisId).catch(() => null);
-    const step = analysis?.intelligence.coach?.steps.find((item) => item.id === linkedinStep) ?? null;
-    if (analysis && step) {
+    const [analysis, currentSnapshot, latestAnalysisId] = await Promise.all([
+      getLinkedInAnalysisById(userId, linkedinAnalysisId).catch(() => null),
+      loadCurrentLinkedInEvidenceSnapshot(userId, { strict: true }).catch(() => null),
+      getLatestLinkedInCoachAnalysisId(userId),
+    ]);
+    const classifiedAnalysis = analysis
+      ? withLinkedInEvidenceFreshness(analysis, currentSnapshot, latestAnalysisId)
+      : null;
+    const step = classifiedAnalysis?.intelligence.coach?.steps.find((item) => item.id === linkedinStep) ?? null;
+    if (classifiedAnalysis && step) {
       linkedinReviewContext = {
         analysisId: linkedinAnalysisId,
-        generatedAt: analysis.analyzedAt ?? analysis.intelligence.generatedAt,
-        targetRole: analysis.targetRole ?? analysis.intelligence.coach?.targetPosition ?? null,
+        generatedAt: classifiedAnalysis.analyzedAt ?? classifiedAnalysis.intelligence.generatedAt,
+        evidenceFreshness: classifiedAnalysis.evidenceFreshness,
+        targetRole: classifiedAnalysis.targetRole ?? classifiedAnalysis.intelligence.coach?.targetPosition ?? null,
         stepId: linkedinStep,
         stepTitle: step.title,
         stepSummary: step.summary,
-        issues: analysis.intelligence.comparison.slice(0, 30),
+        issues: classifiedAnalysis.intelligence.comparison.slice(0, 30),
       };
     }
   }

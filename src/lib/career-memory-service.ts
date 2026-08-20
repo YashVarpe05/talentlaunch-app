@@ -2,7 +2,13 @@ import "server-only";
 
 import { listApplicationEvents, listApplications } from "./applications";
 import { clearCareerAiContextCache } from "./career-ai-context";
-import { buildCareerMemory, type CareerRecommendationMemory } from "./career-memory";
+import {
+  buildCareerMemory,
+  CAREER_AI_CONTEXT_SCHEMA_VERSION,
+  CAREER_MEMORY_ENGINE_VERSION,
+  CAREER_MEMORY_SCHEMA_VERSION,
+  type CareerRecommendationMemory,
+} from "./career-memory";
 import {
   CareerMemoryRepositoryError,
   deleteCareerMemory,
@@ -17,7 +23,7 @@ import {
   seedCareerRecommendations,
   type CareerMemoryState,
 } from "./career-memory-repository";
-import type { GithubPublicScan } from "./github-public-scan";
+import { normalizeGithubPublicScan } from "./github-public-scan";
 import { getProfileSyncState, ProfileSyncError } from "./profile-sync-service";
 import { sha256Hex, stableResumeJson } from "./resume-hash";
 import { getBaseResumeResource, getResumeVersion, listResumeVersions } from "./resume-repository";
@@ -59,12 +65,14 @@ export async function getCareerMemoryState(userId: string, force = false): Promi
     await seedCareerRecommendations(userId, importedRecommendations);
     const recommendations = mergeRecommendations(storedRecommendations, importedRecommendations);
     const sourceFingerprint = sha256Hex(stableResumeJson({
-      memorySchema: "1.0",
+      memorySchema: CAREER_MEMORY_SCHEMA_VERSION,
+      memoryEngine: CAREER_MEMORY_ENGINE_VERSION,
+      aiContextSchema: CAREER_AI_CONTEXT_SCHEMA_VERSION,
       profile: profileState.profile.sourceFingerprint,
       resumeVersions: resumeHistory.items.map((item) => [item.id, item.versionNumber, item.createdAt]),
       applications: applications.map((item) => [item.id, item.updated_at, item.intelligence_version, item.stage_key]),
       applicationEvents: applicationEvents.map((item) => [item.id, item.occurredAt]),
-      projects: sourceRows.generatedProjects.map((item) => [item.id, item.createdAt]),
+      projects: sourceRows.generatedProjects.map((item) => [item.id, item.createdAt, item.url, item.skills, item.mock, item.commitSha]),
       interviews: sourceRows.interviews.map((item) => [item.id, item.interviewType, item.completedAt, item.score]),
       linkedin: sourceRows.linkedinVersions,
       portfolio: sourceRows.portfolioVersions,
@@ -140,7 +148,7 @@ async function loadMemorySources(userId: string, includeInterviews: boolean) {
   if (!supabase) throw new CareerMemoryError("DEPENDENCY_UNAVAILABLE", "Career Memory source storage is unavailable.", 503);
   const [user, projects, interviews, portfolios, linkedin, profileSuggestions, portfolioRecommendations] = await Promise.all([
     supabase.from("app_users").select("github_scan").eq("id", userId).maybeSingle(),
-    supabase.from("generated_projects").select("id, repo_name, repo_url, skills, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
+    supabase.from("generated_projects").select("id, repo_name, repo_url, skills, mock, commit_sha, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
     includeInterviews
       ? supabase.from("resume_interview_sessions").select("id, target_role, metadata, final_report, completed_at, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(100)
       : Promise.resolve({ data: [], error: null }),
@@ -152,8 +160,8 @@ async function loadMemorySources(userId: string, includeInterviews: boolean) {
   const error = user.error ?? projects.error ?? interviews.error ?? portfolios.error ?? linkedin.error ?? profileSuggestions.error ?? portfolioRecommendations.error;
   if (error) throw new CareerMemoryError("DEPENDENCY_UNAVAILABLE", "Career Memory source records could not be loaded.", 503);
   return {
-    github: githubScan(user.data?.github_scan),
-    generatedProjects: (projects.data ?? []).map((row) => ({ id: String(row.id), name: String(row.repo_name ?? "Generated project"), url: row.repo_url ? String(row.repo_url) : null, skills: strings(row.skills, 50), createdAt: String(row.created_at) })),
+    github: normalizeGithubPublicScan(user.data?.github_scan),
+    generatedProjects: (projects.data ?? []).map((row) => ({ id: String(row.id), name: String(row.repo_name ?? "Generated project"), url: row.repo_url ? String(row.repo_url) : null, skills: strings(row.skills, 50), mock: row.mock === true, commitSha: typeof row.commit_sha === "string" ? row.commit_sha.slice(0, 100) : null, createdAt: String(row.created_at) })),
     interviews: (interviews.data ?? []).map((row) => {
       const report = object(row.final_report); const metadata = object(row.metadata); const score = Number(report.readinessScore);
       return { id: String(row.id), applicationId: typeof metadata.applicationId === "string" ? metadata.applicationId : null, role: row.target_role ? String(row.target_role) : null, interviewType: typeof metadata.interviewType === "string" ? metadata.interviewType : "resume", score: Number.isFinite(score) ? score : null, completedAt: row.completed_at ? String(row.completed_at) : null, createdAt: String(row.created_at) };
@@ -176,12 +184,6 @@ function mergeRecommendations(stored: CareerRecommendationMemory[], imported: Ca
   const values = new Map(imported.map((item) => [`${item.sourceType}:${item.sourceKey}`, item]));
   for (const item of stored) values.set(`${item.sourceType}:${item.sourceKey}`, item);
   return [...values.values()].slice(0, 500);
-}
-
-function githubScan(value: unknown): GithubPublicScan | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const scan = value as Partial<GithubPublicScan>;
-  return typeof scan.username === "string" && typeof scan.profileUrl === "string" && Array.isArray(scan.topLanguages) && Array.isArray(scan.featuredRepos) && typeof scan.lastScannedAt === "string" ? value as GithubPublicScan : null;
 }
 
 function strings(value: unknown, limit: number): string[] { return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, limit) : []; }

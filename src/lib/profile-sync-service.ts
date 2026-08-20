@@ -1,7 +1,7 @@
 import "server-only";
 
 import { listApplications } from "./applications";
-import type { GithubPublicScan } from "./github-public-scan";
+import { normalizeGithubPublicScan } from "./github-public-scan";
 import { getLatestLinkedInAnalysis } from "./linkedin-repository";
 import { observedLinkedInIntelligence } from "./linkedin-source-policy";
 import { getLatestPortfolioIntelligence } from "./portfolio-intelligence-service";
@@ -44,16 +44,18 @@ export async function getProfileSyncState(userId: string): Promise<ProfileSyncSt
       getLatestLinkedInAnalysis(userId),
       getLatestPortfolioIntelligence(userId),
       listApplications(userId),
-      supabase.from("generated_projects").select("id, repo_name, repo_url, skills, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
+      supabase.from("generated_projects").select("id, repo_name, repo_url, skills, mock, commit_sha, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
     ]);
     if (userSignals.error || generatedProjects.error) throw new ProfileSyncError("DEPENDENCY_UNAVAILABLE", "Connected profile evidence could not be loaded.", 503);
-    const github = githubScan(userSignals.data?.github_scan);
+    const github = normalizeGithubPublicScan(userSignals.data?.github_scan);
     const linkedinEvidence = observedLinkedInIntelligence(linkedin?.intelligence);
     const projects = (generatedProjects.data ?? []).map((row) => ({
       id: String(row.id),
       name: String(row.repo_name ?? "Generated project"),
       url: row.repo_url ? String(row.repo_url) : null,
       skills: Array.isArray(row.skills) ? row.skills.filter((item): item is string => typeof item === "string").slice(0, 50) : [],
+      mock: row.mock === true,
+      commitSha: typeof row.commit_sha === "string" ? row.commit_sha.slice(0, 100) : null,
       createdAt: String(row.created_at),
     }));
     const sourceFingerprint = sha256Hex(stableResumeJson({
@@ -117,12 +119,4 @@ export async function reviewProfileSyncSuggestion(input: { userId: string; sugge
     if (error instanceof ProfileSyncRepositoryError) throw new ProfileSyncError(error.code, error.message, error.status);
     throw new ProfileSyncError("DEPENDENCY_UNAVAILABLE", "The profile suggestion could not be reviewed.", 503);
   }
-}
-
-function githubScan(value: unknown): GithubPublicScan | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const scan = value as Partial<GithubPublicScan>;
-  return typeof scan.username === "string" && typeof scan.profileUrl === "string" && Array.isArray(scan.topLanguages) && Array.isArray(scan.featuredRepos) && typeof scan.lastScannedAt === "string"
-    ? value as GithubPublicScan
-    : null;
 }

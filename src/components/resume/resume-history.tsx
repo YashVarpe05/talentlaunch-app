@@ -52,9 +52,12 @@ export function ResumeHistory() {
   useEffect(() => {
     if (!isLoaded || !isSignedIn) return;
     authenticatedFetch("/api/resume/history")
-      .then(async (res) => ({ ok: res.ok, data: await res.json() }))
-      .then(({ ok, data }) => {
-        if (!ok) return setError(data.error ?? "Couldn't load history.");
+      .then(async (res) => ({ ok: res.ok, payload: await res.json() }))
+      .then(({ ok, payload }) => {
+        // withApiContract wraps handler output as { data: … }. Reading the root
+        // returned undefined, so history silently rendered nothing.
+        const data = payload?.data ?? payload;
+        if (!ok) return setError(data?.error ?? payload?.error ?? "Couldn't load history.");
         setItems(Array.isArray(data.items) ? data.items : []);
         setBaseVersions(Array.isArray(data.baseResume?.versions) ? data.baseResume.versions : []);
       })

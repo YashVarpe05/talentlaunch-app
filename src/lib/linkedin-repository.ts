@@ -6,6 +6,7 @@ import { isLocalPlaywrightRuntime } from "./runtime-mode";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
 import {
+  LINKEDIN_INTELLIGENCE_SCHEMA_VERSION,
   normalizeLinkedInEvidenceMetrics,
   normalizeLinkedInIntelligenceProjection,
   type LinkedInIntelligence,
@@ -14,13 +15,24 @@ import {
 } from "./linkedin-intelligence";
 import {
   LINKEDIN_COACH_STEP_DECISIONS,
+  normalizeLinkedInCoachStepSelection,
   type LinkedInCoachStepDecision,
   type LinkedInCoachStepProgress,
+  type LinkedInCoachStepSelection,
 } from "./linkedin-coach-progress";
+import {
+  normalizeLinkedInEvidenceSnapshot,
+  type LinkedInEvidenceFreshness,
+  type LinkedInEvidenceSnapshot,
+} from "./linkedin-evidence-freshness";
 
 export const LINKEDIN_RECOMMENDATION_STATUSES = ["pending", "applied", "needs_clarification", "dismissed"] as const;
 export type LinkedInRecommendationStatus = (typeof LINKEDIN_RECOMMENDATION_STATUSES)[number];
 export type LinkedInRecommendationProgress = Record<string, { status: LinkedInRecommendationStatus; updatedAt: string }>;
+export type LinkedInFreshnessFenceReason = "newer_analysis_exists" | "snapshot_missing" | "fingerprint_mismatch" | "unavailable";
+export type LinkedInRecommendationProgressUpdate =
+  | { status: "updated"; progress: LinkedInRecommendationProgress }
+  | { status: "stale"; reason: LinkedInFreshnessFenceReason };
 export { LINKEDIN_COACH_STEP_DECISIONS };
 export type { LinkedInCoachStepDecision, LinkedInCoachStepProgress };
 export type LinkedInCoachEmailDelivery = {
@@ -33,11 +45,15 @@ export type LinkedInCoachEmailDelivery = {
 };
 export type LinkedInCoachStepUpdate =
   | { status: "updated"; progress: LinkedInCoachStepProgress }
-  | { status: "locked" };
+  | { status: "locked" }
+  | { status: "stale"; reason: LinkedInFreshnessFenceReason }
+  | { status: "upgrade_required" };
 
 export type StoredLinkedInAnalysis = LinkedInResult & {
   analysisId?: string;
   analyzedAt?: string;
+  evidenceSnapshot?: LinkedInEvidenceSnapshot;
+  evidenceFreshness?: LinkedInEvidenceFreshness;
   recommendationProgress?: LinkedInRecommendationProgress;
   coachStepProgress?: LinkedInCoachStepProgress;
   coachEmailDelivery?: LinkedInCoachEmailDelivery;
@@ -219,9 +235,30 @@ export async function getLinkedInAnalysisById(userId: string, analysisId: string
     : null;
 }
 
+export async function getLatestLinkedInCoachAnalysisId(userId: string): Promise<string | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from("linkedin_audits")
+    .select("id")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    if (!isMissingSchemaError(error)) {
+      console.error("[linkedin] latest coach analysis identity read failed", { code: error.code ?? "unknown" });
+    }
+    return null;
+  }
+  return data?.id ? String(data.id) : null;
+}
+
 export async function claimLinkedInCoachEmailDelivery(input: {
   userId: string;
   analysisId: string;
+  expectedFingerprint: string;
   recipient: string;
   subject: string;
 }): Promise<
@@ -236,14 +273,16 @@ export async function claimLinkedInCoachEmailDelivery(input: {
   | { status: "indeterminate" }
   | { status: "exhausted" }
   | { status: "incomplete" }
+  | { status: "stale"; reason: LinkedInFreshnessFenceReason }
   | { status: "unavailable" }
 > {
   const supabase = getSupabaseAdmin();
   if (!supabase) return { status: "unavailable" };
   const claimToken = randomUUID();
-  const claim = await supabase.rpc("claim_linkedin_coach_email_delivery", {
+  const claim = await supabase.rpc("claim_current_linkedin_coach_email_delivery", {
     p_user_id: input.userId,
     p_analysis_id: input.analysisId,
+    p_expected_fingerprint: input.expectedFingerprint,
     p_recipient: input.recipient,
     p_subject: input.subject.slice(0, 200),
     p_claim_token: claimToken,
@@ -269,6 +308,9 @@ export async function claimLinkedInCoachEmailDelivery(input: {
   if (record.status === "indeterminate") return { status: "indeterminate" };
   if (record.status === "exhausted") return { status: "exhausted" };
   if (record.status === "incomplete") return { status: "incomplete" };
+  if (record.status === "stale") {
+    return { status: "stale", reason: parseLinkedInFreshnessFenceReason(record.reason) };
+  }
   if (record.status !== "claimed" || !isStoredLinkedInAnalysis(record.checklist)) {
     return { status: "unavailable" };
   }
@@ -288,6 +330,7 @@ export async function markLinkedInCoachEmailProviderAttempt(input: {
   userId: string;
   analysisId: string;
   claimToken: string;
+  expectedFingerprint: string;
 }): Promise<boolean> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return false;
@@ -302,7 +345,10 @@ export async function markLinkedInCoachEmailProviderAttempt(input: {
     .eq("user_id", input.userId)
     .eq("channel", "email")
     .eq("status", "processing")
-    .contains("payload", { claimToken: input.claimToken })
+    .contains("payload", {
+      claimToken: input.claimToken,
+      evidenceFingerprint: input.expectedFingerprint,
+    })
     .is("delivery_result", null)
     .select("id")
     .maybeSingle();
@@ -319,6 +365,7 @@ export async function finishLinkedInCoachEmailDelivery(input: {
   userId: string;
   analysisId: string;
   claimToken: string;
+  expectedFingerprint: string;
   status: Exclude<LinkedInCoachEmailDelivery["status"], "processing">;
   message: string;
   providerMessageId: string | null;
@@ -340,7 +387,10 @@ export async function finishLinkedInCoachEmailDelivery(input: {
     .eq("user_id", input.userId)
     .eq("channel", "email")
     .eq("status", "processing")
-    .contains("payload", { claimToken: input.claimToken })
+    .contains("payload", {
+      claimToken: input.claimToken,
+      evidenceFingerprint: input.expectedFingerprint,
+    })
     .eq("delivery_result", `provider_attempt_started:${input.claimToken}`)
     .select("id, recipient")
     .maybeSingle();
@@ -371,6 +421,7 @@ export async function listLinkedInAnalysisHistory(userId: string, limit = 6, off
     .select("id, checklist, created_at")
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .range(safeOffset, safeOffset + safeLimit - 1);
   if (error) {
     if (!isMissingSchemaError(error)) console.error("[linkedin] analysis history read failed", { code: error.code ?? "unknown" });
@@ -428,19 +479,21 @@ export async function listLinkedInAnalysisHistory(userId: string, limit = 6, off
 export async function updateLinkedInRecommendationProgress(input: {
   userId: string;
   analysisId: string;
+  expectedFingerprint: string;
   recommendationId: string;
   status: LinkedInRecommendationStatus;
-}): Promise<LinkedInRecommendationProgress | null> {
+}): Promise<LinkedInRecommendationProgressUpdate | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
-  const atomic = await supabase.rpc("update_linkedin_analysis_progress", {
+  const atomic = await supabase.rpc("update_current_linkedin_analysis_progress", {
     p_user_id: input.userId,
     p_analysis_id: input.analysisId,
+    p_expected_fingerprint: input.expectedFingerprint,
     p_progress_kind: "recommendation",
     p_item_id: input.recommendationId,
     p_value: input.status,
   });
-  if (!atomic.error) return parseLinkedInRecommendationProgress(atomic.data);
+  if (!atomic.error) return parseLinkedInRecommendationProgressUpdate(atomic.data);
   if (!isMissingSchemaError(atomic.error)) {
     console.error("[linkedin] recommendation progress update failed", { code: atomic.error.code ?? "unknown" });
   }
@@ -450,24 +503,28 @@ export async function updateLinkedInRecommendationProgress(input: {
 export async function updateLinkedInCoachStepProgress(input: {
   userId: string;
   analysisId: string;
+  expectedFingerprint: string;
   stepId: string;
   decision: LinkedInCoachStepDecision;
+  selection?: LinkedInCoachStepSelection;
 }): Promise<LinkedInCoachStepUpdate | null> {
   if (!LINKEDIN_COACH_STEP_DECISIONS.includes(input.decision)) return null;
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
-  const atomic = await supabase.rpc("update_linkedin_analysis_progress", {
+  const atomic = await supabase.rpc("update_current_linkedin_coach_step_progress", {
     p_user_id: input.userId,
     p_analysis_id: input.analysisId,
-    p_progress_kind: "coach_step",
-    p_item_id: input.stepId,
-    p_value: input.decision,
+    p_expected_fingerprint: input.expectedFingerprint,
+    p_step_id: input.stepId,
+    p_decision: input.decision,
+    p_selection: input.selection ?? {},
   });
   if (!atomic.error) return parseLinkedInCoachStepUpdate(atomic.data);
   if (!isMissingSchemaError(atomic.error)) {
     console.error("[linkedin] coach step progress update failed", { code: atomic.error.code ?? "unknown" });
+    return null;
   }
-  return null;
+  return { status: "upgrade_required" };
 }
 
 export async function getLinkedInIntelligenceProjection(userId: string): Promise<LinkedInIntelligenceProjection | null> {
@@ -500,16 +557,21 @@ function isStoredLinkedInAnalysis(value: unknown): value is StoredLinkedInAnalys
   const record = value as Partial<StoredLinkedInAnalysis>;
   const intelligence = record.intelligence as Partial<LinkedInIntelligence> | undefined;
   return Number.isFinite(Number(record.score)) && typeof record.verdict === "string" &&
+    intelligence?.schemaVersion === LINKEDIN_INTELLIGENCE_SCHEMA_VERSION &&
+    intelligence?.profile?.schemaVersion === LINKEDIN_INTELLIGENCE_SCHEMA_VERSION &&
     Array.isArray(record.checklist) && Boolean(intelligence?.profile) && Array.isArray(intelligence?.scores) &&
     Array.isArray(intelligence?.comparison) && Array.isArray(intelligence?.recommendations) &&
     Array.isArray(intelligence?.missingSections) && Boolean(intelligence?.skills) && Boolean(intelligence?.targetKeywords);
 }
 
 function withAnalysisIdentity(result: StoredLinkedInAnalysis, analysisId: string, analyzedAt: string): StoredLinkedInAnalysis {
+  const evidenceSnapshot = normalizeLinkedInEvidenceSnapshot(result.evidenceSnapshot);
   return {
     ...result,
     analysisId,
     analyzedAt,
+    ...(evidenceSnapshot ? { evidenceSnapshot } : { evidenceSnapshot: undefined }),
+    evidenceFreshness: undefined,
     intelligence: normalizeLinkedInEvidenceMetrics(result.intelligence),
   };
 }
@@ -518,6 +580,9 @@ function parseLinkedInCoachStepUpdate(value: unknown): LinkedInCoachStepUpdate |
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   if (record.status === "locked") return { status: "locked" };
+  if (record.status === "stale") {
+    return { status: "stale", reason: parseLinkedInFreshnessFenceReason(record.reason) };
+  }
   if (record.status !== "updated" || !record.progress || typeof record.progress !== "object" || Array.isArray(record.progress)) {
     return null;
   }
@@ -529,17 +594,23 @@ function parseLinkedInCoachStepUpdate(value: unknown): LinkedInCoachStepUpdate |
       !LINKEDIN_COACH_STEP_DECISIONS.includes(progressItem.decision as LinkedInCoachStepDecision)
       || typeof progressItem.updatedAt !== "string"
     ) return null;
+    const selection = normalizeLinkedInCoachStepSelection(progressItem.selection);
+    if (progressItem.selection != null && selection == null) return null;
     progress[stepId] = {
       decision: progressItem.decision as LinkedInCoachStepDecision,
       updatedAt: progressItem.updatedAt,
+      ...(selection && Object.keys(selection).length ? { selection } : {}),
     };
   }
   return { status: "updated", progress };
 }
 
-function parseLinkedInRecommendationProgress(value: unknown): LinkedInRecommendationProgress | null {
+function parseLinkedInRecommendationProgressUpdate(value: unknown): LinkedInRecommendationProgressUpdate | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
+  if (record.status === "stale") {
+    return { status: "stale", reason: parseLinkedInFreshnessFenceReason(record.reason) };
+  }
   if (record.status !== "updated" || !record.progress || typeof record.progress !== "object" || Array.isArray(record.progress)) {
     return null;
   }
@@ -556,5 +627,14 @@ function parseLinkedInRecommendationProgress(value: unknown): LinkedInRecommenda
       updatedAt: progressItem.updatedAt,
     };
   }
-  return progress;
+  return { status: "updated", progress };
+}
+
+function parseLinkedInFreshnessFenceReason(value: unknown): LinkedInFreshnessFenceReason {
+  return value === "newer_analysis_exists"
+    || value === "snapshot_missing"
+    || value === "fingerprint_mismatch"
+    || value === "unavailable"
+    ? value
+    : "unavailable";
 }

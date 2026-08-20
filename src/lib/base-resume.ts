@@ -1,7 +1,6 @@
 import "server-only";
 import type { ResumeReport } from "./resume-checker";
-import type { GithubPublicScan } from "./github-public-scan";
-import { scanGithubPublicProfile } from "./github-public-scan";
+import { normalizeGithubPublicScan, scanGithubPublicProfile, type GithubPublicScan } from "./github-public-scan";
 import { extractResumeProfileLinks, normalizeLinkedInUrl, normalizeResumeProfileLinks, type ResumeProfileLinks } from "./resume-links";
 import { removeResumeFiles, storeResumeFile } from "./resume-storage";
 import { ResumeFoundationUnavailableError } from "./resume-repository";
@@ -313,7 +312,10 @@ export async function saveBaseResume(input: SaveBaseResumeInput): Promise<BaseRe
   };
 }
 
-export async function getCurrentBaseResume(userId: string): Promise<BaseResumeRow | null> {
+export async function getCurrentBaseResume(
+  userId: string,
+  options: { throwOnError?: boolean } = {},
+): Promise<BaseResumeRow | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
   const { data, error } = await supabase
@@ -323,10 +325,15 @@ export async function getCurrentBaseResume(userId: string): Promise<BaseResumeRo
     .eq("is_current", true)
     .maybeSingle();
   if (error) {
+    if (options.throwOnError) throw error;
     if (!isMissingBaseResumeSchema(error)) console.error("[base-resume] current read failed:", error.message);
     return null;
   }
-  return (data as BaseResumeRow | null) ?? null;
+  if (!data) return null;
+  return {
+    ...(data as BaseResumeRow),
+    github_scan: normalizeGithubPublicScan(data.github_scan),
+  };
 }
 
 export async function updateBaseResumeAnalysisProjection(input: {

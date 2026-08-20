@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { apiLogError, decodeApiOffsetCursor, encodeApiOffsetCursor, isApiUuid, parseApiPagination, readApiJson, withApiContract } from "@/lib/api-contract";
 import { NextResponse } from "next/server";
 import { after } from "next/server";
-import { AiBusyError, analyzeLinkedIn } from "@/lib/ai";
+import { AiBusyError, analyzeLinkedIn, buildLinkedInCopyPolicy, buildLinkedInGeneratedProjectEvidenceContext } from "@/lib/ai";
 import { requireFeature } from "@/lib/users";
 import { checkDailyLimit, enforceDailyLimit } from "@/lib/usage";
 import { MAX_UPLOAD_BYTES, MAX_TEXT_CHARS } from "@/lib/limits";
@@ -10,12 +10,15 @@ import { withAiRequestContext } from "@/lib/llm";
 import { linkedInArchiveToProfileText } from "@/lib/linkedin-export";
 import { extractLinkedInPdfText } from "@/lib/linkedin-pdf";
 import { normalizeLinkedInUrl } from "@/lib/resume-links";
-import { getCurrentBaseResume } from "@/lib/base-resume";
-import { buildCanonicalResumeDocument, normalizeCanonicalResumeDocument } from "@/lib/resume-foundation";
 import { buildLinkedInIntelligence, buildLinkedInScoreBreakdown, toLinkedInIntelligenceProjection, withLinkedInCoachSuggestions, type LinkedInImportSource } from "@/lib/linkedin-intelligence";
 import { buildLinkedInCoachDraftFromBaseResume } from "@/lib/linkedin-coach-draft";
+import { buildCareerEvidenceGraph } from "@/lib/career-evidence";
+import { resolveLinkedInEvidenceFreshness, withLinkedInEvidenceFreshness } from "@/lib/linkedin-evidence-freshness";
+import { loadCurrentLinkedInEvidenceSnapshot, loadLinkedInEvidenceSources, snapshotLinkedInEvidenceSources } from "@/lib/linkedin-evidence-sources";
 import {
   clearLinkedInAnalysis,
+  getLatestLinkedInCoachAnalysisId,
+  getLinkedInAnalysisById,
   LINKEDIN_RECOMMENDATION_STATUSES,
   listLinkedInAnalysisHistory,
   persistLinkedInAnalysis,
@@ -25,8 +28,9 @@ import {
   type LinkedInRecommendationStatus,
   type StoredLinkedInAnalysis,
 } from "@/lib/linkedin-repository";
-import { isLinkedInCoachStepDecision } from "@/lib/linkedin-coach-progress";
+import { isLinkedInCoachStepDecision, normalizeLinkedInCoachStepSelection } from "@/lib/linkedin-coach-progress";
 import { getAuthUserId } from "@/lib/server-auth";
+import { isLocalPlaywrightRuntime } from "@/lib/runtime-mode";
 import { refreshCareerMemoryInBackground } from "@/lib/career-memory-service";
 import { analyzeLinkedInMediaUpload, analyzeLinkedInOfficialProfilePhoto, LinkedInMediaValidationError, MAX_LINKEDIN_MEDIA_BYTES } from "@/lib/linkedin-media";
 import { getConnectedLinkedInOidcProfile } from "@/lib/linkedin-publishing";
@@ -61,6 +65,60 @@ function temporaryLinkedInAnalysis(result: StoredLinkedInAnalysis): StoredLinked
     ...result,
     analysisId: undefined,
   };
+}
+
+async function currentLinkedInAnalysisFreshness(userId: string, analysisId: string) {
+  const analysis = await getLinkedInAnalysisById(userId, analysisId);
+  if (!analysis) return { analysis: null, evidenceFreshness: null, available: true } as const;
+  try {
+    const [currentSnapshot, latestAnalysisId] = await Promise.all([
+      loadCurrentLinkedInEvidenceSnapshot(userId, { strict: true }),
+      getLatestLinkedInCoachAnalysisId(userId),
+    ]);
+    if (!latestAnalysisId) {
+      return { analysis, evidenceFreshness: null, available: false } as const;
+    }
+    return {
+      analysis,
+      evidenceFreshness: resolveLinkedInEvidenceFreshness({
+        storedSnapshot: analysis.evidenceSnapshot,
+        currentSnapshot,
+        analysisId,
+        latestAnalysisId,
+      }),
+      available: true,
+    } as const;
+  } catch {
+    return { analysis, evidenceFreshness: null, available: false } as const;
+  }
+}
+
+function staleLinkedInMutationResponse(evidenceFreshness: NonNullable<Awaited<ReturnType<typeof currentLinkedInAnalysisFreshness>>["evidenceFreshness"]>) {
+  return NextResponse.json({
+    error: "Re-analyze with current evidence before changing this saved LinkedIn report.",
+    code: "LINKEDIN_ANALYSIS_NOT_CURRENT",
+    evidenceFreshness,
+  }, { status: 409 });
+}
+
+function unavailableLinkedInFreshnessResponse() {
+  return NextResponse.json({
+    error: "Current LinkedIn evidence could not be verified. Try again before changing this report.",
+    code: "LINKEDIN_FRESHNESS_UNAVAILABLE",
+  }, { status: 503 });
+}
+
+async function staleLinkedInMutationAfterDatabaseFence(userId: string, analysisId: string) {
+  const refreshed = await currentLinkedInAnalysisFreshness(userId, analysisId);
+  if (refreshed.available && refreshed.analysis && refreshed.evidenceFreshness && !refreshed.evidenceFreshness.actionable) {
+    return staleLinkedInMutationResponse(refreshed.evidenceFreshness);
+  }
+  return staleLinkedInMutationResponse({
+    status: "unknown",
+    changedSources: [],
+    actionable: false,
+    reason: "freshness_check_unavailable",
+  });
 }
 
 function parseCompetencies(value: string): string[] {
@@ -256,27 +314,29 @@ async function POSTHandler(req: Request) {
     }
   }
 
-  const baseResume = await getCurrentBaseResume(gate.user.id);
-  let resumeDocument = null;
-  if (baseResume?.parsed_data) {
-    try {
-      resumeDocument = normalizeCanonicalResumeDocument(baseResume.parsed_data);
-    } catch {
-      try {
-        if (baseResume.resume_text) {
-          resumeDocument = buildCanonicalResumeDocument(baseResume.resume_text, { source: "migration" }).document;
-        }
-      } catch {
-        resumeDocument = null;
-      }
-    }
-  } else if (baseResume?.resume_text) {
-    try {
-      resumeDocument = buildCanonicalResumeDocument(baseResume.resume_text, { source: "migration" }).document;
-    } catch {
-      resumeDocument = null;
-    }
+  let evidenceSources: Awaited<ReturnType<typeof loadLinkedInEvidenceSources>>;
+  try {
+    evidenceSources = await loadLinkedInEvidenceSources(gate.user.id, { strict: true });
+  } catch (error) {
+    apiLogError(req, "linkedin.evidence_sources_unavailable", error);
+    return NextResponse.json({
+      error: "Career evidence is temporarily unavailable. No LinkedIn analysis was created.",
+      code: "LINKEDIN_EVIDENCE_UNAVAILABLE",
+    }, { status: 503 });
   }
+  const {
+    baseResume,
+    resumeDocument,
+    githubScan,
+    generatedProjects,
+    portfolio,
+    applicationJobDescriptions,
+  } = evidenceSources;
+  const evidenceSnapshot = snapshotLinkedInEvidenceSources(gate.user.id, evidenceSources);
+  const applicationEvidence = applicationJobDescriptions.map((application) => ({
+    ...application,
+    status: "saved",
+  }));
   if (useBaseResumeDraft && !resumeDocument) {
     return NextResponse.json(
       { error: "Create or refresh your Base Resume before starting an instant URL-first LinkedIn plan." },
@@ -398,17 +458,44 @@ async function POSTHandler(req: Request) {
       profileUrl,
       source,
       resumeDocument,
-      githubScan: baseResume?.github_scan ?? null,
+      githubScan,
+      generatedProjects,
+      applications: applicationEvidence,
+      portfolio,
       targetPosition,
       competencies,
       mediaEvidence,
     });
-    const githubEvidence = baseResume?.github_scan
+    const githubEvidence = githubScan
       ? JSON.stringify({
-          topLanguages: baseResume.github_scan.topLanguages,
-          featuredRepos: baseResume.github_scan.featuredRepos?.map((repo) => ({ name: repo.name, description: repo.description, language: repo.language })),
+          topLanguages: githubScan.topLanguages,
+          featuredRepos: githubScan.featuredRepos.map((repo) => ({ name: repo.name, description: repo.description, language: repo.language })),
         })
       : "";
+    const coachSkills = intelligence.coach?.steps.find((step) => step.id === "skills")?.presentation;
+    const canonicalSkillItems = coachSkills?.kind === "skills-evidence" ? coachSkills.items ?? [] : [];
+    const independentlySupportedSkills = canonicalSkillItems
+      .filter((item) => item.status === "supported" || item.status === "verified")
+      .map((item) => item.claim);
+    const independentlyVerifiedSkills = canonicalSkillItems
+      .filter((item) => item.status === "verified")
+      .map((item) => item.claim);
+    const generatedProjectEvidence = buildLinkedInGeneratedProjectEvidenceContext(canonicalSkillItems);
+    const careerEvidenceGraph = resumeDocument
+      ? buildCareerEvidenceGraph({
+          document: resumeDocument,
+          github: githubScan,
+          linkedin: intelligence,
+          applications: applicationEvidence,
+          generatedProjects,
+          portfolio,
+          generatedAt: intelligence.generatedAt,
+        })
+      : null;
+    const copyPolicy = buildLinkedInCopyPolicy({
+      comparisons: intelligence.comparison,
+      claims: careerEvidenceGraph?.claims ?? [],
+    });
     const deterministicContext = JSON.stringify({
       score: intelligence.overallScore,
       sourceConfidence: intelligence.confidence,
@@ -425,9 +512,11 @@ async function POSTHandler(req: Request) {
       },
       scoreEvidence: intelligence.scores.map((item) => ({ id: item.id, score: item.score, evidence: item.evidence })),
       skillEvidence: intelligence.skills,
-      supportedMissingKeywords: intelligence.targetKeywords.missing,
+      inspectableEvidenceMissingKeywords: intelligence.targetKeywords.missing,
+      crossSourceSkillEvidence: coachSkills?.kind === "skills-evidence" ? coachSkills : null,
       differencesRequiringReview: intelligence.comparison.slice(0, 12),
       prioritizedRecommendations: intelligence.recommendations.slice(0, 8),
+      copyPolicy,
       baseResume: resumeDocument ? {
         summary: resumeDocument.summary?.text ?? null,
         skills: (resumeDocument.skills ?? []).map((skill) => skill.displayName).slice(0, 40),
@@ -444,15 +533,29 @@ async function POSTHandler(req: Request) {
           evidence: item.bullets.map((bullet) => bullet.text).slice(0, 3),
         })),
       } : null,
-      github: baseResume?.github_scan ? JSON.parse(githubEvidence) : null,
+      github: githubScan ? JSON.parse(githubEvidence) : null,
+      generatedProjects: generatedProjectEvidence,
+      portfolio: portfolio ? {
+        url: portfolio.url,
+        skills: portfolio.evidence.skills.slice(0, 40),
+        projects: portfolio.evidence.projects.slice(0, 12).map((project) => ({
+          name: project.name,
+          technologies: project.technologies,
+          sourceUrl: project.sourceUrl,
+        })),
+      } : null,
     });
     const result = await withAiRequestContext(gate.user.id, () => analyzeLinkedIn({
       profileText,
       resumeText: baseResume?.resume_text ?? "",
+      resumeRole: resumeDocument?.experience?.[0]?.role ?? undefined,
       githubEvidence,
       deterministicScore: intelligence.overallScore,
       deterministicBreakdown: buildLinkedInScoreBreakdown(intelligence),
       deterministicContext,
+      independentlySupportedSkills,
+      independentlyVerifiedSkills,
+      copyPolicy,
       profileSource: source,
       targetPosition: targetPosition ?? undefined,
       targetCompetencies: competencies,
@@ -460,6 +563,8 @@ async function POSTHandler(req: Request) {
     const enrichedIntelligence = withLinkedInCoachSuggestions(intelligence, profileText, {
       headline: result.suggested_headline,
       about: result.suggested_about,
+      headlineOptions: result.headline_options,
+      aboutOptions: result.about_options,
       experienceRewrites: result.experience_rewrites,
     });
     const analysisId = randomUUID();
@@ -467,6 +572,7 @@ async function POSTHandler(req: Request) {
       ...result,
       analysisId,
       analyzedAt: enrichedIntelligence.generatedAt,
+      evidenceSnapshot,
       source,
       sourceDetails,
       targetRole: targetPosition,
@@ -506,11 +612,29 @@ async function POSTHandler(req: Request) {
         }
       });
     }
-    return NextResponse.json(
-      persistenceOutcome.reportSaved
-        ? persistedResult
-        : temporaryLinkedInAnalysis(persistedResult),
-    );
+    const responseResult = persistenceOutcome.reportSaved
+      ? persistedResult
+      : temporaryLinkedInAnalysis(persistedResult);
+    let responseCurrentSnapshot: Awaited<ReturnType<typeof loadCurrentLinkedInEvidenceSnapshot>> | null = null;
+    let responseLatestAnalysisId: string | null = persistenceOutcome.reportSaved ? analysisId : null;
+    try {
+      [responseCurrentSnapshot, responseLatestAnalysisId] = await Promise.all([
+        loadCurrentLinkedInEvidenceSnapshot(userId, { strict: true }),
+        persistenceOutcome.reportSaved
+          ? getLatestLinkedInCoachAnalysisId(userId)
+          : Promise.resolve(null),
+      ]);
+      if (persistenceOutcome.reportSaved && !responseLatestAnalysisId && isLocalPlaywrightRuntime()) {
+        responseLatestAnalysisId = analysisId;
+      }
+    } catch {
+      responseCurrentSnapshot = null;
+    }
+    return NextResponse.json(withLinkedInEvidenceFreshness(
+      responseResult,
+      responseCurrentSnapshot,
+      responseLatestAnalysisId,
+    ));
   } catch (e) {
     if (e instanceof AiBusyError) {
       return NextResponse.json({ error: e.message }, { status: 503 });
@@ -527,8 +651,16 @@ async function GETHandler(req: Request) {
   if (gate.response) return gate.response;
   const { limit, cursor } = parseApiPagination(req, { limit: 6, maxLimit: 20 });
   const offset = decodeApiOffsetCursor(cursor);
-  const rows = await listLinkedInAnalysisHistory(gate.user.id, limit + 1, offset);
-  const history = rows.slice(0, limit);
+  const [rows, currentSnapshot, latestAnalysisId] = await Promise.all([
+    listLinkedInAnalysisHistory(gate.user.id, limit + 1, offset),
+    loadCurrentLinkedInEvidenceSnapshot(gate.user.id, { strict: true }).catch(() => null),
+    getLatestLinkedInCoachAnalysisId(gate.user.id),
+  ]);
+  const history = rows.slice(0, limit).map((analysis) => withLinkedInEvidenceFreshness(
+    analysis,
+    currentSnapshot,
+    latestAnalysisId,
+  ));
   return NextResponse.json({
     history,
     nextCursor: rows.length > limit ? encodeApiOffsetCursor(offset + limit) : null,
@@ -547,29 +679,52 @@ async function PATCHHandler(req: Request) {
   const decision: LinkedInCoachStepDecision | null = isLinkedInCoachStepDecision(decisionValue)
     ? decisionValue
     : null;
+  const selection = normalizeLinkedInCoachStepSelection(body.selection);
   if (coachStepId || decision) {
     if (
       !isApiUuid(analysisId)
       || !coachStepId
       || coachStepId.length > 120
       || !decision
+      || selection == null
     ) {
       return NextResponse.json(
         { error: "Valid analysisId, coachStepId, and decision are required." },
         { status: 400 },
       );
     }
+    const currentAnalysis = await currentLinkedInAnalysisFreshness(gate.user.id, analysisId);
+    if (!currentAnalysis.available) return unavailableLinkedInFreshnessResponse();
+    if (!currentAnalysis.analysis || !currentAnalysis.evidenceFreshness) {
+      return NextResponse.json({ error: "LinkedIn analysis, step, or decision was not found." }, { status: 404 });
+    }
+    if (!currentAnalysis.evidenceFreshness.actionable) {
+      return staleLinkedInMutationResponse(currentAnalysis.evidenceFreshness);
+    }
+    const expectedFingerprint = currentAnalysis.analysis.evidenceSnapshot?.fingerprint;
+    if (!expectedFingerprint) return unavailableLinkedInFreshnessResponse();
     const coachStepUpdate = await updateLinkedInCoachStepProgress({
       userId: gate.user.id,
       analysisId,
+      expectedFingerprint,
       stepId: coachStepId,
       decision,
+      selection,
     });
     if (coachStepUpdate?.status === "locked") {
       return NextResponse.json(
         { error: "This checklist was already sent or is being sent, so its saved decisions are locked." },
         { status: 409 },
       );
+    }
+    if (coachStepUpdate?.status === "upgrade_required") {
+      return NextResponse.json(
+        { error: "LinkedIn coach selections are not enabled in the database yet. Apply the latest Supabase migration and try again." },
+        { status: 503 },
+      );
+    }
+    if (coachStepUpdate?.status === "stale") {
+      return staleLinkedInMutationAfterDatabaseFence(gate.user.id, analysisId);
     }
     if (!coachStepUpdate) {
       return NextResponse.json({ error: "LinkedIn analysis, step, or decision was not found." }, { status: 404 });
@@ -581,9 +736,28 @@ async function PATCHHandler(req: Request) {
   if (!isApiUuid(analysisId) || !recommendationId || recommendationId.length > 120 || !status || !LINKEDIN_RECOMMENDATION_STATUSES.includes(status)) {
     return NextResponse.json({ error: "Valid analysisId, recommendationId, and status are required." }, { status: 400 });
   }
-  const progress = await updateLinkedInRecommendationProgress({ userId: gate.user.id, analysisId, recommendationId, status });
-  if (!progress) return NextResponse.json({ error: "LinkedIn analysis or recommendation was not found." }, { status: 404 });
-  return NextResponse.json({ progress });
+  const currentAnalysis = await currentLinkedInAnalysisFreshness(gate.user.id, analysisId);
+  if (!currentAnalysis.available) return unavailableLinkedInFreshnessResponse();
+  if (!currentAnalysis.analysis || !currentAnalysis.evidenceFreshness) {
+    return NextResponse.json({ error: "LinkedIn analysis or recommendation was not found." }, { status: 404 });
+  }
+  if (!currentAnalysis.evidenceFreshness.actionable) {
+    return staleLinkedInMutationResponse(currentAnalysis.evidenceFreshness);
+  }
+  const expectedFingerprint = currentAnalysis.analysis.evidenceSnapshot?.fingerprint;
+  if (!expectedFingerprint) return unavailableLinkedInFreshnessResponse();
+  const progressUpdate = await updateLinkedInRecommendationProgress({
+    userId: gate.user.id,
+    analysisId,
+    expectedFingerprint,
+    recommendationId,
+    status,
+  });
+  if (progressUpdate?.status === "stale") {
+    return staleLinkedInMutationAfterDatabaseFence(gate.user.id, analysisId);
+  }
+  if (!progressUpdate) return NextResponse.json({ error: "LinkedIn analysis or recommendation was not found." }, { status: 404 });
+  return NextResponse.json({ progress: progressUpdate.progress });
 }
 
 export const PATCH = withApiContract(PATCHHandler);

@@ -136,7 +136,10 @@ export async function listApplications(userId: string): Promise<Application[]> {
   return (data as Record<string, unknown>[]).map(applicationFromRow);
 }
 
-export async function listApplicationJobDescriptions(userId: string): Promise<ApplicationJobDescription[]> {
+export async function listApplicationJobDescriptions(
+  userId: string,
+  options: { throwOnError?: boolean } = {},
+): Promise<ApplicationJobDescription[]> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return devStoreAllowed() ? devRows(userId).map(({ id, company, role_title, jd_text, updated_at }) => ({ id, company, role_title, jd_text, updated_at })) : [];
   let { data, error } = await supabase
@@ -151,7 +154,10 @@ export async function listApplicationJobDescriptions(userId: string): Promise<Ap
     data = legacy.data;
     error = legacy.error;
   }
-  if (error || !data) return [];
+  if (error || !data) {
+    if (error && options.throwOnError) throw error;
+    return [];
+  }
   return data.map((row) => ({ id: String(row.id), company: String(row.company), role_title: String(row.role_title), jd_text: String(row.jd_text), updated_at: String(row.updated_at) }));
 }
 

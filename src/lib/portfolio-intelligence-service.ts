@@ -8,9 +8,10 @@ import { decidePortfolioRecommendation, getLatestPortfolioAnalysis, getPortfolio
 import { sha256Hex, stableResumeJson } from "./resume-hash";
 import { getBaseResumeResource, getResumeVersion } from "./resume-repository";
 import { getLatestLinkedInAnalysis } from "./linkedin-repository";
-import type { GithubPublicScan } from "./github-public-scan";
+import { normalizeGithubPublicScan, type GithubPublicScan } from "./github-public-scan";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { recordAiFeedback } from "./ai-intelligence";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 
 export class PortfolioIntelligenceError extends Error {
   constructor(public readonly code: "URL_INVALID" | "ROBOTS_BLOCKED" | "SITE_UNREACHABLE" | "CONTENT_UNSUPPORTED" | "FETCH_LIMIT_EXCEEDED" | "DEPENDENCY_UNAVAILABLE" | "RECOMMENDATION_NOT_FOUND" | "RECOMMENDATION_ALREADY_DECIDED" | "DECISION_INVALID", message: string, public readonly status: number) {
@@ -32,6 +33,14 @@ export const getLatestPortfolioIntelligence = cache(async (userId: string): Prom
   try { const latest = await getLatestPortfolioAnalysis(userId); return latest ? (await getPortfolioStateByAnalysis(userId, latest)).intelligence : null; }
   catch (error) { if (error instanceof PortfolioRepositoryError && error.code === "DEPENDENCY_UNAVAILABLE") return null; throw error; }
 });
+
+export async function getLatestPortfolioIntelligenceStrict(userId: string): Promise<PortfolioIntelligence | null> {
+  // Local browser tests intentionally run without Supabase. Treat their in-memory
+  // evidence set as complete while preserving fail-closed reads everywhere else.
+  if (isLocalPlaywrightRuntime()) return null;
+  const latest = await getLatestPortfolioAnalysis(userId);
+  return latest ? (await getPortfolioStateByAnalysis(userId, latest)).intelligence : null;
+}
 
 export async function analyzePortfolio(input: { userId: string; url: string; force?: boolean }): Promise<PortfolioIntelligenceState> {
   try {
@@ -97,8 +106,7 @@ async function loadGithub(userId: string): Promise<GithubPublicScan | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
   const { data } = await supabase.from("app_users").select("github_scan").eq("id", userId).maybeSingle();
-  const value = data?.github_scan;
-  return value && typeof value === "object" && !Array.isArray(value) ? value as GithubPublicScan : null;
+  return normalizeGithubPublicScan(data?.github_scan);
 }
 
 function mapError(error: unknown): PortfolioIntelligenceError {

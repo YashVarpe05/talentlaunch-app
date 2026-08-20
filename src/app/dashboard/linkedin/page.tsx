@@ -12,10 +12,14 @@ import { buttonStyles } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Alert } from "@/components/ui/feedback";
 import { Page, PageHeader } from "@/components/ui/page";
+import { withLinkedInEvidenceFreshness } from "@/lib/linkedin-evidence-freshness";
+import { loadLinkedInEvidenceSources, snapshotLinkedInEvidenceSources } from "@/lib/linkedin-evidence-sources";
+import { listCareerRoleProfiles } from "@/lib/career-roles";
+import { buildPracticeJobTargets } from "@/lib/role-discovery";
 
 export const metadata = {
-  title: "LinkedIn Evidence",
-  description: "Review how your LinkedIn profile communicates your verified career evidence.",
+  title: "LinkedIn Profile Review",
+  description: "Check your LinkedIn profile and improve it one clear suggestion at a time.",
 };
 
 type LinkedInSearchParams = {
@@ -34,7 +38,7 @@ export default async function LinkedInPage({ searchParams }: { searchParams: Pro
   const user = await ensureAppUser();
   const canUse = await appUserAllowsConfiguredFeature(user, "linkedin");
   const usingMockAi = await isUsingMockAi();
-  const [baseResume, recentHistory, linkedinCapabilities, verifiedContact, requestedAnalysis] = user
+  const [baseResumeFallback, recentHistory, linkedinCapabilities, verifiedContact, requestedAnalysis, evidenceSources] = user
     ? await Promise.all([
         getCurrentBaseResume(user.id),
         canUse ? listLinkedInAnalysisHistory(user.id, 6) : Promise.resolve([]),
@@ -43,13 +47,42 @@ export default async function LinkedInPage({ searchParams }: { searchParams: Pro
           : Promise.resolve({ identity: false, publishing: false }),
         getVerifiedServerContact(),
         canUse && requestedAnalysisId ? getLinkedInAnalysisById(user.id, requestedAnalysisId) : Promise.resolve(null),
+        canUse ? loadLinkedInEvidenceSources(user.id, { strict: true }).catch(() => null) : Promise.resolve(null),
       ])
-    : [null, [], { identity: false, publishing: false }, null, null];
-  const initialHistory = requestedAnalysis && !recentHistory.some((item) => item.analysisId === requestedAnalysis.analysisId)
+    : [null, [], { identity: false, publishing: false }, null, null, null];
+  const baseResume = evidenceSources?.baseResume ?? baseResumeFallback;
+  const rawInitialHistory = requestedAnalysis && !recentHistory.some((item) => item.analysisId === requestedAnalysis.analysisId)
     ? [requestedAnalysis, ...recentHistory].slice(0, 6)
     : recentHistory;
+  const latestAnalysisId = recentHistory[0]?.analysisId ?? null;
+  const currentSnapshot = user && evidenceSources
+    ? snapshotLinkedInEvidenceSources(user.id, evidenceSources)
+    : null;
+  const initialHistory = rawInitialHistory.map((analysis) => withLinkedInEvidenceFreshness(
+    analysis,
+    currentSnapshot,
+    latestAnalysisId,
+  ));
   const initialProfileUrl = baseResume?.links?.linkedin?.url ?? "";
-  const initialResult = requestedAnalysis ?? initialHistory[0] ?? null;
+  const initialResult = requestedAnalysis
+    ? initialHistory.find((analysis) => analysis.analysisId === requestedAnalysis.analysisId) ?? null
+    : initialHistory[0] ?? null;
+  const currentTargetRole = initialResult?.targetRole
+    ?? initialResult?.intelligence.coach?.targetPosition
+    ?? null;
+  const practiceTargets = evidenceSources?.resumeDocument
+    ? buildPracticeJobTargets(evidenceSources.resumeDocument, currentTargetRole, 10)
+    : [];
+  const targetPositionSuggestions = uniqueSuggestions([
+    currentTargetRole,
+    ...(evidenceSources?.applicationJobDescriptions.map((application) => application.role_title) ?? []),
+    ...practiceTargets.map((target) => target.roleTitle),
+    ...listCareerRoleProfiles().map((profile) => profile.label),
+  ], 5);
+  const competencySuggestions = uniqueSuggestions([
+    ...(initialResult?.targetCompetencies ?? initialResult?.intelligence.coach?.competencies ?? []),
+    ...(evidenceSources?.resumeDocument?.skills ?? []).map((skill) => skill.displayName),
+  ], 10);
   const connectedIntent = typeof params.linkedinConnected === "string" ? params.linkedinConnected : null;
   const identityConnectedNow = linkedinCapabilities.identity && connectedIntent === "identity";
   const publishingConnectedNow = linkedinCapabilities.publishing
@@ -75,13 +108,13 @@ export default async function LinkedInPage({ searchParams }: { searchParams: Pro
   return (
     <Page className="space-y-8 pb-10">
       <PageHeader
-        eyebrow="Career evidence"
-        title="LinkedIn evidence"
-        description="See what recruiters can understand from your profile, compare it with your Base Resume and verified GitHub work, then improve one high-impact item at a time."
+        eyebrow="Profile review"
+        title="Improve your LinkedIn profile"
+        description="Start with your LinkedIn link. TalentLaunch will guide you to clear, ready-to-copy improvements without changing your profile automatically."
         actions={
           <Link href="/dashboard/career" className={buttonStyles({ variant: "secondary" })}>
             <Target className="h-4 w-4" aria-hidden="true" />
-            Career Mission
+            My career goal
           </Link>
         }
       />
@@ -120,9 +153,24 @@ export default async function LinkedInPage({ searchParams }: { searchParams: Pro
             initialConnectionError={connectionError}
             hasBaseResume={Boolean(baseResume?.resume_text)}
             verifiedEmail={verifiedContact?.email ?? null}
+            targetPositionSuggestions={targetPositionSuggestions}
+            competencySuggestions={competencySuggestions}
           />
         </>
       )}
     </Page>
   );
+}
+
+function uniqueSuggestions(values: Array<string | null | undefined>, limit: number): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    const normalized = value?.replace(/\s+/g, " ").trim();
+    if (!normalized || seen.has(normalized.toLowerCase())) continue;
+    seen.add(normalized.toLowerCase());
+    result.push(normalized);
+    if (result.length >= limit) break;
+  }
+  return result;
 }

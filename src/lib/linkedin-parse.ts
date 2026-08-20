@@ -182,7 +182,7 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
       ? headline || "Not detected"
       : "No independent Resume or GitHub skill evidence available",
     independentSkills.length
-      ? "Your headline does not surface any skills supported by independent Resume or GitHub evidence."
+      ? "Your headline does not surface any skills supported by inspectable GitHub, project, or analyzed portfolio evidence."
       : "Connect a Base Resume or GitHub scan before treating headline keywords as supported evidence.",
   );
   add(
@@ -267,7 +267,7 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
   const knownSkillCount = p.skills.filter((skill) => skill.length >= 2 && skill.length <= 60).length;
   add("Skills", "skills-depth", "Profile keyword inventory has useful depth", p.skills.length >= 5 ? 5 : p.skills.length >= 3 ? 3 : p.skills.length ? 1 : 0, 5, `${p.skills.length} profile keyword(s) detected; this is not skill verification`, "Add the strongest independently supported skills first; avoid filling the section with unrelated terms.");
   add("Skills", "skills", "Top profile keywords are clearly prioritized", p.topSkills.length >= 3 ? 3 : p.topSkills.length, 3, `${p.topSkills.length} top profile keyword(s) detected; this is not skill verification`, "Prioritize three skills that best represent independently supported work.");
-  add("Skills", "skills-match", "Skills match independent professional evidence", independentSkills.length ? Math.round(independentCoverage * 5) : 0, 5, independentSkills.length ? `${skillOverlap.length}/${independentSkills.length} independently supported skills present` : "No independent Resume or GitHub evidence available; profile keywords remain unverified", independentSkills.length ? "Align LinkedIn skills with skills demonstrated in your Resume, projects, or GitHub." : "Connect a Base Resume or GitHub scan before treating profile keywords as verified skills.", independentSkills.length ? skillOverlap.length > 0 : false);
+  add("Skills", "skills-match", "Skills match independent professional evidence", independentSkills.length ? Math.round(independentCoverage * 5) : 0, 5, independentSkills.length ? `${skillOverlap.length}/${independentSkills.length} independently supported skills present` : "No inspectable GitHub, project, or analyzed portfolio evidence available; profile keywords remain unverified", independentSkills.length ? "Align LinkedIn skills with skills demonstrated in inspectable work." : "Connect GitHub, a real project artifact, or an analyzed portfolio before treating profile keywords as verified skills.", independentSkills.length ? skillOverlap.length > 0 : false);
   add("Skills", "skills-specific", "Profile keywords are specific enough to search", knownSkillCount >= 3 ? 2 : knownSkillCount ? 1 : 0, 2, `${knownSkillCount} specific profile keyword(s) detected; this is not skill verification`, "Prefer recognizable tools, methods, and domain skills over vague labels.");
 
   // Credentials — 10 points. Visual and social signals are never inferred from PDF text.

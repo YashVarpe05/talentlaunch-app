@@ -70,6 +70,8 @@ const observedIntelligence = buildLinkedInIntelligence({
 });
 const draftProjection = toLinkedInIntelligenceProjection(draftIntelligence);
 const observedProjection = toLinkedInIntelligenceProjection(observedIntelligence);
+assert.deepEqual(draftProjection.profileSkills, [], "planning drafts must not become observed LinkedIn skill evidence");
+assert.ok(observedProjection.profileSkills.includes("React"), "observed projections retain member-supplied profile skills for consistency checks");
 
 assert.equal(isLinkedInPlanningDraftValue(draftIntelligence), true);
 assert.equal(isLinkedInPlanningDraftValue(draftProjection), true);
@@ -145,6 +147,26 @@ assert.ok(directDraftGraph.claims.every((claim) => (
   claim.sources.find((source) => source.source === "linkedin")?.status === "not_connected"
 )));
 
+const applicationOnlyDemandGraph = buildCareerEvidenceGraph({
+  document,
+  github: null,
+  linkedin: null,
+  applications: [{
+    id: "application-rust",
+    company: "Example Systems",
+    role_title: "Rust Developer",
+    jd_text: "Production Rust experience is required.",
+    status: "saved",
+  }],
+  generatedProjects: [],
+  generatedAt: now.toISOString(),
+});
+assert.equal(
+  applicationOnlyDemandGraph.claims.some((claim) => claim.kind === "skill" && claim.claim === "Rust"),
+  false,
+  "application demand cannot create a candidate skill claim or become proof",
+);
+
 const profileFromObservedEvidence = buildUnifiedCareerProfile({
   sourceFingerprint: "o".repeat(64),
   generatedAt: now.toISOString(),
@@ -187,6 +209,20 @@ const careerFromObservedEvidence = runCareerIntelligence({
 });
 assert.equal(careerFromObservedEvidence.evidenceSummary.linkedin, true);
 assert.equal(careerFromObservedEvidence.skills.find((skill) => skill.name === "React")?.linkedinEvidence, true);
+const careerFromRejectedLegacyEvidence = runCareerIntelligence({
+  ...careerInput,
+  linkedinScan: {
+    schemaVersion: "1.0",
+    source: "manual",
+    profileSkills: ["React"],
+  } as unknown as CareerIntelligenceInput["linkedinScan"],
+});
+assert.equal(careerFromRejectedLegacyEvidence.evidenceSummary.linkedin, false);
+assert.equal(
+  careerFromRejectedLegacyEvidence.skills.find((skill) => skill.name === "React")?.linkedinEvidence,
+  false,
+  "rejected legacy or malformed scan JSON cannot become downstream LinkedIn skill evidence",
+);
 
 const analyzeRoute = fs.readFileSync(
   path.join(process.cwd(), "src/app/api/linkedin/analyze/route.ts"),

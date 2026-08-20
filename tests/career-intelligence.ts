@@ -39,11 +39,39 @@ const baseInput: CareerIntelligenceInput = {
   targetRole: "Full Stack Developer",
   githubScan: {
     username: "yash",
+    profileUrl: "https://github.com/yash",
+    name: "Yash Varpe",
+    bio: "Full stack developer",
+    company: null,
+    location: null,
+    blog: null,
+    followers: 4,
+    following: 3,
     repoCount: 5,
-    topLanguages: [{ name: "TypeScript", lang: "TypeScript" }],
-    featuredRepos: [{ name: "release-monitor", description: "React Node.js app", language: "TypeScript", pushedAt: "2026-07-01" }],
-    contributionStats: { pushesLast90Days: 8, activeReposLast90Days: 2, activeMonths: 7 },
+    topLanguages: [{ name: "TypeScript", lang: "TypeScript", repos: 3, pct: 60 }],
+    pinnedRepos: [],
+    featuredRepos: [{
+      name: "release-monitor",
+      url: "https://github.com/yash/release-monitor",
+      description: "React Node.js app",
+      language: "TypeScript",
+      stars: 2,
+      forks: 0,
+      updatedAt: "2026-07-01T00:00:00.000Z",
+      pushedAt: "2026-07-01T00:00:00.000Z",
+    }],
+    contributionStats: {
+      publicEvents: 12,
+      pushesLast90Days: 8,
+      activeReposLast90Days: 2,
+      totalCommitsLastYear: 40,
+      activeMonths: 7,
+      lastEventAt: "2026-07-08T00:00:00.000Z",
+    },
     lastScannedAt: "2026-07-10T09:00:00.000Z",
+    rateLimit: { limit: 60, remaining: 58, resetAt: null, authenticated: false },
+    sourceNote: "Public GitHub test fixture.",
+    personalizedSummary: "Visible public repository evidence.",
   },
   linkedinScan: { profileUrl: "https://linkedin.com/in/yash" },
   applications: [{ id: "app-1", company: "Acme", roleTitle: "Full Stack Developer", status: "applied", createdAt: "2026-07-01" }],
@@ -79,6 +107,55 @@ const noGithub = runCareerIntelligence({ ...baseInput, githubScan: null, previou
 assert.equal(noGithub.evidenceSummary.github, false);
 assert.ok(noGithub.recommendations.some((item) => item.id === "connect-github"));
 assert.ok(noGithub.skills.every((skill) => !skill.githubEvidence));
+
+const resumeOnlyDocument = {
+  ...parsed.document,
+  projects: (parsed.document.projects ?? []).map((project, index) => index === 0
+    ? { ...project, technologies: [...project.technologies, "TypeScript"] }
+    : project),
+};
+const resumeOnly = runCareerIntelligence({ ...baseInput, document: resumeOnlyDocument, githubScan: null });
+const resumeOnlyTypeScript = resumeOnly.skills.find((skill) => skill.name === "TypeScript");
+assert.equal(resumeOnlyTypeScript?.maturity, "listed", "multiple authored Resume locations are still one unverified source");
+assert.ok((resumeOnlyTypeScript?.evidenceScore ?? 100) <= 49);
+assert.equal(report.skills.find((skill) => skill.name === "TypeScript")?.maturity, "practiced", "one inspectable artifact supports but does not prove the skill");
+
+const malformedGithub = runCareerIntelligence({
+  ...baseInput,
+  githubScan: { username: "yash", topLanguages: [{ name: "Invented proof" }] } as unknown as NonNullable<CareerIntelligenceInput["githubScan"]>,
+});
+assert.equal(malformedGithub.evidenceSummary.github, false, "legacy or malformed GitHub JSON must not become current evidence");
+assert.ok(malformedGithub.skills.every((skill) => !skill.githubEvidence));
+
+const typeScriptProjectCount = report.skills.find((skill) => skill.name === "TypeScript")?.projectCount ?? 0;
+const mockProject = runCareerIntelligence({
+  ...baseInput,
+  generatedProjects: [{ id: "mock-1", title: "Preview", skills: ["TypeScript"], url: "https://github.com/yash/preview", mock: true, createdAt: now.toISOString() }],
+});
+assert.equal(mockProject.skills.find((skill) => skill.name === "TypeScript")?.projectCount, typeScriptProjectCount);
+assert.equal(mockProject.evidenceSummary.projects, report.evidenceSummary.projects);
+
+const invalidProject = runCareerIntelligence({
+  ...baseInput,
+  generatedProjects: [{ id: "invalid-1", title: "Private idea", skills: ["TypeScript"], url: "javascript:alert(1)", mock: false, createdAt: now.toISOString() }],
+});
+assert.equal(invalidProject.skills.find((skill) => skill.name === "TypeScript")?.projectCount, typeScriptProjectCount);
+
+const inspectableProject = runCareerIntelligence({
+  ...baseInput,
+  generatedProjects: [{ id: "real-1", title: "Public app", skills: ["TypeScript"], url: "https://github.com/yash/public-app", mock: false, commitSha: "abc123", createdAt: now.toISOString() }],
+});
+assert.equal(inspectableProject.skills.find((skill) => skill.name === "TypeScript")?.projectCount, typeScriptProjectCount + 1);
+assert.equal(inspectableProject.evidenceSummary.projects, report.evidenceSummary.projects + 1);
+assert.equal(inspectableProject.skills.find((skill) => skill.name === "TypeScript")?.maturity, "proven", "two distinct inspectable artifacts can prove the skill");
+
+const duplicateGithubProject = runCareerIntelligence({
+  ...baseInput,
+  generatedProjects: [{ id: "duplicate-1", title: "Release monitor", skills: ["TypeScript"], url: "https://www.github.com/yash/release-monitor.git", mock: false, createdAt: now.toISOString() }],
+});
+assert.equal(duplicateGithubProject.skills.find((skill) => skill.name === "TypeScript")?.maturity, "practiced", "the same GitHub artifact must not count as two proof sources");
+assert.equal(duplicateGithubProject.skills.find((skill) => skill.name === "TypeScript")?.projectCount, typeScriptProjectCount, "the same repository must remain one displayed project");
+assert.equal(duplicateGithubProject.skills.find((skill) => skill.name === "TypeScript")?.evidenceScore, report.skills.find((skill) => skill.name === "TypeScript")?.evidenceScore, "a duplicate project-library row must not raise the evidence score");
 
 const custom = runCareerIntelligence({ ...baseInput, targetRole: "Robotics Engineer" });
 assert.equal(custom.targetRole, "Robotics Engineer");
