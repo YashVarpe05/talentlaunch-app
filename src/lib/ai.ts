@@ -66,7 +66,7 @@ import {
   type LinkedInCheck,
 } from "./linkedin-parse";
 import { countSkill, textHasSkill } from "./skill-match";
-import { RESUME_SKILL_NAMES } from "./resume-skill-taxonomy";
+import { findKnownResumeSkills } from "./resume-skill-taxonomy";
 import { structureResume, analyzeTimeline } from "./resume-structured";
 import { structureCanonicalResume } from "./resume-structured";
 import type { CanonicalResumeDocument } from "./resume-foundation";
@@ -334,9 +334,10 @@ const STOP = new Set([
 ]);
 
 function findSkills(text: string): string[] {
-  // Word-boundary matching (skill-match.ts) — substring containment would
-  // let "R" match everything and "Java" match "JavaScript".
-  return RESUME_SKILL_NAMES.filter((s) => textHasSkill(text, s));
+  // Delegates to the taxonomy so this path sees alias resolution too — a JD
+  // asking for "Postgres" must match a resume saying "PostgreSQL". Filtering
+  // RESUME_SKILL_NAMES directly here would silently skip every alias.
+  return findKnownResumeSkills(text);
 }
 
 function tokens(text: string): Set<string> {

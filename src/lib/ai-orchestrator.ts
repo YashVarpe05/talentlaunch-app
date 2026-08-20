@@ -138,8 +138,9 @@ class ProviderRequestError extends Error {
     message: string,
     readonly status?: number,
     readonly code?: string,
+    options?: { cause?: unknown },
   ) {
-    super(message);
+    super(message, options);
     this.name = "ProviderRequestError";
   }
 }
@@ -181,6 +182,7 @@ const ENV_PROVIDERS: Record<
   xai: { name: "xAI", adapter: "openai_compatible", baseUrl: "https://api.x.ai/v1", keyEnv: "XAI_API_KEY", modelEnv: "XAI_MODEL" },
   mistral: { name: "Mistral AI", adapter: "openai_compatible", baseUrl: "https://api.mistral.ai/v1", keyEnv: "MISTRAL_API_KEY", modelEnv: "MISTRAL_MODEL" },
   groq: { name: "Groq", adapter: "openai_compatible", baseUrl: "https://api.groq.com/openai/v1", keyEnv: "GROQ_API_KEY", modelEnv: "GROQ_MODEL" },
+  cerebras: { name: "Cerebras", adapter: "openai_compatible", baseUrl: "https://api.cerebras.ai/v1", keyEnv: "CEREBRAS_API_KEY", modelEnv: "CEREBRAS_MODEL" },
   together: { name: "Together AI", adapter: "openai_compatible", baseUrl: "https://api.together.xyz/v1", keyEnv: "TOGETHER_API_KEY", modelEnv: "TOGETHER_MODEL" },
   openrouter: { name: "OpenRouter", adapter: "openai_compatible", baseUrl: "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY", modelEnv: "OPENROUTER_MODEL" },
   cohere: { name: "Cohere", adapter: "openai_compatible", baseUrl: "https://api.cohere.ai/compatibility/v1", keyEnv: "COHERE_API_KEY", modelEnv: "COHERE_MODEL" },
@@ -242,11 +244,21 @@ function fallbackCandidate(
   };
 }
 
+// A real provider key is never this short. Placeholder values left in a shell
+// profile (a 6-character "freecc" stub, a "changeme", an empty-ish string) would
+// otherwise register as a working provider, win a slot in the failover chain by
+// priority, and turn every fallback attempt into an instant 401 — leaving the
+// app with no usable provider behind the primary and no obvious reason why.
+function usableKey(value: string | undefined): string {
+  const key = value?.trim() ?? "";
+  return key.length >= 20 ? key : "";
+}
+
 async function loadEnvironmentCandidates(): Promise<RuntimeCandidate[]> {
   const legacy = await getIntegrationRuntimeConfig("llm");
   const candidates: RuntimeCandidate[] = [];
-  const anthropicKey = legacy.anthropic_api_key?.trim();
-  const geminiKey = legacy.gemini_api_key?.trim();
+  const anthropicKey = usableKey(legacy.anthropic_api_key);
+  const geminiKey = usableKey(legacy.gemini_api_key);
 
   if (anthropicKey) {
     candidates.push(
@@ -271,13 +283,19 @@ async function loadEnvironmentCandidates(): Promise<RuntimeCandidate[]> {
     );
   }
 
+// Explicit order beats a magic ternary. Lower wins; the legacy Gemini and
+// Anthropic candidates sit at 20 and 30, so anything meant to outrank them must
+// be below 20. Groq leads because it is the only provider currently passing all
+// four safety cases in `npm run qa:compare-models` — change this when that changes.
+const ENV_PROVIDER_PRIORITY: Record<string, number> = { groq: 5, cerebras: 15, openai: 25, cohere: 100 };
+
   for (const [slug, provider] of Object.entries(ENV_PROVIDERS)) {
-    const key = provider.keyEnv ? process.env[provider.keyEnv]?.trim() : "";
+    const key = provider.keyEnv ? usableKey(process.env[provider.keyEnv]) : "";
     const model = (provider.modelEnv ? process.env[provider.modelEnv]?.trim() : "") || provider.defaultModel || "";
     if ((!key && slug !== "ollama") || !model) continue;
     candidates.push(
       fallbackCandidate(slug, key || "local", model, {
-        providerPriority: slug === "openai" ? 10 : 100,
+        providerPriority: ENV_PROVIDER_PRIORITY[slug] ?? 100,
       }),
     );
   }
@@ -317,7 +335,11 @@ async function loadDatabaseRouting(
   }
 
   const allProviderRows = (providers ?? []) as ProviderRow[];
-  const knownProviderSlugs = allProviderRows.map((provider) => provider.slug);
+  // Only ENABLED rows shadow an environment provider. Including disabled rows
+  // here meant a row switched off in the database also blocked the matching
+  // .env.local key, so the provider could not serve from either source and
+  // nothing said why. Disabling a row should hand over to env, not black-hole it.
+  const knownProviderSlugs = allProviderRows.filter((provider) => provider.enabled).map((provider) => provider.slug);
   const providerRows = allProviderRows.filter((provider) =>
     (options.includeDisabled || (provider.enabled && !isCircuitOpen(provider.circuit_open_until)))
     && provider.adapter !== "custom"
@@ -504,7 +526,17 @@ async function postJson(candidate: RuntimeCandidate, url: string, body: JsonReco
     if (error instanceof Error && error.name === "AbortError") {
       throw new ProviderRequestError(`${candidate.providerName} request timed out`, 408, "timeout");
     }
-    throw new ProviderRequestError(`${candidate.providerName} network request failed`, undefined, "network_error");
+    // Preserve the real cause. This catch also covers assertSafeOutboundUrl and
+    // JSON.stringify of the request body, which run before any socket is opened,
+    // so labelling everything "network request failed" sent anyone debugging a
+    // payload or URL-policy rejection off hunting a connectivity problem.
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new ProviderRequestError(
+      `${candidate.providerName} request failed before a response: ${detail}`,
+      undefined,
+      "request_failed",
+      { cause: error },
+    );
   } finally {
     clearTimeout(timeout);
   }

@@ -128,6 +128,16 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   const scoreSidebar = page.getByTestId("report-score-sidebar");
   await expect(scoreSidebar).toBeVisible();
   await expect(primaryReport.getByText("Your Score", { exact: true })).toBeVisible();
+  // The score comes from the intelligence engine, so the sidebar must show the
+  // categories that actually produce it — including the four with no rule-checker
+  // counterpart, which carry 55% of the weight. Without this a user can clear every
+  // visible issue and watch the score refuse to move.
+  const composition = scoreSidebar.getByLabel("What makes up this score");
+  await expect(composition).toBeVisible();
+  await expect(composition.getByText("Impact and Evidence", { exact: true })).toBeVisible();
+  await expect(composition.getByText("Skill Evidence and Technical Depth", { exact: true })).toBeVisible();
+  await expect(composition.getByText("Project Quality", { exact: true })).toBeVisible();
+  await expect(composition.getByText("Professional Basics", { exact: true })).toBeVisible();
   await expect(primaryReport.getByRole("heading", { name: "Content", exact: true })).toBeVisible();
   await expect(primaryReport.getByRole("heading", { name: "Sections", exact: true })).toBeVisible();
   await expect(primaryReport.getByRole("heading", { name: "ATS Essentials", exact: true })).toBeVisible();
