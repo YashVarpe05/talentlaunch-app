@@ -138,8 +138,9 @@ class ProviderRequestError extends Error {
     message: string,
     readonly status?: number,
     readonly code?: string,
+    options?: { cause?: unknown },
   ) {
-    super(message);
+    super(message, options);
     this.name = "ProviderRequestError";
   }
 }
@@ -525,7 +526,17 @@ async function postJson(candidate: RuntimeCandidate, url: string, body: JsonReco
     if (error instanceof Error && error.name === "AbortError") {
       throw new ProviderRequestError(`${candidate.providerName} request timed out`, 408, "timeout");
     }
-    throw new ProviderRequestError(`${candidate.providerName} network request failed`, undefined, "network_error");
+    // Preserve the real cause. This catch also covers assertSafeOutboundUrl and
+    // JSON.stringify of the request body, which run before any socket is opened,
+    // so labelling everything "network request failed" sent anyone debugging a
+    // payload or URL-policy rejection off hunting a connectivity problem.
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new ProviderRequestError(
+      `${candidate.providerName} request failed before a response: ${detail}`,
+      undefined,
+      "request_failed",
+      { cause: error },
+    );
   } finally {
     clearTimeout(timeout);
   }

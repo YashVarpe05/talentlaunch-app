@@ -72,11 +72,17 @@ assert.match(promptBlock("resume", "Evidence", 100), /^<resume>[\s\S]*<\/resume>
 assert.match(talentLaunchSystem("Do the task."), /^You are TalentLaunch AI\./);
 
 assert.ok(Object.keys(AI_PROMPTS).length >= 17, "all production prompt families are registered");
-assert.equal(AI_PROMPTS["linkedin.analyze"].version, 5, "LinkedIn prompt changes are published as a new immutable version");
+assert.equal(AI_PROMPTS["linkedin.analyze"].version, 8, "LinkedIn prompt changes are published as a new immutable version");
 assert.match(AI_PROMPTS["linkedin.analyze"].task, /deterministic audit and score are fixed facts/i);
 assert.match(AI_PROMPTS["linkedin.analyze"].task, /exactly three specific post ideas/i);
 assert.match(AI_PROMPTS["linkedin.analyze"].task, /experience rewrites only when an exact source line is supplied/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /up to three distinct headline_options/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /up to two distinct about_options/i);
 assert.match(AI_PROMPTS["linkedin.analyze"].task, /do not promise a LinkedIn search rank/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /Saved Applications and job descriptions control relevance only/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /cannot create or verify a candidate claim/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /deterministic copy-policy block is an enforcement boundary/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /Never choose one side of a contradiction/i);
 assert.match(AI_PROMPTS["linkedin.analyze"].task, /Never infer, score, or comment on identity, appearance, attractiveness, age, gender, race/i);
 assert.ok(AI_PROMPTS["linkedin.analyze"].safetyConstraints.includes("protected_traits_excluded"));
 const aiIntelligenceSource = fs.readFileSync(path.join(process.cwd(), "src/lib/ai-intelligence.ts"), "utf8");
@@ -280,24 +286,32 @@ async function checkFailover() {
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.GEMINI_API_KEY;
-  process.env.OPENAI_API_KEY = "test-openai-key";
+  // fetch is mocked below, but assertSafeOutboundUrl still performs a real DNS
+  // lookup before any request. Without this the failover test depends on the
+  // machine being able to resolve api.openai.com, and fails with an SSRF
+  // rejection on any sandboxed or offline runner.
+  process.env.ALLOW_PRIVATE_AI_ENDPOINTS = "true";
+  process.env.OPENAI_API_KEY = "sk-test-openai-key-000000000000000000";
   process.env.OPENAI_MODEL = "test-openai-model";
-  process.env.GROQ_API_KEY = "test-groq-key";
+  process.env.GROQ_API_KEY = "gsk-test-groq-key-0000000000000000000";
   process.env.GROQ_MODEL = "test-groq-model";
 
   const calls: string[] = [];
   globalThis.fetch = async (input) => {
     const url = String(input);
     calls.push(url);
-    if (url.includes("api.openai.com")) {
+    // Groq is the primary (ENV_PROVIDER_PRIORITY), so it is the one that must
+    // hit a transient error and be retried before anything falls over.
+    if (url.includes("api.groq.com")) {
       return new Response(JSON.stringify({ error: { type: "rate_limit_error" } }), {
         status: 429,
         headers: { "Content-Type": "application/json" },
       });
     }
+    // OpenAI answers on the Responses API shape, not chat completions.
     return new Response(JSON.stringify({
-      choices: [{ message: { content: "fallback complete" } }],
-      usage: { prompt_tokens: 12, completion_tokens: 3 },
+      output: [{ content: [{ type: "output_text", text: "fallback complete" }] }],
+      usage: { input_tokens: 12, output_tokens: 3 },
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
 
@@ -309,8 +323,8 @@ async function checkFailover() {
     maxTokens: 32,
   });
     assert.equal(text, "fallback complete");
-    assert.equal(calls.filter((url) => url.includes("api.openai.com")).length, 2, "transient error retries the primary once");
-    assert.equal(calls.filter((url) => url.includes("api.groq.com")).length, 1, "fallback provider completes the request");
+    assert.equal(calls.filter((url) => url.includes("api.groq.com")).length, 2, "transient error retries the primary once");
+    assert.equal(calls.filter((url) => url.includes("api.openai.com")).length, 1, "fallback provider completes the request");
   } finally {
     globalThis.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {
@@ -328,9 +342,10 @@ async function checkStructuredFallbackAndDeduplication() {
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.GEMINI_API_KEY;
-    process.env.OPENAI_API_KEY = "test-openai-key";
+    process.env.ALLOW_PRIVATE_AI_ENDPOINTS = "true";
+    process.env.OPENAI_API_KEY = "sk-test-openai-key-000000000000000000";
     process.env.OPENAI_MODEL = "test-openai-model";
-    process.env.GROQ_API_KEY = "test-groq-key";
+    process.env.GROQ_API_KEY = "gsk-test-groq-key-0000000000000000000";
     process.env.GROQ_MODEL = "test-groq-model";
 
     const calls: string[] = [];
@@ -338,17 +353,19 @@ async function checkStructuredFallbackAndDeduplication() {
     globalThis.fetch = async (input, init) => {
       const url = String(input);
       calls.push(url);
-      if (url.includes("api.openai.com")) {
+      // Groq is the primary, so it is the one that must return unusable
+      // structured output and be retried before anything falls over.
+      if (url.includes("api.groq.com")) {
+        groqBodies.push(String(init?.body ?? ""));
+        await new Promise((resolve) => setTimeout(resolve, 10));
         return new Response(JSON.stringify({
-          output: [{ content: [{ type: "output_text", text: "not-json" }] }],
-          usage: { input_tokens: 10, output_tokens: 2 },
+          choices: [{ message: { content: "not-json" } }],
+          usage: { prompt_tokens: 8, completion_tokens: 3 },
         }), { status: 200, headers: { "Content-Type": "application/json" } });
       }
-      groqBodies.push(String(init?.body ?? ""));
-      await new Promise((resolve) => setTimeout(resolve, 10));
       return new Response(JSON.stringify({
-        choices: [{ message: { content: '{"value":"fallback"}' } }],
-        usage: { prompt_tokens: 8, completion_tokens: 3 },
+        output: [{ content: [{ type: "output_text", text: '{"value":"fallback"}' }] }],
+        usage: { input_tokens: 10, output_tokens: 2 },
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     };
 
@@ -361,7 +378,7 @@ async function checkStructuredFallbackAndDeduplication() {
       maxTokens: 64,
     });
     assert.equal(structured.value, "fallback", "malformed primary output falls through to a valid provider");
-    assert.equal(calls.filter((url) => url.includes("api.openai.com")).length, 2, "invalid structured output retries once");
+    assert.equal(calls.filter((url) => url.includes("api.groq.com")).length, 2, "invalid structured output retries once");
     assert.match(groqBodies[0] ?? "", /\\\"value\\\"/, "compatible providers receive the output schema");
 
     delete process.env.OPENAI_API_KEY;
