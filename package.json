@@ -32,6 +32,7 @@
     "qa:linkedin-calibration": "tsx --require ./tests/_stub-server-only.cjs scripts/calibrate-linkedin.ts",
     "qa:providers": "tsx scripts/check-provider-readiness.ts",
     "qa:taxonomy-corpus": "tsx --require ./tests/_stub-server-only.cjs scripts/validate-taxonomy-corpus.ts",
+    "build:onet-skills": "tsx --require ./tests/_stub-server-only.cjs scripts/build-onet-skills.ts",
     "qa:compare-models": "tsx --require ./tests/_stub-server-only.cjs scripts/compare-models.ts",
     "qa:scoring-divergence": "tsx --require ./tests/_stub-server-only.cjs scripts/compare-scoring-engines.ts",
     "qa:db": "tsx --require ./tests/_stub-server-only.cjs tests/_integration.ts",
