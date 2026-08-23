@@ -750,6 +750,19 @@ export function DocumentEditor({
     setPendingLine(null);
   }, [editor, onError, pendingLine]);
 
+  useEffect(() => {
+    if (!editor) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (editor.isDestroyed) return;
+      editor.view.dispatch(
+        editor.state.tr
+          .setMeta("resumeInlineAi", "refresh")
+          .setMeta("addToHistory", false),
+      );
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [busy, editor, pendingLine]);
+
   const jumpToQualityMarker = useCallback((direction: 1 | -1) => {
     if (!editor) return;
     const ranges = editorBlockRanges(editor);
@@ -762,8 +775,9 @@ export function DocumentEditor({
 
   useEffect(() => {
     if (!editor) return;
+    const editorDom = editor.view.dom;
     const handleEditorShortcut = (event: KeyboardEvent) => {
-      if (event.repeat || !editor.view.dom.contains(window.document.activeElement)) return;
+      if (event.repeat || !editorDom.contains(window.document.activeElement)) return;
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && pendingLine) {
         event.preventDefault();
         acceptPendingLine();
@@ -780,8 +794,8 @@ export function DocumentEditor({
         void improveCurrentLine();
       }
     };
-    window.addEventListener("keydown", handleEditorShortcut);
-    return () => window.removeEventListener("keydown", handleEditorShortcut);
+    editorDom.addEventListener("keydown", handleEditorShortcut, { capture: true });
+    return () => editorDom.removeEventListener("keydown", handleEditorShortcut, { capture: true });
   }, [acceptPendingLine, busy, cancelImprovement, editor, improveCurrentLine, pendingLine, rejectPendingLine]);
 
   return (

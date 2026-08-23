@@ -2,9 +2,10 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   Archive,
+  AlertTriangle,
   ArrowRight,
   Check,
   ChevronDown,
@@ -16,7 +17,6 @@ import {
   FileEdit,
   FileText,
   History,
-  ImageIcon,
   Link2,
   PencilLine,
   RefreshCw,
@@ -30,12 +30,19 @@ import {
 } from "lucide-react";
 import type { LinkedInResult, LinkedInChecklistItem } from "@/lib/ai";
 import type { LinkedInIntelligence, LinkedInImportSource, LinkedInRecommendation } from "@/lib/linkedin-intelligence";
+import {
+  areLinkedInAnalysisScoresComparable,
+  LINKEDIN_EVIDENCE_SOURCES,
+  type LinkedInEvidenceFreshness,
+  type LinkedInEvidenceSnapshot,
+  type LinkedInEvidenceSource,
+} from "@/lib/linkedin-evidence-contract";
 import { ScoreGauge } from "@/components/score-gauge";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Alert, Progress } from "@/components/ui/feedback";
 import { ProcessingSteps } from "@/components/ui/processing-steps";
-import { Input, Label, Textarea } from "@/components/ui/form";
+import { Label, Textarea } from "@/components/ui/form";
 import { cn } from "@/lib/cn";
 import { uploadToPrivateSignedUrl } from "@/lib/browser-signed-upload";
 import {
@@ -46,6 +53,7 @@ import {
 import type {
   LinkedInCoachStepDecision,
   LinkedInCoachStepProgress,
+  LinkedInCoachStepSelection,
 } from "@/lib/linkedin-coach-progress";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import { LinkedInCoachIntake } from "./linkedin-coach-intake";
@@ -58,7 +66,7 @@ const LinkedInContentStudio = dynamic(
 
 type Status = "idle" | "loading" | "done" | "error";
 type RecommendationStatus = "pending" | "applied" | "needs_clarification" | "dismissed";
-type LinkedInUploadKind = "profile" | "profile_photo" | "banner";
+type LinkedInUploadKind = "profile";
 type LinkedInSourceMode = "base_resume" | "file" | "manual";
 type LinkedInManualCaptureMode = "guided" | "full_text";
 type LinkedInConnectionNotice = "identity" | "publishing";
@@ -66,6 +74,8 @@ type LinkedInConnectionNotice = "identity" | "publishing";
 type LinkedInAnalysisResult = LinkedInResult & {
   analysisId?: string;
   analyzedAt?: string;
+  evidenceSnapshot?: LinkedInEvidenceSnapshot;
+  evidenceFreshness?: LinkedInEvidenceFreshness;
   recommendationProgress?: Record<string, { status: RecommendationStatus; updatedAt: string }>;
   coachStepProgress?: LinkedInCoachStepProgress;
   coachEmailDelivery?: {
@@ -113,6 +123,56 @@ type ApiEnvelope<T> = {
   error?: string;
 };
 
+const UNKNOWN_LINKEDIN_EVIDENCE_FRESHNESS: LinkedInEvidenceFreshness = {
+  status: "unknown",
+  changedSources: [],
+  actionable: false,
+  reason: "snapshot_missing",
+};
+
+function currentLinkedInEvidenceFreshness(): LinkedInEvidenceFreshness {
+  return {
+    status: "current",
+    changedSources: [],
+    actionable: true,
+    reason: "current",
+  };
+}
+
+function historicalLinkedInEvidenceFreshness(
+  freshness: LinkedInEvidenceFreshness | undefined,
+): LinkedInEvidenceFreshness {
+  return {
+    status: "historical",
+    changedSources: freshness?.changedSources ?? [],
+    actionable: false,
+    reason: "newer_analysis_exists",
+  };
+}
+
+const LINKEDIN_EVIDENCE_SOURCE_LABELS: Record<LinkedInEvidenceSource, string> = {
+  base_resume: "Base Resume",
+  github: "GitHub",
+  project_library: "Project Library",
+  portfolio: "Portfolio",
+  applications: "saved applications",
+};
+
+function linkedInReadOnlyReason(freshness: LinkedInEvidenceFreshness): string | null {
+  if (freshness.actionable) return null;
+  if (freshness.status === "historical") {
+    return "A newer LinkedIn analysis exists. This history item stays available for comparison, but its actions are read-only.";
+  }
+  if (freshness.status === "source_changed") {
+    const sources = freshness.changedSources.map((source) => LINKEDIN_EVIDENCE_SOURCE_LABELS[source]);
+    return `${sources.join(", ")} changed after this report was created. Re-analyze before using its actions.`;
+  }
+  if (freshness.reason === "freshness_check_unavailable") {
+    return "TalentLaunch could not verify the current connected evidence. This report stays read-only until verification succeeds; try again later or run a fresh analysis.";
+  }
+  return "This older report does not contain a verifiable source snapshot. Re-analyze before using its actions.";
+}
+
 function unwrapApiPayload<T extends object>(payload: ApiEnvelope<T> | T | null): T | null {
   if (!payload) return null;
   return (payload as ApiEnvelope<T>).data ?? payload as T;
@@ -123,6 +183,33 @@ function apiPayloadError(payload: object | null): string | null {
   const candidate = payload as { detail?: unknown; error?: unknown };
   if (typeof candidate.detail === "string") return candidate.detail;
   return typeof candidate.error === "string" ? candidate.error : null;
+}
+
+function apiPayloadEvidenceFreshness(payload: object | null): LinkedInEvidenceFreshness | null {
+  if (!payload) return null;
+  const unwrapped = (payload as { data?: unknown }).data ?? payload;
+  if (!unwrapped || typeof unwrapped !== "object" || Array.isArray(unwrapped)) return null;
+  const freshness = (unwrapped as { evidenceFreshness?: unknown }).evidenceFreshness;
+  if (!freshness || typeof freshness !== "object" || Array.isArray(freshness)) return null;
+  const candidate = freshness as Partial<LinkedInEvidenceFreshness>;
+  const statuses: LinkedInEvidenceFreshness["status"][] = ["current", "historical", "source_changed", "unknown"];
+  const reasons: LinkedInEvidenceFreshness["reason"][] = [
+    "current",
+    "newer_analysis_exists",
+    "source_evidence_changed",
+    "snapshot_missing",
+    "freshness_check_unavailable",
+  ];
+  if (
+    !candidate.status
+    || !statuses.includes(candidate.status)
+    || !candidate.reason
+    || !reasons.includes(candidate.reason)
+    || typeof candidate.actionable !== "boolean"
+    || !Array.isArray(candidate.changedSources)
+    || candidate.changedSources.some((source) => !LINKEDIN_EVIDENCE_SOURCES.includes(source))
+  ) return null;
+  return candidate as LinkedInEvidenceFreshness;
 }
 
 const MAX_INLINE_LINKEDIN_REQUEST_BYTES = 3 * 1024 * 1024;
@@ -143,25 +230,6 @@ function uploadMimeType(kind: LinkedInUploadKind, file: File): string {
   return file.name.toLowerCase().endsWith(".png") || declared === "image/png" ? "image/png" : "image/jpeg";
 }
 
-function useLocalImageFile(): [File | null, string | null, (file: File | null) => void] {
-  const [file, setFile] = useState<File | null>(null);
-  const [url, setUrl] = useState<string | null>(null);
-  const currentUrl = useRef<string | null>(null);
-  const updateFile = useCallback((nextFile: File | null) => {
-    if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
-    const nextUrl = nextFile ? URL.createObjectURL(nextFile) : null;
-    currentUrl.current = nextUrl;
-    setFile(nextFile);
-    setUrl(nextUrl);
-  }, []);
-  useEffect(() => {
-    return () => {
-      if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
-    };
-  }, []);
-  return [file, url, updateFile];
-}
-
 export function LinkedInFlow({
   initialProfileUrl = "",
   initialResult = null,
@@ -172,6 +240,8 @@ export function LinkedInFlow({
   initialConnectionError = null,
   hasBaseResume = false,
   verifiedEmail = null,
+  targetPositionSuggestions = [],
+  competencySuggestions = [],
 }: {
   initialProfileUrl?: string;
   initialResult?: LinkedInAnalysisResult | null;
@@ -182,12 +252,14 @@ export function LinkedInFlow({
   initialConnectionError?: string | null;
   hasBaseResume?: boolean;
   verifiedEmail?: string | null;
+  targetPositionSuggestions?: string[];
+  competencySuggestions?: string[];
 }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [file, setFile] = useState<File | null>(null);
-  const [sourceMode, setSourceMode] = useState<LinkedInSourceMode>(hasBaseResume ? "base_resume" : "file");
+  const [sourceMode, setSourceMode] = useState<LinkedInSourceMode>("manual");
   const [questionnaireComplete, setQuestionnaireComplete] = useState(false);
-  const [manualCaptureMode, setManualCaptureMode] = useState<LinkedInManualCaptureMode>("guided");
+  const [manualCaptureMode, setManualCaptureMode] = useState<LinkedInManualCaptureMode>("full_text");
   const [manualSections, setManualSections] = useState<LinkedInGuidedCapture>(() => ({ ...EMPTY_LINKEDIN_GUIDED_CAPTURE }));
   const [manualProfileText, setManualProfileText] = useState("");
   const [profileUrl, setProfileUrl] = useState(initialProfileUrl);
@@ -197,9 +269,6 @@ export function LinkedInFlow({
   const [competencies, setCompetencies] = useState(
     (initialResult?.targetCompetencies ?? initialResult?.intelligence.coach?.competencies ?? []).join(", "),
   );
-  const [profilePhoto, profilePhotoPreviewUrl, setProfilePhoto] = useLocalImageFile();
-  const [bannerImage, bannerPreviewUrl, setBannerImage] = useLocalImageFile();
-  const [previewAnalysisId, setPreviewAnalysisId] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>(initialResult ? "done" : "idle");
   const [error, setError] = useState("");
   const [result, setResult] = useState<LinkedInAnalysisResult | null>(initialResult);
@@ -238,8 +307,6 @@ export function LinkedInFlow({
     if (competencies.trim()) form.append("competencies", competencies.trim());
     const selectedUploads: SelectedLinkedInUpload[] = [
       ...(sourceMode === "file" && file ? [{ kind: "profile" as const, file, mimeType: uploadMimeType("profile", file) }] : []),
-      ...(profilePhoto ? [{ kind: "profile_photo" as const, file: profilePhoto, mimeType: uploadMimeType("profile_photo", profilePhoto) }] : []),
-      ...(bannerImage ? [{ kind: "banner" as const, file: bannerImage, mimeType: uploadMimeType("banner", bannerImage) }] : []),
     ];
     const stagedUploads: Array<{ kind: LinkedInUploadKind; objectPath: string }> = [];
 
@@ -292,7 +359,7 @@ export function LinkedInFlow({
             throw new Error(apiPayloadError(declarationPayload) ?? "Private evidence storage is unavailable. Try again shortly.");
           }
           for (const upload of selectedUploads) {
-            form.append(upload.kind === "profile" ? "profile" : upload.kind === "profile_photo" ? "profilePhoto" : "bannerImage", upload.file);
+            form.append("profile", upload.file);
           }
         }
       }
@@ -308,12 +375,22 @@ export function LinkedInFlow({
         setStatus("error");
         return;
       }
-      setResult(data);
-      setTargetPosition(data.targetRole ?? data.intelligence?.coach?.targetPosition ?? "");
-      setCompetencies((data.targetCompetencies ?? data.intelligence?.coach?.competencies ?? []).join(", "));
-      setPreviewAnalysisId(data.analysisId ?? null);
-      if (data.analysisId) {
-        setHistory((current) => [data, ...current.filter((item) => item.analysisId !== data.analysisId)].slice(0, 6));
+      const freshData: LinkedInAnalysisResult = data.evidenceFreshness
+        ? data
+        : { ...data, evidenceFreshness: currentLinkedInEvidenceFreshness() };
+      setResult(freshData);
+      setTargetPosition(freshData.targetRole ?? freshData.intelligence?.coach?.targetPosition ?? "");
+      setCompetencies((freshData.targetCompetencies ?? freshData.intelligence?.coach?.competencies ?? []).join(", "));
+      if (freshData.analysisId) {
+        setHistory((current) => [
+          freshData,
+          ...current
+            .filter((item) => item.analysisId !== freshData.analysisId)
+            .map((item) => ({
+              ...item,
+              evidenceFreshness: historicalLinkedInEvidenceFreshness(item.evidenceFreshness),
+            })),
+        ].slice(0, 6));
       }
       setStatus("done");
     } catch (analysisError) {
@@ -335,14 +412,23 @@ export function LinkedInFlow({
     setResult(null);
     setError("");
     setFile(null);
-    setManualCaptureMode("guided");
+    setManualCaptureMode("full_text");
     setManualSections({ ...EMPTY_LINKEDIN_GUIDED_CAPTURE });
     setManualProfileText("");
-    setProfilePhoto(null);
-    setBannerImage(null);
-    setPreviewAnalysisId(null);
     setQuestionnaireComplete(false);
-    setSourceMode(hasBaseResume ? "base_resume" : "file");
+    setSourceMode("manual");
+  }
+
+  function startCurrentProfileImport() {
+    setStatus("idle");
+    setResult(null);
+    setError("");
+    setFile(null);
+    setManualCaptureMode("full_text");
+    setManualSections({ ...EMPTY_LINKEDIN_GUIDED_CAPTURE });
+    setManualProfileText("");
+    setQuestionnaireComplete(true);
+    setSourceMode("manual");
   }
 
   async function disconnectLinkedIn() {
@@ -371,55 +457,78 @@ export function LinkedInFlow({
     reset();
   }
 
+  function applyServerEvidenceFreshness(
+    analysisId: string,
+    evidenceFreshness: LinkedInEvidenceFreshness | null,
+  ) {
+    if (!evidenceFreshness) return;
+    const applyFreshness = (item: LinkedInAnalysisResult) => item.analysisId === analysisId
+      ? { ...item, evidenceFreshness }
+      : item;
+    setResult((current) => current ? applyFreshness(current) : current);
+    setHistory((current) => current.map(applyFreshness));
+  }
+
   async function updateRecommendation(recommendationId: string, recommendationStatus: RecommendationStatus) {
     if (!result?.analysisId) throw new Error("Save this analysis before updating recommendation progress.");
+    const analysisId = result.analysisId;
     const response = await authenticatedFetch("/api/linkedin/analyze", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ analysisId: result.analysisId, recommendationId, status: recommendationStatus }),
+      body: JSON.stringify({ analysisId, recommendationId, status: recommendationStatus }),
     });
     type RecommendationProgressResponse = {
       progress: Record<string, { status: RecommendationStatus; updatedAt: string }>;
+      evidenceFreshness?: LinkedInEvidenceFreshness;
     };
     const progressPayload = await response.json().catch(() => null) as
       | ApiEnvelope<RecommendationProgressResponse>
       | RecommendationProgressResponse
       | null;
     const data = unwrapApiPayload(progressPayload);
+    applyServerEvidenceFreshness(analysisId, apiPayloadEvidenceFreshness(progressPayload));
     if (!response.ok || !data) {
       throw new Error(apiPayloadError(progressPayload) ?? "Could not update recommendation progress.");
     }
-    const applyProgress = (item: LinkedInAnalysisResult) => item.analysisId === result.analysisId
+    const applyProgress = (item: LinkedInAnalysisResult) => item.analysisId === analysisId
       ? { ...item, recommendationProgress: data.progress }
       : item;
     setResult((current) => current ? applyProgress(current) : current);
     setHistory((current) => current.map(applyProgress));
   }
 
-  async function updateCoachStepDecision(stepId: string, decision: LinkedInCoachStepDecision) {
+  async function updateCoachStepDecision(
+    stepId: string,
+    decision: LinkedInCoachStepDecision,
+    selection?: LinkedInCoachStepSelection,
+  ) {
     if (!result?.analysisId) throw new Error("Save this analysis before recording coach decisions.");
+    const analysisId = result.analysisId;
     const response = await authenticatedFetch("/api/linkedin/analyze", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        analysisId: result.analysisId,
+        analysisId,
         coachStepId: stepId,
         decision,
+        ...(selection && Object.keys(selection).length ? { selection } : {}),
       }),
     });
     type CoachStepProgressResponse = {
       coachStepProgress?: LinkedInCoachStepProgress;
+      evidenceFreshness?: LinkedInEvidenceFreshness;
     };
     const coachStepPayload = await response.json().catch(() => null) as
       | ApiEnvelope<CoachStepProgressResponse>
       | CoachStepProgressResponse
       | null;
     const data = unwrapApiPayload(coachStepPayload);
+    applyServerEvidenceFreshness(analysisId, apiPayloadEvidenceFreshness(coachStepPayload));
     if (!response.ok) {
       throw new Error(apiPayloadError(coachStepPayload) ?? "Could not save this coach decision.");
     }
     if (!data?.coachStepProgress) throw new Error("The saved coach decision could not be confirmed.");
-    const applyProgress = (item: LinkedInAnalysisResult) => item.analysisId === result.analysisId
+    const applyProgress = (item: LinkedInAnalysisResult) => item.analysisId === analysisId
       ? { ...item, coachStepProgress: data.coachStepProgress }
       : item;
     setResult((current) => current ? applyProgress(current) : current);
@@ -428,10 +537,11 @@ export function LinkedInFlow({
 
   async function sendChecklistEmail(): Promise<{ email: string; sentAt: string | null; alreadySent: boolean }> {
     if (!result?.analysisId) throw new Error("Save this analysis before emailing its checklist.");
+    const analysisId = result.analysisId;
     const response = await authenticatedFetch("/api/linkedin/checklist-email", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ analysisId: result.analysisId }),
+      body: JSON.stringify({ analysisId }),
     });
     type ChecklistEmailResponse = {
       email?: string;
@@ -439,15 +549,17 @@ export function LinkedInFlow({
       alreadySent?: boolean;
       delivery?: LinkedInAnalysisResult["coachEmailDelivery"];
       deliveryLocked?: boolean;
+      evidenceFreshness?: LinkedInEvidenceFreshness;
     };
     const checklistPayload = await response.json().catch(() => null) as
       | ApiEnvelope<ChecklistEmailResponse>
       | ChecklistEmailResponse
       | null;
     const data = unwrapApiPayload(checklistPayload);
+    applyServerEvidenceFreshness(analysisId, apiPayloadEvidenceFreshness(checklistPayload));
     const delivery = data?.delivery;
     if (delivery) {
-      const applyDelivery = (item: LinkedInAnalysisResult) => item.analysisId === result.analysisId
+      const applyDelivery = (item: LinkedInAnalysisResult) => item.analysisId === analysisId
         ? { ...item, coachEmailDelivery: delivery }
         : item;
       setResult((current) => current ? applyDelivery(current) : current);
@@ -473,11 +585,9 @@ export function LinkedInFlow({
     setCompetencies(
       (analysis.targetCompetencies ?? analysis.intelligence.coach?.competencies ?? []).join(", "),
     );
-    setPreviewAnalysisId(null);
   }
 
   if (status === "done" && result) {
-    const showLocalMediaPreview = !result.analysisId || result.analysisId === previewAnalysisId;
     return (
       <>
         <LinkedInConnectionFeedback notice={connectionNotice} error={linkedinConnectionError} />
@@ -488,9 +598,10 @@ export function LinkedInFlow({
           onUpdateRecommendation={updateRecommendation}
           onUpdateCoachStepDecision={updateCoachStepDecision}
           onReset={reset}
+          onImportCurrentProfile={startCurrentProfileImport}
           onClear={clearSavedAnalysis}
-          profilePhotoPreviewUrl={showLocalMediaPreview ? profilePhotoPreviewUrl : null}
-          bannerPreviewUrl={showLocalMediaPreview ? bannerPreviewUrl : null}
+          profilePhotoPreviewUrl={null}
+          bannerPreviewUrl={null}
           verifiedEmail={verifiedEmail}
           onSendChecklistEmail={sendChecklistEmail}
           onLinkedInDisconnected={() => {
@@ -514,6 +625,8 @@ export function LinkedInFlow({
           targetPosition={targetPosition}
           competencies={competencies}
           initialProfileUrl={initialProfileUrl}
+          targetPositionSuggestions={targetPositionSuggestions}
+          competencySuggestions={competencySuggestions}
           disabled={status === "loading"}
           onProfileUrlChange={setProfileUrl}
           onTargetPositionChange={setTargetPosition}
@@ -531,20 +644,20 @@ export function LinkedInFlow({
 
       {status === "loading" && (
         <ProcessingSteps
-          title={sourceMode === "base_resume" ? "Building your LinkedIn plan" : "Reviewing your LinkedIn profile"}
+          title={sourceMode === "base_resume" ? "Creating starter suggestions" : "Checking your LinkedIn profile"}
           description={sourceMode === "base_resume"
-            ? "TalentLaunch is preparing an unverified profile draft from your approved career evidence. Nothing is posted or changed."
-            : "Nothing on your LinkedIn or Resume is changed — we only prepare suggestions for you to approve."}
-          ariaLabel={sourceMode === "base_resume" ? "Building your LinkedIn plan" : "Reviewing your LinkedIn profile"}
+            ? "TalentLaunch is using your saved Resume to prepare ideas. These are not a scan of your current profile."
+            : "TalentLaunch is reading the profile content you provided. Nothing is posted or changed."}
+          ariaLabel={sourceMode === "base_resume" ? "Creating starter suggestions" : "Checking your LinkedIn profile"}
           steps={[
             {
-              label: sourceMode === "base_resume" ? "Drafting profile sections" : "Reading your profile",
+              label: sourceMode === "base_resume" ? "Drafting profile sections" : "Reading your profile text",
               detail: sourceMode === "base_resume"
-                ? "Mapping Base Resume facts into proposed headline, About, experience, and skill sections."
-                : "Separating your headline, About, and experience sections.",
+                ? "Turning saved Resume facts into optional headline, About, experience, and skill suggestions."
+                : "Separating your headline, About, experience, and skills.",
             },
-            { label: "Cross-checking your proof", detail: "Comparing what your profile claims against your resume and public GitHub." },
-            { label: "Writing suggestions", detail: "Drafting clearer, stronger wording for you to review — line by line." },
+            { label: "Comparing your work", detail: "Checking the profile against your saved Resume and connected work where available." },
+            { label: "Preparing suggestions", detail: "Writing clear improvements for you to review before copying anything to LinkedIn." },
           ]}
         />
       )}
@@ -552,49 +665,64 @@ export function LinkedInFlow({
       <Card as="section" className="grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_20rem]" aria-labelledby="linkedin-import-heading">
         <div className="min-w-0 p-5 sm:p-6">
           <div>
-            <h2 id="linkedin-import-heading" className="text-lg font-semibold text-foreground">Choose the evidence for this review</h2>
+            <h2 id="linkedin-import-heading" className="text-lg font-semibold text-foreground">Let&apos;s check your LinkedIn profile</h2>
             <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
-              Start instantly from your Base Resume, or provide current LinkedIn evidence for a verified profile audit. TalentLaunch never scrapes the URL.
+              LinkedIn does not include your headline, About, experience, or skills in the profile link. Choose one simple way to share the profile content you want reviewed.
             </p>
           </div>
 
-          <div className="mt-6">
-            <Label>Profile source</Label>
-            <div className={cn("grid gap-2", hasBaseResume ? "sm:grid-cols-3" : "grid-cols-2")} role="group" aria-label="LinkedIn profile source">
-              {hasBaseResume && (
-                <Button
-                  type="button"
-                  variant={sourceMode === "base_resume" ? "primary" : "secondary"}
-                  aria-pressed={sourceMode === "base_resume"}
-                  disabled={status === "loading"}
-                  onClick={() => setSourceMode("base_resume")}
-                >
-                  <FileText className="h-4 w-4" aria-hidden="true" />
-                  Base Resume
-                </Button>
-              )}
-              <Button
-                type="button"
-                variant={sourceMode === "file" ? "primary" : "secondary"}
-                aria-pressed={sourceMode === "file"}
-                disabled={status === "loading"}
-                onClick={() => setSourceMode("file")}
+          <div className="mt-5 flex flex-col gap-3 border border-success/20 bg-success/6 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-success-light">Profile link saved</p>
+              <p className="mt-1 truncate text-sm font-medium text-foreground" title={profileUrl}>{profileUrl}</p>
+              <p className="mt-1 text-xs leading-5 text-muted">This tells us which profile belongs to you. It does not give TalentLaunch the text shown on LinkedIn.</p>
+            </div>
+            {linkedInProfileHref(profileUrl) && (
+              <a
+                href={linkedInProfileHref(profileUrl) ?? undefined}
+                target="_blank"
+                rel="noreferrer"
+                className={buttonStyles({ variant: "secondary", size: "sm", className: "shrink-0" })}
               >
-                <Archive className="h-4 w-4" aria-hidden="true" />
-                Archive or PDF
-              </Button>
-              <Button
-                type="button"
-                variant={sourceMode === "manual" ? "primary" : "secondary"}
-                aria-pressed={sourceMode === "manual"}
+                Open my profile
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            )}
+          </div>
+
+          <fieldset className="mt-6">
+            <legend className="text-sm font-semibold text-foreground">How would you like to share your profile?</legend>
+            <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">Paste once for the fastest check. The other choices are optional.</p>
+            <div className={cn("mt-3 grid gap-2", hasBaseResume ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
+              <ProfileSourceOption
+                title="Paste profile text"
+                description="Fastest · copy the visible profile once"
+                badge="Recommended"
+                icon={<ClipboardPaste className="h-4 w-4" />}
+                selected={sourceMode === "manual"}
                 disabled={status === "loading"}
                 onClick={() => setSourceMode("manual")}
-              >
-                <ClipboardPaste className="h-4 w-4" aria-hidden="true" />
-                Manual paste
-              </Button>
+              />
+              <ProfileSourceOption
+                title="Upload LinkedIn export"
+                description="Optional · best for complete history"
+                icon={<Archive className="h-4 w-4" />}
+                selected={sourceMode === "file"}
+                disabled={status === "loading"}
+                onClick={() => setSourceMode("file")}
+              />
+              {hasBaseResume && (
+                <ProfileSourceOption
+                  title="Create starter draft"
+                  description="Uses your Resume · does not check LinkedIn"
+                  icon={<FileText className="h-4 w-4" />}
+                  selected={sourceMode === "base_resume"}
+                  disabled={status === "loading"}
+                  onClick={() => setSourceMode("base_resume")}
+                />
+              )}
             </div>
-          </div>
+          </fieldset>
 
           <div className="mt-5 grid gap-3 border-y border-ui py-4 sm:grid-cols-3">
             <EvidenceContext label="Profile" value={profileUrl} />
@@ -604,12 +732,12 @@ export function LinkedInFlow({
 
           {sourceMode === "base_resume" ? (
             <div className="mt-5 border border-brand/25 bg-brand/8 p-4">
-              <p className="text-sm font-semibold text-foreground">Instant planning draft</p>
+              <p className="text-sm font-semibold text-foreground">Create suggestions before checking LinkedIn</p>
               <p className="mt-1 text-sm leading-6 text-muted">
-                TalentLaunch will turn your canonical Base Resume and verified GitHub evidence into a proposed LinkedIn profile, then ask you to verify it section by section. It does not claim this draft is your current LinkedIn content.
+                TalentLaunch will use your saved Resume and connected work to prepare a starter headline, About section, and skills list. These are ideas—not a scan or score of your current profile.
               </p>
               <p className="mt-2 text-xs leading-5 text-subtle">
-                For a measured audit of your current headline, About, experience, skills, and banner, choose Archive or PDF or Manual paste.
+                To check what is currently on LinkedIn, choose Paste profile text or Upload LinkedIn export.
               </p>
             </div>
           ) : sourceMode === "file" ? (
@@ -688,9 +816,9 @@ export function LinkedInFlow({
             <div className="mt-5">
               <div className="flex flex-col gap-3 border-b border-ui pb-4">
                 <div>
-                  <Label>Manual profile capture</Label>
+                  <Label>Paste your profile once</Label>
                   <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">
-                    Use the guided fields when LinkedIn does not show a PDF option, or paste the full text if you already copied it.
+                    Open your LinkedIn profile, copy the visible text, and paste it below. We will separate the sections for you. Nothing is posted back to LinkedIn.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2" role="group" aria-label="Manual profile capture method">
@@ -702,7 +830,7 @@ export function LinkedInFlow({
                     disabled={status === "loading"}
                     onClick={() => setManualCaptureMode("guided")}
                   >
-                    Guided sections
+                    Enter sections separately
                   </Button>
                   <Button
                     type="button"
@@ -712,7 +840,7 @@ export function LinkedInFlow({
                     disabled={status === "loading"}
                     onClick={() => setManualCaptureMode("full_text")}
                   >
-                    Paste all at once
+                    Paste everything
                   </Button>
                 </div>
               </div>
@@ -841,31 +969,17 @@ export function LinkedInFlow({
                 </div>
               )}
               <p className="mt-2 text-xs leading-5 text-subtle">
-                Paste only your own current profile information. TalentLaunch keeps the section labels, records this as member-provided evidence, and never treats it as independently verified.
+                Paste only your own current profile information. TalentLaunch records it as member-provided evidence and never treats it as independently verified or automatically fetched from the URL.
               </p>
             </div>
           )}
 
-          <section className="mt-5 border-t border-ui pt-5" aria-labelledby="linkedin-visual-evidence-heading">
-            <div className="flex items-start gap-3">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-ui bg-surface-raised text-brand-light" aria-hidden="true">
-                <ImageIcon className="h-4 w-4" />
-              </span>
-              <div className="min-w-0">
-                <h3 id="linkedin-visual-evidence-heading" className="text-sm font-semibold text-foreground">Optional visual evidence</h3>
-                <p className="mt-1 text-xs leading-5 text-muted">
-                  {linkedinConnected
-                    ? "TalentLaunch will try to import the current profile photo LinkedIn provides when analysis runs. Uploading a photo is only an optional override or fallback."
-                    : "Connect LinkedIn to import your current profile photo automatically, or use an optional photo upload as a fallback."}{" "}
-                  The standard LinkedIn sign-in connection available to TalentLaunch does not provide banner images, so banner review remains an optional upload. These checks never infer identity, attractiveness, age, emotion, personality, or protected traits.
-                </p>
-              </div>
-            </div>
-            <div className="mt-4 flex flex-col gap-3 rounded-md border border-ui bg-surface-raised p-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 items-start gap-2.5">
+          <section className="mt-5 border-t border-ui pt-5" aria-labelledby="linkedin-connection-heading">
+            <div className="flex flex-col gap-3 rounded-md border border-ui bg-surface-raised p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
                 <span
                   className={cn(
-                    "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border",
+                    "flex h-8 w-8 shrink-0 items-center justify-center rounded-md border",
                     linkedinConnected
                       ? "border-success/25 bg-success/8 text-success-light"
                       : "border-ui bg-surface text-brand-light",
@@ -875,23 +989,22 @@ export function LinkedInFlow({
                   {linkedinConnected ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
                 </span>
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-foreground">
-                    {linkedinConnected ? "LinkedIn basic identity connected — photo import will be attempted" : "Connect LinkedIn for automatic photo sync"}
-                  </p>
-                  <p className="mt-0.5 text-xs leading-5 text-muted">
+                  <h3 id="linkedin-connection-heading" className="text-sm font-semibold text-foreground">
+                    {linkedinConnected ? "LinkedIn identity connected" : "Connect your LinkedIn identity"}
+                  </h3>
+                  <p className="mt-1 text-xs leading-5 text-muted">
                     {linkedinConnected
-                      ? "LinkedIn can provide basic identity and the current profile photo only. It cannot give TalentLaunch your headline, About, experience, skills, or banner; those still come from the evidence you provide."
-                      : "This connection requests basic identity and the current profile photo only. It cannot read your headline, About, experience, skills, or banner, and it cannot publish posts."}
+                      ? "TalentLaunch imports the authorized name and current profile photo automatically during analysis. No photo or banner upload is required."
+                      : "The standard connection can authorize your name and current profile photo. It does not authorize complete profile text or banner access."}
                   </p>
                 </div>
               </div>
-              {!linkedinConnected && (
+              {!linkedinConnected ? (
                 <a href="/api/linkedin/connect?intent=identity" className={buttonStyles({ variant: "secondary", size: "sm", className: "shrink-0" })}>
                   <Link2 className="h-4 w-4" aria-hidden="true" />
                   Connect LinkedIn
                 </a>
-              )}
-              {linkedinConnected && (
+              ) : (
                 <Button
                   type="button"
                   variant="ghost"
@@ -905,44 +1018,8 @@ export function LinkedInFlow({
                 </Button>
               )}
             </div>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <div className="min-w-0">
-                <Label htmlFor="linkedin-profile-photo">Profile photo</Label>
-                <Input
-                  id="linkedin-profile-photo"
-                  type="file"
-                  aria-describedby="linkedin-profile-photo-help"
-                  accept="image/png,image/jpeg,.png,.jpg,.jpeg"
-                  disabled={status === "loading"}
-                  onChange={(event) => setProfilePhoto(event.target.files?.[0] ?? null)}
-                  className="cursor-pointer py-2 file:mr-3 file:border-0 file:bg-transparent file:text-xs file:font-medium file:text-foreground"
-                />
-                <p id="linkedin-profile-photo-help" className="mt-1.5 min-w-0 break-all text-xs text-subtle">
-                  {profilePhoto
-                    ? linkedinConnected ? `${profilePhoto.name} will override the connected photo for this review.` : profilePhoto.name
-                    : linkedinConnected
-                      ? "Leave empty to use the connected photo when LinkedIn returns one; upload only to override it or provide a fallback."
-                      : "Optional fallback: PNG or JPEG, up to 8 MB; 400 × 400px or larger."}
-                </p>
-              </div>
-              <div className="min-w-0">
-                <Label htmlFor="linkedin-banner-image">Banner image</Label>
-                <Input
-                  id="linkedin-banner-image"
-                  type="file"
-                  aria-describedby="linkedin-banner-image-help"
-                  accept="image/png,image/jpeg,.png,.jpg,.jpeg"
-                  disabled={status === "loading"}
-                  onChange={(event) => setBannerImage(event.target.files?.[0] ?? null)}
-                  className="cursor-pointer py-2 file:mr-3 file:border-0 file:bg-transparent file:text-xs file:font-medium file:text-foreground"
-                />
-                <p id="linkedin-banner-image-help" className="mt-1.5 min-w-0 break-all text-xs text-subtle">
-                  {bannerImage ? bannerImage.name : "Optional because LinkedIn does not expose it: PNG or JPEG, up to 8 MB; ideally 1584 × 396px."}
-                </p>
-              </div>
-            </div>
-            <p className="mt-3 text-xs leading-5 text-subtle">
-              Connected photos are fetched directly from LinkedIn into memory. Uploaded images use private staging, where raw bytes are replaced after analysis with a tiny private blocker until the signed upload expires; scheduled cleanup removes blockers and abandoned uploads after three hours. Images, provider URLs, filenames, and file hashes are not saved with analysis history. The saved report retains only source, file type, size, dimensions, aspect ratio, and crop-readiness findings.
+            <p className="mt-2 text-xs leading-5 text-subtle">
+              The profile URL identifies whose profile is being reviewed. Complete headline, About, experience, education, skills, and banner data can only come from a LinkedIn-approved profile API or evidence you explicitly provide; TalentLaunch does not silently scrape the page.
             </p>
           </section>
 
@@ -955,25 +1032,25 @@ export function LinkedInFlow({
               size="lg"
               disabled={!canSubmit}
               pending={status === "loading"}
-              pendingLabel={sourceMode === "base_resume" ? "Building your plan" : "Analyzing evidence"}
+              pendingLabel={sourceMode === "base_resume" ? "Creating suggestions" : "Checking profile"}
             >
-              {sourceMode === "base_resume" ? "Build my LinkedIn plan" : "Analyze profile evidence"}
+              {sourceMode === "base_resume" ? "Create starter suggestions" : "Check my profile"}
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Button>
             {!hasProfileEvidence && (
               <p className="text-xs text-subtle">
                 {sourceMode === "file"
-                  ? "Choose a LinkedIn data-export ZIP or text-based profile PDF to continue."
+                  ? "Choose a LinkedIn data-export ZIP or a text-based profile PDF to continue."
                   : manualCaptureMode === "guided"
-                    ? "Add at least 50 characters from your current profile to continue."
-                    : "Paste at least 50 characters to continue."}
+                    ? "Add a little information from your current profile to continue."
+                    : "Paste the visible text from your profile to continue."}
               </p>
             )}
           </div>
         </div>
 
-        <aside className="border-t border-ui bg-surface-raised p-5 lg:border-l lg:border-t-0" aria-label="LinkedIn analysis inputs">
-          <h3 className="text-sm font-semibold text-foreground">What gets compared</h3>
+        <aside className="border-t border-ui bg-surface-raised p-5 lg:border-l lg:border-t-0" aria-label="What helps this LinkedIn review">
+          <h3 className="text-sm font-semibold text-foreground">What helps this review</h3>
           <ol className="mt-4 divide-y divide-ui">
             <EvidenceInputRow
               icon={<ContactRound className="h-4 w-4" />}
@@ -983,7 +1060,9 @@ export function LinkedInFlow({
                 : "The current profile evidence you provide in this session."}
             />
             <EvidenceInputRow icon={<FileText className="h-4 w-4" />} title="Base Resume" description="Canonical career facts and wording consistency." />
-            <EvidenceInputRow icon={<SearchCheck className="h-4 w-4" />} title="Verified GitHub evidence" description="Public projects and supported technical skills, when available." />
+            <EvidenceInputRow icon={<SearchCheck className="h-4 w-4" />} title="GitHub evidence" description="Inspectable public repositories, languages, and project artifacts, when connected." />
+            <EvidenceInputRow icon={<FileCheck2 className="h-4 w-4" />} title="Project Library" description="Real, non-simulated projects with inspectable artifact links." />
+            <EvidenceInputRow icon={<Link2 className="h-4 w-4" />} title="Analyzed portfolio" description="Published portfolio artifacts that TalentLaunch could inspect." />
           </ol>
           <div className="mt-5 border-t border-ui pt-4">
             <p className="text-xs font-medium text-foreground">You stay in control</p>
@@ -1018,12 +1097,12 @@ function LinkedInConnectionFeedback({
     <div className="space-y-3">
       {notice === "identity" && (
         <Alert tone="success" title="LinkedIn profile connected">
-          Basic identity and current profile-photo access is enabled. This connection cannot read your headline, About, experience, skills, or banner, and it cannot publish posts.
+          Basic identity and current profile-photo access is enabled automatically. No separate image upload is required. Complete profile fields still require an approved LinkedIn API or evidence you provide.
         </Alert>
       )}
       {notice === "publishing" && (
         <Alert tone="success" title="LinkedIn publishing connected">
-          Publishing permission is enabled, but profile content still comes from your PDF, data export, or guided copy. TalentLaunch posts only after your explicit approval.
+          Publishing permission is enabled, but it does not grant profile-reading access. Profile content still comes from an approved LinkedIn API, your data export, or a one-time paste. TalentLaunch posts only after your explicit approval.
         </Alert>
       )}
       {error && (
@@ -1035,10 +1114,56 @@ function LinkedInConnectionFeedback({
   );
 }
 
-function JourneySteps({ activeStep }: { activeStep: 1 | 2 | 3 }) {
-  const steps = ["Provide profile", "Review evidence", "Apply and verify"];
+function ProfileSourceOption({
+  title,
+  description,
+  badge,
+  icon,
+  selected,
+  disabled,
+  onClick,
+}: {
+  title: string;
+  description: string;
+  badge?: string;
+  icon: ReactNode;
+  selected: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
   return (
-    <ol className="grid border-y border-ui sm:grid-cols-3" aria-label="LinkedIn evidence journey">
+    <button
+      type="button"
+      aria-label={title}
+      aria-pressed={selected}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "min-h-20 rounded-lg border p-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/55 disabled:cursor-not-allowed disabled:opacity-50",
+        selected
+          ? "border-brand/55 bg-brand/10"
+          : "border-ui bg-surface-raised hover:border-brand/35 hover:bg-surface-hover",
+      )}
+    >
+      <span className="flex items-start justify-between gap-3">
+        <span className={cn(
+          "flex h-8 w-8 shrink-0 items-center justify-center rounded-md border",
+          selected ? "border-brand/45 bg-brand/12 text-brand-light" : "border-ui bg-surface text-muted",
+        )} aria-hidden="true">
+          {icon}
+        </span>
+        {badge && <span className="text-[11px] font-medium text-success-light">{badge}</span>}
+      </span>
+      <span className="mt-2 block text-sm font-semibold text-foreground">{title}</span>
+      <span className="mt-1 block text-xs leading-5 text-muted">{description}</span>
+    </button>
+  );
+}
+
+function JourneySteps({ activeStep }: { activeStep: 1 | 2 | 3 }) {
+  const steps = ["Add your profile", "Review suggestions", "Update LinkedIn"];
+  return (
+    <ol className="grid border-y border-ui sm:grid-cols-3" aria-label="LinkedIn profile review steps">
       {steps.map((step, index) => {
         const number = index + 1;
         const active = number === activeStep;
@@ -1095,8 +1220,8 @@ function LinkedInFileEvidenceGuide({
           </span>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h3 id="linkedin-evidence-guide-heading" className="text-sm font-semibold text-foreground">LinkedIn profile-data export is the best source</h3>
-              <span className="border border-success/25 bg-success/8 px-2 py-0.5 text-[0.68rem] font-medium uppercase tracking-wide text-success-light">Recommended</span>
+              <h3 id="linkedin-evidence-guide-heading" className="text-sm font-semibold text-foreground">LinkedIn profile-data export gives the widest coverage</h3>
+              <span className="border border-ui bg-surface px-2 py-0.5 text-[0.68rem] font-medium uppercase tracking-wide text-muted">Optional</span>
             </div>
             <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">
               In “Get a copy of your data,” select only the career-profile categories you want reviewed—Profile, Positions, Education, Skills, Projects, Certifications, and Recommendations—then upload the ZIP without extracting it. Do not include Messages, Connections, or unrelated activity.
@@ -1117,25 +1242,21 @@ function LinkedInFileEvidenceGuide({
       <details className="group border-t border-ui">
         <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 text-sm font-medium text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/55 [&::-webkit-details-marker]:hidden">
           <CircleHelp className="h-4 w-4 shrink-0 text-brand-light" aria-hidden="true" />
-          No LinkedIn “Save to PDF” option?
+          Prefer not to wait for an export?
           <ChevronDown className="ml-auto h-4 w-4 shrink-0 text-subtle transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
         </summary>
         <div className="border-t border-ui px-4 py-4">
           <p className="text-xs leading-5 text-muted">
-            LinkedIn documents that this action is desktop-only, English-only, and not available to every member. You can still complete a grounded review:
+            You do not need a LinkedIn PDF. The fastest alternative is to open your own profile, expand the relevant sections, copy the visible content once, and paste it into TalentLaunch.
           </p>
-          <ol className="mt-3 grid gap-3 text-xs leading-5 text-muted sm:grid-cols-3">
+          <ol className="mt-3 grid gap-3 text-xs leading-5 text-muted sm:grid-cols-2">
             <li className="border-l-2 border-brand/45 pl-3">
-              <strong className="block font-medium text-foreground">1. Use the archive</strong>
-              Best coverage. Request only the supported profile categories in LinkedIn’s official ZIP and return when it is ready.
+              <strong className="block font-medium text-foreground">1. Copy your visible profile</strong>
+              Open the profile URL above, expand About, experience, education, skills, projects, and recommendations, then copy the visible text.
             </li>
             <li className="border-l-2 border-ui-strong pl-3">
-              <strong className="block font-medium text-foreground">2. Print your own profile</strong>
-              On desktop, expand visible sections, press Ctrl+P, choose Save as PDF, and confirm the saved text can be selected.
-            </li>
-            <li className="border-l-2 border-ui-strong pl-3">
-              <strong className="block font-medium text-foreground">3. Copy the sections</strong>
-              Use the guided capture for headline, About, roles, education, skills, projects, and recommendations.
+              <strong className="block font-medium text-foreground">2. Paste once or by section</strong>
+              Paste everything at once for speed, or switch to section-by-section capture when you want more control.
             </li>
           </ol>
           <div className="mt-4 flex flex-wrap gap-2">
@@ -1146,27 +1267,79 @@ function LinkedInFileEvidenceGuide({
                 rel="noreferrer"
                 className={buttonStyles({ variant: "secondary", size: "sm" })}
               >
-                Open my profile to print
+                Open my profile
               </a>
             )}
             <Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={onUseManual}>
               <ClipboardPaste className="h-4 w-4" aria-hidden="true" />
-              Use guided copy
+              Paste profile instead
             </Button>
-            <a
-              href="https://www.linkedin.com/help/linkedin/answer/a541960/save-a-profile-as-a-pdf?lang=en"
-              target="_blank"
-              rel="noreferrer"
-              className={buttonStyles({ variant: "ghost", size: "sm" })}
-            >
-              LinkedIn PDF help
-            </a>
           </div>
           <p className="mt-3 text-xs leading-5 text-subtle">
-            Screenshot-only PDFs do not contain reliable selectable text. Use the archive or guided copy instead.
+            TalentLaunch does not ask for your LinkedIn password, cookies, or a browser extension and does not silently scrape your profile.
           </p>
         </div>
       </details>
+    </section>
+  );
+}
+
+function LinkedInFreshnessNotice({
+  headingRef,
+  freshness,
+  analyzedAt,
+  onReanalyze,
+}: {
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  freshness: LinkedInEvidenceFreshness;
+  analyzedAt: string;
+  onReanalyze: () => void;
+}) {
+  const isHistorical = freshness.status === "historical";
+  const title = isHistorical
+    ? "Viewing a historical LinkedIn analysis"
+    : freshness.status === "source_changed"
+      ? "Connected evidence changed"
+      : freshness.reason === "freshness_check_unavailable"
+        ? "Current evidence could not be verified"
+        : "Refresh this saved analysis";
+  const changedLabels = freshness.changedSources.map((source) => LINKEDIN_EVIDENCE_SOURCE_LABELS[source]);
+  return (
+    <section
+      data-testid="linkedin-evidence-freshness"
+      className="flex flex-col gap-4 border-y border-warning/35 bg-warning/8 px-4 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+      aria-labelledby="linkedin-evidence-freshness-heading"
+      aria-live="polite"
+    >
+      <div className="flex min-w-0 items-start gap-3">
+        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning-light" aria-hidden="true" />
+        <div className="min-w-0">
+          <h2
+            ref={headingRef}
+            id="linkedin-evidence-freshness-heading"
+            tabIndex={-1}
+            className="text-base font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-brand/55"
+          >
+            {title}
+          </h2>
+          <p className="mt-1 max-w-3xl text-sm leading-6 text-muted">
+            {isHistorical
+              ? `This report was analyzed ${formatAnalysisDate(analyzedAt)}. A newer analysis exists, so saved actions, rewrites, Builder handoff, email, and publishing are read-only here.`
+              : freshness.status === "source_changed"
+                ? `${changedLabels.join(", ")} changed after this report was created. Re-analyze so every suggestion uses the current evidence.`
+                : freshness.reason === "freshness_check_unavailable"
+                  ? "TalentLaunch could not load every connected source right now. The report remains readable, but its actions stay locked until the evidence can be verified."
+                  : "This report predates source-lineage tracking, so TalentLaunch cannot prove that its suggestions still match your current evidence."}
+          </p>
+          {isHistorical && changedLabels.length > 0 && (
+            <p className="mt-1 text-xs leading-5 text-subtle">Also changed: {changedLabels.join(", ")}.</p>
+          )}
+        </div>
+      </div>
+      <Button type="button" variant="primary" onClick={onReanalyze} className="min-h-11 w-full shrink-0 sm:w-auto">
+        Re-analyze with current evidence
+        <RefreshCw className="h-4 w-4" aria-hidden="true" />
+      </Button>
     </section>
   );
 }
@@ -1178,6 +1351,7 @@ function Results({
   onUpdateRecommendation,
   onUpdateCoachStepDecision,
   onReset,
+  onImportCurrentProfile,
   onClear,
   profilePhotoPreviewUrl,
   bannerPreviewUrl,
@@ -1193,6 +1367,7 @@ function Results({
   onUpdateRecommendation: (recommendationId: string, status: RecommendationStatus) => Promise<void>;
   onUpdateCoachStepDecision: (stepId: string, decision: LinkedInCoachStepDecision) => Promise<void>;
   onReset: () => void;
+  onImportCurrentProfile: () => void;
   onClear: () => Promise<void>;
   profilePhotoPreviewUrl?: string | null;
   bannerPreviewUrl?: string | null;
@@ -1204,8 +1379,22 @@ function Results({
 }) {
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearError, setClearError] = useState("");
+  const [detailedReportKey, setDetailedReportKey] = useState<string | null>(null);
+  const [openedDraftKey, setOpenedDraftKey] = useState<string | null>(null);
   const summary = result.intelligence.reportSummary;
   const progress = result.recommendationProgress ?? {};
+  const isDraft = result.source === "base_resume_draft";
+  const resultKey = result.analysisId ?? result.intelligence.generatedAt;
+  const evidenceFreshness = result.evidenceFreshness ?? UNKNOWN_LINKEDIN_EVIDENCE_FRESHNESS;
+  const readOnlyReason = linkedInReadOnlyReason(evidenceFreshness);
+  const freshnessHeadingRef = useRef<HTMLHeadingElement>(null);
+  const previousResultKeyRef = useRef(resultKey);
+  const coachSteps = result.intelligence.coach?.steps ?? [];
+  const reviewedCoachCount = coachSteps.filter((step) => Boolean(result.coachStepProgress?.[step.id])).length;
+  const coachReviewComplete = coachSteps.length > 0 && reviewedCoachCount === coachSteps.length;
+  const showOutcomeWorkspace = !result.intelligence.coach || coachReviewComplete || detailedReportKey === resultKey;
+  const showCoachReport = Boolean(result.intelligence.coach)
+    && (!isDraft || reviewedCoachCount > 0 || openedDraftKey === resultKey);
   const unresolvedIndex = result.intelligence.recommendations.findIndex((item) => (progress[item.id]?.status ?? "pending") === "pending");
   const primaryIndex = unresolvedIndex >= 0 ? unresolvedIndex : 0;
   const primaryRecommendation = result.intelligence.recommendations[primaryIndex] ?? null;
@@ -1215,9 +1404,37 @@ function Results({
     ? `/dashboard/builder?panel=review&source=linkedin&linkedinAnalysisId=${encodeURIComponent(result.analysisId)}&linkedinStep=resume-match`
     : "/dashboard/builder?panel=review&source=linkedin";
 
+  useEffect(() => {
+    if (previousResultKeyRef.current === resultKey) return;
+    previousResultKeyRef.current = resultKey;
+    if (!readOnlyReason) return;
+    window.requestAnimationFrame(() => {
+      freshnessHeadingRef.current?.focus({ preventScroll: false });
+    });
+  }, [readOnlyReason, resultKey]);
+
+  function openDraftReview() {
+    setOpenedDraftKey(resultKey);
+    window.requestAnimationFrame(() => {
+      document.getElementById("linkedin-guided-review")?.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        block: "start",
+      });
+    });
+  }
+
   return (
     <div className="space-y-10">
-      <JourneySteps activeStep={2} />
+      <JourneySteps activeStep={coachReviewComplete ? 3 : 2} />
+
+      {readOnlyReason && (
+        <LinkedInFreshnessNotice
+          headingRef={freshnessHeadingRef}
+          freshness={evidenceFreshness}
+          analyzedAt={result.analyzedAt ?? result.intelligence.generatedAt}
+          onReanalyze={onReset}
+        />
+      )}
 
       {!result.analysisId && (
         <Alert tone="warning" title="Temporary report — not saved">
@@ -1225,68 +1442,101 @@ function Results({
         </Alert>
       )}
 
-      <section data-testid="linkedin-result-overview" className="grid gap-6 border-y border-ui bg-surface py-6 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(17rem,0.55fr)] lg:items-center" aria-labelledby="linkedin-result-heading">
-        <div className="flex justify-center lg:justify-start">
-          <ScoreGauge value={result.score} />
-        </div>
-        <div className="min-w-0 text-center lg:text-left">
-          <p className="text-xs font-medium text-brand-light">
-            {result.source === "base_resume_draft" ? "Proposed profile readiness" : "LinkedIn profile score"}
-          </p>
-          <h2 id="linkedin-result-heading" className="mt-1 text-xl font-semibold text-foreground sm:text-2xl">{summary?.label ?? result.verdict}</h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">{summary?.explanation ?? "Review the grounded improvements below, starting with the highest-impact unresolved item."}</p>
-          <div className="mt-3 flex flex-wrap justify-center gap-2 lg:justify-start">
-            <StatusBadge tone="info">{sourceLabel(result.source)}</StatusBadge>
-            <StatusBadge>{Math.round(result.intelligence.confidence * 100)}% source confidence</StatusBadge>
-            {result.intelligence.corroboration && (
-              <StatusBadge tone={corroborationMeasured(result.intelligence.corroboration) && result.intelligence.corroboration.score >= 0.75 ? "success" : "neutral"}>
-                {corroborationMeasured(result.intelligence.corroboration)
-                  ? `${Math.round(result.intelligence.corroboration.score * 100)}% cross-source skill support`
-                  : "Cross-source support not measured"}
-              </StatusBadge>
-            )}
-            {appliedCount > 0 && <StatusBadge tone="success">{appliedCount} marked applied</StatusBadge>}
+      {(isDraft || showOutcomeWorkspace) && (isDraft ? (
+        <section
+          data-testid="linkedin-result-overview"
+          className="grid gap-6 border-y border-ui bg-surface py-6 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(17rem,0.55fr)] lg:items-center"
+          aria-labelledby="linkedin-result-heading"
+        >
+          <div className="flex justify-center lg:justify-start">
+            <div data-testid="linkedin-unverified-score" className="flex h-32 w-32 flex-col items-center justify-center rounded-full border border-dashed border-ui-strong bg-surface-raised text-center">
+              <SearchCheck className="h-6 w-6 text-brand-light" aria-hidden="true" />
+              <p className="mt-2 text-sm font-semibold text-foreground">Not checked</p>
+              <p className="mt-0.5 text-[11px] text-subtle">Profile text needed</p>
+            </div>
           </div>
-          <p className="mt-3 text-xs text-subtle">
-            {result.source === "base_resume_draft"
-              ? "Planning score for a Resume-derived draft. It is not a scan of your current LinkedIn profile."
-              : "TalentLaunch diagnostic, not an official LinkedIn score or a guarantee of search position."}
-          </p>
-        </div>
-        <div className="border-t border-ui pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-          <p className="text-xs font-medium text-subtle">Strongest next move</p>
-          <p className="mt-1 text-sm font-semibold text-foreground">{primaryRecommendation?.title ?? "Verify your current profile"}</p>
-          <p className="mt-1 text-xs leading-5 text-muted">{primaryRecommendation?.why ?? "Run a fresh import after meaningful changes to keep the evidence current."}</p>
-          <a href={primaryRecommendation ? "#linkedin-primary-improvement" : "#linkedin-verify"} className={buttonStyles({ variant: "primary", className: "mt-4 w-full sm:w-auto lg:w-full" })}>
-            {primaryRecommendation ? "Review this improvement" : "Verify profile"}
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </a>
-        </div>
-      </section>
+          <div className="min-w-0 text-center lg:text-left">
+            <p className="text-xs font-medium text-brand-light">Your link is saved</p>
+            <h2 id="linkedin-result-heading" className="mt-1 text-xl font-semibold text-foreground sm:text-2xl">We haven&apos;t checked your LinkedIn profile yet</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
+              A profile link does not include the words, jobs, or skills shown on LinkedIn. We prepared optional starter suggestions from your saved Resume, but they are not a score or scan of your current profile.
+            </p>
+            <ul className="mt-4 grid gap-2 text-left text-xs text-muted sm:grid-cols-3" aria-label="LinkedIn profile check status">
+              <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 text-success-light" aria-hidden="true" /> Profile link saved</li>
+              <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 text-success-light" aria-hidden="true" /> Starter suggestions ready</li>
+              <li className="flex items-center gap-2"><CircleHelp className="h-3.5 w-3.5 text-warning-light" aria-hidden="true" /> Current profile not checked</li>
+            </ul>
+          </div>
+          <div className="border-t border-ui pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+            <p className="text-xs font-medium text-subtle">Recommended next step</p>
+            <p className="mt-1 text-sm font-semibold text-foreground">Check what recruiters see now</p>
+            <p className="mt-1 text-xs leading-5 text-muted">Paste your visible profile text once. It usually takes about two minutes and gives you a real profile review.</p>
+            <Button variant="primary" onClick={onImportCurrentProfile} className="mt-4 w-full">
+              Check my current profile
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
+            <Button type="button" variant="ghost" onClick={openDraftReview} className="mt-2 w-full">
+              Review starter suggestions
+            </Button>
+          </div>
+        </section>
+      ) : (
+        <section data-testid="linkedin-result-overview" className="grid gap-6 border-y border-ui bg-surface py-6 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(17rem,0.55fr)] lg:items-center" aria-labelledby="linkedin-result-heading">
+          <div className="flex justify-center lg:justify-start">
+            <ScoreGauge value={result.score} />
+          </div>
+          <div className="min-w-0 text-center lg:text-left">
+            <p className="text-xs font-medium text-brand-light">LinkedIn profile score</p>
+            <h2 id="linkedin-result-heading" className="mt-1 text-xl font-semibold text-foreground sm:text-2xl">{summary?.label ?? result.verdict}</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">{summary?.explanation ?? "Review the grounded improvements below, starting with the highest-impact unresolved item."}</p>
+            <div className="mt-3 flex flex-wrap justify-center gap-2 lg:justify-start">
+              <StatusBadge tone="info">{sourceLabel(result.source)}</StatusBadge>
+              <StatusBadge tone="success">Profile content checked</StatusBadge>
+              {result.intelligence.corroboration && (
+                <StatusBadge tone={corroborationMeasured(result.intelligence.corroboration) && result.intelligence.corroboration.score >= 0.75 ? "success" : "neutral"}>
+                  {corroborationMeasured(result.intelligence.corroboration)
+                    ? "Compared with connected work"
+                    : "Connected work not compared"}
+                </StatusBadge>
+              )}
+              {appliedCount > 0 && <StatusBadge tone="success">{appliedCount} marked applied</StatusBadge>}
+            </div>
+            <p className="mt-3 text-xs text-subtle">TalentLaunch diagnostic, not an official LinkedIn score or a guarantee of search position.</p>
+          </div>
+          <div className="border-t border-ui pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+            <p className="text-xs font-medium text-subtle">Start here</p>
+            <p className="mt-1 text-sm font-semibold text-foreground">Review one suggestion at a time</p>
+            <p className="mt-1 text-xs leading-5 text-muted">For each suggestion, choose whether to keep it, add it to your checklist, or ask for clarification.</p>
+            <a href="#linkedin-guided-review" className={buttonStyles({ variant: "primary", className: "mt-4 w-full" })}>
+              Start review
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </a>
+          </div>
+        </section>
+      ))}
 
       {result.generation?.warning && <Alert tone="warning">{result.generation.warning}</Alert>}
-      {result.source === "base_resume_draft" && (
-        <Alert tone="info" title="URL-first planning draft">
-          The URL identified your profile, while the content below came from your Base Resume and connected evidence. Verify every section against LinkedIn before treating any finding as current.
-        </Alert>
-      )}
 
-      {result.intelligence.coach && (
-        <LinkedInCoachReport
-          key={result.analysisId ?? result.intelligence.generatedAt}
-          steps={result.intelligence.coach.steps}
-          source={result.source}
-          stepProgress={result.coachStepProgress}
-          targetPosition={result.intelligence.coach.targetPosition}
-          competencies={result.intelligence.coach.competencies}
-          profilePhotoPreviewUrl={profilePhotoPreviewUrl}
-          bannerPreviewUrl={bannerPreviewUrl}
-          verifiedEmail={verifiedEmail}
-          emailDelivery={result.coachEmailDelivery}
-          resumeReviewHref={resumeReviewHref}
-          onDecision={result.analysisId ? onUpdateCoachStepDecision : undefined}
-          onSendChecklistEmail={result.analysisId ? onSendChecklistEmail : undefined}
-        />
+      {result.intelligence.coach && showCoachReport && (
+        <div id="linkedin-guided-review" className="scroll-mt-24">
+          <LinkedInCoachReport
+            key={result.analysisId ?? result.intelligence.generatedAt}
+            steps={result.intelligence.coach.steps}
+            source={result.source}
+            stepProgress={result.coachStepProgress}
+            targetPosition={result.intelligence.coach.targetPosition}
+            competencies={result.intelligence.coach.competencies}
+            profilePhotoPreviewUrl={profilePhotoPreviewUrl}
+            bannerPreviewUrl={bannerPreviewUrl}
+            verifiedEmail={verifiedEmail}
+            emailDelivery={result.coachEmailDelivery}
+            resumeReviewHref={resumeReviewHref}
+            readOnlyReason={readOnlyReason}
+            onReanalyze={onReset}
+            onDecision={result.analysisId && evidenceFreshness.actionable ? onUpdateCoachStepDecision : undefined}
+            onSendChecklistEmail={result.analysisId && evidenceFreshness.actionable ? onSendChecklistEmail : undefined}
+          />
+        </div>
       )}
       {!result.intelligence.coach && (
         <Card as="section" className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6" aria-labelledby="linkedin-coach-upgrade-heading">
@@ -1298,35 +1548,57 @@ function Results({
         </Card>
       )}
 
+      {!showOutcomeWorkspace && (!isDraft || showCoachReport) && (
+        <Card as="section" className="flex flex-col gap-4 border-brand/25 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6" aria-labelledby="linkedin-details-gate-heading">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-brand-light">Keep the review focused</p>
+            <h2 id="linkedin-details-gate-heading" className="mt-1 text-base font-semibold text-foreground">Finish the guided review before opening the full report</h2>
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
+              You have reviewed {reviewedCoachCount} of {coachSteps.length} suggestions. The detailed score breakdown, rewrites, and supporting diagnostics stay out of the way until you finish or choose to open them now.
+            </p>
+          </div>
+          <Button variant="secondary" onClick={() => setDetailedReportKey(resultKey)} className="w-full sm:w-auto">
+            Show full report now
+          </Button>
+        </Card>
+      )}
+
+      {showOutcomeWorkspace && (
+        <>
       <ProfileUnderstanding result={result} />
 
-      {primaryRecommendation && (
+      {!isDraft && primaryRecommendation && (
         <PrimaryRecommendation
           recommendation={primaryRecommendation}
           position={primaryIndex + 1}
           status={progress[primaryRecommendation.id]?.status ?? "pending"}
-          canUpdate={Boolean(result.analysisId)}
+          canUpdate={Boolean(result.analysisId) && evidenceFreshness.actionable}
+          readOnlyReason={readOnlyReason}
           onUpdate={onUpdateRecommendation}
         />
       )}
 
-      <RewriteWorkspace result={result} />
+      <RewriteWorkspace result={result} readOnly={Boolean(readOnlyReason)} />
 
       <section id="linkedin-verify" className="grid gap-5 border-y border-ui bg-surface py-6 md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-center" aria-labelledby="linkedin-verify-heading">
         <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-ui bg-surface-raised text-brand-light" aria-hidden="true">
           <RefreshCw className="h-5 w-5" />
         </span>
         <div>
-          <h2 id="linkedin-verify-heading" className="text-base font-semibold text-foreground">Verify the improvement</h2>
+          <h2 id="linkedin-verify-heading" className="text-base font-semibold text-foreground">{isDraft ? "Verify the plan" : "Re-measure the improvement"}</h2>
           <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
-            Apply approved wording on LinkedIn yourself, then provide a fresh PDF or data export. The verified score changes only after a fresh LinkedIn PDF or data-export ZIP proves the improvement.
+            {isDraft
+              ? "Compare every selected proposal with your live LinkedIn profile before editing it. Import a fresh PDF, data export, or guided copy when you want a measured profile audit."
+              : "Apply approved wording on LinkedIn yourself, then provide a fresh PDF, data export, or guided copy. The measured score changes only after fresh LinkedIn evidence confirms the improvement."}
           </p>
         </div>
-        <div className="grid w-full gap-2 sm:grid-cols-2 md:w-auto md:grid-cols-1">
-          <Link href={resumeReviewHref} className={buttonStyles({ variant: "secondary", className: "w-full" })}>
-            <FileEdit className="h-4 w-4" aria-hidden="true" />
-            Review Resume evidence
-          </Link>
+        <div className={cn("grid w-full gap-2 md:w-auto md:grid-cols-1", !readOnlyReason && "sm:grid-cols-2")}>
+          {!readOnlyReason && (
+            <Link href={resumeReviewHref} className={buttonStyles({ variant: "secondary", className: "w-full" })}>
+              <FileEdit className="h-4 w-4" aria-hidden="true" />
+              Review Resume evidence
+            </Link>
+          )}
           <Button variant="primary" onClick={onReset} className="w-full">
             Re-analyze profile
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -1334,7 +1606,7 @@ function Results({
         </div>
       </section>
 
-      <section aria-labelledby="linkedin-supporting-heading">
+      {!isDraft && <section aria-labelledby="linkedin-supporting-heading">
         <div>
           <h2 id="linkedin-supporting-heading" className="text-lg font-semibold text-foreground">Supporting detail</h2>
           <p className="mt-1 text-sm leading-6 text-muted">Open deeper diagnostics only when you need to understand or verify a recommendation.</p>
@@ -1352,7 +1624,8 @@ function Results({
             <Recommendations
               recommendations={remainingRecommendations}
               progress={progress}
-              canUpdate={Boolean(result.analysisId)}
+              canUpdate={Boolean(result.analysisId) && evidenceFreshness.actionable}
+              readOnlyReason={readOnlyReason}
               onUpdate={onUpdateRecommendation}
               startIndex={primaryIndex === 0 ? 2 : 1}
             />
@@ -1369,7 +1642,7 @@ function Results({
             <section aria-labelledby="linkedin-checklist-heading">
               <h3 id="linkedin-checklist-heading" className="text-sm font-semibold text-foreground">Optimization checklist</h3>
               <div className="mt-3 divide-y divide-ui border-y border-ui">
-                {result.checklist.map((item, index) => <ChecklistRow key={`${item.section}-${index}`} item={item} />)}
+                {result.checklist.map((item, index) => <ChecklistRow key={`${item.section}-${index}`} item={item} readOnly={Boolean(readOnlyReason)} />)}
               </div>
             </section>
           </Disclosure>
@@ -1380,18 +1653,23 @@ function Results({
             </Disclosure>
           )}
 
-          <Disclosure lazy title="Optional publishing tools" description="Draft a professional post from verified work after the profile review is complete">
-            <LinkedInContentStudio
-              ideas={result.post_ideas ?? []}
-              identityConnected={linkedinConnected}
-              initialConnected={linkedinPublishingConnected}
-              onDisconnected={onLinkedInDisconnected}
-              evidence={[
-                ...result.intelligence.skills.verified,
-                ...result.intelligence.skills.githubSupported,
-                ...result.intelligence.profile.sections.projects.evidence.slice(0, 3),
-              ]}
-            />
+          <Disclosure lazy title="Optional publishing tools" description="Draft a professional post from evidence-backed work after the profile review is complete">
+            {readOnlyReason ? (
+              <p className="text-sm leading-6 text-muted">Re-analyze with current evidence before creating a post from this report.</p>
+            ) : (
+              <LinkedInContentStudio
+                key={resultKey}
+                ideas={result.post_ideas ?? []}
+                identityConnected={linkedinConnected}
+                initialConnected={linkedinPublishingConnected}
+                onDisconnected={onLinkedInDisconnected}
+                evidence={[
+                  ...result.intelligence.skills.verified,
+                  ...result.intelligence.skills.partiallyVerified,
+                  ...result.intelligence.profile.sections.projects.evidence.slice(0, 3),
+                ]}
+              />
+            )}
           </Disclosure>
 
           {history.length > 0 && (
@@ -1420,11 +1698,13 @@ function Results({
             </Disclosure>
           )}
         </div>
-      </section>
+      </section>}
 
       <p className="text-xs leading-5 text-subtle">
         Sync policy: review required. TalentLaunch never overwrites your Base Resume or LinkedIn profile automatically. Recommendation progress records your review state only; it does not confirm that LinkedIn was changed.
       </p>
+        </>
+      )}
     </div>
   );
 }
@@ -1471,7 +1751,7 @@ function ProfileUnderstanding({ result }: { result: LinkedInAnalysisResult }) {
         </dl>
       </Card>
       <p className="mt-2 text-xs leading-5 text-subtle">
-        Detected counts reflect available import data. Source confidence measures only how the LinkedIn evidence was supplied. Cross-source skill support reports overlap with separately supplied Resume or GitHub evidence; neither measure certifies every profile statement.
+        Detected counts reflect available import data. Source confidence measures only how the LinkedIn evidence was supplied. Resume overlap is a consistency signal; skill support requires separately connected, inspectable GitHub, Project Library, or analyzed portfolio evidence. Neither measure certifies every profile statement.
       </p>
     </section>
   );
@@ -1492,12 +1772,14 @@ function PrimaryRecommendation({
   position,
   status,
   canUpdate,
+  readOnlyReason,
   onUpdate,
 }: {
   recommendation: LinkedInRecommendation;
   position: number;
   status: RecommendationStatus;
   canUpdate: boolean;
+  readOnlyReason: string | null;
   onUpdate: (recommendationId: string, status: RecommendationStatus) => Promise<void>;
 }) {
   return (
@@ -1505,7 +1787,7 @@ function PrimaryRecommendation({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 id="linkedin-primary-heading" className="text-lg font-semibold text-foreground">Highest-impact improvement</h2>
-          <p className="mt-1 text-sm leading-6 text-muted">Start here, then verify the result with a fresh import.</p>
+          <p className="mt-1 text-sm leading-6 text-muted">Start here, then re-measure the result with fresh LinkedIn evidence.</p>
         </div>
         <StatusBadge tone={recommendation.priority === "high" ? "danger" : recommendation.priority === "medium" ? "warning" : "neutral"}>{recommendation.priority} priority</StatusBadge>
       </div>
@@ -1533,7 +1815,7 @@ function PrimaryRecommendation({
           <Alert tone="warning" className="m-5 sm:m-6">Confirm the missing fact before applying this suggestion.</Alert>
         )}
         <div className="border-t border-ui bg-surface-raised p-4 sm:px-6">
-          <RecommendationActions recommendationId={recommendation.id} status={status} canUpdate={canUpdate} onUpdate={onUpdate} />
+          <RecommendationActions recommendationId={recommendation.id} status={status} canUpdate={canUpdate} readOnlyReason={readOnlyReason} onUpdate={onUpdate} />
         </div>
       </Card>
     </section>
@@ -1560,7 +1842,8 @@ type RewriteItem = {
   suggestionId?: string;
 };
 
-function RewriteWorkspace({ result }: { result: LinkedInAnalysisResult }) {
+function RewriteWorkspace({ result, readOnly }: { result: LinkedInAnalysisResult; readOnly: boolean }) {
+  const isDraft = result.source === "base_resume_draft";
   const rewrites: RewriteItem[] = [
     {
       id: "headline",
@@ -1616,7 +1899,11 @@ function RewriteWorkspace({ result }: { result: LinkedInAnalysisResult }) {
     <section aria-labelledby="linkedin-rewrites-heading">
       <div>
         <h2 id="linkedin-rewrites-heading" className="text-lg font-semibold text-foreground">Paste-ready profile improvements</h2>
-        <p className="mt-1 text-sm leading-6 text-muted">Review one section at a time. Edit the wording before copying it to LinkedIn.</p>
+        <p className="mt-1 text-sm leading-6 text-muted">
+          {readOnly
+            ? "Review the wording captured with this report. Re-analyze before editing, copying, or rating it."
+            : "Review one section at a time. Edit the wording before copying it to LinkedIn."}
+        </p>
       </div>
 
       <div className="mt-4 border-b border-ui" role="tablist" aria-label="Profile rewrite sections" aria-orientation="horizontal">
@@ -1657,6 +1944,8 @@ function RewriteWorkspace({ result }: { result: LinkedInAnalysisResult }) {
           analysisId={result.analysisId}
           suggestionId={active.suggestionId}
           multiline={active.multiline}
+          beforeLabel={isDraft ? "Resume-derived draft wording" : "Current LinkedIn wording"}
+          readOnly={readOnly}
         />
       </div>
     </section>
@@ -1723,8 +2012,14 @@ function ReportSummary({
 }
 
 function corroborationDetail(corroboration: NonNullable<LinkedInIntelligence["corroboration"]>): string {
-  if (!corroboration.availableSources.length) return "No separate Resume or GitHub evidence";
-  const sourceNames = corroboration.availableSources.map((source) => source === "resume" ? "Resume" : "GitHub").join(" + ");
+  if (!corroboration.availableSources.length) return "No inspectable skill evidence connected";
+  const labels: Record<(typeof corroboration.availableSources)[number], string> = {
+    resume: "Resume",
+    github: "GitHub",
+    project_library: "Project Library",
+    portfolio: "Portfolio",
+  };
+  const sourceNames = corroboration.availableSources.map((source) => labels[source]).join(" + ");
   if (!corroboration.profileSkillsCompared) return `${sourceNames} available; no profile skills to compare`;
   return `${corroboration.supportedProfileSkills}/${corroboration.profileSkillsCompared} profile skills supported by ${sourceNames}`;
 }
@@ -1757,16 +2052,16 @@ function PathToTarget({ summary, currentScore }: { summary: NonNullable<LinkedIn
             <TrendingUp className="h-4 w-4 text-success-light" aria-hidden="true" />
             Path to 90+
           </h3>
-          <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">The verified score changes only after a fresh LinkedIn PDF or data-export ZIP proves the improvement.</p>
+          <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">The measured score changes only after a fresh LinkedIn PDF, data-export ZIP, or guided copy confirms the improvement.</p>
         </div>
-        <p className="text-sm tabular-nums text-muted"><span className="font-semibold text-foreground">{currentScore}</span> / {targetScore}<span className="ml-2 text-xs text-subtle">{targetReached ? "Target verified" : `${pointsNeeded} points remaining`}</span></p>
+        <p className="text-sm tabular-nums text-muted"><span className="font-semibold text-foreground">{currentScore}</span> / {targetScore}<span className="ml-2 text-xs text-subtle">{targetReached ? "Target reached in this import" : `${pointsNeeded} points remaining`}</span></p>
       </div>
       <Progress value={Math.min(currentScore, targetScore)} max={targetScore} ariaLabel="Progress toward a 90 point LinkedIn score" className="mt-3" />
 
       {targetReached ? (
         <div className="mt-4 flex items-start gap-2 text-sm text-success-light">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <p>90+ is verified. Keep the profile current and re-analyze after meaningful career changes.</p>
+          <p>90+ was measured in this import. Keep the profile current and re-analyze after meaningful career changes.</p>
         </div>
       ) : targetPlan.length ? (
         <ol className="mt-4 divide-y divide-ui border-y border-ui">
@@ -1787,7 +2082,7 @@ function PathToTarget({ summary, currentScore }: { summary: NonNullable<LinkedIn
           ))}
         </ol>
       ) : (
-        <p className="mt-4 text-sm text-muted">Run a fresh analysis to generate the shortest verified path to 90+.</p>
+        <p className="mt-4 text-sm text-muted">Run a fresh analysis to generate the shortest measured path to 90+.</p>
       )}
     </section>
   );
@@ -1797,12 +2092,14 @@ function Recommendations({
   recommendations,
   progress,
   canUpdate,
+  readOnlyReason,
   onUpdate,
   startIndex,
 }: {
   recommendations: LinkedInIntelligence["recommendations"];
   progress: NonNullable<LinkedInAnalysisResult["recommendationProgress"]>;
   canUpdate: boolean;
+  readOnlyReason: string | null;
   onUpdate: (recommendationId: string, status: RecommendationStatus) => Promise<void>;
   startIndex: number;
 }) {
@@ -1834,7 +2131,7 @@ function Recommendations({
                 <div><dt className="font-medium text-subtle">How</dt><dd className="mt-1 leading-5 text-muted">{item.how}</dd></div>
               </dl>
               {item.requiresClarification && <Alert tone="warning" className="mt-4">Confirm the missing fact before applying this suggestion.</Alert>}
-              <div className="mt-4 border-t border-ui pt-3"><RecommendationActions recommendationId={item.id} status={status} canUpdate={canUpdate} onUpdate={onUpdate} /></div>
+              <div className="mt-4 border-t border-ui pt-3"><RecommendationActions recommendationId={item.id} status={status} canUpdate={canUpdate} readOnlyReason={readOnlyReason} onUpdate={onUpdate} /></div>
             </article>
           );
         })}
@@ -1843,15 +2140,16 @@ function Recommendations({
   );
 }
 
-function RecommendationActions({ recommendationId, status, canUpdate, onUpdate }: {
+function RecommendationActions({ recommendationId, status, canUpdate, readOnlyReason, onUpdate }: {
   recommendationId: string;
   status: RecommendationStatus;
   canUpdate: boolean;
+  readOnlyReason: string | null;
   onUpdate: (recommendationId: string, status: RecommendationStatus) => Promise<void>;
 }) {
   const [updating, setUpdating] = useState<RecommendationStatus | null>(null);
   const [error, setError] = useState("");
-  if (!canUpdate) return <p className="text-xs text-subtle">Progress is available after this analysis is saved.</p>;
+  if (!canUpdate) return <p className="text-xs leading-5 text-subtle">{readOnlyReason ?? "Progress is available after this analysis is saved."}</p>;
 
   const actions = [
     ["applied", Check, "Mark applied"],
@@ -1918,10 +2216,10 @@ function IntelligenceScores({ intelligence }: { intelligence: LinkedInIntelligen
 
 function SkillVerification({ intelligence }: { intelligence: LinkedInIntelligence }) {
   const groups = [
-    ["Verified across Resume, LinkedIn, and GitHub", intelligence.skills.verified, "success"],
-    ["Partially verified", intelligence.skills.partiallyVerified, "info"],
-    ["Resume only", intelligence.skills.resumeOnly, "warning"],
-    ["LinkedIn only", intelligence.skills.linkedinOnly, "neutral"],
+    ["Verified by 2+ work artifacts", intelligence.skills.verified, "success"],
+    ["Supported by 1 work artifact", intelligence.skills.partiallyVerified, "info"],
+    ["Resume claim missing from LinkedIn", intelligence.skills.resumeOnly, "warning"],
+    ["LinkedIn claim needing proof", intelligence.skills.linkedinOnly, "neutral"],
   ] as const;
   return (
     <section aria-labelledby="linkedin-skill-verification">
@@ -2028,19 +2326,24 @@ function AnalysisHistory({ history, current, onSelect }: { history: LinkedInAnal
     ? history.findIndex((item) => item.analysisId === current.analysisId)
     : -1;
   const previous = currentIndex >= 0 ? history[currentIndex + 1] ?? null : null;
-  const previousSections = new Map((previous?.intelligence.sectionScores ?? []).map((section) => [section.section, section.score]));
+  const previousIsComparable = previous ? areLinkedInAnalysisScoresComparable(current, previous) : false;
+  const previousSections = new Map((previousIsComparable ? previous?.intelligence.sectionScores ?? [] : []).map((section) => [section.section, section.score]));
 
   return (
     <section aria-labelledby="linkedin-analysis-history">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h3 id="linkedin-analysis-history" className="flex items-center gap-2 text-sm font-semibold text-foreground"><History className="h-4 w-4 text-brand-light" aria-hidden="true" />Analysis history</h3>
-          <p className="mt-1 text-xs leading-5 text-muted">Re-analyze after editing LinkedIn to verify which section scores changed.</p>
+          <p className="mt-1 text-xs leading-5 text-muted">Re-analyze after editing LinkedIn to measure which section scores changed.</p>
         </div>
-        {previous && <span className={cn("text-sm font-medium tabular-nums", current.score >= previous.score ? "text-success-light" : "text-danger-light")}>{formatDelta(current.score - previous.score)} points since previous</span>}
+        {previous && previousIsComparable && <span className={cn("text-sm font-medium tabular-nums", current.score >= previous.score ? "text-success-light" : "text-danger-light")}>{formatDelta(current.score - previous.score)} points since previous</span>}
       </div>
 
-      {previous && current.intelligence.sectionScores?.length ? (
+      {previous && !previousIsComparable && (
+        <p className="mt-3 text-xs leading-5 text-subtle">Score deltas are hidden because the report mode or connected evidence changed between these analyses.</p>
+      )}
+
+      {previousIsComparable && current.intelligence.sectionScores?.length ? (
         <div className="mt-4 grid gap-x-5 gap-y-2 border-y border-ui py-3 sm:grid-cols-2 lg:grid-cols-3">
           {current.intelligence.sectionScores.map((section) => {
             const oldScore = previousSections.get(section.section);
@@ -2058,18 +2361,28 @@ function AnalysisHistory({ history, current, onSelect }: { history: LinkedInAnal
       <div className="mt-3 divide-y divide-ui border-y border-ui">
         {history.map((analysis, index) => {
           const older = history[index + 1];
-          const delta = older ? analysis.score - older.score : null;
+          const delta = older && areLinkedInAnalysisScoresComparable(analysis, older)
+            ? analysis.score - older.score
+            : null;
           const applied = Object.values(analysis.recommendationProgress ?? {}).filter((entry) => entry.status === "applied").length;
           const selected = Boolean(current.analysisId) && analysis.analysisId === current.analysisId;
           return (
-            <div key={analysis.analysisId ?? `${analysis.intelligence.generatedAt}-${index}`} className="flex flex-wrap items-center gap-3 py-3 text-xs">
+            <div
+              key={analysis.analysisId ?? `${analysis.intelligence.generatedAt}-${index}`}
+              className="flex flex-wrap items-center gap-3 py-3 text-xs"
+              aria-current={selected ? "true" : undefined}
+            >
               <div className="min-w-0 flex-1">
                 <p className="font-medium text-foreground">{formatAnalysisDate(analysis.analyzedAt ?? analysis.intelligence.generatedAt)}</p>
-                <p className="mt-0.5 text-subtle">{sourceLabel(analysis.source)}{applied ? ` - ${applied} applied` : ""}</p>
+                <p className="mt-0.5 text-subtle">
+                  {sourceLabel(analysis.source)}
+                  {applied ? ` - ${applied} applied` : ""}
+                  {analysis.evidenceFreshness && !analysis.evidenceFreshness.actionable ? ` - ${analysis.evidenceFreshness.status.replaceAll("_", " ")}` : ""}
+                </p>
               </div>
-              <span className="text-base font-semibold tabular-nums text-foreground">{analysis.score}</span>
+              <span className="text-base font-semibold tabular-nums text-foreground">{analysis.source === "base_resume_draft" ? "Not scored" : analysis.score}</span>
               {delta != null && delta !== 0 && <span className={cn("min-w-10 tabular-nums", delta > 0 ? "text-success-light" : "text-danger-light")}>{formatDelta(delta)}</span>}
-              <Button type="button" variant="secondary" size="sm" disabled={selected} onClick={() => onSelect(analysis)}>{selected ? "Viewing" : "Open"}</Button>
+              <Button type="button" variant="secondary" size="sm" disabled={selected} aria-current={selected ? "page" : undefined} onClick={() => onSelect(analysis)}>{selected ? "Viewing" : "Open"}</Button>
             </div>
           );
         })}
@@ -2084,7 +2397,7 @@ const priorityTone: Record<LinkedInChecklistItem["priority"], "danger" | "warnin
   low: "neutral",
 };
 
-function ChecklistRow({ item }: { item: LinkedInChecklistItem }) {
+function ChecklistRow({ item, readOnly }: { item: LinkedInChecklistItem; readOnly: boolean }) {
   return (
     <article className="py-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -2094,13 +2407,13 @@ function ChecklistRow({ item }: { item: LinkedInChecklistItem }) {
       <p className="mt-2 text-sm leading-6 text-muted">{item.issue}</p>
       <div className="mt-3 flex flex-col gap-3 border-t border-ui pt-3 sm:flex-row sm:items-start sm:justify-between">
         <p className="text-sm leading-6 text-foreground">{item.suggestion}</p>
-        <CopyButton value={item.suggestion} label="Copy checklist suggestion" />
+        {!readOnly && <CopyButton value={item.suggestion} label="Copy checklist suggestion" />}
       </div>
     </article>
   );
 }
 
-function RewriteComparison({ label, before, after, note, limit, analysisId, suggestionId, multiline }: {
+function RewriteComparison({ label, before, after, note, limit, analysisId, suggestionId, multiline, beforeLabel = "Current LinkedIn wording", readOnly = false }: {
   label: string;
   before: string;
   after: string;
@@ -2109,6 +2422,8 @@ function RewriteComparison({ label, before, after, note, limit, analysisId, sugg
   analysisId?: string;
   suggestionId?: string;
   multiline?: boolean;
+  beforeLabel?: string;
+  readOnly?: boolean;
 }) {
   const [draft, setDraft] = useState(after);
   const [editing, setEditing] = useState(false);
@@ -2121,17 +2436,21 @@ function RewriteComparison({ label, before, after, note, limit, analysisId, sugg
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {limit && <span className={cn("text-xs tabular-nums", draft.length > limit ? "text-danger-light" : "text-subtle")}>{draft.length}/{limit}</span>}
-          <Button variant="secondary" size="sm" onClick={() => setEditing((current) => !current)}>
-            <PencilLine className="h-3.5 w-3.5" aria-hidden="true" />
-            {editing ? "Done editing" : "Edit suggestion"}
-          </Button>
-          <CopyButton value={draft} label={`Copy ${label} suggestion`} />
+          {!readOnly && (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => setEditing((current) => !current)}>
+                <PencilLine className="h-3.5 w-3.5" aria-hidden="true" />
+                {editing ? "Done editing" : "Edit suggestion"}
+              </Button>
+              <CopyButton value={draft} label={`Copy ${label} suggestion`} />
+            </>
+          )}
         </div>
       </div>
 
       <div className="grid items-stretch md:grid-cols-[1fr_auto_1fr]">
         <div className="p-4 sm:p-5">
-          <p className="text-xs font-medium text-subtle">Current LinkedIn wording</p>
+          <p className="text-xs font-medium text-subtle">{beforeLabel}</p>
           <p className={cn("mt-2 text-sm text-muted", multiline && "leading-6")}>{before}</p>
         </div>
         <div className="flex items-center justify-center border-y border-ui px-3 py-2 md:border-x md:border-y-0" aria-hidden="true">
@@ -2150,7 +2469,8 @@ function RewriteComparison({ label, before, after, note, limit, analysisId, sugg
       <div className="border-t border-ui bg-surface-raised px-4 py-3 sm:px-5">
         {note && <p className="text-xs leading-5 text-muted">Why this is stronger: {note}</p>}
         <p className={cn("text-xs leading-5 text-subtle", note && "mt-1")}>Copying does not publish or change LinkedIn. Review the final wording in LinkedIn before saving it there.</p>
-        {analysisId && suggestionId && <RewriteFeedback analysisId={analysisId} suggestionId={suggestionId} label={label} />}
+        {analysisId && suggestionId && !readOnly && <RewriteFeedback analysisId={analysisId} suggestionId={suggestionId} label={label} />}
+        {readOnly && <p className="mt-1 text-xs leading-5 text-warning-light">Historical wording is read-only. Re-analyze with current evidence before using it.</p>}
       </div>
     </Card>
   );
@@ -2231,14 +2551,14 @@ function formatDelta(value: number): string {
 
 function sourceLabel(source: LinkedInImportSource): string {
   return source === "data_export"
-    ? "LinkedIn data export"
+    ? "LinkedIn export imported"
     : source === "pdf"
-      ? "Profile PDF"
+      ? "Profile PDF imported"
       : source === "manual"
-        ? "Manual profile"
+        ? "Profile text provided"
         : source === "base_resume_draft"
-          ? "Base Resume draft"
-          : "Official API";
+          ? "Starter Resume draft"
+          : "LinkedIn connection";
 }
 
 function comparisonLabel(kind: LinkedInIntelligence["comparison"][number]["kind"]): string {

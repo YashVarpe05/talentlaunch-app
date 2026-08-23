@@ -1,4 +1,5 @@
 import type { BuilderJobTarget } from "./role-discovery-contract";
+import type { LinkedInEvidenceFreshness } from "./linkedin-evidence-freshness";
 import type { LinkedInComparisonIssue } from "./linkedin-intelligence";
 import type { CanonicalResumeDocument } from "./resume-foundation";
 import type { ResumeBuilderEvidenceContext } from "./resume-improvement-plan";
@@ -155,6 +156,7 @@ export type ResumeBuilderJourneyContext = {
 export type LinkedInResumeReviewContext = {
   analysisId: string;
   generatedAt: string;
+  evidenceFreshness: LinkedInEvidenceFreshness;
   targetRole: string | null;
   stepId: "resume-match";
   stepTitle: string;

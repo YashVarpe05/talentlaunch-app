@@ -4,9 +4,14 @@ import type { LinkedInIntelligence } from "./linkedin-intelligence";
 import { observedLinkedInIntelligence } from "./linkedin-source-policy";
 import type { CanonicalDateRange, CanonicalResumeDocument } from "./resume-foundation";
 import type { PortfolioIntelligence } from "./portfolio-intelligence";
-import { buildCareerEvidenceGraph, type CareerEvidenceGraph } from "./career-evidence";
+import {
+  buildCareerEvidenceGraph,
+  careerEvidenceRecordClaimId,
+  type CareerEvidenceClaim,
+  type CareerEvidenceGraph,
+} from "./career-evidence";
 
-export const UNIFIED_PROFILE_SCHEMA_VERSION = "1.3";
+export const UNIFIED_PROFILE_SCHEMA_VERSION = "1.4";
 
 export type ProfileSource = "resume" | "github" | "linkedin" | "project_library" | "portfolio" | "applications";
 export type VerificationStatus = "verified" | "partially_verified" | "unverified" | "conflict";
@@ -32,6 +37,7 @@ export type UnifiedExperience = {
   organization: string | null;
   dateRange: CanonicalDateRange | null;
   status: VerificationStatus;
+  confidence: number;
   evidence: ProfileEvidence[];
 };
 
@@ -40,6 +46,7 @@ export type UnifiedProject = {
   name: string;
   technologies: string[];
   status: VerificationStatus;
+  confidence: number;
   evidence: ProfileEvidence[];
 };
 
@@ -104,6 +111,25 @@ export type UnifiedCareerProfile = {
   syncPolicy: "explicit_approval_required";
 };
 
+export function isCurrentUnifiedCareerProfile(
+  value: unknown,
+): value is UnifiedCareerProfile {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const profile = value as Record<string, unknown>;
+  const baseResume = profile.baseResume;
+  const evidenceGraph = profile.evidenceGraph;
+  return profile.schemaVersion === UNIFIED_PROFILE_SCHEMA_VERSION
+    && Array.isArray(profile.skills)
+    && Boolean(baseResume)
+    && typeof baseResume === "object"
+    && !Array.isArray(baseResume)
+    && typeof (baseResume as Record<string, unknown>).versionId === "string"
+    && Boolean(evidenceGraph)
+    && typeof evidenceGraph === "object"
+    && !Array.isArray(evidenceGraph)
+    && Array.isArray((evidenceGraph as Record<string, unknown>).claims);
+}
+
 export type ProfileSyncInput = {
   sourceFingerprint: string;
   generatedAt?: string;
@@ -114,7 +140,7 @@ export type ProfileSyncInput = {
   github: GithubPublicScan | null;
   linkedin: LinkedInIntelligence | null;
   applications: Array<Pick<Application, "id" | "company" | "role_title" | "jd_text" | "status" | "created_at"> & Partial<Pick<Application, "stage_key" | "match_score" | "intelligence">>>;
-  generatedProjects: { id: string; name: string; url: string | null; skills: string[]; createdAt: string }[];
+  generatedProjects: { id: string; name: string; url: string | null; skills: string[]; mock?: boolean; commitSha?: string | null; createdAt: string }[];
   portfolio?: PortfolioIntelligence | null;
 };
 
@@ -125,54 +151,50 @@ export function buildUnifiedCareerProfile(rawInput: ProfileSyncInput): UnifiedCa
   };
   const generatedAt = input.generatedAt ?? new Date().toISOString();
   const resumeSkills = (input.document.skills ?? []).map((skill) => skill.displayName);
-  const githubSkills = input.github?.topLanguages.flatMap((language) => [language.name, language.lang]) ?? [];
-  const linkedinSkills = input.linkedin?.profile.skills ?? [];
-  const projectSkills = [
-    ...(input.document.projects ?? []).flatMap((project) => project.technologies),
-    ...input.generatedProjects.flatMap((project) => project.skills),
-  ];
-  const skillSources = new Map<string, { name: string; sources: Map<ProfileSource, string[]> }>();
-  addSkills(skillSources, "resume", resumeSkills);
-  addSkills(skillSources, "github", githubSkills);
-  addSkills(skillSources, "linkedin", linkedinSkills);
-  addSkills(skillSources, "project_library", projectSkills);
-  addSkills(skillSources, "portfolio", input.portfolio?.evidence.skills ?? []);
-  const skills = [...skillSources.values()]
-    .map<UnifiedSkill>(({ name, sources }) => {
-      const sourceNames = [...sources.keys()];
-      const evidence = [...sources].flatMap(([source, values]) => values.slice(0, 2).map((value) => ({ source, label: `${sourceLabel(source)} evidence`, value })));
-      return {
-        name,
-        sources: sourceNames,
-        evidence,
-        status: sourceNames.length >= 2 ? "verified" : sourceNames[0] === "resume" ? "unverified" : "partially_verified",
-        confidence: clampConfidence(0.35 + sourceNames.length * 0.2),
-      };
-    })
+  const evidenceGraph = buildCareerEvidenceGraph({ document: input.document, github: input.github, linkedin: input.linkedin, applications: input.applications, generatedProjects: input.generatedProjects, portfolio: input.portfolio ?? null, generatedAt });
+  const skills = evidenceGraph.claims
+    .filter((claim) => claim.kind === "skill")
+    .map<UnifiedSkill>((claim) => ({
+      name: claim.claim,
+      sources: uniqueBy(claim.sources
+        .filter((source) => source.status === "found")
+        .map((source) => source.source), (source) => source),
+      evidence: profileEvidenceForClaim(claim),
+      status: verificationStatusForClaim(claim.status),
+      confidence: clampConfidence(claim.confidence / 100),
+    }))
     .sort((left, right) => statusRank(right.status) - statusRank(left.status) || left.name.localeCompare(right.name));
 
-  const linkedinExperienceText = input.linkedin?.profile.sections.experience?.evidence.join(" ") ?? "";
+  const recordClaims = new Map(
+    evidenceGraph.claims
+      .filter((claim) => claim.kind === "experience" || claim.kind === "project")
+      .map((claim) => [claim.id, claim] as const),
+  );
   const experiences = (input.document.experience ?? []).map<UnifiedExperience>((experience) => {
-    const matches = [experience.role, experience.organization].filter(Boolean).filter((value) => includesLoose(linkedinExperienceText, value!));
-    const evidence: ProfileEvidence[] = [{ source: "resume", label: "Resume experience", value: [experience.role, experience.organization, experience.dateRange?.display].filter(Boolean).join(" at ") }];
-    if (matches.length) evidence.push({ source: "linkedin", label: "LinkedIn match", value: matches.join(" / ") });
-    return { id: experience.id, role: experience.role, organization: experience.organization, dateRange: experience.dateRange, status: matches.length >= 2 ? "verified" : matches.length ? "partially_verified" : "unverified", evidence };
+    const claim = recordClaims.get(careerEvidenceRecordClaimId("experience", experience.id));
+    const fallbackEvidence: ProfileEvidence[] = [{ source: "resume", label: "Resume experience", value: [experience.role, experience.organization, experience.dateRange?.display].filter(Boolean).join(" at ") }];
+    return {
+      id: experience.id,
+      role: experience.role,
+      organization: experience.organization,
+      dateRange: experience.dateRange,
+      status: claim ? verificationStatusForClaim(claim.status) : "unverified",
+      confidence: clampConfidence((claim?.confidence ?? 0) / 100),
+      evidence: claim ? profileEvidenceForClaim(claim) : fallbackEvidence,
+    };
   });
 
-  const externalProjects = [
-    ...(input.github?.featuredRepos ?? []).map((project) => ({ source: "github" as const, name: project.name, value: project.url })),
-    ...input.generatedProjects.map((project) => ({ source: "project_library" as const, name: project.name, value: project.url ?? project.name })),
-    ...(input.portfolio?.evidence.projects ?? []).map((project) => ({ source: "portfolio" as const, name: project.name, value: project.sourceUrl })),
-  ];
-  const linkedinProjectText = input.linkedin?.profile.sections.projects?.evidence.join(" ") ?? "";
   const projects = (input.document.projects ?? []).map<UnifiedProject>((project) => {
-    const matches = externalProjects.filter((candidate) => includesLoose(candidate.name, project.name) || includesLoose(project.name, candidate.name));
-    const linkedinMatch = includesLoose(linkedinProjectText, project.name);
-    const evidence: ProfileEvidence[] = [{ source: "resume", label: "Resume project", value: project.name }];
-    evidence.push(...matches.slice(0, 3).map((match) => ({ source: match.source, label: `${sourceLabel(match.source)} project`, value: match.value })));
-    if (linkedinMatch) evidence.push({ source: "linkedin", label: "LinkedIn project", value: project.name });
-    const externalCount = new Set(evidence.map((item) => item.source)).size - 1;
-    return { id: project.id, name: project.name, technologies: unique(project.technologies), status: externalCount >= 1 ? "verified" : "unverified", evidence };
+    const claim = recordClaims.get(careerEvidenceRecordClaimId("project", project.id));
+    const fallbackEvidence: ProfileEvidence[] = [{ source: "resume", label: "Resume project", value: project.name }];
+    return {
+      id: project.id,
+      name: project.name,
+      technologies: unique(project.technologies),
+      status: claim ? verificationStatusForClaim(claim.status) : "unverified",
+      confidence: clampConfidence((claim?.confidence ?? 0) / 100),
+      evidence: claim ? profileEvidenceForClaim(claim) : fallbackEvidence,
+    };
   });
 
   const conflicts = buildConflicts(input);
@@ -188,7 +210,6 @@ export function buildUnifiedCareerProfile(rawInput: ProfileSyncInput): UnifiedCa
   const applicationGaps = input.applications.flatMap((application) => application.intelligence?.missingRequirements ?? []);
   const completeness = calculateCompleteness(input, links, skills, experiences, projects);
   const timelineIssues = timelineIssueCount(input.document, input.linkedin);
-  const evidenceGraph = buildCareerEvidenceGraph({ document: input.document, github: input.github, linkedin: input.linkedin, applications: input.applications, generatedProjects: input.generatedProjects, portfolio: input.portfolio ?? null, generatedAt });
   const suggestions = buildSuggestions({ input, skills, experiences, projects, conflicts, duplicates, missing: completeness.missing, evidenceGraph });
 
   return {
@@ -257,16 +278,6 @@ function frequency(values: string[]): string[] {
   const counts = new Map<string, { value: string; count: number }>();
   for (const raw of values) { const value = raw.trim(); const key = value.toLowerCase(); if (!key) continue; const current = counts.get(key) ?? { value, count: 0 }; current.count += 1; counts.set(key, current); }
   return [...counts.values()].sort((left, right) => right.count - left.count || left.value.localeCompare(right.value)).map((item) => item.value);
-}
-
-function addSkills(target: Map<string, { name: string; sources: Map<ProfileSource, string[]> }>, source: ProfileSource, values: string[]): void {
-  for (const value of unique(values)) {
-    const key = normalize(value);
-    if (!key || key.length > 80) continue;
-    const current = target.get(key) ?? { name: value.trim(), sources: new Map<ProfileSource, string[]>() };
-    current.sources.set(source, [...(current.sources.get(source) ?? []), value.trim()]);
-    target.set(key, current);
-  }
 }
 
 function buildConflicts(input: ProfileSyncInput): ProfileConflict[] {
@@ -430,6 +441,16 @@ function sourceLabel(source: ProfileSource): string {
 
 function statusRank(status: VerificationStatus): number {
   return status === "verified" ? 4 : status === "partially_verified" ? 3 : status === "conflict" ? 2 : 1;
+}
+
+function verificationStatusForClaim(status: CareerEvidenceGraph["claims"][number]["status"]): VerificationStatus {
+  return status === "verified" ? "verified" : status === "supported" ? "partially_verified" : status === "conflict" ? "conflict" : "unverified";
+}
+
+function profileEvidenceForClaim(claim: CareerEvidenceClaim): ProfileEvidence[] {
+  return claim.sources
+    .filter((item) => item.status === "found")
+    .flatMap((item) => item.evidence.slice(0, 2).map((value) => ({ source: item.source, label: item.summary, value })));
 }
 
 function clampConfidence(value: number): number {

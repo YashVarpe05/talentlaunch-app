@@ -140,6 +140,16 @@ export type GeneratedProjectEvidence = {
   createdAt: string;
 };
 
+export type CareerGeneratedProjectEvidence = {
+  id: string;
+  name: string;
+  url: string | null;
+  skills: string[];
+  mock: boolean;
+  commitSha: string | null;
+  createdAt: string;
+};
+
 const GENERATED_PROJECT_EVIDENCE_COLUMNS = "id, repo_url, skills, readme, pushed_files, mock, created_at";
 
 export async function getGeneratedProjectEvidence(
@@ -157,6 +167,47 @@ export async function getGeneratedProjectEvidence(
   if (error) throw new Error(`GitHub project evidence could not be loaded: ${error.message}`);
   if (!data) return null;
   return generatedProjectEvidence(data);
+}
+
+export async function listCareerGeneratedProjectEvidence(
+  userId: string,
+  options: { throwOnError?: boolean } = {},
+): Promise<CareerGeneratedProjectEvidence[]> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from("generated_projects")
+    .select("id, repo_name, repo_url, skills, mock, commit_sha, created_at")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(100);
+  if (error) {
+    if (options.throwOnError) throw error;
+    console.error("[github-store] career project evidence read failed:", error.message);
+    return [];
+  }
+  return (data ?? []).flatMap((row) => {
+    const id = typeof row.id === "string" ? row.id : "";
+    const name = typeof row.repo_name === "string"
+      ? row.repo_name.replace(/\s+/g, " ").trim().slice(0, 200)
+      : "";
+    if (!id || !name) return [];
+    return [{
+      id,
+      name,
+      url: typeof row.repo_url === "string" ? row.repo_url.slice(0, 500) : null,
+      skills: Array.isArray(row.skills)
+        ? row.skills
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.replace(/\s+/g, " ").trim().slice(0, 80))
+          .filter(Boolean)
+          .slice(0, 50)
+        : [],
+      mock: row.mock === true,
+      commitSha: typeof row.commit_sha === "string" ? row.commit_sha.slice(0, 100) : null,
+      createdAt: typeof row.created_at === "string" ? row.created_at : "",
+    }];
+  });
 }
 
 export async function findGeneratedProjectEvidenceByTemplate(

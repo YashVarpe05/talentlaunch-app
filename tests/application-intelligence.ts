@@ -82,7 +82,7 @@ const careerProfile = buildUnifiedCareerProfile({
   github: null,
   linkedin: null,
   applications: [],
-  generatedProjects: [{ id: "project-1", name: "Container Lab", url: null, skills: ["Docker"], createdAt: "2026-07-10T00:00:00.000Z" }],
+  generatedProjects: [{ id: "project-1", name: "Container Lab", url: "https://github.com/example/container-lab", skills: ["Docker"], mock: false, commitSha: "abc123", createdAt: "2026-07-10T00:00:00.000Z" }],
 });
 const evidenceBackedIntelligence = buildApplicationIntelligence({
   application: { id: "00000000-0000-4000-8000-000000000002", company: "Example", roleTitle: "Platform Engineer", jdText: "Required: TypeScript, Docker, and AWS. Build reliable production APIs.", stageKey: "wishlist" },
@@ -99,7 +99,7 @@ const evidenceBackedIntelligence = buildApplicationIntelligence({
 });
 const dockerClaim = careerProfile.evidenceGraph.claims.find((claim) => claim.kind === "skill" && claim.claim === "Docker");
 assert.equal(dockerClaim?.sources.find((source) => source.source === "resume")?.status, "not_found");
-assert.ok(dockerClaim?.sources.find((source) => source.source === "project_library")?.evidence.includes("Container Lab"));
+assert.ok(dockerClaim?.sources.find((source) => source.source === "project_library")?.evidence.some((item) => item.includes("Container Lab")));
 assert.equal(evidenceBackedIntelligence.jobMatch.skills.find((skill) => skill.skill === "Docker")?.visibility, "hidden");
 assert.ok(evidenceBackedIntelligence.risks.some((risk) => risk.key === "hidden-required" && risk.evidence.includes("Docker")));
 assert.ok(evidenceBackedIntelligence.recommendations.some((item) => item.title === "Surface verified evidence in the Resume" && item.evidence.includes("Docker")));

@@ -1,24 +1,19 @@
 import type { LinkedInResult } from "./ai";
 import {
-  type LinkedInCoachStep,
   type LinkedInImportSource,
   type LinkedInIntelligence,
 } from "./linkedin-intelligence";
-import type { LinkedInMediaAssessment } from "./linkedin-media";
+import {
+  buildLinkedInCoachActionPlan,
+  canAddLinkedInCoachStepToChecklist,
+} from "./linkedin-coach-action-plan";
 import {
   isLinkedInCoachStepDecision,
   isLinkedInCoachStepDecisionAllowed,
   type LinkedInCoachStepProgress,
 } from "./linkedin-coach-progress";
 
-export const LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES = {
-  manager:
-    "Hi {{Name}}, I'm polishing my LinkedIn profile and was wondering if you'd be open to writing a short recommendation about our work together on {{project/team}}. Totally understand if now's not a good time.",
-  peer:
-    "Hey {{Name}}, I'm updating my LinkedIn and thought I'd ask — would you be comfortable writing a brief recommendation about working together on {{project}}?",
-  client:
-    "Hi {{Name}}, I'm refreshing my LinkedIn profile and wanted to ask if you'd be open to writing a brief recommendation about our collaboration on {{engagement}}.",
-} as const;
+export { LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES } from "./linkedin-coach-action-plan";
 
 export type LinkedInCoachChecklistEmail = {
   subject: string;
@@ -27,6 +22,7 @@ export type LinkedInCoachChecklistEmail = {
 };
 
 type ChecklistAnalysis = Pick<LinkedInResult, "score" | "suggested_headline"> & {
+  suggested_about?: string;
   analysisId?: string;
   source: LinkedInImportSource;
   coachStepProgress?: LinkedInCoachStepProgress;
@@ -37,7 +33,12 @@ export function hasCompleteLinkedInCoachDecisions(analysis: ChecklistAnalysis): 
   const coachSteps = analysis.intelligence.coach?.steps ?? [];
   if (!coachSteps.length) return false;
   return coachSteps.every((step) => {
-    const decision = analysis.coachStepProgress?.[step.id]?.decision;
+    const progress = analysis.coachStepProgress?.[step.id];
+    const decision = progress?.decision;
+    if (
+      decision === "add_to_checklist"
+      && !canAddLinkedInCoachStepToChecklist(step, progress?.selection)
+    ) return false;
     return Boolean(
       decision
       && isLinkedInCoachStepDecision(decision)
@@ -56,43 +57,49 @@ export function buildLinkedInCoachChecklistEmail(input: {
     || "there";
   const isDraft = input.analysis.source === "base_resume_draft";
   const coachSteps = input.analysis.intelligence.coach?.steps ?? [];
-  const selected = (stepId: string) =>
-    input.analysis.coachStepProgress?.[stepId]?.decision === "add_to_checklist";
-  const headline = selected("headline") ? cleanLine(input.analysis.suggested_headline) : "";
-  const profilePhoto = coachSteps.find((step) => step.id === "profile-photo");
-  const banner = coachSteps.find((step) => step.id === "banner");
-  const profilePhotoAssessment = input.analysis.intelligence.profile.mediaEvidence?.profilePhoto ?? null;
-  const bannerAssessment = input.analysis.intelligence.profile.mediaEvidence?.banner ?? null;
-  const skills = selected("skills")
-    ? unique(input.analysis.intelligence.targetKeywords.missing)
-    .map(cleanLine)
-    .filter(Boolean)
-    .slice(0, 12)
-    : [];
-  const includeRecommendations = selected("recommendations");
-  const photoInstruction = selected("profile-photo") && profilePhoto
-    ? mediaChecklistInstruction("profile_photo", profilePhoto, profilePhotoAssessment)
-    : null;
-  const bannerInstruction = selected("banner") && banner
-    ? mediaChecklistInstruction("banner", banner, bannerAssessment)
-    : null;
+  const actionPlan = buildLinkedInCoachActionPlan({
+    steps: coachSteps,
+    stepProgress: input.analysis.coachStepProgress,
+    suggestedHeadline: input.analysis.suggested_headline,
+    suggestedAbout: input.analysis.suggested_about,
+    mediaEvidence: input.analysis.intelligence.profile.mediaEvidence,
+  });
+  const headlineItem = actionPlan.items.find((item) => item.stepId === "headline" && item.kind === "copy");
+  const aboutItem = actionPlan.items.find((item) => item.stepId === "about" && item.kind === "copy");
+  const photoItem = actionPlan.items.find((item) => item.stepId === "profile-photo" && item.kind === "media");
+  const bannerItem = actionPlan.items.find((item) => item.stepId === "banner" && item.kind === "media");
+  const experienceItem = actionPlan.items.find((item) => item.stepId === "experience" && item.kind === "action");
+  const skillsItem = actionPlan.items.find((item) => item.stepId === "skills" && item.kind === "skills");
+  const recommendationItem = actionPlan.items.find((item) => item.stepId === "recommendations" && item.kind === "templates");
+  const headline = headlineItem?.details[0]?.value ?? "";
+  const about = aboutItem?.details[0]?.value ?? "";
+  const photoInstruction = photoItem?.instruction ?? null;
+  const bannerInstruction = bannerItem?.instruction ?? null;
+  const experienceDetails = experienceItem?.details ?? [];
+  const skillDetails = skillsItem?.details ?? [];
+  const skillsInstruction = skillsItem?.instruction ?? "";
+  const recommendationDetails = recommendationItem?.details ?? [];
+  const includeRecommendations = recommendationDetails.length > 0;
   const specializedSteps = new Set([
-    ...(headline ? ["headline"] : []),
-    ...(photoInstruction ? ["profile-photo"] : []),
-    ...(bannerInstruction ? ["banner"] : []),
-    ...(skills.length ? ["skills"] : []),
-    ...(includeRecommendations ? ["recommendations"] : []),
-  ]);
-  const additionalActions = coachSteps
-    .filter((step) => selected(step.id) && !specializedSteps.has(step.id))
-    .map((step) => ({
-      label: step.label,
-      action: cleanLine(step.action) || cleanLine(step.suggestion) || cleanLine(step.summary),
-    }))
-    .filter((item): item is { label: string; action: string } => Boolean(item.action));
+    headlineItem?.stepId,
+    aboutItem?.stepId,
+    photoItem?.stepId,
+    bannerItem?.stepId,
+    experienceItem?.stepId,
+    skillsItem?.stepId,
+    recommendationItem?.stepId,
+  ].filter(Boolean));
+  const additionalActions = actionPlan.items
+    .filter((item) => !specializedSteps.has(item.stepId))
+    .flatMap((item) => item.details.length
+      ? item.details.map((detail) => ({
+          label: [item.instruction, detail.label].filter(Boolean).join(" — "),
+          action: detail.value,
+        }))
+      : [{ label: item.instruction, action: item.instruction }]);
   const subject = isDraft
     ? "Your proposed LinkedIn profile plan is ready."
-    : input.analysis.score >= 70
+    : input.analysis.score >= 85
       ? "Your LinkedIn profile is almost perfect. Here's your checklist."
       : "Your LinkedIn optimization checklist is ready.";
   const resumeDestination = new URL("/dashboard/builder", input.appOrigin);
@@ -112,9 +119,11 @@ export function buildLinkedInCoachChecklistEmail(input: {
     : "TalentLaunch only reports evidence available to the analysis. Confirm every suggested change before updating LinkedIn.";
   const hasSelectedChanges = Boolean(
     headline
+    || about
     || photoInstruction
     || bannerInstruction
-    || skills.length
+    || experienceDetails.length
+    || skillDetails.length
     || includeRecommendations
     || additionalActions.length,
   );
@@ -128,21 +137,35 @@ export function buildLinkedInCoachChecklistEmail(input: {
     "",
     ...(!hasSelectedChanges ? ["You reviewed every finding and did not add any profile changes to this checklist.", ""] : []),
     ...(headline ? ["Update your LinkedIn headline to:", headline, ""] : []),
+    ...(about ? ["Update your LinkedIn About section to:", about, ""] : []),
     ...(photoInstruction ? [photoInstruction, ""] : []),
     ...(bannerInstruction ? [bannerInstruction, ""] : []),
-    ...(skills.length ? ["Add these supported skills to your LinkedIn profile:", skills.join(", "), ""] : []),
+    ...(experienceDetails.length ? [
+      "Update these LinkedIn experience items:",
+      "",
+      ...experienceDetails.flatMap((detail) => [
+        ...(detail.label ? [`${detail.label}:`] : []),
+        detail.value,
+        "",
+      ]),
+    ] : []),
+    ...(skillDetails.length ? [
+      `${skillsInstruction}:`,
+      "",
+      ...skillDetails.flatMap((detail) => [
+        ...(detail.label ? [`${detail.label}:`] : []),
+        detail.value,
+        "",
+      ]),
+    ] : []),
     ...(includeRecommendations ? [
       "Send recommendation requests to your connections:",
       "",
-      "Manager:",
-      LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES.manager,
-      "",
-      "Peer:",
-      LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES.peer,
-      "",
-      "Client:",
-      LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES.client,
-      "",
+      ...recommendationDetails.flatMap((detail) => [
+        ...(detail.label ? [`${detail.label}:`] : []),
+        detail.value,
+        "",
+      ]),
     ] : []),
     ...additionalActions.flatMap((item) => [`${item.label}:`, item.action, ""]),
     "Open My Resume",
@@ -153,11 +176,13 @@ export function buildLinkedInCoachChecklistEmail(input: {
 
   const checklistItems = [
     ...(headline ? [`<li><strong>Update your LinkedIn headline to:</strong><br>${escapeHtml(headline)}</li>`] : []),
+    ...(about ? [`<li><strong>Update your LinkedIn About section to:</strong><br>${escapeHtml(about)}</li>`] : []),
     ...(photoInstruction ? [`<li><strong>${escapeHtml(photoInstruction)}</strong></li>`] : []),
     ...(bannerInstruction ? [`<li><strong>${escapeHtml(bannerInstruction)}</strong></li>`] : []),
-    ...(skills.length
-      ? [`<li><strong>Add these supported skills:</strong><br>${skills.map(escapeHtml).join(", ")}</li>`]
-      : []),
+    ...experienceDetails.map((detail) =>
+      `<li><strong>${escapeHtml(detail.label || "Experience entry")}:</strong><br>${escapeHtml(detail.value)}</li>`),
+    ...skillDetails.map((detail) =>
+      `<li><strong>${escapeHtml([skillsInstruction, detail.label].filter(Boolean).join(" — "))}:</strong><br>${escapeHtml(detail.value)}</li>`),
     ...additionalActions.map((item) =>
       `<li><strong>${escapeHtml(item.label)}:</strong><br>${escapeHtml(item.action)}</li>`),
   ].join("");
@@ -185,9 +210,7 @@ export function buildLinkedInCoachChecklistEmail(input: {
                 ${checklistItems ? `<ul style="margin:0 0 28px;padding-left:22px;line-height:1.65">${checklistItems}</ul>` : ""}
                 ${includeRecommendations ? `
                   <h2 style="margin:0 0 14px;font-size:18px">Send recommendation requests to your connections</h2>
-                  ${recommendationHtml("Manager", LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES.manager)}
-                  ${recommendationHtml("Peer", LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES.peer)}
-                  ${recommendationHtml("Client", LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES.client)}
+                  ${recommendationDetails.map((detail) => recommendationHtml(detail.label ?? "Connection", detail.value)).join("")}
                 ` : ""}
                 <p style="margin:28px 0 0">
                   <a href="${escapeHtml(resumeUrl)}" style="display:inline-block;border-radius:8px;background:#6d5dfc;color:#ffffff;padding:13px 20px;text-decoration:none;font-weight:700">Open My Resume</a>
@@ -205,37 +228,6 @@ export function buildLinkedInCoachChecklistEmail(input: {
   return { subject, text: textLines.join("\n").trim(), html };
 }
 
-function mediaChecklistInstruction(
-  kind: "profile_photo" | "banner",
-  step: LinkedInCoachStep,
-  assessment: LinkedInMediaAssessment | null,
-): string {
-  const isPhoto = kind === "profile_photo";
-  if (assessment?.source === "official_api") {
-    return step.status === "warning"
-      ? "Update your LinkedIn profile photo; the member-authorized LinkedIn rendition needs the technical adjustment described in your report."
-      : "Keep your current LinkedIn profile photo; its member-authorized rendition passed the technical crop and quality checks.";
-  }
-  if (assessment?.source === "user_upload") {
-    if (isPhoto) {
-      return step.status === "warning"
-        ? "Review your uploaded profile photo before using it on LinkedIn; it needs the technical adjustment described in your report."
-        : "Your uploaded profile photo passed the technical crop and quality checks; apply it on LinkedIn only if it is the image you want to use.";
-    }
-    return step.status === "warning"
-      ? "Review your uploaded banner before using it on LinkedIn; it needs the technical adjustment described in your report."
-      : "Your uploaded banner passed the technical crop and quality checks; apply it on LinkedIn only if it is the image you want to use.";
-  }
-  if (isPhoto) {
-    return step.status === "warning"
-      ? "Update your LinkedIn profile photo; no image file was available for technical inspection."
-      : "Verify that your LinkedIn profile photo is current; upload your own copy if you want technical crop checks.";
-  }
-  return step.status === "warning"
-    ? "Add or update your LinkedIn banner; no banner image was available for technical inspection."
-    : "Verify your LinkedIn banner; upload your own copy if you want technical crop checks.";
-}
-
 function recommendationHtml(label: string, value: string): string {
   return `<div style="margin:0 0 12px;padding:16px;border:1px solid #e5e7f0;border-radius:10px;background:#f8f8fc">
     <strong>${escapeHtml(label)}</strong>
@@ -249,16 +241,6 @@ function cleanLine(value: unknown): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 1_000);
-}
-
-function unique(values: string[]): string[] {
-  const seen = new Set<string>();
-  return values.filter((value) => {
-    const key = value.trim().toLowerCase();
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
 }
 
 function escapeHtml(value: string): string {

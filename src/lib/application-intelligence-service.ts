@@ -14,7 +14,7 @@ import { getResumeVariant } from "./resume-builder-repository";
 import { getBaseResumeResource, getResumeVersion } from "./resume-repository";
 import { sha256Hex, stableResumeJson } from "./resume-hash";
 import { getSupabaseAdmin } from "./supabase/admin";
-import type { GithubPublicScan } from "./github-public-scan";
+import { normalizeGithubPublicScan, type GithubPublicScan } from "./github-public-scan";
 
 export class ApplicationIntelligenceError extends Error {
   constructor(public readonly code: "APPLICATION_NOT_FOUND" | "BASE_RESUME_REQUIRED" | "DEPENDENCY_UNAVAILABLE", message: string, public readonly status: number) {
@@ -82,6 +82,5 @@ async function loadGithub(userId: string): Promise<GithubPublicScan | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
   const { data } = await supabase.from("app_users").select("github_scan").eq("id", userId).maybeSingle();
-  const value = data?.github_scan;
-  return value && typeof value === "object" && !Array.isArray(value) && typeof (value as GithubPublicScan).username === "string" ? value as GithubPublicScan : null;
+  return normalizeGithubPublicScan(data?.github_scan);
 }

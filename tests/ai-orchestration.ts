@@ -72,9 +72,15 @@ assert.match(promptBlock("resume", "Evidence", 100), /^<resume>[\s\S]*<\/resume>
 assert.match(talentLaunchSystem("Do the task."), /^You are TalentLaunch AI\./);
 
 assert.ok(Object.keys(AI_PROMPTS).length >= 17, "all production prompt families are registered");
-assert.equal(AI_PROMPTS["linkedin.analyze"].version, 5, "LinkedIn prompt changes are published as a new immutable version");
+assert.equal(AI_PROMPTS["linkedin.analyze"].version, 8, "LinkedIn prompt changes are published as a new immutable version");
 assert.match(AI_PROMPTS["linkedin.analyze"].task, /deterministic audit and score are fixed facts/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /up to three distinct headline_options/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /up to two distinct about_options/i);
 assert.match(AI_PROMPTS["linkedin.analyze"].task, /exactly three specific post ideas/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /Saved Applications and job descriptions control relevance only/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /cannot create or verify a candidate claim/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /deterministic copy-policy block is an enforcement boundary/i);
+assert.match(AI_PROMPTS["linkedin.analyze"].task, /Never choose one side of a contradiction/i);
 assert.match(AI_PROMPTS["linkedin.analyze"].task, /experience rewrites only when an exact source line is supplied/i);
 assert.match(AI_PROMPTS["linkedin.analyze"].task, /do not promise a LinkedIn search rank/i);
 assert.match(AI_PROMPTS["linkedin.analyze"].task, /Never infer, score, or comment on identity, appearance, attractiveness, age, gender, race/i);

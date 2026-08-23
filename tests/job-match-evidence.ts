@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { matchResumeDeterministic } from "../src/lib/ai";
-import type { CareerEvidenceGraph } from "../src/lib/career-evidence";
+import { CAREER_EVIDENCE_SCHEMA_VERSION, type CareerEvidenceGraph } from "../src/lib/career-evidence";
 import { buildCanonicalResumeDocument, resumeDocumentToMarkdown } from "../src/lib/resume-foundation";
 import { buildJobMatchIntelligence } from "../src/lib/resume-job-intelligence";
 
@@ -24,7 +24,7 @@ Preferred: Kubernetes and PostgreSQL.
 `;
 
 const evidenceGraph: CareerEvidenceGraph = {
-  schemaVersion: "1.0",
+  schemaVersion: CAREER_EVIDENCE_SCHEMA_VERSION,
   generatedAt: "2026-07-16T00:00:00.000Z",
   claims: [
     {
@@ -52,6 +52,18 @@ const evidenceGraph: CareerEvidenceGraph = {
         { source: "project_library", status: "found", count: 1, summary: "Docker project found.", evidence: ["Containerized an Express service with Docker Compose"] },
       ],
     },
+    {
+      id: "aws-linkedin-only",
+      kind: "skill",
+      claim: "AWS",
+      status: "needs_evidence",
+      confidence: 15,
+      explanation: "AWS is listed only in imported LinkedIn evidence.",
+      nextAction: "Add inspectable evidence before using this claim.",
+      sources: [
+        { source: "linkedin", status: "found", count: 1, summary: "AWS appears in imported LinkedIn skills.", evidence: ["AWS"] },
+      ],
+    },
   ],
   summary: { totalClaims: 2, verifiedClaims: 1, supportedClaims: 1, needsEvidenceClaims: 0, conflictingClaims: 0, averageConfidence: 84 },
 };
@@ -77,6 +89,7 @@ assert.ok(intelligence.keywordCoverage.hidden.includes("Docker"));
 
 const aws = intelligence.skills.find((skill) => skill.skill === "AWS");
 assert.equal(aws?.visibility, "missing");
+assert.ok(!aws?.evidenceSources.some((source) => source.source === "linkedin"), "LinkedIn consistency must not become independent job-match proof");
 assert.ok(intelligence.unsupportedSkills.includes("AWS"));
 assert.ok(intelligence.keywordCoverage.missing.includes("AWS"));
 

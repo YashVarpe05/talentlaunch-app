@@ -37,8 +37,8 @@ test("Billing checkout flow and feature gating validation", async ({ page, conte
 
   // Now that the plan is upgraded, visit LinkedIn page again. It should be unlocked!
   await gotoWithDevRetry(page, "/dashboard/linkedin");
-  await expect(page.getByRole("heading", { name: "LinkedIn evidence" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Improve your LinkedIn profile", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Unlock LinkedIn", exact: true })).not.toBeVisible();
-  await expect(page.getByRole("textbox", { name: "LinkedIn profile URL", exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "LinkedIn profile link", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
 });

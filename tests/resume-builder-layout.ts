@@ -164,6 +164,24 @@ assert.doesNotMatch(playwrightFixture, /@gmail\.com|\+91[\d\s-]{8,}/i, "the dete
 assert.match(page, /singleParam\(params\.source\) === "linkedin"/, "LinkedIn may open only the validated Builder arrival state");
 assert.match(page, /BUILDER_PANELS\.find/, "Builder deep links must validate the requested inspector panel");
 assert.match(linkedinCoach, /dashboard\/builder\?panel=review&source=linkedin/, "LinkedIn Coach must hand Resume evidence work to the one Builder");
+for (const presentationKind of [
+  "profile-value",
+  "context-tags",
+  "copy-comparison",
+  "media-diagnostic",
+  "rewrite-pairs",
+  "writing-issues",
+  "resume-comparison",
+  "experience-entries",
+  "skills-evidence",
+  "recommendation-templates",
+  "age-proxy-checks",
+]) {
+  assert.match(linkedinCoach, new RegExp(`"${presentationKind}"`), `LinkedIn Coach must register the ${presentationKind} specialized view`);
+}
+assert.match(linkedinCoach, /satisfies Record|Record<[\s\S]*PresentationKind/, "LinkedIn Coach specialized views must use a typed renderer registry");
+assert.match(linkedinCoach, /No image file was available, so TalentLaunch did not guess/, "missing media must stay explicitly unverified");
+assert.doesNotMatch(linkedinCoach, /bg-\[#|text-\[#|border-\[#/, "LinkedIn Coach specialized views must preserve TalentLaunch semantic theme tokens");
 assert.match(linkedinFlow, /linkedinAnalysisId=\$\{encodeURIComponent\(result\.analysisId\)\}&linkedinStep=resume-match/, "LinkedIn Coach must identify the exact owned analysis and Resume comparison step");
 assert.match(page, /linkedinAnalysisId\?: string \| string\[\]/, "the Builder route must declare the exact LinkedIn analysis parameter");
 assert.match(page, /linkedinStep\?: string \| string\[\]/, "the Builder route must declare the bounded LinkedIn coach step parameter");
@@ -171,7 +189,7 @@ assert.match(page, /isResumeUuid\(requestedLinkedInAnalysisId\)/, "the Builder r
 assert.match(page, /singleParam\(params\.linkedinStep\) === "resume-match"/, "the Builder route must accept only the Resume comparison handoff step");
 assert.match(page, /getLinkedInAnalysisById\(userId, linkedinAnalysisId\)/, "the Builder route must load the exact ownership-scoped LinkedIn analysis");
 assert.match(page, /item\.id === linkedinStep/, "the Builder route must resolve the requested coach step from the saved analysis");
-assert.match(page, /issues: analysis\.intelligence\.comparison\.slice\(0, 30\)/, "the Builder handoff must use a bounded set of saved Resume comparison issues");
+assert.match(page, /issues: classifiedAnalysis\.intelligence\.comparison\.slice\(0, 30\)/, "the Builder handoff must use a bounded set of freshness-classified Resume comparison issues");
 assert.match(page, /linkedinReviewContext=\{linkedinReviewContext\}/, "the Builder route must pass the exact LinkedIn evidence context into the workspace");
 assert.match(builderContract, /export type LinkedInResumeReviewContext[\s\S]*analysisId: string[\s\S]*stepId: "resume-match"[\s\S]*issues: LinkedInComparisonIssue\[\]/, "the Builder needs a typed LinkedIn Resume evidence handoff");
 assert.match(workspace, /data-testid="builder-linkedin-review-context"/, "the Review inspector must expose the LinkedIn handoff as a stable visible context");
@@ -186,7 +204,18 @@ assert.match(workspace, /\/dashboard\/linkedin\?analysisId=\$\{encodeURIComponen
 assert.match(workspace, /linkedinReviewContext=\{linkedinReviewContext\}/, "the exact LinkedIn context must reach the Builder Review panel");
 assert.match(linkedinPage, /isResumeUuid\(params\.analysisId\.trim\(\)\)/, "the LinkedIn page must reject malformed saved-analysis IDs");
 assert.match(linkedinPage, /getLinkedInAnalysisById\(user\.id, requestedAnalysisId\)/, "the LinkedIn page must owner-load the exact requested analysis");
-assert.match(linkedinPage, /const initialResult = requestedAnalysis \?\? initialHistory\[0\] \?\? null/, "the exact requested analysis must win over the latest history item");
+assert.match(
+  linkedinPage,
+  /const initialResult = requestedAnalysis[\s\S]*initialHistory\.find\(\(analysis\) => analysis\.analysisId === requestedAnalysis\.analysisId\) \?\? null[\s\S]*: initialHistory\[0\] \?\? null/,
+  "the exact requested analysis must win over the latest history item after freshness decoration",
+);
+assert.match(page, /loadCurrentLinkedInEvidenceSnapshot\(userId, \{ strict: true \}\)/, "the Builder must verify current evidence before opening a LinkedIn handoff");
+assert.match(page, /getLatestLinkedInCoachAnalysisId\(userId\)/, "the Builder must reject a superseded LinkedIn handoff");
+assert.match(page, /withLinkedInEvidenceFreshness\(analysis, currentSnapshot, latestAnalysisId\)/, "the Builder handoff must use the canonical freshness classifier");
+assert.match(builderContract, /evidenceFreshness: LinkedInEvidenceFreshness/, "the LinkedIn Builder handoff must carry its server-classified freshness state");
+assert.match(workspace, /!context\.evidenceFreshness\.actionable/, "the Builder must branch before rendering stale LinkedIn discrepancies");
+assert.match(workspace, /Fresh LinkedIn analysis required/);
+assert.match(workspace, /data-read-only="true"/);
 assert.match(linkedinChecklist, /new URL\("\/dashboard\/builder", input\.appOrigin\)/, "the emailed checklist must build its Resume destination from the trusted app origin");
 assert.match(linkedinChecklist, /resumeDestination\.searchParams\.set\("panel", "review"\)/, "the emailed checklist must open the Builder Review queue");
 assert.match(linkedinChecklist, /resumeDestination\.searchParams\.set\("source", "linkedin"\)/, "the emailed checklist must retain its LinkedIn arrival source");

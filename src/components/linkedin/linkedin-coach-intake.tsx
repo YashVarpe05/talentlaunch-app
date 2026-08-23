@@ -10,14 +10,15 @@ import {
   LinkedInCoachTurn,
   LinkedInMemberTurn,
 } from "@/components/linkedin/linkedin-coach-conversation";
+import { getCareerRoleProfile } from "@/lib/career-roles";
 import { cn } from "@/lib/cn";
 
 type IntakeStep = 0 | 1 | 2;
 
 const intakeSteps = [
-  { label: "LinkedIn URL", icon: Link2 },
-  { label: "Target position", icon: BriefcaseBusiness },
-  { label: "Competencies", icon: ListChecks },
+  { label: "Profile link", icon: Link2 },
+  { label: "Job goal", icon: BriefcaseBusiness },
+  { label: "Skills", icon: ListChecks },
 ] as const;
 
 export function LinkedInCoachIntake({
@@ -25,6 +26,8 @@ export function LinkedInCoachIntake({
   targetPosition,
   competencies,
   initialProfileUrl,
+  targetPositionSuggestions = [],
+  competencySuggestions = [],
   disabled,
   onProfileUrlChange,
   onTargetPositionChange,
@@ -35,6 +38,8 @@ export function LinkedInCoachIntake({
   targetPosition: string;
   competencies: string;
   initialProfileUrl?: string;
+  targetPositionSuggestions?: string[];
+  competencySuggestions?: string[];
   disabled?: boolean;
   onProfileUrlChange: (value: string) => void;
   onTargetPositionChange: (value: string) => void;
@@ -47,6 +52,12 @@ export function LinkedInCoachIntake({
   const profileUrlValid = isLinkedInProfileUrl(profileUrl);
   const targetValid = targetPosition.trim().length >= 2;
   const competencyList = parseCompetencies(competencies);
+  const roleCompetencySuggestions = getCareerRoleProfile(targetPosition)?.skills
+    .map((skill) => skill.name) ?? [];
+  const visibleCompetencySuggestions = uniqueSuggestions([
+    ...competencySuggestions,
+    ...roleCompetencySuggestions,
+  ], 12);
   const competenciesValid = competencyList.length >= 1
     && competencyList.length <= 12
     && competencyList.every((item) => item.length <= 60);
@@ -74,6 +85,15 @@ export function LinkedInCoachIntake({
     continueFromCurrentStep();
   }
 
+  function toggleCompetency(value: string) {
+    const selected = parseCompetencies(competencies);
+    const selectedIndex = selected.findIndex((item) => item.toLowerCase() === value.toLowerCase());
+    const next = selectedIndex >= 0
+      ? selected.filter((_, index) => index !== selectedIndex)
+      : [...selected, value].slice(0, 12);
+    onCompetenciesChange(next.join(", "));
+  }
+
   return (
     <Card
       as="section"
@@ -82,12 +102,12 @@ export function LinkedInCoachIntake({
       aria-labelledby="linkedin-coach-intake-heading"
     >
       <aside className="border-b border-ui bg-surface-raised p-5 lg:border-b-0 lg:border-r">
-        <p className="text-xs font-semibold uppercase tracking-wide text-brand-light">LinkedIn coach</p>
+        <p className="text-xs font-medium text-brand-light">About 2 minutes</p>
         <h2 id="linkedin-coach-intake-heading" className="mt-2 text-base font-semibold text-foreground">
-          Build your review context
+          Set up your profile review
         </h2>
         <p className="mt-2 text-xs leading-5 text-muted">
-          Three short answers help the coach keep every recommendation relevant and evidence-safe.
+          Answer three simple questions. We will then show you the easiest way to check your current profile.
         </p>
         <ol className="mt-5 flex gap-2 overflow-x-auto lg:block lg:space-y-1" aria-label="LinkedIn coach questions">
           {intakeSteps.map((item, index) => {
@@ -132,7 +152,7 @@ export function LinkedInCoachIntake({
           })}
         </ol>
         <p className="mt-5 hidden text-xs leading-5 text-subtle lg:block">
-          The URL identifies the profile. It does not grant access to private LinkedIn data or silently scrape the page.
+          Your link tells us which profile belongs to you. LinkedIn does not include the profile text with the link.
         </p>
       </aside>
 
@@ -159,18 +179,18 @@ export function LinkedInCoachIntake({
 
         <div className="mt-6 space-y-4">
           <LinkedInCoachTurn>
-            <p className="text-sm font-semibold text-foreground">Let&apos;s make your review specific to you.</p>
+            <p className="text-sm font-semibold text-foreground">Let&apos;s make the suggestions useful for you.</p>
             <p className="mt-1 text-sm leading-6 text-muted">
-              I&apos;ll first confirm the profile, the role you want, and the competencies that matter. Then you can choose what evidence I should analyze.
+              Add your profile link, the kind of job you want, and the skills you want recruiters to notice.
             </p>
           </LinkedInCoachTurn>
 
           <LinkedInCoachTurn live={step === 0}>
             <p data-testid={step === 0 ? "linkedin-coach-active-question" : undefined} className="text-sm font-semibold text-foreground">
-              What is your LinkedIn profile?
+              Paste your LinkedIn profile link
             </p>
             <p className="mt-1 text-sm leading-6 text-muted">
-              Paste your public profile URL. We validate the address and keep the review tied to the right profile without fetching the page.
+              It usually looks like linkedin.com/in/your-name. We use it to keep your review attached to the right profile.
             </p>
           </LinkedInCoachTurn>
           {step > 0 && (
@@ -180,10 +200,10 @@ export function LinkedInCoachIntake({
           {step > 0 && (
             <LinkedInCoachTurn live={step === 1}>
               <p data-testid={step === 1 ? "linkedin-coach-active-question" : undefined} className="text-sm font-semibold text-foreground">
-                What position are you targeting?
+                What kind of job do you want?
               </p>
               <p className="mt-1 text-sm leading-6 text-muted">
-                Choose the role recruiters should understand first. This guides relevance and is never treated as a role you already hold.
+                Choose a suggestion or type a job title. This helps us make the wording relevant; it does not claim you already have that job.
               </p>
             </LinkedInCoachTurn>
           )}
@@ -194,10 +214,10 @@ export function LinkedInCoachIntake({
           {step > 1 && (
             <LinkedInCoachTurn live>
               <p data-testid="linkedin-coach-active-question" className="text-sm font-semibold text-foreground">
-                Which competencies should your profile emphasize?
+                Which skills should recruiters notice first?
               </p>
               <p className="mt-1 text-sm leading-6 text-muted">
-                Add the role-relevant competencies you want reviewed. The coach will only recommend one when your Resume, profile evidence, or GitHub supports it.
+                Pick a few suggestions or type your own. We will check whether your profile communicates them clearly without pretending they are proven.
               </p>
             </LinkedInCoachTurn>
           )}
@@ -207,7 +227,7 @@ export function LinkedInCoachIntake({
           <div className="max-w-2xl rounded-lg border border-brand/25 bg-brand/8 p-4">
             {step === 0 && (
               <>
-                <Label htmlFor="linkedin-profile-url">LinkedIn profile URL</Label>
+                <Label htmlFor="linkedin-profile-url">LinkedIn profile link</Label>
                 <Input
                   ref={activeInputRef}
                   id="linkedin-profile-url"
@@ -222,14 +242,14 @@ export function LinkedInCoachIntake({
                   {profileUrl.length > 0 && !profileUrlValid
                     ? "Use a public linkedin.com/in/... profile URL."
                     : initialProfileUrl && profileUrl === initialProfileUrl
-                      ? "Detected from your Base Resume. Confirm that this is still your profile."
-                      : "Only the normalized profile URL is saved at this step."}
+                      ? "Found in your saved Resume. Confirm that this is still your profile."
+                      : "We save the link now. We will ask for profile content only when it is needed."}
                 </p>
               </>
             )}
             {step === 1 && (
               <>
-                <Label htmlFor="linkedin-target-position">Target position</Label>
+                <Label htmlFor="linkedin-target-position">Job you want</Label>
                 <Input
                   ref={activeInputRef}
                   id="linkedin-target-position"
@@ -240,14 +260,32 @@ export function LinkedInCoachIntake({
                   placeholder="Full-Stack Developer"
                   autoComplete="off"
                 />
-                <p className="mt-1.5 text-xs leading-5 text-subtle">
-                  Example: Full-Stack Developer - React/Node.js or Frontend Engineer - React/Next.js.
-                </p>
+                <p className="mt-1.5 text-xs leading-5 text-subtle">Example: Full-Stack Developer or Frontend Engineer.</p>
+                {targetPositionSuggestions.length > 0 && (
+                  <SuggestionGroup label="Suggested jobs for you">
+                    {targetPositionSuggestions.map((suggestion) => {
+                      const selected = targetPosition.trim().toLowerCase() === suggestion.toLowerCase();
+                      return (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          aria-pressed={selected}
+                          disabled={disabled}
+                          onClick={() => onTargetPositionChange(suggestion)}
+                          className={suggestionStyles(selected)}
+                        >
+                          {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                          {suggestion}
+                        </button>
+                      );
+                    })}
+                  </SuggestionGroup>
+                )}
               </>
             )}
             {step === 2 && (
               <>
-                <Label htmlFor="linkedin-target-competencies">Priority competencies</Label>
+                <Label htmlFor="linkedin-target-competencies">Skills to highlight</Label>
                 <Input
                   ref={activeInputRef}
                   id="linkedin-target-competencies"
@@ -255,22 +293,56 @@ export function LinkedInCoachIntake({
                   onChange={(event) => onCompetenciesChange(event.target.value)}
                   disabled={disabled}
                   maxLength={1_000}
-                  placeholder="React/Next.js architecture, SaaS delivery, responsive UI engineering"
+                  placeholder="React, TypeScript, Next.js"
                   autoComplete="off"
                   aria-invalid={competencies.length > 0 && !competenciesValid}
                 />
                 <p className={cn("mt-1.5 text-xs leading-5", competencies.length > 0 && !competenciesValid ? "text-danger-light" : "text-subtle")}>
                   {competencies.length > 0 && !competenciesValid
-                    ? "Add 1-12 comma-separated competencies, each 60 characters or fewer."
-                    : "Separate competencies with commas. Desired competencies remain context until evidence supports them."}
+                    ? "Add 1-12 comma-separated skills, each 60 characters or fewer."
+                    : "Separate skills with commas. You can change these later."}
                 </p>
+                {visibleCompetencySuggestions.length > 0 && (
+                  <>
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-y border-ui py-3">
+                      <p className="text-xs leading-5 text-muted">Not sure which skills to choose?</p>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={disabled}
+                        onClick={() => onCompetenciesChange(visibleCompetencySuggestions.slice(0, 4).join(", "))}
+                      >
+                        Use recommended skills
+                      </Button>
+                    </div>
+                    <SuggestionGroup label={`Suggested skills${targetPosition.trim() ? ` for ${targetPosition.trim()}` : ""}`}>
+                      {visibleCompetencySuggestions.map((suggestion) => {
+                        const selected = competencyList.some((item) => item.toLowerCase() === suggestion.toLowerCase());
+                        return (
+                          <button
+                            key={suggestion}
+                            type="button"
+                            aria-pressed={selected}
+                            disabled={disabled}
+                            onClick={() => toggleCompetency(suggestion)}
+                            className={suggestionStyles(selected)}
+                          >
+                            {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                            {suggestion}
+                          </button>
+                        );
+                      })}
+                    </SuggestionGroup>
+                  </>
+                )}
               </>
             )}
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <Button type="submit" variant="primary" disabled={disabled || !canContinue}>
-              {step === 2 ? "Use these priorities" : "Continue"}
+              {step === 2 ? "Continue to profile check" : "Continue"}
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Button>
             {step > 0 && (
@@ -279,13 +351,43 @@ export function LinkedInCoachIntake({
               </Button>
             )}
             <p className="text-xs leading-5 text-subtle">
-              Press Enter to continue when this answer is ready.
+              You can change these answers later.
             </p>
           </div>
         </form>
       </div>
     </Card>
   );
+}
+
+function SuggestionGroup({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="mt-4">
+      <p className="text-xs font-medium text-muted">{label}</p>
+      <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label={label}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function suggestionStyles(selected: boolean): string {
+  return cn(
+    "inline-flex min-h-9 items-center gap-1.5 rounded-md border px-3 py-1.5 text-left text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/55 disabled:cursor-not-allowed disabled:opacity-50",
+    selected
+      ? "border-brand/55 bg-brand/12 text-brand-light"
+      : "border-ui bg-surface text-muted hover:border-brand/40 hover:bg-surface-hover hover:text-foreground",
+  );
+}
+
+function uniqueSuggestions(values: string[], limit: number): string[] {
+  const seen = new Set<string>();
+  return values.filter((value) => {
+    const normalized = value.trim().toLowerCase();
+    if (!normalized || seen.has(normalized)) return false;
+    seen.add(normalized);
+    return true;
+  }).slice(0, limit);
 }
 
 function isLinkedInProfileUrl(value: string): boolean {

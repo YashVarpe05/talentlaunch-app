@@ -2,8 +2,8 @@ import "server-only";
 
 import type { AppUser } from "./users";
 import { listApplications } from "./applications";
-import type { GithubPublicScan } from "./github-public-scan";
-import { scanGithubPublicProfile } from "./github-public-scan";
+import { isInspectableCareerProjectArtifact, normalizeCareerArtifactUrl } from "./career-skill-evidence";
+import { normalizeGithubPublicScan, scanGithubPublicProfile, type GithubPublicScan } from "./github-public-scan";
 import { getLatestLinkedInAnalysis } from "./linkedin-repository";
 import {
   EMPTY_RESUME_ONBOARDING,
@@ -45,6 +45,8 @@ type ProjectRow = {
   repo_url?: unknown;
   category?: unknown;
   skills?: unknown;
+  mock?: unknown;
+  commit_sha?: unknown;
   created_at?: unknown;
 };
 
@@ -71,7 +73,7 @@ export async function getResumeBuilderSourceContext(
     getLatestLinkedInAnalysis(userId).catch(() => null),
     listApplications(userId).catch(() => []),
     supabase
-      ? supabase.from("generated_projects").select("repo_name, repo_url, category, skills, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(12)
+      ? supabase.from("generated_projects").select("repo_name, repo_url, category, skills, mock, commit_sha, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(12)
       : Promise.resolve({ data: [], error: null }),
   ]);
 
@@ -84,7 +86,11 @@ export async function getResumeBuilderSourceContext(
 
   const profile = (profileResult.data ?? {}) as ProfileRow;
   const projects = (projectsResult.data ?? []) as ProjectRow[];
-  const github = githubScan(profile.github_scan);
+  const inspectableProjects = projects.filter((project) => isInspectableCareerProjectArtifact({
+    mock: project.mock === true,
+    url: text(project.repo_url) || null,
+  }));
+  const github = normalizeGithubPublicScan(profile.github_scan);
   const linkedinProfile = linkedIn?.intelligence.profile ?? null;
   const social = record(profile.social_links);
   const linkedInUrl = text(profile.linkedin_url) || text(social.linkedin) || linkedinProfile?.profileUrl || "";
@@ -99,11 +105,19 @@ export async function getResumeBuilderSourceContext(
     ...(linkedinProfile?.skills ?? []),
     ...githubSkills,
   ]).slice(0, 30);
-  const generatedProjects = projects.map(formatGeneratedProject).filter(Boolean);
-  const githubProjects = (github?.featuredRepos ?? []).slice(0, 5).map((project) => compact([
-    [project.name, project.language, project.url].filter(Boolean).join(" | "),
-    project.description ? `- ${project.description}` : "",
-  ].filter(Boolean).join("\n"), 1200)).filter(Boolean);
+  const projectEvidence = uniqueProjectArtifacts([
+    ...inspectableProjects.map((project) => ({
+      url: text(project.repo_url),
+      content: formatGeneratedProject(project),
+    })),
+    ...(github?.featuredRepos ?? []).slice(0, 5).map((project) => ({
+      url: project.url,
+      content: compact([
+        [project.name, project.language, project.url].filter(Boolean).join(" | "),
+        project.description ? `- ${project.description}` : "",
+      ].filter(Boolean).join("\n"), 1200),
+    })),
+  ]);
   const location = unique([text(profile.city), text(profile.state), text(profile.country)]).join(", ");
   const education = compact(
     [
@@ -133,12 +147,12 @@ export async function getResumeBuilderSourceContext(
     summary: text(profile.bio) || linkedinProfile?.about || github?.bio || "",
     skills: skills.join(", "),
     experience,
-    projects: compact([...generatedProjects, ...githubProjects, ...sectionEvidence(linkedinProfile?.sections.projects?.evidence, 5)].join("\n\n"), 12000),
+    projects: compact([...projectEvidence.map((item) => item.content), ...sectionEvidence(linkedinProfile?.sections.projects?.evidence, 5)].join("\n\n"), 12000),
     education,
   };
 
   const profileEvidence = [detectedAnswers.fullName, detectedAnswers.email, detectedAnswers.phone, detectedAnswers.location, detectedAnswers.summary, detectedAnswers.targetRole, detectedAnswers.education].filter(Boolean).length;
-  const recommendations = buildRecommendations({ detectedAnswers, github, githubUrl, linkedIn, linkedInUrl, profileName: text(profile.name) || fallbackUser?.name || "", linkedInName: linkedinProfile?.name || "", projectCount: generatedProjects.length + githubProjects.length, applicationCount: applications.length });
+  const recommendations = buildRecommendations({ detectedAnswers, github, githubUrl, linkedIn, linkedInUrl, profileName: text(profile.name) || fallbackUser?.name || "", linkedInName: linkedinProfile?.name || "", projectCount: projectEvidence.length, applicationCount: applications.length });
   return {
     generatedAt: new Date().toISOString(),
     detectedAnswers,
@@ -148,7 +162,7 @@ export async function getResumeBuilderSourceContext(
       { id: "profile", label: "Talent Launch profile", status: profileEvidence >= 3 ? "ready" : profileEvidence ? "connected" : "missing", detail: profileEvidence ? `${profileEvidence} profile fields found` : "Add your basic and professional details", evidenceCount: profileEvidence, updatedAt: text(profile.updated_at) || null, href: "/dashboard/settings" },
       { id: "linkedin", label: "LinkedIn", status: linkedIn ? "ready" : linkedInUrl ? "connected" : "missing", detail: linkedIn ? `${linkedinProfile?.skills.length ?? 0} skills and profile sections imported` : linkedInUrl ? "URL saved; profile evidence not imported" : "No LinkedIn evidence yet", evidenceCount: linkedIn ? (linkedinProfile?.skills.length ?? 0) + Object.values(linkedinProfile?.sections ?? {}).filter((section) => section.present).length : 0, updatedAt: linkedIn?.analyzedAt ?? (text(profile.linkedin_scanned_at) || null), href: "/dashboard/linkedin" },
       { id: "github", label: "GitHub", status: github ? "ready" : githubUrl ? "connected" : "missing", detail: github ? `${github.repoCount} repositories and ${github.topLanguages.length} languages found` : githubUrl ? "Profile saved; run the public evidence scan" : "No GitHub profile yet", evidenceCount: github ? github.repoCount + github.topLanguages.length : 0, updatedAt: github?.lastScannedAt ?? (text(profile.github_scanned_at) || null), href: "/dashboard/github" },
-      { id: "projects", label: "Project evidence", status: generatedProjects.length + githubProjects.length ? "ready" : "missing", detail: generatedProjects.length + githubProjects.length ? `${generatedProjects.length + githubProjects.length} projects available` : "No reusable project evidence found", evidenceCount: generatedProjects.length + githubProjects.length, updatedAt: text(projects[0]?.created_at) || github?.lastScannedAt || null, href: "/dashboard/github" },
+      { id: "projects", label: "Project evidence", status: projectEvidence.length ? "ready" : "missing", detail: projectEvidence.length ? `${projectEvidence.length} unique projects available` : "No reusable project evidence found", evidenceCount: projectEvidence.length, updatedAt: text(inspectableProjects[0]?.created_at) || github?.lastScannedAt || null, href: "/dashboard/github" },
       { id: "applications", label: "Application context", status: applications.length ? "ready" : "missing", detail: applications.length ? `${applications.length} applications and ${applicationRoles.length} target roles found` : "No target-role history yet", evidenceCount: applications.length, updatedAt: applications[0]?.updated_at ?? null, href: "/dashboard/applications" },
     ],
   };
@@ -197,10 +211,17 @@ function formatGeneratedProject(project: ProjectRow): string {
   return compact([name, stringList(project.skills).join(", "), text(project.repo_url) || text(project.category)].filter(Boolean).join(" | "), 1200);
 }
 
-function githubScan(value: unknown): GithubPublicScan | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const scan = value as Partial<GithubPublicScan>;
-  return typeof scan.username === "string" && typeof scan.profileUrl === "string" && Array.isArray(scan.topLanguages) && Array.isArray(scan.featuredRepos) ? scan as GithubPublicScan : null;
+function uniqueProjectArtifacts(
+  values: Array<{ url: string; content: string }>,
+): Array<{ url: string; content: string }> {
+  const artifacts = new Map<string, { url: string; content: string }>();
+  for (const value of values) {
+    const normalized = normalizeCareerArtifactUrl(value.url);
+    if (normalized && value.content && !artifacts.has(normalized.identity)) {
+      artifacts.set(normalized.identity, { url: normalized.url, content: value.content });
+    }
+  }
+  return [...artifacts.values()];
 }
 
 function sectionEvidence(value: string[] | undefined, limit: number): string[] {

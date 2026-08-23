@@ -2549,6 +2549,37 @@ function BuilderConflictDialog({ open, conflict, action, onClose, onReload, onSa
 }
 
 function LinkedInResumeEvidenceReview({ context }: { context: LinkedInResumeReviewContext }) {
+  if (!context.evidenceFreshness.actionable) {
+    const reason = context.evidenceFreshness.status === "historical"
+      ? "A newer LinkedIn analysis exists. Open LinkedIn Evidence to review the latest report."
+      : context.evidenceFreshness.status === "source_changed"
+        ? "Connected Resume, GitHub, project, portfolio, or application evidence changed after this report was created."
+        : context.evidenceFreshness.reason === "freshness_check_unavailable"
+          ? "TalentLaunch could not verify every connected source right now. Try again later or run a fresh analysis."
+          : "This report predates source-lineage tracking, so its saved comparison cannot be treated as current.";
+    return (
+      <section
+        className="mb-4 rounded-md border border-warning/30 bg-warning/5 p-3"
+        aria-labelledby="linkedin-resume-review-heading"
+        data-testid="builder-linkedin-review-context"
+        data-analysis-id={context.analysisId}
+        data-read-only="true"
+      >
+        <div className="flex items-start gap-2.5">
+          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning-light" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-warning-light">LinkedIn evidence handoff</p>
+            <h2 id="linkedin-resume-review-heading" className="mt-1 text-sm font-semibold">Fresh LinkedIn analysis required</h2>
+            <p className="mt-1 text-[10px] leading-4 text-muted">{reason}</p>
+            <p className="mt-1 text-[10px] leading-4 text-subtle">The saved comparison is hidden here. Your Resume remains editable, but no action should be based on stale LinkedIn evidence.</p>
+          </div>
+        </div>
+        <div className="mt-3 flex justify-end border-t border-warning/20 pt-3">
+          <Link href={`/dashboard/linkedin?analysisId=${encodeURIComponent(context.analysisId)}`} className="text-[10px] font-medium text-brand-light hover:underline">Review and re-analyze</Link>
+        </div>
+      </section>
+    );
+  }
   const issues = context.issues.slice(0, 6);
   return (
     <section
@@ -2556,6 +2587,7 @@ function LinkedInResumeEvidenceReview({ context }: { context: LinkedInResumeRevi
       aria-labelledby="linkedin-resume-review-heading"
       data-testid="builder-linkedin-review-context"
       data-analysis-id={context.analysisId}
+      data-read-only="false"
     >
       <div className="flex items-start justify-between gap-3">
         <div>

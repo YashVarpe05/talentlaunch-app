@@ -5,6 +5,8 @@ import { githubUsernameFromUrl } from "./resume-links";
 import type { CanonicalResumeDocument } from "./resume-foundation";
 import { structureCanonicalResume, structureResume } from "./resume-structured";
 import { isLocalPlaywrightRuntime } from "./runtime-mode";
+import { isMissingSchemaError } from "./supabase-errors";
+import { getSupabaseAdmin } from "./supabase/admin";
 
 const API = "https://api.github.com";
 
@@ -58,6 +60,241 @@ export type GithubPublicScan = {
   sourceNote: string;
   personalizedSummary: string;
 };
+
+export function normalizeGithubPublicScan(value: unknown): GithubPublicScan | null {
+  if (!isRecord(value)) return null;
+
+  const username = boundedString(value.username, 39);
+  const profileUrl = boundedString(value.profileUrl, 300);
+  const lastScannedAt = isoTimestamp(value.lastScannedAt);
+  const topLanguages = normalizedArray(value.topLanguages, 100, normalizeTopLanguage);
+  const pinnedRepos = normalizedArray(value.pinnedRepos, 100, normalizeRepoSummary);
+  const featuredRepos = normalizedArray(value.featuredRepos, 100, normalizeRepoSummary);
+  const contributionStats = normalizeContributionStats(value.contributionStats);
+  const rateLimit = normalizeRateLimit(value.rateLimit);
+  const followers = nonNegativeInteger(value.followers);
+  const following = nonNegativeInteger(value.following);
+  const repoCount = nonNegativeInteger(value.repoCount);
+  const name = nullableString(value.name, 200);
+  const bio = nullableString(value.bio, 1_000);
+  const company = nullableString(value.company, 300);
+  const location = nullableString(value.location, 300);
+  const blog = nullableString(value.blog, 500);
+  const sourceNote = boundedString(value.sourceNote, 1_000, true);
+  const personalizedSummary = boundedString(value.personalizedSummary, 1_000, true);
+
+  if (
+    !username
+    || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(username)
+    || !profileUrl
+    || !isGithubProfileUrl(profileUrl, username)
+    || !lastScannedAt
+    || !topLanguages
+    || !pinnedRepos
+    || !featuredRepos
+    || !contributionStats
+    || !rateLimit
+    || followers == null
+    || following == null
+    || repoCount == null
+    || name === undefined
+    || bio === undefined
+    || company === undefined
+    || location === undefined
+    || blog === undefined
+    || sourceNote == null
+    || personalizedSummary == null
+  ) return null;
+
+  return {
+    username,
+    profileUrl,
+    name,
+    bio,
+    company,
+    location,
+    blog,
+    followers,
+    following,
+    repoCount,
+    topLanguages,
+    pinnedRepos,
+    featuredRepos,
+    contributionStats,
+    lastScannedAt,
+    rateLimit,
+    sourceNote,
+    personalizedSummary,
+  };
+}
+
+export async function getStoredGithubPublicScan(
+  userId: string,
+  options: { throwOnError?: boolean } = {},
+): Promise<GithubPublicScan | null> {
+  const normalizedUserId = boundedString(userId, 256);
+  if (!normalizedUserId) return null;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from("app_users")
+    .select("github_scan")
+    .eq("id", normalizedUserId)
+    .maybeSingle();
+  if (error) {
+    if (options.throwOnError) throw error;
+    if (!isMissingSchemaError(error)) {
+      console.error("[github] stored public scan read failed", { code: error.code ?? "unknown" });
+    }
+    return null;
+  }
+  return normalizeGithubPublicScan(data?.github_scan);
+}
+
+function normalizeTopLanguage(value: unknown): GithubTopLanguage | null {
+  if (!isRecord(value)) return null;
+  const name = boundedString(value.name, 80);
+  const lang = boundedString(value.lang, 80);
+  const repos = nonNegativeInteger(value.repos);
+  const pct = finiteNumber(value.pct, 0, 100);
+  return name && lang && repos != null && pct != null ? { name, lang, repos, pct } : null;
+}
+
+function normalizeRepoSummary(value: unknown): GithubPublicRepoSummary | null {
+  if (!isRecord(value)) return null;
+  const name = boundedString(value.name, 200);
+  const url = boundedString(value.url, 500);
+  const stars = nonNegativeInteger(value.stars);
+  const forks = nonNegativeInteger(value.forks);
+  const description = nullableString(value.description, 1_000);
+  const language = nullableString(value.language, 80);
+  const updatedAt = nullableTimestamp(value.updatedAt);
+  const pushedAt = nullableTimestamp(value.pushedAt);
+  if (
+    !name
+    || !url
+    || !isGithubRepositoryUrl(url)
+    || stars == null
+    || forks == null
+    || description === undefined
+    || language === undefined
+    || updatedAt === undefined
+    || pushedAt === undefined
+  ) {
+    return null;
+  }
+  return {
+    name,
+    url,
+    description,
+    language,
+    stars,
+    forks,
+    updatedAt,
+    pushedAt,
+  };
+}
+
+function normalizeContributionStats(value: unknown): GithubPublicScan["contributionStats"] | null {
+  if (!isRecord(value)) return null;
+  const publicEvents = nonNegativeInteger(value.publicEvents);
+  const pushesLast90Days = nonNegativeInteger(value.pushesLast90Days);
+  const activeReposLast90Days = nonNegativeInteger(value.activeReposLast90Days);
+  const totalCommitsLastYear = nonNegativeInteger(value.totalCommitsLastYear);
+  const activeMonths = nonNegativeInteger(value.activeMonths);
+  const lastEventAt = nullableTimestamp(value.lastEventAt);
+  if (
+    publicEvents == null
+    || pushesLast90Days == null
+    || activeReposLast90Days == null
+    || totalCommitsLastYear == null
+    || activeMonths == null
+    || lastEventAt === undefined
+  ) return null;
+  return { publicEvents, pushesLast90Days, activeReposLast90Days, totalCommitsLastYear, activeMonths, lastEventAt };
+}
+
+function normalizeRateLimit(value: unknown): GithubPublicScan["rateLimit"] | null {
+  if (!isRecord(value) || typeof value.authenticated !== "boolean") return null;
+  const limit = nullableNonNegativeInteger(value.limit);
+  const remaining = nullableNonNegativeInteger(value.remaining);
+  const resetAt = nullableTimestamp(value.resetAt);
+  if (limit === undefined || remaining === undefined || resetAt === undefined) return null;
+  return { limit, remaining, resetAt, authenticated: value.authenticated };
+}
+
+function normalizedArray<T>(value: unknown, maxItems: number, normalizeItem: (item: unknown) => T | null): T[] | null {
+  if (!Array.isArray(value) || value.length > maxItems) return null;
+  const normalized = value.map(normalizeItem);
+  return normalized.some((item) => item == null) ? null : normalized as T[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function boundedString(value: unknown, maxLength: number, allowEmpty = false): string | null {
+  if (typeof value !== "string" || /[\u0000-\u001F\u007F]/.test(value)) return null;
+  const normalized = value.replace(/\s+/g, " ").trim();
+  if (normalized.length > maxLength || (!allowEmpty && !normalized)) return null;
+  return normalized;
+}
+
+function nullableString(value: unknown, maxLength: number): string | null | undefined {
+  if (value == null || value === "") return null;
+  return boundedString(value, maxLength) ?? undefined;
+}
+
+function finiteNumber(value: unknown, minimum: number, maximum: number): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum ? value : null;
+}
+
+function nonNegativeInteger(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function nullableNonNegativeInteger(value: unknown): number | null | undefined {
+  return value == null ? null : nonNegativeInteger(value) ?? undefined;
+}
+
+function isoTimestamp(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim() || !Number.isFinite(Date.parse(value))) return null;
+  return new Date(value).toISOString();
+}
+
+function nullableTimestamp(value: unknown): string | null | undefined {
+  return value == null ? null : isoTimestamp(value) ?? undefined;
+}
+
+function isGithubProfileUrl(value: string, username: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:"
+      && ["github.com", "www.github.com"].includes(url.hostname.toLowerCase())
+      && url.pathname.replace(/^\/+|\/+$/g, "").toLowerCase() === username.toLowerCase()
+      && !url.username
+      && !url.password
+      && !url.search
+      && !url.hash;
+  } catch {
+    return false;
+  }
+}
+
+function isGithubRepositoryUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:"
+      && ["github.com", "www.github.com"].includes(url.hostname.toLowerCase())
+      && url.pathname.split("/").filter(Boolean).length >= 2
+      && !url.username
+      && !url.password
+      && !url.search
+      && !url.hash;
+  } catch {
+    return false;
+  }
+}
 
 type GithubUserPayload = {
   login: string;

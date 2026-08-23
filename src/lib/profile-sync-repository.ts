@@ -1,6 +1,11 @@
 import "server-only";
 
-import type { ProfileSyncSuggestion, SuggestionStatus, UnifiedCareerProfile } from "./profile-sync";
+import {
+  isCurrentUnifiedCareerProfile,
+  type ProfileSyncSuggestion,
+  type SuggestionStatus,
+  type UnifiedCareerProfile,
+} from "./profile-sync";
 import { buildResumeBuilderEvidenceContext, type ResumeBuilderEvidenceContext } from "./resume-improvement-plan";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
@@ -70,7 +75,8 @@ export async function getLatestProfileVersion(userId: string): Promise<VersionRo
     .limit(1)
     .maybeSingle();
   if (error) throw dependencyError(error);
-  return data as VersionRow | null;
+  const row = data as VersionRow | null;
+  return row && isCurrentUnifiedCareerProfile(row.profile_json) ? row : null;
 }
 
 export async function getResumeBuilderEvidenceContext(userId: string, profileVersionId?: string | null): Promise<ResumeBuilderEvidenceContext | null> {
@@ -84,8 +90,8 @@ export async function getResumeBuilderEvidenceContext(userId: string, profileVer
   const { data, error } = await query.maybeSingle();
   if (error) throw dependencyError(error);
   if (!data) return null;
-  const profile = data?.profile_json as UnifiedCareerProfile | undefined;
-  if (!profile?.baseResume?.versionId || !profile.evidenceGraph?.claims) return null;
+  const profile = data?.profile_json;
+  if (!isCurrentUnifiedCareerProfile(profile)) return null;
   return buildResumeBuilderEvidenceContext(String(data.id), profile);
 }
 

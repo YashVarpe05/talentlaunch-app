@@ -18,6 +18,7 @@ import type { ResumeIntelligenceReport } from "./resume-intelligence-types";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { getLatestPortfolioIntelligence } from "./portfolio-intelligence-service";
+import { normalizeGithubPublicScan } from "./github-public-scan";
 
 export class CareerIntelligenceError extends Error {
   constructor(public readonly code: "CAREER_TARGET_ROLE_INVALID" | "BASE_RESUME_REQUIRED" | "DEPENDENCY_UNAVAILABLE", message: string, public readonly status: number) {
@@ -69,7 +70,7 @@ async function loadExternalEvidence(userId: string) {
   if (!supabase) return { interviews: [], projects: [] };
   const [interviews, projects] = await Promise.all([
     supabase.from("resume_interview_sessions").select("id, final_report, completed_at").eq("user_id", userId).eq("status", "completed").order("completed_at", { ascending: false }).limit(30),
-    supabase.from("generated_projects").select("id, repo_name, repo_url, skills, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
+    supabase.from("generated_projects").select("id, repo_name, repo_url, skills, mock, commit_sha, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
   ]);
   return {
     interviews: (interviews.data ?? []).map((row) => {
@@ -82,6 +83,8 @@ async function loadExternalEvidence(userId: string) {
       title: String(row.repo_name ?? "Generated project"),
       skills: Array.isArray(row.skills) ? row.skills.filter((item): item is string => typeof item === "string") : [],
       url: row.repo_url ? String(row.repo_url) : null,
+      mock: row.mock === true,
+      commitSha: typeof row.commit_sha === "string" ? row.commit_sha.slice(0, 100) : null,
       createdAt: String(row.created_at),
     })),
   };
@@ -126,7 +129,7 @@ export async function getCareerIntelligence(userId: string, requestedRole?: stri
     resumeVersionId: version.id,
     resumeReport: report,
     targetRole,
-    githubScan: signals.githubScan && typeof signals.githubScan === "object" ? signals.githubScan : null,
+    githubScan: normalizeGithubPublicScan(signals.githubScan),
     linkedinScan: signals.linkedinScan,
     portfolio,
     applications: applications.map((application) => ({ id: application.id, company: application.company, roleTitle: application.role_title, status: application.stage_key || application.status, matchScore: application.match_score, createdAt: application.created_at })),

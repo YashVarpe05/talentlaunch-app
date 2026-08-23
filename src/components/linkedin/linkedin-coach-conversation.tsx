@@ -26,7 +26,7 @@ export function LinkedInCoachTurn({
         <Bot className="h-4 w-4" />
       </span>
       <div className="min-w-0 max-w-3xl flex-1 rounded-lg rounded-tl-sm border border-ui bg-surface-raised px-4 py-3.5">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-brand-light">
+        <p className="text-xs font-medium text-brand-light">
           TalentLaunch Coach
         </p>
         <div className="mt-1.5 min-w-0">{children}</div>
@@ -47,7 +47,7 @@ export function LinkedInMemberTurn({
   return (
     <div className={cn("flex items-start justify-end gap-3", className)}>
       <div className="min-w-0 max-w-2xl rounded-lg rounded-tr-sm border border-brand/30 bg-brand/8 px-4 py-3 text-right">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-brand-light">{label}</p>
+        <p className="text-xs font-medium text-brand-light">{label}</p>
         <div className="mt-1 break-words text-sm leading-6 text-foreground">{children}</div>
       </div>
       <span

@@ -320,6 +320,15 @@ function skillPriorityCheck(
 
 type StructuredResume = ReturnType<typeof structureResume>;
 type EvidenceCandidate = JobEvidenceReference & { text: string };
+const INDEPENDENT_PROOF_SOURCES = new Set<ProfileSource>([
+  "github",
+  "project_library",
+  "portfolio",
+]);
+
+function isIndependentProofSource(source: ProfileSource): boolean {
+  return INDEPENDENT_PROOF_SOURCES.has(source);
+}
 
 function buildSkillSignal(
   structured: StructuredResume,
@@ -331,7 +340,7 @@ function buildSkillSignal(
   const resumeEvidence = findSkillEvidence(structured, skill);
   const claim = graph?.claims.find((item) => item.kind === "skill" && sameSkill(item.claim, skill)) ?? null;
   const graphEvidence = (claim?.sources ?? [])
-    .filter((item) => item.status === "found" && item.source !== "resume" && item.source !== "applications")
+    .filter((item) => item.status === "found" && isIndependentProofSource(item.source))
     .flatMap((item) => (item.evidence.length ? item.evidence : [item.summary]).slice(0, 2).map((detail) => ({
       source: item.source,
       label: sourceLabel(item.source),
@@ -340,7 +349,7 @@ function buildSkillSignal(
   const unifiedEvidence = profileSkills
     .filter((item) => sameSkill(item.name, skill))
     .flatMap((item) => item.evidence
-      .filter((evidence) => evidence.source !== "resume" && evidence.source !== "applications")
+      .filter((evidence) => isIndependentProofSource(evidence.source))
       .map((evidence) => ({ source: evidence.source, label: evidence.label, detail: evidence.value.slice(0, 300) })));
   const external = dedupeEvidence([...graphEvidence, ...unifiedEvidence]);
   const evidenceSources: JobEvidenceReference[] = [
@@ -409,7 +418,7 @@ function evidenceCandidates(structured: StructuredResume, graph: CareerEvidenceG
     .filter((line) => line.trim().length >= 12)
     .map((line) => ({ source: "resume" as const, label: `Resume / ${section.kind}`, detail: line.slice(0, 300), text: line })));
   const external = (graph?.claims ?? []).flatMap((claim) => claim.sources
-    .filter((item) => item.status === "found" && item.source !== "resume" && item.source !== "applications")
+    .filter((item) => item.status === "found" && isIndependentProofSource(item.source))
     .flatMap((item) => (item.evidence.length ? item.evidence : [item.summary]).slice(0, 3).map((detail) => ({
       source: item.source,
       label: `${sourceLabel(item.source)} / ${claim.kind}`,
@@ -417,7 +426,7 @@ function evidenceCandidates(structured: StructuredResume, graph: CareerEvidenceG
       text: `${claim.claim} ${detail}`,
     }))));
   const unified = profileSkills.flatMap((skill) => skill.evidence
-    .filter((item) => item.source !== "resume" && item.source !== "applications")
+    .filter((item) => isIndependentProofSource(item.source))
     .map((item) => ({
       source: item.source,
       label: item.label,
