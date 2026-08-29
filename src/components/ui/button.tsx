@@ -16,7 +16,11 @@ const variants: Record<ButtonVariant, string> = {
 };
 
 const sizes: Record<ButtonSize, string> = {
-  sm: "h-8 gap-1.5 px-3 text-xs",
+  // 32px is below the 44px minimum tap target, so a small button fails
+  // accessibility on a phone. The icon size already grows on mobile via
+  // max-sm:min-w-11; this is the same treatment for height, and it is what
+  // tests/e2e/github-status.spec.ts enforces from 320px up.
+  sm: "h-8 max-sm:h-11 gap-1.5 px-3 text-xs",
   md: "h-9 gap-2 px-4 text-sm",
   lg: "h-11 gap-2 px-5 text-sm",
   icon: "h-9 w-9 justify-center p-0 max-sm:min-w-11",

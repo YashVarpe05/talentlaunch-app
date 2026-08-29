@@ -10,7 +10,10 @@ const ROUTES = [
   ["/dashboard/builder", /^(Build the first draft through a conversation\.|Resume Builder is unavailable)$/],
   ["/dashboard/career", /^(Start with your Base Resume|Career Intelligence is unavailable)$/],
   ["/dashboard/github", /^GitHub evidence$/],
-  ["/dashboard/linkedin", /^LinkedIn evidence$/],
+  // The Coach redesign renamed this page header. The heading here is a sentinel
+  // that the route rendered at all, not a naming convention, so it tracks the
+  // real title rather than forcing the page back to a worse one.
+  ["/dashboard/linkedin", /^Improve your LinkedIn profile$/],
   ["/dashboard/portfolio", /^Portfolio evidence$/],
   ["/dashboard/applications", /^Applications$/],
   ["/dashboard/billing", /^Billing$/],
