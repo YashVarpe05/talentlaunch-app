@@ -680,14 +680,7 @@ export function DocumentEditor({
         onError(data.error ?? "Couldn't improve that line.");
         return;
       }
-      // Discard the suggestion only if the cursor has genuinely moved to a
-      // different block. readEditorSelection returns a null blockId whenever the
-      // anchor does not map to a block range this tick, which happens
-      // transiently while the document re-renders during the request — treating
-      // that as "moved away" dropped a suggestion the user explicitly asked for
-      // and left the review popover permanently absent.
-      const currentBlockId = readEditorSelection(editor, selectionRef.current).blockId;
-      if (currentBlockId && currentBlockId !== blockId) return;
+      if (readEditorSelection(editor, selectionRef.current).blockId !== blockId) return;
       setPendingLine({
         blockId,
         from,
