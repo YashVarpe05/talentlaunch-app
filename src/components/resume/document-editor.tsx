@@ -754,14 +754,24 @@ export function DocumentEditor({
     if (!editor) return;
     const frame = window.requestAnimationFrame(() => {
       if (editor.isDestroyed) return;
+      // BubbleMenu ignores a transaction that changes neither the selection nor
+      // the document — its updateHandler returns on `isSame` before shouldShow
+      // is ever consulted. A no-op "refresh" transaction therefore could not
+      // wake it, so the review popover never appeared for a collapsed cursor:
+      // pendingLine is React state, and asking for an AI rewrite moves neither
+      // the caret nor the doc. "show" and "hide" are the plugin's documented
+      // metas for exactly this, and they bypass that gate.
+      const shouldBeVisible = Boolean(
+        pendingLine || busy || displayedQuality || !editor.state.selection.empty,
+      );
       editor.view.dispatch(
         editor.state.tr
-          .setMeta("resumeInlineAi", "refresh")
+          .setMeta("resumeInlineAi", shouldBeVisible ? "show" : "hide")
           .setMeta("addToHistory", false),
       );
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [busy, editor, pendingLine]);
+  }, [busy, displayedQuality, editor, pendingLine]);
 
   const jumpToQualityMarker = useCallback((direction: 1 | -1) => {
     if (!editor) return;
