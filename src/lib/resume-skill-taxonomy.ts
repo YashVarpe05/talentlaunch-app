@@ -1,4 +1,5 @@
 import { textHasSkill } from "./skill-match";
+import { ONET_SKILL_SEEDS } from "./resume-skill-taxonomy-onet";
 
 // ─────────────────────────────────────────────────────────────────────
 // Resume skill vocabulary.
@@ -26,7 +27,7 @@ import { textHasSkill } from "./skill-match";
 //   "Node" bare → "leaf node", "node_modules"
 // ─────────────────────────────────────────────────────────────────────
 
-export const RESUME_SKILL_TAXONOMY_VERSION = "2026.08.1";
+export const RESUME_SKILL_TAXONOMY_VERSION = "2026.08.2";
 
 export type ResumeSkillCategory =
   | "language"
@@ -39,6 +40,10 @@ export type ResumeSkillCategory =
   | "computer_science"
   | "testing_quality"
   | "tools_practices"
+  // Vendor and domain tools from the O*NET layer — CAD, EDA, GIS, creative
+  // suites. Kept distinct from the hand-curated core so a Verilog or AutoCAD
+  // match is never mistaken for a curated software-engineering signal.
+  | "domain_tools"
   | "other";
 
 type SkillDefinition = {
@@ -81,6 +86,12 @@ const GROUPS: readonly SkillGroup[] = [
       { name: "MATLAB" },
       { name: "Dart" },
       { name: "Bash", aliases: ["Shell Scripting", "Shell Script"] },
+      // Electronics and embedded branches are a large share of Indian campus
+      // placements, and qa:taxonomy-corpus showed the vocabulary recognised 2
+      // of 10 declared skills on such a resume. O*NET's curated tier misses
+      // these, so they are curated here.
+      { name: "Embedded C" },
+      { name: "VHDL" },
     ],
   },
   {
@@ -290,18 +301,50 @@ const GROUPS: readonly SkillGroup[] = [
       { name: "Cryptography" },
       { name: "Blockchain" },
       { name: "Solidity" },
+      // See the note in the language group: embedded and hardware skills that
+      // O*NET's curated tier does not carry.
+      { name: "Arduino" },
+      { name: "Raspberry Pi", aliases: ["RaspberryPi"] },
+      { name: "PCB Design", aliases: ["PCB Layout"] },
+      // Common on Indian ECE resumes but outside O*NET's Hot/In-Demand tier,
+      // so the generated layer cannot supply it.
+      { name: "Altium Designer", aliases: ["Altium"] },
+      { name: "Socket Programming" },
       { name: "Web3", aliases: ["Web 3.0"] },
     ],
   },
 ];
 
-const ALL_SKILLS: readonly SkillDefinition[] = GROUPS.flatMap((group) => group.skills);
+// The O*NET layer is appended rather than merged so the hand-curated core stays
+// reviewable on its own and the generated file can be rebuilt independently.
+// Order matters: core entries come first, so extraction returns them ahead of
+// domain tools, and the builder already skips anything the core defines.
+/**
+ * Every surface form defined by the hand-curated core, lowercased.
+ *
+ * scripts/build-onet-skills.ts compares against THIS rather than the merged
+ * vocabulary. Comparing against the merged set would make regeneration see its
+ * own previous output as already-known and emit almost nothing — the core is
+ * the authority the generated layer defers to, not the union.
+ */
+export const CURATED_SKILL_SURFACES: ReadonlySet<string> = new Set(
+  GROUPS.flatMap((group) =>
+    group.skills.flatMap((skill) => [skill.name, ...(skill.aliases ?? [])].map((form) => form.toLowerCase())),
+  ),
+);
+
+const ALL_GROUPS: readonly SkillGroup[] = [
+  ...GROUPS,
+  { category: "domain_tools", skills: ONET_SKILL_SEEDS },
+];
+
+const ALL_SKILLS: readonly SkillDefinition[] = ALL_GROUPS.flatMap((group) => group.skills);
 
 /** Canonical names, in taxonomy declaration order. */
 export const RESUME_SKILL_NAMES = ALL_SKILLS.map((skill) => skill.name);
 
 const CATEGORY_BY_NAME = new Map(
-  GROUPS.flatMap((group) => group.skills.map((skill) => [skill.name.toLowerCase(), group.category] as const)),
+  ALL_GROUPS.flatMap((group) => group.skills.map((skill) => [skill.name.toLowerCase(), group.category] as const)),
 );
 
 /**
