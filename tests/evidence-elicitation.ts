@@ -175,7 +175,19 @@ Engineer | Co | 2024 - 2025
 - Improved throughput 30 percent overall.
 - Served 2000 users daily.
 - Saved $5000 per month.
+- Reduced p95 latency from 1200ms to 400ms.
+- Scaled the service to 5000 QPS.
+- Handled 2.5M requests per month.
+- Processed 4TB of data daily.
+- Reduced bundle size from 800KB to 210KB.
+- Grew signups from 120 to 4500.
+- Improved Lighthouse score from 44 to 96.
+- Supported 12 microservices in production.
+- Mentored 3 junior engineers.
+- Shipped 40 pull requests in one quarter.
 - Delivered the feature on time.
+- Worked at the company from 2022 to 2026.
+- Led the migration to a new architecture.
 `,
     { documentId: "00000000-0000-4000-8000-000000000012", importedAt: "2026-08-23T00:00:00.000Z" },
   ).document;
@@ -190,7 +202,26 @@ Engineer | Co | 2024 - 2025
     ["Improved throughput 30 percent overall.", true],
     ["Served 2000 users daily.", true],
     ["Saved $5000 per month.", true],
+    // An audit of twenty realistic engineering bullets caught five. Latency,
+    // throughput, data size, magnitudes and bare before/after pairs were all
+    // invisible, so a fully quantified resume scored as if it quantified
+    // nothing. Each shape below is one that used to be missed.
+    ["Reduced p95 latency from 1200ms to 400ms.", true],
+    ["Scaled the service to 5000 QPS.", true],
+    ["Handled 2.5M requests per month.", true],
+    ["Processed 4TB of data daily.", true],
+    ["Reduced bundle size from 800KB to 210KB.", true],
+    ["Grew signups from 120 to 4500.", true],
+    ["Improved Lighthouse score from 44 to 96.", true],
+    ["Supported 12 microservices in production.", true],
+    // One adjective may sit between the number and its unit.
+    ["Mentored 3 junior engineers.", true],
+    ["Shipped 40 pull requests in one quarter.", true],
     ["Delivered the feature on time.", false],
+    // A date range is not an achievement. Broadening the pattern must never
+    // turn employment or education dates into evidence of impact.
+    ["Worked at the company from 2022 to 2026.", false],
+    ["Led the migration to a new architecture.", false],
   ] as const) {
     assert.equal(metricByText.get(text), expected, `metric signal for: ${text}`);
   }
