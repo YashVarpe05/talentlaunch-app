@@ -16,9 +16,14 @@ export function applyResumeIntelligence(report: ResumeReport, intelligence: Resu
   };
   const categories = report.categories.map((category) => {
     const modern = categoryMap.get(legacyCategoryMap[category.id]);
-    if (modern?.score == null) return category;
+    // Anything this map does not reach keeps its checks but stops advertising a
+    // score. The overall number below comes wholly from the intelligence
+    // engine, so clearing issues in an unmapped category cannot move it, and
+    // showing a percentage next to it promises otherwise.
+    if (modern?.score == null) return { ...category, contributesToScore: false };
     return {
       ...category,
+      contributesToScore: true,
       score: Math.round(modern.score),
       confidence: confidenceBand(modern.confidence),
       rationale: `${modern.name}: ${modern.factorIds.length} versioned factors, ${Math.round(modern.coverage * 100)}% evidence coverage.`,

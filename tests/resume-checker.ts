@@ -1,4 +1,7 @@
 import { structureResume, analyzeTimeline, parseDateToken, extractDateRanges } from "../src/lib/resume-structured";
+import { applyResumeIntelligence } from "../src/lib/resume-intelligence-legacy";
+import { runResumeIntelligence } from "../src/lib/resume-intelligence";
+import { parseResumeTextDocument } from "../src/lib/resume-parser";
 
 let pass = 0, fail = 0;
 const check = (n: string, ok: boolean, extra?: unknown) => {
@@ -318,6 +321,42 @@ Bachelor's degree or equivalent practical education. 1+ years of relevant experi
   check("merged usingLlm true", merged.usingLlm === true);
   check("merged overall < rule overall", merged.overallScore < report.overallScore, `${merged.overallScore} vs ${report.overallScore}`);
   check("empty extra is a no-op", withExtraChecks(report, []) === report);
+
+  // The displayed total comes wholly from the intelligence engine, and its map
+  // reaches only four of these categories. The rest keep their checks but must
+  // stop advertising a score, or the report promises that clearing their issues
+  // will move a number it cannot move. Nothing guarded this before.
+  {
+    const parsed = parseResumeTextDocument(RESUME, {
+      documentId: "00000000-0000-4000-8000-000000000031",
+      importedAt: "2026-09-04T00:00:00.000Z",
+    });
+    const intel = runResumeIntelligence({
+      parserResult: parsed,
+      targetRole: "Full Stack Developer",
+      now: new Date("2026-09-04T00:00:00.000Z"),
+    });
+    const applied = applyResumeIntelligence(report, intel);
+    const mapped = new Set(["content", "sections", "ats_essentials", "seniority"]);
+    const scoring = applied.categories.filter((category) => category.contributesToScore).map((category) => category.id);
+    const diagnostic = applied.categories.filter((category) => !category.contributesToScore).map((category) => category.id);
+
+    check(
+      "only mapped categories claim to move the score",
+      scoring.every((id) => mapped.has(id)),
+      scoring,
+    );
+    check(
+      "unmapped categories are marked diagnostic",
+      diagnostic.length > 0 && diagnostic.every((id) => !mapped.has(id)),
+      diagnostic,
+    );
+    check(
+      "the overall score still comes from intelligence",
+      intel.overallScore.value == null || applied.overallScore === Math.round(intel.overallScore.value),
+      `${applied.overallScore} vs ${intel.overallScore.value}`,
+    );
+  }
 
   // LinkedIn compat now auto-checks the visible resume URL; LLM diffs can still merge in later.
   const baseLinkedIn = Object.fromEntries(report.categories.map((c) => [c.id, c])).linkedin_compat;

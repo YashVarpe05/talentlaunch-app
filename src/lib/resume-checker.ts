@@ -80,6 +80,17 @@ export type CategoryReport = {
   checks: CheckResult[];
   confidence: ScoreConfidence;
   rationale: string;
+  /**
+   * Whether this category's score can actually move the overall score.
+   *
+   * The displayed total comes from the intelligence engine, and
+   * applyResumeIntelligence maps only four of these categories onto it. The
+   * rest are diagnostics: their checks are worth surfacing, but showing them a
+   * percentage implies clearing their issues will raise the number, and it
+   * will not. Defaults to true so the checker is self-consistent when read on
+   * its own, and the merge marks the unmapped ones false.
+   */
+  contributesToScore: boolean;
 };
 
 export type ReportAction = {
@@ -1361,6 +1372,10 @@ function assembleReport(
       id: meta.id,
       name: meta.name,
       score: checks.length ? scoreCategory(checks) : usingLlm ? 100 : 0,
+      // True here because buildRuleReport is internally consistent on its own.
+      // applyResumeIntelligence lowers this for the categories its map does not
+      // reach, once the displayed total stops coming from this engine.
+      contributesToScore: true,
       issues: checks.filter((c) => c.status === "fail" || c.status === "warning").length,
       checks,
       confidence: categoryConfidence(checks),

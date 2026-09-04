@@ -121,7 +121,9 @@ export function ReportScoreSidebar({ report }: { report: ResumeReport }) {
               >
                 <span>{category.name}</span>
                 <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums", scoreTone(category))}>
-                  {findings > 0 ? `${findings} issue${findings === 1 ? "" : "s"}` : `${category.score}%`}
+                  {findings > 0
+                    ? `${findings} issue${findings === 1 ? "" : "s"}`
+                    : category.contributesToScore ? `${category.score}%` : "checks only"}
                 </span>
               </a>
             );
@@ -138,8 +140,18 @@ export function ReportScoreSidebar({ report }: { report: ResumeReport }) {
                     {getCategoryFindingCount(category)}
                   </span>
                 )}
-                <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums", scoreTone(category))}>
-                  {category.score}%
+                {/* A category the overall score cannot see must not advertise a
+                    percentage: clearing its issues will not move the number, and
+                    a number next to it says otherwise. Its checks still matter,
+                    so it stays in the list, labelled for what it is. */}
+                <span
+                  className={cn(
+                    "rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums",
+                    category.contributesToScore ? scoreTone(category) : "bg-surface-elevated text-subtle",
+                  )}
+                  title={category.contributesToScore ? undefined : "Diagnostic checks — these do not affect the overall score."}
+                >
+                  {category.contributesToScore ? `${category.score}%` : "checks only"}
                 </span>
                 <ChevronDown className="h-4 w-4 shrink-0 text-subtle transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
               </summary>

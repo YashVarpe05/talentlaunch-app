@@ -130,6 +130,7 @@ function main() {
     id: "content",
     name: "Content",
     score: 60,
+    contributesToScore: true,
     issues: 1,
     checks: [findingCheck, passingCheck],
     confidence: "high",
