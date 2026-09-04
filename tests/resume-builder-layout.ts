@@ -298,4 +298,28 @@ assert.equal(recommendResumeTemplateId({ targetRole: "Product Manager", pageCoun
 assert.equal(recommendResumeTemplateId({ targetRole: "Frontend Engineer", pageCount: 3, wordCount: 1_000 }), "compact-impact", "page overflow should prioritize the compact safe preset");
 assert.equal(recommendResumeTemplateId({ targetRole: "", pageCount: 1, wordCount: 500 }), "ats-clean");
 
+// The evidence graph was computed for months and rendered nowhere. These guard
+// the wiring, which is the part that silently regresses: the ledger reads the
+// graph straight off the synced profile, so a refactor that drops the prop
+// leaves the page rendering fine and the differentiator invisible again.
+const careerPage = read("src/app/dashboard/career/page.tsx");
+assert.match(careerPage, /import \{ EvidenceLedger \}/, "the career page must render the evidence ledger");
+assert.match(
+  careerPage,
+  /<EvidenceLedger graph=\{profileSync\.profile\.evidenceGraph\}/,
+  "the ledger must read the graph off the synced profile rather than recompute it",
+);
+
+const ledger = read("src/components/career/evidence-ledger.tsx");
+assert.match(
+  ledger,
+  /summary\.verifiedClaims \+ summary\.supportedClaims/,
+  "provable counts verified and supported only — a claim with no inspectable source is not provable",
+);
+assert.doesNotMatch(
+  ledger,
+  /needsEvidenceClaims\s*\+|\+\s*summary\.needsEvidenceClaims/,
+  "needs_evidence must never be folded into the provable count",
+);
+
 console.log("Resume Builder layout tests passed");

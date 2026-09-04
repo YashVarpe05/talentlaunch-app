@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { MessageSquareText, ShieldCheck, Target } from "lucide-react";
 import { CareerDashboard } from "@/components/career/career-dashboard";
+import { EvidenceLedger } from "@/components/career/evidence-ledger";
 import { buttonStyles } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/feedback";
 import { Page, PageHeader } from "@/components/ui/page";
@@ -74,6 +75,11 @@ export default async function CareerPage() {
           </Link>
         </>}
       />
+      {/* Above the dashboard on purpose: what is provable is the first thing
+          worth knowing, and it is the one answer no competing tool gives. */}
+      {profileSync?.profile.evidenceGraph && (
+        <EvidenceLedger graph={profileSync.profile.evidenceGraph} className="mt-7" />
+      )}
       <div className="mt-7">
         <CareerDashboard
           initialReport={result.report}
