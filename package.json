@@ -91,6 +91,7 @@
     "webpack": "5.109.2"
   },
   "overrides": {
+    "@react-pdf/textkit": "6.4.1",
     "next": {
       "postcss": "8.5.10"
     }
