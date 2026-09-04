@@ -395,16 +395,14 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   await expect(qualityMap).toBeVisible();
 
   const selectedResumeBlock = page.getByTestId("resume-document-page").locator(".resume-tiptap [data-resume-id]").first();
-  await page.getByTestId("resume-document-page").locator(".resume-tiptap").evaluate((editor) => {
-    const block = editor.querySelector<HTMLElement>("[data-resume-id]");
-    if (!block) throw new Error("Editable Resume block is missing.");
-    const range = document.createRange();
-    range.selectNodeContents(block);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    block.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  });
+  // Real input rather than a synthetic Range. addRange builds a DOM selection
+  // and leaves ProseMirror to notice it, which it does reliably on a fast
+  // machine and intermittently on a loaded CI runner — the toolbar then never
+  // appears because editor.state.selection is still empty when BubbleMenu asks.
+  // A triple click is what a user actually does to select a line, and it
+  // produces a real ProseMirror selection through the same path they use.
+  await selectedResumeBlock.click();
+  await selectedResumeBlock.click({ clickCount: 3 });
   const inlineToolbar = page.getByTestId("resume-inline-ai-toolbar");
   await expect(inlineToolbar).toBeVisible();
   await expect(inlineToolbar.getByRole("button", { name: "Bold selected text" })).toBeVisible();
