@@ -761,12 +761,15 @@ export function DocumentEditor({
       // pendingLine is React state, and asking for an AI rewrite moves neither
       // the caret nor the doc. "show" and "hide" are the plugin's documented
       // metas for exactly this, and they bypass that gate.
-      const shouldBeVisible = Boolean(
-        pendingLine || busy || displayedQuality || !editor.state.selection.empty,
-      );
+      // Only ever force the menu OPEN, and only for state the plugin cannot
+      // see. Selection-driven visibility is BubbleMenu's own job and it does it
+      // correctly; dispatching "hide" from here raced its update and closed the
+      // toolbar on a fresh text selection, because a DOM selection is not yet
+      // reflected in editor.state when this frame runs.
+      if (!pendingLine && !busy && !displayedQuality) return;
       editor.view.dispatch(
         editor.state.tr
-          .setMeta("resumeInlineAi", shouldBeVisible ? "show" : "hide")
+          .setMeta("resumeInlineAi", "show")
           .setMeta("addToHistory", false),
       );
     });
