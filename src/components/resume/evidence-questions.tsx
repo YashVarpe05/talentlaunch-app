@@ -1,10 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { CircleHelp, Send } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { buildElicitationQuestion, type ElicitationTarget } from "@/lib/evidence-elicitation";
+// Type-only, so nothing from the server chain survives into the client bundle.
+// A value import here reaches resume-intelligence and node:crypto, and the
+// production build fails — which the unit suite cannot catch, because it never
+// runs next build.
+import type { EvidenceQuestion } from "@/lib/resume-checker";
 
 // Impact and Evidence is the heaviest scoring category and the one most resumes
 // lose most points to. Not because the analysis is weak — because the numbers
@@ -18,11 +22,11 @@ import { buildElicitationQuestion, type ElicitationTarget } from "@/lib/evidence
 export type EvidenceAnswer = { bulletId: string; question: string; answer: string };
 
 export function EvidenceQuestions({
-  targets,
+  questions,
   onAnswer,
   className,
 }: {
-  targets: readonly ElicitationTarget[];
+  questions: readonly EvidenceQuestion[];
   onAnswer?: (answer: EvidenceAnswer) => void;
   className?: string;
 }) {
@@ -30,14 +34,13 @@ export function EvidenceQuestions({
   const [draft, setDraft] = useState("");
   const [captured, setCaptured] = useState<EvidenceAnswer[]>([]);
 
-  const target = targets[index];
-  const question = useMemo(() => (target ? buildElicitationQuestion(target) : null), [target]);
+  const question = questions[index];
 
-  if (!targets.length) return null;
+  if (!questions.length) return null;
 
   const advance = (answer: string) => {
-    if (target && question && answer.trim()) {
-      const entry = { bulletId: target.bulletId, question: question.question, answer: answer.trim() };
+    if (question && answer.trim()) {
+      const entry = { bulletId: question.bulletId, question: question.question, answer: answer.trim() };
       setCaptured((prior) => [...prior, entry]);
       onAnswer?.(entry);
     }
@@ -45,7 +48,7 @@ export function EvidenceQuestions({
     setIndex((prior) => prior + 1);
   };
 
-  if (!target || !question) {
+  if (!question) {
     return (
       <Card as="section" className={className}>
         <div className="px-5 py-4">
@@ -68,12 +71,12 @@ export function EvidenceQuestions({
     <Card as="section" className={className} aria-labelledby="evidence-questions-heading">
       <div className="border-b border-ui px-5 py-4">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-subtle">
-          Question {index + 1} of {targets.length}
+          Question {index + 1} of {questions.length}
         </p>
         <h2 id="evidence-questions-heading" className="mt-1 text-base font-semibold text-foreground">
           The fastest way to raise your score is a number only you have
         </h2>
-        <p className="mt-1 text-sm leading-6 text-muted">{target.reason}</p>
+        <p className="mt-1 text-sm leading-6 text-muted">{question.reason}</p>
       </div>
 
       <div className="px-5 py-4">

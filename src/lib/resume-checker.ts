@@ -10,7 +10,20 @@
 // ─────────────────────────────────────────────────────────────────────
 
 import { hasSection } from "./resume-parse";
-import type { ElicitationTarget } from "./evidence-elicitation";
+/**
+ * A question ready to render. Deliberately plain data, not an ElicitationTarget:
+ * building the question needs evidence-elicitation, which reaches
+ * resume-intelligence and node:crypto, and a client component that value-imports
+ * any of that fails the production build. The server builds these; the client
+ * only renders them.
+ */
+export type EvidenceQuestion = {
+  bulletId: string;
+  question: string;
+  examples: readonly string[];
+  escapeHatch: string;
+  reason: string;
+};
 import { structureCanonicalResume, structureResume, analyzeTimeline, type ResumeAnalysisProjection } from "./resume-structured";
 import type { CanonicalResumeDocument } from "./resume-foundation";
 import { textHasSkill } from "./skill-match";
@@ -156,7 +169,7 @@ export type ResumeReport = {
    * Computed server-side: the client snapshot holds bullet counts, not bullet
    * text, and targeting reads the same signals the scorer does.
    */
-  evidenceQuestions?: ElicitationTarget[];
+  evidenceQuestions?: EvidenceQuestion[];
   methodology: {
     version: string;
     confidence: ScoreConfidence;

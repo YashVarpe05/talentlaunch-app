@@ -116,7 +116,7 @@ export function EnhancvReport({
               always a metric the resume never carried, and a list of issues
               cannot recover one. Asking is the only route. */}
           {report.evidenceQuestions && report.evidenceQuestions.length > 0 && (
-            <EvidenceQuestions targets={report.evidenceQuestions} />
+            <EvidenceQuestions questions={report.evidenceQuestions} />
           )}
           {categories.map((category) => (
             <details
