@@ -761,11 +761,9 @@ export function DocumentEditor({
       // pendingLine is React state, and asking for an AI rewrite moves neither
       // the caret nor the doc. "show" and "hide" are the plugin's documented
       // metas for exactly this, and they bypass that gate.
-      // Only ever force the menu OPEN, and only for state the plugin cannot
-      // see. Selection-driven visibility is BubbleMenu's own job and it does it
-      // correctly; dispatching "hide" from here raced its update and closed the
-      // toolbar on a fresh text selection, because a DOM selection is not yet
-      // reflected in editor.state when this frame runs.
+      // Only ever force the menu OPEN, never closed. Dispatching "hide" from
+      // here raced BubbleMenu's own update and closed the toolbar on a fresh
+      // text selection.
       if (!pendingLine && !busy && !displayedQuality) return;
       editor.view.dispatch(
         editor.state.tr
@@ -775,6 +773,32 @@ export function DocumentEditor({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [busy, displayedQuality, editor, pendingLine]);
+
+  // Selection-driven visibility is nominally BubbleMenu's own job, and on a
+  // developer machine it does it. On CI it does not: with a non-empty selection,
+  // the editor focused and the document focused, the toolbar was simply absent
+  // from the DOM —
+  //
+  //   {"selectionCollapsed":false,"activeInEditor":true,"hasFocus":true,
+  //    "toolbarInDom":false}
+  //
+  // The effect above stopped covering this when it was narrowed to React state,
+  // which fixed one spec and broke another. Forcing "show" on selectionUpdate
+  // closes that gap without reintroducing the race, because this only ever
+  // opens the menu — hiding stays entirely with the plugin.
+  useEffect(() => {
+    if (!editor) return;
+    const showOnSelection = () => {
+      if (editor.isDestroyed || editor.state.selection.empty) return;
+      editor.view.dispatch(
+        editor.state.tr.setMeta("resumeInlineAi", "show").setMeta("addToHistory", false),
+      );
+    };
+    editor.on("selectionUpdate", showOnSelection);
+    return () => {
+      editor.off("selectionUpdate", showOnSelection);
+    };
+  }, [editor]);
 
   const jumpToQualityMarker = useCallback((direction: 1 | -1) => {
     if (!editor) return;
