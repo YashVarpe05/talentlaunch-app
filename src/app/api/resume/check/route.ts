@@ -6,6 +6,7 @@ import { normalizeResumeDocument, parseResumeTextDocument } from "@/lib/resume-p
 import { runResumeIntelligence } from "@/lib/resume-intelligence";
 import { saveResumeIntelligenceAnalysis } from "@/lib/resume-intelligence-repository";
 import { applyResumeIntelligence } from "@/lib/resume-intelligence-legacy";
+import { findElicitationTargets } from "@/lib/evidence-elicitation";
 import { AiBusyError, generateResumeRedFlags, matchResumeDeterministic } from "@/lib/ai";
 import { saveBaseResume, updateBaseResumeAnalysisProjection } from "@/lib/base-resume";
 import { buildGithubEnrichmentChecks, computeGithubJdMatchScore, scanGithubPublicProfile } from "@/lib/github-public-scan";
@@ -180,7 +181,14 @@ async function POSTHandler(req: Request) {
   };
   const initialIntelligence = runResumeIntelligence({ parserResult, targetRole, jobDescription, file: fileMeta });
   let report = applyResumeIntelligence(legacyReport, initialIntelligence);
-  report = { ...report, resumeSnapshot: buildResumeReportSnapshot(parserResult) };
+  report = {
+    ...report,
+    resumeSnapshot: buildResumeReportSnapshot(parserResult),
+    // Three is the session budget in evidence-elicitation: enough to move the
+    // heaviest category, few enough that answering does not feel like an
+    // interrogation.
+    evidenceQuestions: findElicitationTargets(resumeDocument, { limit: 3 }),
+  };
   const builderMarkdown = draftOnly ? resumeText : resumeDocumentToMarkdown(resumeDocument);
   let baseResume: Awaited<ReturnType<typeof saveBaseResume>> | null = null;
   let reportId: string | null = null;

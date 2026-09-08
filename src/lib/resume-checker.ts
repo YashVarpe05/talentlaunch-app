@@ -10,6 +10,7 @@
 // ─────────────────────────────────────────────────────────────────────
 
 import { hasSection } from "./resume-parse";
+import type { ElicitationTarget } from "./evidence-elicitation";
 import { structureCanonicalResume, structureResume, analyzeTimeline, type ResumeAnalysisProjection } from "./resume-structured";
 import type { CanonicalResumeDocument } from "./resume-foundation";
 import { textHasSkill } from "./skill-match";
@@ -144,6 +145,18 @@ export type ResumeReport = {
   jobMatch?: JobMatchIntelligence | null;
   intelligence?: ResumeIntelligenceReport;
   resumeSnapshot?: ResumeReportSnapshot;
+  /**
+   * Bullets worth asking the candidate about, best first.
+   *
+   * Impact and Evidence is the heaviest category and the one most resumes lose
+   * most points to, because the numbers are not in the document. No amount of
+   * analysis can recover a metric that was never written down, so the report
+   * carries the questions that would.
+   *
+   * Computed server-side: the client snapshot holds bullet counts, not bullet
+   * text, and targeting reads the same signals the scorer does.
+   */
+  evidenceQuestions?: ElicitationTarget[];
   methodology: {
     version: string;
     confidence: ScoreConfidence;
