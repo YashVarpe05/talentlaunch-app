@@ -404,6 +404,23 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   await selectedResumeBlock.click();
   await selectedResumeBlock.click({ clickCount: 3 });
   const inlineToolbar = page.getByTestId("resume-inline-ai-toolbar");
+  // TEMPORARY: this assertion has failed on CI and passed locally across four
+  // attempts. Dump the state CI actually has so the next fix is evidence-led.
+  console.log("DIAG " + JSON.stringify(await page.evaluate(() => {
+    const root = document.querySelector(".resume-tiptap");
+    const sel = window.getSelection();
+    const toolbar = document.querySelector('[data-testid="resume-inline-ai-toolbar"]');
+    return {
+      selectionText: (sel?.toString() ?? "").slice(0, 40),
+      selectionCollapsed: sel?.isCollapsed ?? null,
+      rangeCount: sel?.rangeCount ?? 0,
+      activeInEditor: Boolean(root && root.contains(document.activeElement)),
+      activeTag: document.activeElement?.tagName ?? null,
+      toolbarInDom: Boolean(toolbar),
+      toolbarDisplay: toolbar ? getComputedStyle(toolbar).display : null,
+      hasFocus: document.hasFocus(),
+    };
+  })));
   await expect(inlineToolbar).toBeVisible();
   await expect(inlineToolbar.getByRole("button", { name: "Bold selected text" })).toBeVisible();
   await expect(selectedResumeBlock).toHaveAttribute("data-editor-active", "true");
