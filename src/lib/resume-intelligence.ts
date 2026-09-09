@@ -3,6 +3,7 @@ import type {
   CanonicalBullet,
   CanonicalResumeDocument,
 } from "./resume-foundation";
+import { METRIC_RE } from "./metric-detection";
 import { findKnownResumeSkills } from "./resume-skill-taxonomy";
 import type { ResumeParseEnvelope } from "./resume-parser-types";
 import type {
@@ -44,20 +45,6 @@ const QUALITY_RE = /\b(?:test(?:ed|ing|s)?|reliab(?:le|ility)|accessib(?:le|ilit
 // "cache" never matched "caching", which is how anyone describes the work, and
 // indexing was absent entirely. Stems rather than exact words.
 const DEPTH_RE = /\b(?:architecture|pipeline|distributed|schema|database|cach(?:e|es|ing)|queue|api|model|algorithm|component|service|integration|index(?:es|ing)?|rate limit(?:ing|s)?|shard(?:ing|s)?|replicat(?:ion|ed)|concurren(?:t|cy)|backpressure|idempoten(?:t|cy)|partition(?:ing|s)?|trade-?off|constraint|authentication|authorization|migration|optimization)\b/i;
-// Drives impact.measure_context, the weight-20 factor behind Impact and
-// Evidence. An audit against twenty realistic engineering bullets caught only
-// five: latency in ms, throughput in QPS, sizes in KB/TB, magnitudes like 2.5M,
-// bare before/after pairs, and countable nouns were all invisible. A candidate
-// who quantified everything scored as if they had quantified nothing.
-//
-// Four shapes, each deliberately bounded:
-//   1. number + unit, with one optional adjective between them so "3 junior
-//      engineers" and "40 pull requests" count
-//   2. a magnitude suffix bound to the number \u2014 2.5M, 10K
-//   3. currency
-//   4. a measured change, "from 1200ms to 400ms" or "from 44 to 96", with year
-//      pairs excluded so employment and education date ranges never qualify
-const METRIC_RE = /(?:\b(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:[a-z-]+\s+)?(?:%|(?:percent|users?|customers?|students?|requests?|records?|endpoints?|tests?|journeys?|issues?|maintainers?|releases?|workflows?|applications?|components?|states?|submissions?|features?|files?|events?|hours?|minutes?|seconds?|days?|weeks?|months?|ms|milliseconds?|secs?|mins?|hrs?|kb|mb|gb|tb|pb|qps|rps|tps|queries|transactions|deploys|commits|repos|repositories|engineers|developers|services|microservices|downloads|installs|sessions|orders|tickets|subscribers|clients|articles|x\b|k\b|million|lakh|crore)\b)|\b\d+(?:\.\d+)?[KMB]\b|[$\u20B9\u20AC]\s*\d+|\bfrom\s+(?!(?:19|20)\d{2}\b)\d+(?:\.\d+)?\s*[a-z%]{0,12}\s*to\s+(?!(?:19|20)\d{2}\b)\d+(?:\.\d+)?)/i;
 const PLACEHOLDER_RE = /\[(?:x|n|number|metric|percentage|result)[^\]]*\]/i;
 const FIRST_PERSON_RE = /\b(?:I|my|me|mine)\b/;
 const COMMON_TYPOS = new Map([

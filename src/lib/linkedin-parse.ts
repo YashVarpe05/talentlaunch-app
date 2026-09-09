@@ -11,6 +11,7 @@
 // layers rewrites and a checklist on top — it never decides the score.
 // ─────────────────────────────────────────────────────────────────────
 
+import { hasMetric } from "./metric-detection";
 import { textHasSkill } from "./skill-match";
 
 export type ParsedLinkedIn = {
@@ -205,16 +206,19 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
 
   // About — 20 points: presence, depth, supported vocabulary, proof, readability.
   const aboutKeyworded = independentSkills.some((skill) => contains(p.summary, skill));
-  const aboutHasEvidence = /\b(built|created|designed|developed|implemented|improved|launched|delivered|shipped|reduced|increased|automated|optimized)\b/i.test(p.summary);
+  const aboutHasEvidence = describesWork(p.summary);
   const aboutSentences = p.summary.split(/[.!?]+/).filter((sentence) => sentence.trim().length >= 20).length;
+  const aboutSubstance = substantiveLength(p.summary);
   add("About", "about", "About section present", p.summary ? 5 : 0, 5, p.summary ? `${p.summary.length} characters` : "Not detected", "Add a concise first-person About section.");
   add(
     "About",
     "about-depth",
     "About has enough depth",
-    p.summary.length >= 150 ? 4 : p.summary.length >= 80 ? 2 : 0,
+    aboutSubstance >= 150 ? 4 : aboutSubstance >= 80 ? 2 : 0,
     4,
-    `${p.summary.length} characters`,
+    aboutSubstance === p.summary.length
+      ? `${p.summary.length} characters`
+      : `${p.summary.length} characters, ${aboutSubstance} once filler wording is set aside`,
     "Use 3–5 short sentences covering value, evidence, and current focus.",
   );
   add(
@@ -237,8 +241,11 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
 
   // Experience — 25 points: entries, context, ownership, outcomes, supported terms.
   const hasExperienceDepth = p.experienceText.length >= 160;
-  const hasActionEvidence = /\b(built|created|designed|developed|implemented|improved|increased|reduced|launched|led|owned|automated|optimized|delivered|shipped)\b/i.test(p.experienceText);
-  const hasOutcomeEvidence = /(?:\b\d{1,3}%\b|\b\d+(?:,\d{3})+\+?\b|\$[\d,.]+|\b\d+\+?\s+(?:[a-z-]+\s+){0,2}(?:users|customers|clients|requests|hours|days|weeks|projects|features|teams|candidates|students|participants|attendees|members|contributors|repositories|systems)\b|\b\d+\s*[-\u2013\u2014]\s*(?:hour|day|week|month)s?\b)/i.test(p.experienceText);
+  const hasActionEvidence = describesWork(p.experienceText);
+  // Thousands separators are the one shape the shared detector does not cover,
+  // and "2,400,000 transactions" is a real LinkedIn bullet.
+  const hasOutcomeEvidence = hasMetric(p.experienceText)
+    || /\b\d+(?:,\d{3})+\+?\b/.test(p.experienceText);
   const experienceKeyworded = independentSkills.some((skill) => contains(p.experienceText, skill));
   add("Experience", "experience", "Dated experience is listed", p.experienceCount >= 1 ? 8 : 0, 8, `${p.experienceCount} dated role(s) detected`, "Add accurate dates to employment, internships, freelance work, or substantial leadership roles.");
   add(
@@ -397,6 +404,81 @@ function stripHeadlineFiller(segment: string): string {
     .replace(/^(?:in|for|as|of|the|a|an)\s+/i, "")
     .replace(/^[\s,;:&/\-–—]+|[\s,;:&/\-–—]+$/g, "")
     .trim();
+}
+
+// Verbs that say the member did something.
+//
+// Two lists preceded this one. The About list held thirteen past-tense verbs
+// and fired on none of sixteen About sections that described real work, because
+// About copy is first-person prose that mixes tenses — "I build", "I maintain",
+// "I rewrote". The Experience list held fifteen and missed sixteen of eighteen
+// bullets a strong candidate would write, including "Rewrote", "Refactored",
+// "Migrated", "Wrote" and "Fixed". Regular stems carry an optional inflection
+// here, and irregular forms are listed outright.
+const WORK_EVIDENCE_RE = new RegExp(
+  "\\b(?:"
+  + "(?:creat|design|develop|implement|improv|launch|deliver|reduc|increas|automat"
+  + "|migrat|integrat|deploy|maintain|mentor|analy[sz]|research|document|configur"
+  + "|establish|coordinat|introduc|facilitat|collaborat|produc|resolv|remediat"
+  + "|defin|refactor|streamlin|achiev|publish|contribut|complet|debug|diagnos"
+  + "|prototyp|upgrad|harden|benchmark|organi[sz]|optimi[sz]|standardi[sz]"
+  + "|rebuild|rewrit|fix|test|train|support|review|ship|help)(?:e|es|ed|ing|s)?"
+  // Irregular and doubled-consonant forms, plus stems whose bare noun form is
+  // too common to match safely: a LinkedIn About says "my profile" far more
+  // often than "I profiled", and "engineering student" is not evidence of work.
+  + "|built|build|builds|building|wrote|rewrote|rebuilt|led|leading|ran|run|runs|running"
+  + "|cut|cuts|cutting|shipped|shipping|planned|planning|spearheaded|founded|won"
+  + "|owned|ported|porting|profiled|profiling|architected|architecting|debugged|debugging"
+  + "|instrumented|instrumenting|scaled|scaling|engineered|presented|presenting"
+  + "|drove|migrated|removed|removing|added|adding"
+  // Bare "own" is usually the adjective ("my own project"), so it counts only
+  // when a determiner follows it.
+  + "|owns?\\s+(?:the|our|this|a|an)"
+  + ")\\b",
+  "i",
+);
+
+// Clauses that state an intention rather than a fact reach for the same verbs:
+// "where I can contribute and grow", "eager to build scalable systems". The
+// modal and the verb it governs come out before evidence is looked for.
+const ASPIRATION_RE =
+  /\b(?:can|could|would|may|might|hope to|hoping to|want to|wanting to|eager to|looking to|aim to|wish to|like to|love to|ready to|able to|willing to|excited to|keen to)\s+\w+/gi;
+
+/** Whether a passage states work done rather than work wanted. */
+export function describesWork(text: string): boolean {
+  return WORK_EVIDENCE_RE.test(text.replace(ASPIRATION_RE, " "));
+}
+
+// Prose clichés that fill an About section without adding anything a recruiter
+// can act on. The headline filler patterns cover the rest.
+const ABOUT_FILLER_PATTERNS: RegExp[] = [
+  /\b(?:eager|excited|keen|willing|ready) to learn(?: new things)?\b/gi,
+  /\b(?:strong|excellent|good|great) (?:communication|interpersonal|analytical|problem[- ]solving|leadership) skills\b/gi,
+  /\b(?:strong|keen|deep|great) (?:interest|passion|enthusiasm) (?:in|for)\b/gi,
+  /\b(?:always|constantly) (?:ready|willing|eager|looking) to\b/gi,
+  /\bwell[- ]versed in\b/gi,
+  /\bgood (?:knowledge|command|grasp) of\b/gi,
+  /\bstrive for excellence\b/gi,
+  /\bthink outside the box\b/gi,
+  /\bgo[- ]getter\b/gi,
+  /\bresults[- ]driven\b/gi,
+  /\bdedicated (?:individual|professional|person)\b/gi,
+];
+
+/**
+ * Length of an About section once filler wording is set aside.
+ *
+ * The depth check counted raw characters, so 154 characters of "passionate and
+ * hardworking … quick learner and a good team player" earned full marks on a
+ * check named "About has enough depth". Measuring what is left after the
+ * clichés come out keeps the rubric's intent without rewarding padding.
+ */
+export function substantiveLength(summary: string): number {
+  let value = summary;
+  for (const pattern of [...HEADLINE_FILLER_PATTERNS, ...ABOUT_FILLER_PATTERNS]) {
+    value = value.replace(pattern, " ");
+  }
+  return value.replace(/\s+/g, " ").trim().length;
 }
 
 function hasKeywordRepetition(value: string): boolean {
