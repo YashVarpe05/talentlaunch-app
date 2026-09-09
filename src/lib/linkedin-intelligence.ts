@@ -5,7 +5,7 @@ import {
 } from "./career-skill-evidence";
 import type { CareerEvidenceClaim, EvidenceSourceStatus } from "./career-evidence";
 import { getCareerRoleProfile, listCareerRoleProfiles } from "./career-roles";
-import { auditLinkedIn, parseLinkedIn, type LinkedInBreakdownRow, type LinkedInCheck } from "./linkedin-parse";
+import { auditLinkedIn, findHeadlineFiller, parseLinkedIn, type LinkedInBreakdownRow, type LinkedInCheck } from "./linkedin-parse";
 import { LINKEDIN_RECOMMENDATION_REQUEST_TEMPLATES } from "./linkedin-coach-checklist";
 import type { CheckResult } from "./resume-checker";
 import type { CanonicalDateRange, CanonicalPartialDate, CanonicalResumeDocument } from "./resume-foundation";
@@ -1614,6 +1614,7 @@ export function buildLinkedInCoachReport(input: {
     .slice(0, 12);
   const audit = auditLinkedIn(profileText, [...intelligence.targetKeywords.present, ...intelligence.targetKeywords.missing]);
   const check = (id: string) => audit.checks.find((item) => item.id === id);
+  const headlineFiller = findHeadlineFiller(profile.headline ?? "");
   const sectionStatus = (section: LinkedInCheck["section"]): LinkedInCoachStep["status"] =>
     audit.checks.filter((item) => item.section === section).every((item) => item.passed) ? "pass" : "warning";
   const profilePhoto = profile.mediaEvidence?.profilePhoto ?? null;
@@ -1740,7 +1741,13 @@ export function buildLinkedInCoachReport(input: {
         : "Use a recognizable identity, supported skills, and one credible proof or specialization angle.",
       why: "The headline is one of the first fields recruiters see and a major source of professional vocabulary.",
       evidence: [profile.headline ?? "No headline detected.", ...audit.checks.filter((item) => item.section === "Headline" && !item.passed).map((item) => item.evidence)].slice(0, 4),
-      action: sectionStatus("Headline") === "pass" ? null : "Replace generic availability wording and repeated keywords.",
+      action: sectionStatus("Headline") === "pass"
+        ? null
+        // Name the phrases when we know them. "Replace generic wording" leaves
+        // the member guessing which words we mean in their own headline.
+        : headlineFiller.length
+          ? `Delete ${headlineFiller.map((phrase) => `"${phrase}"`).join(", ")} and spend the characters on your role, supported skills, and specialization.`
+          : "Replace generic availability wording and repeated keywords.",
       suggestion: input.suggestions?.headline ?? null,
       presentation: {
         kind: "copy-comparison",
