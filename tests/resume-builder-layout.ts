@@ -322,4 +322,33 @@ assert.doesNotMatch(
   "needs_evidence must never be folded into the provable count",
 );
 
+// The elicitation module sat tested and unwired for weeks, which is the same
+// way the evidence graph stayed invisible. These assert the whole path: the
+// route computes the questions server-side (the client snapshot carries bullet
+// counts, not bullet text), the report carries them, and the panel renders.
+const checkRoute = read("src/app/api/resume/check/route.ts");
+assert.match(checkRoute, /findElicitationTargets\(resumeDocument, \{ limit: 3 \}\)/, "the route must compute evidence questions from the parsed document");
+
+const reportView = read("src/components/resume/enhancv-report.tsx");
+assert.match(reportView, /<EvidenceQuestions questions=\{report\.evidenceQuestions\}/, "the report must render the questions it was given");
+
+const questions = read("src/components/resume/evidence-questions.tsx");
+assert.match(questions, /I don&apos;t know this one/, "there must always be an exit that is not a guess");
+assert.doesNotMatch(
+  questions,
+  /suggestedContent|improved|rewrite\s*=/,
+  "the panel captures answers only — turning one into resume text goes through the improve endpoint, where it is checked against what the candidate said",
+);
+// This panel is a client component. A value import from evidence-elicitation
+// reaches resume-intelligence and node:crypto, and the production build fails
+// with UnhandledSchemeError. The unit suite cannot catch it, because it never
+// runs next build — so it is caught here instead. Type imports are erased and
+// remain fine.
+assert.doesNotMatch(
+  questions,
+  /^import \{[^}]*\} from "@\/lib\/(evidence-elicitation|resume-intelligence)"/m,
+  "a client component must not value-import server-only modules — build it server-side and pass plain data",
+);
+assert.match(questions, /^"use client";/m, "the guard above only matters while this is a client component");
+
 console.log("Resume Builder layout tests passed");
