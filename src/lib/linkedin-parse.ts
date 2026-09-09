@@ -167,8 +167,9 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
   // Headline — 20 points: role clarity, supported terms, specificity, readability.
   const headline = p.headline ?? "";
   const headlineKeyworded = independentSkills.some((skill) => contains(headline, skill));
-  const headlineGeneric = /^(student|fresher|graduate|open to work|looking for opportunities|seeking opportunities)\b/i.test(headline) || headline.length < 12;
-  const headlineHasRole = /\b(engineer|developer|designer|analyst|manager|specialist|consultant|researcher|recruiter|marketer|founder|product|sales|software|data|frontend|backend|full[ -]?stack|machine learning|artificial intelligence)\b/i.test(headline);
+  const headlineFiller = findHeadlineFiller(headline);
+  const headlineGeneric = headlineFiller.length > 0 || headline.length < 12;
+  const headlineHasRole = HEADLINE_ROLE_RE.test(headline);
   const headlineReadable = headline.length >= 12 && headline.length <= 220 && !hasKeywordRepetition(headline);
   add("Headline", "headline", "Headline present", headline ? 5 : 0, 5, headline || "Not detected", "Add a clear professional headline.");
   add("Headline", "headline-role", "Headline states a recognizable professional identity", headlineHasRole ? 5 : 0, 5, headline || "Not detected", "Use a standard professional identity recruiters can recognize and filter for.");
@@ -191,8 +192,14 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
     "Headline is specific rather than availability-focused",
     headline && !headlineGeneric ? 3 : 0,
     3,
-    headline || "Not detected",
-    'Replace generic wording such as "Student" or "Open to work" with role, supported skills, and specialization.',
+    !headline
+      ? "Not detected"
+      : headlineFiller.length
+        ? `Filler wording: ${headlineFiller.map((phrase) => `"${phrase}"`).join(", ")}`
+        : headline,
+    headlineFiller.length
+      ? `Remove ${headlineFiller.map((phrase) => `"${phrase}"`).join(", ")} and use the space for your role, supported skills, and specialization.`
+      : "Give the headline more than a few words: role, supported skills, and specialization.",
   );
   add("Headline", "headline-readable", "Headline is concise and readable", headlineReadable ? 2 : 0, 2, headline ? `${headline.length} characters` : "Not detected", "Keep the headline under 220 characters and remove repeated keywords.");
 
@@ -300,6 +307,96 @@ export function auditLinkedIn(profileText: string, evidenceSkills: string[] = []
   const score = Math.min(100, breakdown.reduce((sum, b) => sum + b.score, 0));
 
   return { score, breakdown, checks };
+}
+
+// Headline filler — wording that takes up recruiter-facing space without saying
+// what the person does or can do.
+//
+// The previous detector anchored these phrases to the start of the headline, so
+// it caught "Open to Work | Full Stack Developer" but let through "Aspiring
+// Software Developer | Open to Work", "Passionate Coder | Tech Enthusiast |
+// Looking for Internship", and "CSE Undergrad | Aspiring Data Scientist |
+// Immediate Joiner". Campus headlines stack the filler after the role far more
+// often than before it, so every pattern here matches anywhere in the line.
+//
+// Each pattern is a phrase rather than a bare word wherever a bare word would
+// also appear in a real job title. "Graduate Software Engineer" and "Graduate
+// Trainee" are titles employers actually use, so "graduate" only counts as
+// filler when no role noun follows it.
+// Words that make a line read as a job a recruiter can filter for. Shared by
+// the headline check and by the code that derives a suggested headline, so the
+// two cannot drift apart.
+const HEADLINE_ROLE_RE =
+  /\b(engineer|developer|designer|analyst|manager|specialist|consultant|researcher|recruiter|marketer|founder|product|sales|software|data|frontend|backend|full[ -]?stack|machine learning|artificial intelligence)\b/i;
+
+const HEADLINE_FILLER_PATTERNS: RegExp[] = [
+  // Availability. Says when you can start, not what you do.
+  /\bopen (?:to|for) (?:work|opportunit\w+|roles?|offers?)\b/gi,
+  /\b(?:actively )?(?:looking|searching) for (?:a |an |new )?(?:job|work|opportunit\w+|internships?|roles?|position\w*)\b/gi,
+  /\b(?:actively )?seeking (?:a |an |new )?(?:job|work|opportunit\w+|internships?|roles?|position\w*)\b/gi,
+  /\bimmediate joiner\b/gi,
+  /\bavailable (?:for hire|immediately|from \w+)\b/gi,
+  /\b(?:hire me|ready to work|open to relocate)\b/gi,
+  // Aspiration. Claims a role the person does not hold yet; recruiters filter
+  // on the role itself, and these words never appear in a real job title.
+  /\b(?:aspiring|budding|wannabe|soon[- ]to[- ]be|future|upcoming)\b/gi,
+  // Self-description with no verifiable content.
+  /\b(?:passionate|enthusiast|hard[- ]?working|self[- ]motivated|quick learner|detail[- ]oriented|team player|highly motivated)\b/gi,
+  /\b(?:ninja|rockstar|guru|wizard|geek|nerd)\b/gi,
+  // Student identity. Accurate, but it is the education section's job, and it
+  // is the single most common thing occupying an Indian campus headline.
+  /\b(?:student|fresher|undergrad(?:uate)?|final[- ]year|pre[- ]?final[- ]year)\b/gi,
+  // "Graduate Student" is filler; "Graduate Software Engineer" and "Graduate
+  // Research Assistant" are job titles. The lookahead is the difference.
+  /\bgraduate(?!\s+(?:engineer|developer|software|analyst|trainee|associate|consultant|scientist|research|assistant|scheme|programme|program))\b/gi,
+];
+
+/** Filler phrases present in a headline, in the order they appear, deduplicated. */
+export function findHeadlineFiller(headline: string): string[] {
+  const found = new Map<string, string>();
+  for (const pattern of HEADLINE_FILLER_PATTERNS) {
+    for (const match of headline.matchAll(pattern)) {
+      const phrase = match[0].trim();
+      const key = phrase.toLowerCase();
+      if (!found.has(key)) found.set(key, phrase);
+    }
+  }
+  return [...found.values()];
+}
+
+/**
+ * The role a headline actually states, with filler removed.
+ *
+ * Suggested headlines used to be built from `headline.split("|")[0]`, which
+ * assumes the first segment is the role. It frequently is not: "Open to Work |
+ * Full Stack Developer" produced the recommendation "Open to Work | Java ·
+ * React", dropping the one real role word and keeping the wording the same
+ * report had just told the member to delete. This walks the segments, strips
+ * filler from each, and prefers the first that names a recognizable role —
+ * "CSE Undergrad | Aspiring Data Scientist" resolves to "Data Scientist", not
+ * to the branch abbreviation that happens to come first.
+ */
+export function headlineRoleSegment(headline: string): string {
+  const cleaned = headline
+    .split(/[|·•]/)
+    .map(stripHeadlineFiller)
+    .filter((segment) => segment.length >= 3);
+  return cleaned.find((segment) => HEADLINE_ROLE_RE.test(segment)) ?? cleaned[0] ?? "";
+}
+
+function stripHeadlineFiller(segment: string): string {
+  let value = segment;
+  for (const pattern of HEADLINE_FILLER_PATTERNS) value = value.replace(pattern, " ");
+  value = value.replace(/\s{2,}/g, " ").trim();
+  // Removing a leading phrase strands the preposition that followed it. Which
+  // preposition it is says what the remainder holds: "Seeking opportunities in
+  // Software Development" leaves a field worth keeping, while "Student at Pune
+  // Institute of Technology" leaves a college, which is not a role at all.
+  if (/^at\s+/i.test(value)) return "";
+  return value
+    .replace(/^(?:in|for|as|of|the|a|an)\s+/i, "")
+    .replace(/^[\s,;:&/\-–—]+|[\s,;:&/\-–—]+$/g, "")
+    .trim();
 }
 
 function hasKeywordRepetition(value: string): boolean {

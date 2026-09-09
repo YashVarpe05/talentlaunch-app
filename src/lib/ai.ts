@@ -60,6 +60,8 @@ import { generateJSON, generateText, isLlmConfigured } from "./llm";
 import { hasSection, parseResume } from "./resume-parse";
 import {
   auditLinkedIn,
+  findHeadlineFiller,
+  headlineRoleSegment,
   parseLinkedIn,
   type LinkedInBreakdownRow,
   type LinkedInCheck,
@@ -957,14 +959,18 @@ function buildDevelopmentLinkedInResult(input: LinkedInInput): LinkedInResult {
   const missing = planningDraft
     ? []
     : externalEvidenceSkills.filter((skill) => !textHasSkill(profileText, skill));
-  const importedTitleCandidate = parsed.headline?.split(/[|·•]/)[0]?.trim() ?? "";
+  const importedTitleCandidate = headlineRoleSegment(parsed.headline ?? "");
   const resumeTitleCandidate = input.resumeRole?.replace(/\s+/g, " ").trim().slice(0, 160) ?? "";
   const importedTitle = containsExcludedLinkedInInference(importedTitleCandidate) ? "" : importedTitleCandidate;
   const resumeTitle = containsExcludedLinkedInInference(resumeTitleCandidate) ? "" : resumeTitleCandidate;
   const title = importedTitle || resumeTitle;
 
   const hasAbout = /\b(about|summary)\b/i.test(profileText);
-  const headlineIsSpecific = Boolean(parsed.headline && parsed.headline.length >= 12 && !/^(student|fresher|graduate)\b/i.test(parsed.headline));
+  // Reuses the audit's filler detector rather than keeping a second, narrower
+  // copy of the rule here — this one never noticed availability wording at all.
+  const headlineIsSpecific = Boolean(
+    parsed.headline && parsed.headline.length >= 12 && findHeadlineFiller(parsed.headline).length === 0,
+  );
   const score = auditLinkedIn(profileText, externalEvidenceSkills).score;
 
   const missingKw = missing.slice(0, 8);
@@ -1114,11 +1120,9 @@ export function finalizeLinkedInResult(
   const isAboutCoachingInstruction = (value: string) =>
     /^(?:add|connect|review|verify|rewrite|draft|publish)\b|\b(?:before publishing|after verifying)\b/i.test(value);
 
-  const candidateHeadline = clean(candidate.suggested_headline, 220)
-    .replace(/\s*[|·-]\s*(?:open to (?:work|opportunities)|seeking opportunities).*$/i, "")
-    .trim();
+  const candidateHeadline = clean(candidate.suggested_headline, 220).trim();
   const candidateAbout = clean(candidate.suggested_about, 1_500);
-  const importedTitleCandidate = parseLinkedIn(input.profileText).headline?.split(/[|·•]/)[0]?.trim() ?? "";
+  const importedTitleCandidate = headlineRoleSegment(parseLinkedIn(input.profileText).headline ?? "");
   const resumeTitleCandidate = input.resumeRole?.replace(/\s+/g, " ").trim().slice(0, 160) ?? "";
   const importedTitle = containsExcludedInference(importedTitleCandidate) || containsBlockedClaim(importedTitleCandidate)
     ? ""
@@ -1131,7 +1135,13 @@ export function finalizeLinkedInResult(
     .join(" | ") || "Professional profile";
   const fallbackSkillList = allowedSkills.slice(0, 4).join(", ");
   const safeFallbackAbout = fallbackSkillList ? `I work with ${fallbackSkillList}.` : "";
-  const suggestedHeadline = candidateHeadline && groundedCopy(candidateHeadline)
+  // Never recommend a headline the report itself would penalise. The trailing
+  // "| Open to Work" strip this replaces only caught the phrase at the end, so
+  // a model headline of "Aspiring Backend Developer" went through untouched.
+  // The deterministic fallback is plainer but always clean.
+  const suggestedHeadline = candidateHeadline
+    && groundedCopy(candidateHeadline)
+    && findHeadlineFiller(candidateHeadline).length === 0
     ? candidateHeadline
     : safeFallbackHeadline;
   const suggestedAbout = candidateAbout
