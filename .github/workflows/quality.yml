@@ -25,6 +25,13 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npx tsc --noEmit
+      # tsc does not catch a client component importing a server-only module:
+      # a value import of resume-intelligence pulls node:crypto into the browser
+      # bundle and only fails at build time. That reached a PR green on every
+      # check here and was caught by a Vercel deploy instead. Running the build
+      # in this job fails it in about a minute, before the seven-minute e2e job
+      # and before a deploy has to find it.
+      - run: npm run build
       - run: npm test
 
   production-e2e:
