@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Label, Textarea } from "@/components/ui/form";
 import { ReportCheckCard } from "./report-check-card";
 import { ReportScoreSidebar } from "./report-score-sidebar";
+import { EvidenceQuestions } from "./evidence-questions";
 
 function ReportTailoring({
   report,
@@ -111,6 +112,12 @@ export function EnhancvReport({
         <ReportScoreSidebar report={report} />
 
         <div className="min-w-0 space-y-8">
+          {/* Above the findings: the score's largest single loss is almost
+              always a metric the resume never carried, and a list of issues
+              cannot recover one. Asking is the only route. */}
+          {report.evidenceQuestions && report.evidenceQuestions.length > 0 && (
+            <EvidenceQuestions questions={report.evidenceQuestions} />
+          )}
           {categories.map((category) => (
             <details
               key={category.id}
