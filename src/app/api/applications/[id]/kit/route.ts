@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 type Ctx = { params: Promise<{ id: string }> };
 
 async function POSTHandler(req: Request, ctx: Ctx) {
-  // Kit generation is a paid feature (any paid plan); the tracker itself is free.
+  // Kit generation is a Full Package feature; the tracker itself is free.
   const gate = await requireFeature("application_kit", req);
   if (gate.response) return gate.response;
   const userId = gate.user.id;

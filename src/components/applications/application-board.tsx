@@ -756,7 +756,7 @@ function InterviewPrepGenerator({
     return (
       <p className="text-xs text-muted">
         <span className="font-medium text-foreground">Interview Prep</span> — likely questions with
-        STAR answer guides for this exact JD — unlocks with any paid plan.
+        STAR answer guides for this exact JD — unlocks with the Full Package plan.
       </p>
     );
   }
@@ -929,7 +929,7 @@ function KitGenerator({
       <div className="rounded-lg border border-brand/30 bg-brand/10 p-6 text-center">
         <p className="text-sm text-muted">
           Generate a full <span className="font-semibold text-foreground">Application Kit</span> — tailored
-          resume, cover letter and form answers for this exact JD — with any paid plan.
+          resume, cover letter and form answers for this exact JD — with the Full Package plan.
         </p>
         <Link
           href="/dashboard/billing"

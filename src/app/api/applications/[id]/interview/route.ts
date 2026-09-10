@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 type Ctx = { params: Promise<{ id: string }> };
 
 async function POSTHandler(req: Request, ctx: Ctx) {
-  // Interview prep is a paid feature (any paid plan), same gate as kits.
+  // Interview prep is a Full Package feature, same tier as kits.
   const gate = await requireFeature("interview_prep", req);
   if (gate.response) return gate.response;
   const userId = gate.user.id;

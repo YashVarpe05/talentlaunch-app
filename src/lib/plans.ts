@@ -24,6 +24,16 @@ export type PlanMeta = {
   features: Feature[];
 };
 
+/** What a signed-in user gets without paying. The paid tiers are supersets. */
+export const FREE_PLAN_FEATURES: Feature[] = ["github_readme"];
+
+// Each tier lists exactly what it unlocks, and each one adds something the tier
+// below does not. This used to be decorative: the gate treated every paid plan
+// as entitled to everything except LinkedIn, so Full Package granted nothing
+// over Resume + LinkedIn beyond a higher daily quota, while Resume ATS already
+// unlocked the application kit and interview prep that the pricing page presents
+// as the reason to buy the top tier. Anything added here has to be a real step
+// up, or the ladder stops meaning anything again.
 export const PLANS: Record<BuiltInPaidPlanId, PlanMeta> = {
   resume_ats: {
     id: "resume_ats",
@@ -32,7 +42,7 @@ export const PLANS: Record<BuiltInPaidPlanId, PlanMeta> = {
     amount: 50000,
     blurb: "Get one resume to 90%+ and ATS-perfect for a specific job.",
     perks: ["ATS resume rewrite (STAR method)", "JD-matched keywords", "DOCX + PDF download"],
-    features: ["resume_optimize"],
+    features: ["resume_optimize", "resume_export", "github_readme"],
   },
   resume_linkedin: {
     id: "resume_linkedin",
@@ -41,7 +51,7 @@ export const PLANS: Record<BuiltInPaidPlanId, PlanMeta> = {
     amount: 120000,
     blurb: "Everything in Resume ATS, plus a JD-matched LinkedIn optimization.",
     perks: ["Everything in Resume ATS", "LinkedIn optimization checklist", "Headline + About rewrite"],
-    features: ["resume_optimize", "linkedin"],
+    features: ["resume_optimize", "resume_export", "github_readme", "linkedin"],
   },
   full_package: {
     id: "full_package",
@@ -49,8 +59,10 @@ export const PLANS: Record<BuiltInPaidPlanId, PlanMeta> = {
     inr: "₹2,500",
     amount: 250000,
     blurb: "Resume + LinkedIn + application kit and interview prep.",
-    perks: ["Everything in Resume + LinkedIn", "Application kit support", "Portfolio project guidance + interview Q&A"],
-    features: ["resume_optimize", "linkedin"],
+    // The portfolio scanner is open to everyone, so claiming it here as a paid
+    // benefit is the kind of mismatch that turns into a refund conversation.
+    perks: ["Everything in Resume + LinkedIn", "Application kit and cover letters", "Interview preparation and Q&A"],
+    features: ["resume_optimize", "resume_export", "github_readme", "linkedin", "application_kit", "interview_prep", "cover_letter"],
   },
 };
 
@@ -62,13 +74,18 @@ export const PLAN_LABEL: Record<string, string> = {
   ) as Record<BuiltInPaidPlanId, string>),
 };
 
-/** Does this plan unlock a given feature? Used to gate paid routes. */
+/**
+ * Does this plan unlock a given feature? Used to gate paid routes.
+ *
+ * Every feature is checked against the plan's own list. The previous version
+ * special-cased LinkedIn and returned true for everything else, which is what
+ * flattened the ladder.
+ */
 export function planAllows(plan: Plan, feature: Feature): boolean {
-  if (plan === "free") return false;
+  if (plan === "free") return FREE_PLAN_FEATURES.includes(feature);
   const builtIn = PLANS[plan as BuiltInPaidPlanId];
   if (!builtIn) return false;
-  if (feature === "linkedin") return builtIn.features.includes("linkedin");
-  return true;
+  return builtIn.features.includes(feature);
 }
 
 export const DEFAULT_DAILY_LIMITS: Record<string, Record<string, number>> = {
