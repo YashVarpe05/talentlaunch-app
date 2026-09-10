@@ -905,9 +905,19 @@ export function DocumentEditor({
             options={{ placement: "top", offset: 10, flip: true, shift: { padding: 12 } }}
             shouldShow={({ state }) => Boolean(pendingLine || busy || displayedQuality || !state.selection.empty)}
             className="resume-inline-ai-menu"
-            data-testid="resume-inline-ai-toolbar"
             onMouseDown={(event) => event.preventDefault()}
           >
+            {/*
+              The test id sits on this wrapper rather than on BubbleMenu itself.
+              BubbleMenu builds its element imperatively and syncs props onto it,
+              and data-testid does not survive that trip — the rendered element
+              carries only class, tabindex and style. An assertion looking for the
+              test id therefore never matched, which read as "the toolbar does not
+              mount in CI" and cost four fixes aimed at forcing open a menu that
+              was already open. Children are ordinary React DOM and cannot fail the
+              same way, which is why editor-line-suggestion below always matched.
+            */}
+            <div data-testid="resume-inline-ai-toolbar">
             {pendingLine ? (
               <div className="resume-inline-review" data-testid="editor-line-suggestion" role="dialog" aria-label="Review AI rewrite">
                 <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-3 py-2.5">
@@ -986,6 +996,7 @@ export function DocumentEditor({
                 </div>
               </div>
             )}
+            </div>
           </BubbleMenu>
         )}
       </div>
