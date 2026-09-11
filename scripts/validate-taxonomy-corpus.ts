@@ -23,6 +23,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { canonicalSkillName, findKnownResumeSkills, RESUME_SKILL_NAMES } from "../src/lib/resume-skill-taxonomy";
+import { isAtsStandardHeading, suggestStandardHeading } from "../src/lib/ats-format";
 import { parseResumeFile, parseResumeTextDocument } from "../src/lib/resume-parser";
 import type { CanonicalResumeDocument } from "../src/lib/resume-foundation";
 
@@ -142,6 +143,11 @@ async function main() {
 
   const missingFromSkills = new Map<string, { count: number; files: Set<string> }>();
   const missingTechLike = new Map<string, { count: number; files: Set<string> }>();
+  // Section headings the ATS check would flag. The same question the skills
+  // report asks, put to the other dictionary: an audit of thirty-two headings
+  // written from memory accepted seven, and a dictionary built from recall
+  // rather than from documents is exactly what this script exists to catch.
+  const unrecognisedHeadings = new Map<string, { count: number; files: Set<string> }>();
   const aliasHits = new Map<string, number>();
   const perFile: Array<{ name: string; skills: number; phrases: number }> = [];
   const failures: Array<{ name: string; reason: string }> = [];
@@ -163,6 +169,11 @@ async function main() {
       const phrases = candidatePhrases(skillsText).filter(isPlausibleSkill);
       for (const phrase of phrases) if (!known(phrase)) bump(missingFromSkills, phrase, name);
       for (const token of techLikeTokens(full)) if (!known(token)) bump(missingTechLike, token, name);
+
+      for (const section of document.sections) {
+        const heading = section.heading.trim();
+        if (heading && !isAtsStandardHeading(heading)) bump(unrecognisedHeadings, heading, name);
+      }
 
       perFile.push({ name, skills: found.length, phrases: phrases.length });
     } catch (error) {
@@ -207,6 +218,24 @@ async function main() {
   for (const [token, entry] of rankedTech.slice(0, 25)) {
     console.log(`    ${String(entry.files.size).padStart(3)} resume(s)  ${token}`);
   }
+  console.log("");
+
+  // ── The other dictionary ─────────────────────────────────────────────
+  console.log("  SECTION HEADINGS the ATS check would flag");
+  console.log("  (each one tells a candidate the section under it can be dropped, so a");
+  console.log("   common heading here is either a missing alias or advice worth keeping)\n");
+  const rankedHeadings = [...unrecognisedHeadings.entries()].sort(
+    (a, b) => b[1].files.size - a[1].files.size || b[1].count - a[1].count,
+  );
+  if (!rankedHeadings.length) console.log("    none — every heading resolved to a standard name");
+  for (const [heading, entry] of rankedHeadings.slice(0, 25)) {
+    const suggestion = suggestStandardHeading(heading);
+    console.log(
+      `    ${String(entry.files.size).padStart(3)} resume(s)  ${heading}`
+      + (suggestion ? `  → suggests ${suggestion}` : "  → no suggestion"),
+    );
+  }
+  if (rankedHeadings.length > 25) console.log(`    … and ${rankedHeadings.length - 25} more`);
   console.log("");
 
   // ── Did the aliases earn their place? ────────────────────────────────
