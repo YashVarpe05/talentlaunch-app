@@ -7,6 +7,8 @@
 // already unlocked the application kit and interview prep the page presents as
 // the reason to buy the top tier.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
   FREE_PLAN_FEATURES,
   PLANS,
@@ -96,5 +98,61 @@ check("LinkedIn starts at Resume + LinkedIn", planAllows("resume_linkedin", "lin
   && !planAllows("resume_ats", "linkedin"));
 check("An unknown plan id grants nothing", ALL_FEATURES.every((feature) => !planAllows("not_a_plan", feature)));
 
+// The database is the real gate: plans are read from subscription_plans and
+// only fall back to the catalogue above when rows are missing. The seed shipped
+// the flat ladder, so fixing the code alone changed nothing for anyone whose
+// database had already been migrated. These assertions tie the two together.
+const schema = fs.readFileSync(path.join(process.cwd(), "supabase/schema.sql"), "utf8");
+
+function seededFeatures(planId: string): Record<string, boolean> {
+  const start = schema.indexOf(`('${planId}', `);
+  check(`schema.sql seeds ${planId}`, start !== -1);
+  if (start === -1) return {};
+  const json = /'(\{[^']*"included"[^']*\})'::jsonb/.exec(schema.slice(start))?.[1];
+  check(`schema.sql has a feature map for ${planId}`, Boolean(json));
+  if (!json) return {};
+  const parsed = JSON.parse(json) as Record<string, { included: boolean }>;
+  return Object.fromEntries(Object.entries(parsed).map(([key, value]) => [key, value.included]));
+}
+
+for (const id of LADDER) {
+  const seeded = seededFeatures(id);
+  for (const feature of ALL_FEATURES) {
+    check(
+      `schema.sql ${id}.${feature} is ${planAllows(id, feature)} (seeded ${seeded[feature]})`,
+      seeded[feature] === planAllows(id, feature),
+    );
+  }
+}
+
+const seededFree = seededFeatures("free");
+for (const feature of ALL_FEATURES) {
+  check(
+    `schema.sql free.${feature} is ${planAllows("free", feature)} (seeded ${seededFree[feature]})`,
+    seededFree[feature] === planAllows("free", feature),
+  );
+}
+
+// Databases seeded before this was noticed still hold the flat rows, and the
+// original seed used `on conflict do nothing`, so it never corrects itself.
+const ladderMigration = fs.readFileSync(
+  path.join(process.cwd(), "supabase/migrations/20260911050000_pricing_ladder_entitlements.sql"),
+  "utf8",
+);
+check(
+  "the migration updates existing rows rather than inserting",
+  /update public\.subscription_plans/.test(ladderMigration) && !/insert into public\.subscription_plans/.test(ladderMigration),
+);
+check(
+  "the migration leaves deliberately edited rows alone",
+  (ladderMigration.match(/and (?:features|benefits) = /g) ?? []).length >= 4,
+);
+for (const id of ["resume_ats", "resume_linkedin"]) {
+  check(`the migration corrects ${id}`, ladderMigration.includes(`where id = '${id}'`));
+}
+
 assert.equal(failed, 0, `${failed} plan entitlement case(s) failed`);
-console.log(`plan entitlements: ${LADDER.length} tiers over ${ALL_FEATURES.length} features passed`);
+console.log(
+  `plan entitlements: ${LADDER.length} tiers over ${ALL_FEATURES.length} features,`
+  + " catalogue and database seed agree",
+);
