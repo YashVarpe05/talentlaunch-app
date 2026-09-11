@@ -63,4 +63,62 @@ for (const violation of validateAtsFormat({ headings: ["My Journey"], contactInB
   assert.ok(violation.fix.length > 10, `${violation.code} needs an actionable fix`);
 }
 
+// ── headings as Indian campus resumes actually write them ──
+//
+// An audit of thirty-two of these accepted seven. "Educational Qualifications"
+// was reported as a heading applicant tracking systems do not recognise, with
+// the warning that everything under it can be dropped, and that is the
+// education section of most resumes in this product's market.
+const CAMPUS_STANDARD: Record<string, string> = {
+  "EDUCATIONAL QUALIFICATION": "Education",
+  "EDUCATIONAL QUALIFICATIONS": "Education",
+  "ACADEMIC QUALIFICATION": "Education",
+  "ACADEMIC DETAILS": "Education",
+  "TECHNICAL SKILLSET": "Skills",
+  "SOFT SKILLS": "Skills",
+  "INTERNSHIP": "Experience",
+  "INTERNSHIPS": "Experience",
+  "PERSONAL PROFILE": "Summary",
+  "PROJECTS UNDERTAKEN": "Projects",
+  "MINI PROJECT": "Projects",
+  "FINAL YEAR PROJECT": "Projects",
+  "CERTIFICATIONS AND COURSES": "Certifications",
+  "ACHIEVEMENTS AND AWARDS": "Achievements",
+};
+
+for (const [heading, expected] of Object.entries(CAMPUS_STANDARD)) {
+  assert.equal(
+    normalizeHeadingToAtsStandard(heading),
+    expected,
+    `"${heading}" should resolve to ${expected}`,
+  );
+}
+
+// Headings with no standard equivalent stay flagged. Advising a student to
+// rename or drop these is what the check exists to do.
+for (const heading of [
+  "DECLARATION",
+  "HOBBIES",
+  "STRENGTHS",
+  "AREAS OF INTEREST",
+  "PERSONAL DETAILS",
+  "POSITIONS OF RESPONSIBILITY",
+  "EXTRA CURRICULAR ACTIVITIES",
+  "WORKSHOPS ATTENDED",
+]) {
+  assert.equal(isAtsStandardHeading(heading), false, `"${heading}" is not a standard heading`);
+}
+
+// ── a wrong suggestion is worse than none ──
+//
+// Scoring every shared word let one generic word carry a suggestion: "Personal
+// Details" became "Projects" on the strength of "personal", which would file a
+// contact block under projects.
+assert.equal(suggestStandardHeading("Personal Details"), null);
+assert.equal(suggestStandardHeading("Other Information"), null);
+assert.equal(suggestStandardHeading("Areas of Interest"), null);
+// Distinctive words still produce a suggestion.
+assert.equal(suggestStandardHeading("Key Technical Competencies"), "Skills");
+assert.equal(suggestStandardHeading("Relevant Coursework and Education"), "Education");
+
 console.log("ATS format tests passed");
