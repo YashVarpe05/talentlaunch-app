@@ -356,6 +356,30 @@ Bachelor's degree or equivalent practical education. 1+ years of relevant experi
       intel.overallScore.value == null || applied.overallScore === Math.round(intel.overallScore.value),
       `${applied.overallScore} vs ${intel.overallScore.value}`,
     );
+
+    // Only actions rebuilt from intelligence may quote a figure. Editor hints
+    // are priced by estimatedImpactForCheck from CATEGORY_META weights — the
+    // scale behind the checker's own overall score, which this merge discards —
+    // so they used to show "Estimated +3-6 points" against a number those
+    // weights no longer produce.
+    check(
+      "editor hints do not quote points the score will not honour",
+      applied.summary.editorHints.every((hint) => hint.expectedImpact.maxPoints === 0),
+      applied.summary.editorHints.map((hint) => hint.expectedImpact.label),
+    );
+    check(
+      "no editor hint advertises a point figure",
+      applied.summary.editorHints.every((hint) => !/\+\s*\d/.test(hint.expectedImpact.label)),
+      applied.summary.editorHints.map((hint) => hint.expectedImpact.label),
+    );
+    check(
+      "priority actions keep their intelligence-derived figures",
+      applied.summary.priorityActions.every((action) => {
+        const recommendation = intel.recommendations.find((item) => item.recommendationId === action.id);
+        return !recommendation || action.expectedImpact.maxPoints === recommendation.expectedMechanicalDelta.max;
+      }),
+      applied.summary.priorityActions.map((action) => action.expectedImpact.label),
+    );
   }
 
   // LinkedIn compat now auto-checks the visible resume URL; LLM diffs can still merge in later.
