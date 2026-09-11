@@ -446,6 +446,52 @@ function run() {
     findKnownResumeSkills("Docker, Python, React"),
   );
 
+  // ── how this market writes its skills ──
+  //
+  // A campus audit found the C language missing entirely and the stack acronyms
+  // unknown, so "Built a MERN stack food delivery app" extracted nothing.
+  check(
+    "C Programming is a known skill",
+    findKnownResumeSkills("Technical skills: C Programming, Java, Python").includes("C Programming"),
+    findKnownResumeSkills("Technical skills: C Programming, Java, Python"),
+  );
+  check(
+    "C Language resolves to the same skill",
+    canonicalSkillName("C Language") === "C Programming",
+    canonicalSkillName("C Language"),
+  );
+  // A bare "C" is deliberately unmatched. The matcher matches canonical names,
+  // so naming this skill "C" reported the language from all four of these.
+  for (const text of [
+    "Scored a C grade in one elective.",
+    "Assigned to Section C of the third year batch.",
+    "Reported to C. Sharma during the internship.",
+    "Achieved a CGPA of 8.6 in C.S.E.",
+  ]) {
+    check(
+      `a bare C is not read as the language: ${text}`,
+      findKnownResumeSkills(text).length === 0,
+      findKnownResumeSkills(text),
+    );
+  }
+  check(
+    "MERN Stack is extracted from the acronym",
+    findKnownResumeSkills("Built a MERN stack food delivery app").join() === "MERN Stack",
+    findKnownResumeSkills("Built a MERN stack food delivery app"),
+  );
+  // The parts are implied, never claimed: naming the stack is not the same as
+  // saying you named React.
+  check(
+    "MERN implies its parts without extracting them",
+    impliedSkills("MERN Stack").join() === "MongoDB,Express,React,Node.js",
+    impliedSkills("MERN Stack"),
+  );
+  check(
+    "MEAN Stack is extracted from the acronym",
+    findKnownResumeSkills("Worked on a MEAN stack project").join() === "MEAN Stack",
+    findKnownResumeSkills("Worked on a MEAN stack project"),
+  );
+
   console.log(`\n  ${pass} passed, ${fail} failed\n`);
   if (fail) process.exit(1);
 }

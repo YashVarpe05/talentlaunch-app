@@ -27,7 +27,7 @@ import { ONET_SKILL_SEEDS } from "./resume-skill-taxonomy-onet";
 //   "Node" bare → "leaf node", "node_modules"
 // ─────────────────────────────────────────────────────────────────────
 
-export const RESUME_SKILL_TAXONOMY_VERSION = "2026.08.2";
+export const RESUME_SKILL_TAXONOMY_VERSION = "2026.09.1";
 
 export type ResumeSkillCategory =
   | "language"
@@ -74,6 +74,16 @@ const GROUPS: readonly SkillGroup[] = [
       { name: "TypeScript" },
       { name: "Java" },
       { name: "C++", aliases: ["CPP"] },
+      // C is the first language taught on most Indian engineering courses and
+      // was missing entirely. It is named "C Programming" rather than "C"
+      // because the matcher matches the canonical name too, and a bare "C"
+      // reported the language from "Scored a C grade", "Section C", "C. Sharma"
+      // and "C.S.E." — four false positives out of four guard sentences.
+      //
+      // The cost is that a bare "C" in a skills list still goes uncredited.
+      // Matching it safely needs context the matcher does not have, and a
+      // wrongly credited language is worse than a missing one.
+      { name: "C Programming", aliases: ["C Language", "Programming in C", "C Lang"] },
       { name: "C#", aliases: ["C Sharp", "CSharp"] },
       { name: "Go", aliases: ["Golang"] },
       { name: "Rust" },
@@ -124,6 +134,12 @@ const GROUPS: readonly SkillGroup[] = [
     skills: [
       { name: "Node.js", aliases: ["NodeJS", "Node JS"], implies: ["JavaScript"] },
       { name: "Express", aliases: ["Express.js", "ExpressJS"], implies: ["Node.js"] },
+      // Campus resumes name the stack far more often than its parts: "Built a
+      // MERN stack food delivery app" used to extract nothing at all. The parts
+      // are implied rather than claimed, so the report can rank them without
+      // asserting the student named React, Express or MongoDB themselves.
+      { name: "MERN Stack", aliases: ["MERN"], implies: ["MongoDB", "Express", "React", "Node.js"] },
+      { name: "MEAN Stack", aliases: ["MEAN"], implies: ["MongoDB", "Express", "Angular", "Node.js"] },
       { name: "NestJS", aliases: ["Nest.js"], implies: ["Node.js"] },
       { name: "FastAPI", aliases: ["Fast API"], implies: ["Python"] },
       { name: "Flask", implies: ["Python"] },
