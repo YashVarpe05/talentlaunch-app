@@ -5,6 +5,27 @@ function confidenceBand(value: number): ScoreConfidence {
   return value >= 0.8 ? "high" : value >= 0.6 ? "medium" : "low";
 }
 
+type ReportAction = ResumeReport["summary"]["editorHints"][number];
+
+/**
+ * Keep the advice, drop the figure.
+ *
+ * A passing check already reports "No score change", which is true. A failing
+ * one reported a number from a scale this merge discards, so it is replaced
+ * with what the product can actually stand behind.
+ */
+function withUnpricedImpact(action: ReportAction): ReportAction {
+  if (action.expectedImpact.maxPoints === 0) return action;
+  return {
+    ...action,
+    expectedImpact: {
+      minPoints: 0,
+      maxPoints: 0,
+      label: "Re-analyze to see the score change",
+    },
+  };
+}
+
 export function applyResumeIntelligence(report: ResumeReport, intelligence: ResumeIntelligenceReport): ResumeReport {
   const categoryMap = new Map(intelligence.categoryScores.map((category) => [category.categoryId, category]));
   const categoryNames = new Map(intelligence.categoryScores.map((category) => [category.categoryId, category.name]));
@@ -65,6 +86,15 @@ export function applyResumeIntelligence(report: ResumeReport, intelligence: Resu
         : `${intelligence.categoryScores.length} fixed-weight categories were evaluated with ${Math.round(intelligence.overallScore.coverage * 100)}% profile coverage and ${Math.round(intelligence.overallScore.confidence * 100)}% analysis confidence.`,
       priorityActions,
       quickWins: priorityActions.filter((action) => intelligence.recommendations.find((recommendation) => recommendation.recommendationId === action.id)?.effort === "under_5_min").slice(0, 5),
+      // Editor hints keep their wording but lose their arithmetic. They are
+      // built by estimatedImpactForCheck from CATEGORY_META weights, which is
+      // the scale the checker's own overall score used — and that score is
+      // discarded three lines above. Only priorityActions and quickWins are
+      // rebuilt from intelligence, so the hints were the one place still
+      // quoting "Estimated +3-6 points" against a number those weights no
+      // longer produce. Promising a figure the score will not honour is worse
+      // than promising none.
+      editorHints: report.summary.editorHints.map(withUnpricedImpact),
       estimatedImpactPoints: Math.min(100 - (score ?? report.overallScore), priorityActions.reduce((sum, action) => sum + action.expectedImpact.maxPoints, 0)),
     },
     intelligence,
