@@ -45,18 +45,54 @@ export type AtsFormatInput = {
  * outside this map is a heading an ATS may drop on the floor, taking its whole
  * section with it.
  */
+// The spellings a resume in this product's market actually uses are listed
+// alongside the ones a US template would. An audit of thirty-two headings taken
+// from Indian campus resumes accepted seven. "Educational Qualifications" is
+// how most of them label education, and telling a student that everything under
+// it can be dropped is both alarming and wrong. Headings with no standard
+// equivalent — Declaration, Hobbies, Strengths, Areas of Interest — are still
+// flagged, because renaming or removing those is the advice the check exists to
+// give.
 export const ATS_STANDARD_HEADINGS: Record<string, readonly string[]> = {
-  Summary: ["summary", "professional summary", "profile", "about", "objective", "career objective"],
-  Experience: ["experience", "work experience", "professional experience", "employment", "employment history", "work history"],
-  Education: ["education", "academic background", "academics", "qualifications"],
-  Skills: ["skills", "technical skills", "core skills", "skills & tools", "technologies"],
-  Projects: ["projects", "personal projects", "academic projects", "selected projects"],
-  Certifications: ["certifications", "certificates", "licenses", "licenses & certifications"],
-  Achievements: ["achievements", "awards", "honors", "accomplishments", "awards & honors"],
+  Summary: ["summary", "professional summary", "profile", "about", "objective", "career objective", "personal profile"],
+  Experience: [
+    "experience", "work experience", "professional experience", "employment", "employment history", "work history",
+    "internship", "internships", "internship experience", "work exposure",
+  ],
+  Education: [
+    "education", "academic background", "academics", "qualifications",
+    "educational qualification", "educational qualifications", "academic qualification", "academic qualifications",
+    "academic details", "educational details", "education details", "academic record",
+  ],
+  Skills: [
+    "skills", "technical skills", "core skills", "skills & tools", "technologies",
+    "technical skillset", "technical skill set", "skill set", "technical proficiencies", "soft skills",
+  ],
+  Projects: [
+    "projects", "personal projects", "academic projects", "selected projects",
+    "academic project", "projects undertaken", "mini project", "mini projects",
+    "final year project", "major project", "minor project",
+  ],
+  Certifications: [
+    "certifications", "certificates", "licenses", "licenses & certifications",
+    "certifications and courses", "certifications & courses", "courses and certifications", "courses",
+  ],
+  Achievements: [
+    "achievements", "awards", "honors", "honours", "accomplishments", "awards & honors", "awards & honours",
+    "achievements and awards", "achievements & awards", "awards and achievements",
+  ],
   Publications: ["publications", "papers", "research"],
   Languages: ["languages"],
   Volunteering: ["volunteering", "volunteer experience", "community involvement"],
 };
+
+// A single one of these is not enough to justify a suggestion. "Personal
+// Details" used to be renamed to "Projects" on the strength of "personal"
+// alone, which would take a student's contact block and file it under projects.
+const NON_DISTINCTIVE_HEADING_WORDS = new Set([
+  "personal", "other", "additional", "general", "my",
+  "details", "detail", "information", "and", "of", "the", "my",
+]);
 
 function canonicalize(heading: string): string {
   return heading.toLowerCase().replace(/[^a-z& ]+/g, " ").replace(/\s+/g, " ").trim();
@@ -93,7 +129,12 @@ export function suggestStandardHeading(heading: string): string | null {
   for (const [standard, aliases] of Object.entries(ATS_STANDARD_HEADINGS)) {
     for (const candidate of [canonicalize(standard), ...aliases]) {
       const candidateWords = candidate.split(" ").filter(Boolean);
-      const overlap = candidateWords.filter((word) => words.has(word)).length;
+      // Only words that actually name a section count. Scoring every shared
+      // word meant one generic word could carry a wrong suggestion, and a wrong
+      // rename is worse than no suggestion at all.
+      const overlap = candidateWords
+        .filter((word) => words.has(word) && !NON_DISTINCTIVE_HEADING_WORDS.has(word))
+        .length;
       if (overlap > 0 && (!best || overlap > best.score)) best = { standard, score: overlap };
     }
   }
