@@ -3,7 +3,7 @@ import "server-only";
 import { unstable_cache } from "next/cache";
 import { getAdminPaymentAnalytics, type AdminPaymentRow } from "./admin-payments";
 import { recordAdminAudit } from "./admin-config";
-import { DEFAULT_DAILY_LIMITS, PLANS, type Feature } from "./plans";
+import { DEFAULT_DAILY_LIMITS, PLANS, planAllows, type Feature } from "./plans";
 import { isMissingSchemaError } from "./supabase-errors";
 import { getSupabaseAdmin } from "./supabase/admin";
 
@@ -622,9 +622,11 @@ function fallbackPlans(): SubscriptionPlan[] {
     prices: { monthly: null, quarterly: null, yearly: null, lifetime: 0, trial: null },
     trialDays: 0,
     taxPercent: 0,
-    benefits: ["Resume checks", "Basic exports", "GitHub README tools"],
+    // Resume checking is not a gated feature, only a rate-limited one, so the
+    // free tier really does include it.
+    benefits: ["Resume checks", "GitHub README tools", "Portfolio scans"],
     features: Object.fromEntries(PRICING_FEATURES.map((feature) => [feature.id, {
-      included: feature.id === "github_readme",
+      included: planAllows("free", feature.id),
       limit: null,
       period: null,
     }])),
@@ -648,10 +650,11 @@ function fallbackPlans(): SubscriptionPlan[] {
     trialDays: 0,
     taxPercent: 0,
     benefits: plan.perks,
+    // Ask the plan what it includes rather than assuming every paid tier gets
+    // everything but LinkedIn. That assumption is what made Full Package
+    // identical to Resume + LinkedIn apart from a bigger daily quota.
     features: Object.fromEntries(PRICING_FEATURES.map((feature) => [feature.id, {
-      included: feature.id === "linkedin"
-        ? plan.features.includes("linkedin")
-        : true,
+      included: plan.features.includes(feature.id),
       limit: null,
       period: null,
     }])),
