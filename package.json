@@ -85,11 +85,11 @@
     "@types/react-dom": "^19",
     "ajv": "8.20.0",
     "eslint": "9.39.5",
-    "eslint-config-next": "16.3.4",
+    "eslint-config-next": "16.3.5",
     "tailwindcss": "^4",
     "tsx": "^4.23.13",
     "typescript": "6.0.3",
-    "webpack": "5.110.3"
+    "webpack": "5.111.0"
   },
   "overrides": {
     "@react-pdf/textkit": "6.4.1",
