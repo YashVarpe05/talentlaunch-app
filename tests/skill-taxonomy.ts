@@ -262,7 +262,33 @@ const JD_CASES: LabeledCase[] = [
   { group: "jd", text: "Experience with Power BI or Tableau reporting", expect: ["Power BI", "Tableau"] },
 ];
 
-const ALL_CASES = [...ALIAS_CASES, ...NEGATIVE_CASES, ...RESUME_CASES, ...JD_CASES];
+// ── 5. Non-CS engineering branches ─────────────────────────────────────
+// qa:taxonomy-corpus found the vocabulary recognised 2 of 10 declared skills on
+// an electronics resume, because the hand-curated core is web/software-only.
+// These cover the O*NET domain-tools layer and the hand-curated embedded set.
+const ENGINEERING_CASES: LabeledCase[] = [
+  { group: "engineering", text: "Wrote Embedded C firmware for the controller", expect: ["Embedded C"] },
+  { group: "engineering", text: "RTL design in Verilog and VHDL", expect: ["Verilog", "VHDL"] },
+  { group: "engineering", text: "Simulated the control loop in MATLAB and Simulink", expect: ["MATLAB", "Simulink"] },
+  { group: "engineering", text: "Mechanical drawings in AutoCAD and SolidWorks", expect: ["AutoCAD", "SolidWorks"] },
+  { group: "engineering", text: "Instrumentation built with LabVIEW", expect: ["LabVIEW"] },
+  { group: "engineering", text: "Prototyped on Arduino with a custom PCB Design", expect: ["Arduino", "PCB Design"] },
+  { group: "engineering", text: "Deployed the sensor node on a Raspberry Pi", expect: ["Raspberry Pi"] },
+  { group: "engineering", text: "Implemented Socket Programming for the telemetry link", expect: ["Socket Programming"] },
+  { group: "engineering", text: "Surface modelling in CATIA and Creo Parametric", expect: ["CATIA", "Creo Parametric"] },
+  { group: "engineering", text: "Building information modelling in Revit and Navisworks", expect: ["Revit", "Navisworks"] },
+  { group: "engineering", text: "Geospatial analysis in QGIS", expect: ["QGIS"] },
+  { group: "engineering", text: "Optical design in Zemax", expect: ["Zemax"] },
+  // The domain layer must not leak into ordinary prose any more than the core.
+  // Real dictionary collisions, not invented prose. Each of these words is a
+  // product in O*NET and ordinary English here, so the generated layer must
+  // stay out of them.
+  { group: "engineering", text: "the inventor of the process was our head chef", expect: [] },
+  { group: "engineering", text: "we designed a maya calendar exhibit", expect: [] },
+  { group: "engineering", text: "I concur that the puppet show needs a maven", expect: [] },
+];
+
+const ALL_CASES = [...ALIAS_CASES, ...NEGATIVE_CASES, ...RESUME_CASES, ...JD_CASES, ...ENGINEERING_CASES];
 
 // ── Scoring ────────────────────────────────────────────────────────────
 

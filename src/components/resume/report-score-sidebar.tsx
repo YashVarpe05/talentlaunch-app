@@ -20,6 +20,9 @@ function CheckIcon({ status }: { status: CheckResult["status"] }) {
 
 function scoreTone(category: CategoryReport): string {
   if (getCategoryFindingCount(category) === 0) return "bg-success/15 text-success-light";
+  // Unscored: no deterministic evidence, so it reads as neutral rather than
+  // borrowing the tone of a passing or failing number it does not have.
+  if (category.score === null) return "bg-surface-elevated text-subtle";
   if (category.score >= 70) return "bg-warning/15 text-warning-light";
   return "bg-danger/15 text-danger-light";
 }

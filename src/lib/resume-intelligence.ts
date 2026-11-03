@@ -37,7 +37,7 @@ const OUTCOME_RE = /\b(?:result(?:ed|ing)?|improv(?:ed|ing)|reduc(?:ed|ing)|incr
 const SCOPE_RE = /\b(?:users?|customers?|students?|teams?|services?|repositories|requests?|records?|datasets?|countries|regions|stakeholders?|workflows?|applications?|endpoints?|journeys?|components?|maintainers?|releases?|submissions?|forms?|pages?|events?|features?|systems?|process(?:es)?|daily|weekly|monthly|production|enterprise|cross-functional)\b/i;
 const QUALITY_RE = /\b(?:test(?:ed|ing|s)?|reliab(?:le|ility)|accessib(?:le|ility)|secur(?:e|ity)|performance|latency|availability|monitoring|observability|deployment|ci\/cd|coverage|validation|error handling)\b/i;
 const DEPTH_RE = /\b(?:architecture|pipeline|distributed|schema|database|cache|queue|api|model|algorithm|component|service|integration|trade-?off|constraint|authentication|authorization|migration|optimization)\b/i;
-const METRIC_RE = /(?:\b(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:%|percent|users?|customers?|students?|requests?|records?|endpoints?|tests?|journeys?|issues?|maintainers?|releases?|workflows?|applications?|components?|states?|submissions?|features?|files?|events?|hours?|minutes?|seconds?|days?|weeks?|months?|x\b|k\b|million|lakh|crore)\b|[$\u20B9\u20AC]\s*\d+)/i;
+const METRIC_RE = /(?:\b(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:%|(?:percent|users?|customers?|students?|requests?|records?|endpoints?|tests?|journeys?|issues?|maintainers?|releases?|workflows?|applications?|components?|states?|submissions?|features?|files?|events?|hours?|minutes?|seconds?|days?|weeks?|months?|x\b|k\b|million|lakh|crore)\b)|[$\u20B9\u20AC]\s*\d+)/i;
 const PLACEHOLDER_RE = /\[(?:x|n|number|metric|percentage|result)[^\]]*\]/i;
 const FIRST_PERSON_RE = /\b(?:I|my|me|mine)\b/;
 const COMMON_TYPOS = new Map([
@@ -59,7 +59,13 @@ type IntelligenceInput = {
 
 type CategoryDefinition = { id: string; name: string; weight: number };
 
-type BulletObservation = {
+/**
+ * One bullet plus the deterministic signals the scoring engines read from it.
+ * Exported so evidence-elicitation.ts can decide what to ask a candidate about
+ * without re-deriving METRIC_RE and friends — the copy would drift, and the two
+ * would then disagree about whether a bullet already carries a metric.
+ */
+export type BulletObservation = {
   bullet: CanonicalBullet;
   path: string;
   words: number;
@@ -183,7 +189,7 @@ function engine(engineId: string, documentHash: string, factors: IntelligenceFac
   };
 }
 
-function allBullets(document: CanonicalResumeDocument): BulletObservation[] {
+export function allBullets(document: CanonicalResumeDocument): BulletObservation[] {
   const observations: BulletObservation[] = [];
   const add = (bullet: CanonicalBullet, path: string) => {
     const words = bullet.text.split(/\s+/).filter(Boolean).length;

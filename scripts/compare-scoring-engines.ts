@@ -201,7 +201,10 @@ function main() {
   const deltas: number[] = [];
   for (const run of runs) {
     for (const category of run.displayed) {
+      // checkerScore is null when a category has no deterministic rule evidence,
+      // so there is no checker number to compare against.
       if (category.source !== "intelligence" || category.intelligenceScore == null) continue;
+      if (category.checkerScore == null) continue;
       const delta = Math.abs(category.checkerScore - Math.round(category.intelligenceScore));
       deltas.push(delta);
       console.log(
@@ -232,7 +235,7 @@ function main() {
   const checkerOnly = rendered.filter((category) => category.source === "checker");
   for (const category of checkerOnly) {
     console.log(
-      `     ${padRight(category.name, 18)} ${pad(category.displayedScore, 4)}   ${pad(category.checkCount, 2)} checks   source: checker → contributes 0 to the score`,
+      `     ${padRight(category.name, 18)} ${pad(category.displayedScore ?? "n/a", 4)}   ${pad(category.checkCount, 2)} checks   source: checker → contributes 0 to the score`,
     );
   }
   const dormant = run.displayed.filter((category) => category.checkCount === 0).map((category) => category.name);

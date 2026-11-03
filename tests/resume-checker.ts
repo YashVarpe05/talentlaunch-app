@@ -104,12 +104,12 @@ async function reportTests() {
   const cats = Object.fromEntries(report.categories.map((c) => [c.id, c]));
   check("6 rule categories populated", report.categories.filter((c) => c.checks.length > 0).length === 6);
   check("hr_red_flags empty in rule report", cats.hr_red_flags.checks.length === 0);
-  check("sections scored with depth checks", cats.sections.score > 0 && cats.sections.score < 100, cats.sections.score);
+  check("sections scored with depth checks", cats.sections.score !== null && cats.sections.score > 0 && cats.sections.score < 100, cats.sections.score);
   check("date inconsistency failed (future-dated)", cats.ats_essentials.checks.find((c) => c.id === "date_link_consistency")?.status === "fail");
   check("gap flagged", cats.discrimination.checks.find((c) => c.id === "employment_gaps")?.status === "warning");
   check("orphan skills flagged", cats.seniority.checks.find((c) => c.id === "skill_evidence")?.status !== "pass");
   check("leadership pass at entry level", cats.seniority.checks.find((c) => c.id === "leadership_signals")?.status === "pass");
-  check("seniority not 0%", cats.seniority.score > 0, cats.seniority.score);
+  check("seniority not 0%", cats.seniority.score !== null && cats.seniority.score > 0, cats.seniority.score);
   check("summary generated", report.summary.priorityActions.length > 0 && report.summary.totalChecks > 20, report.summary);
   check("recommendations have calculated impact", report.summary.priorityActions.every((action) => action.expectedImpact.maxPoints >= 1 && action.why.length > 0), report.summary.priorityActions);
   check("report explains methodology and fairness", report.methodology.advisory && report.methodology.fairnessNote.includes("demographic"), report.methodology);
@@ -307,17 +307,34 @@ Bachelor's degree or equivalent practical education. 1+ years of relevant experi
   check("writing hygiene flags common typos", writing?.status !== "pass" && (writing?.evidence?.length ?? 0) >= 3, writing);
   check("personal pronouns flagged", typoCats.content.checks.find((c) => c.id === "personal_pronouns")?.status !== "pass");
 
-  // LLM merge raises category from empty→scored and can lower overall
+  // LLM findings surface for review but never move the number.
+  // ATS_SCORING_ENGINE 1.2: "LLMs do not directly assign a core numeric score...
+  // The same Resume Version ... produce the same score." PRODUCT_PRINCIPLES 8:
+  // "A score changes only when the analyzed artifact changes."
+  //
+  // This previously asserted `merged overall < rule overall`, which made the
+  // overall score depend on whether an LLM ran and what it happened to return.
+  // Re-analyzing an unchanged resume moved the live score 56 -> 49 -> 51.
   const hr: CheckResult[] = [
     { id: "credibility", category: "hr_red_flags", title: "Credibility", status: "fail", engine: "llm", summary: "x", faqs: [{ q: "q", a: "a" }], weight: 4 },
     { id: "interview_risks", category: "hr_red_flags", title: "Interview Risks", status: "warning", engine: "llm", summary: "y", faqs: [{ q: "q", a: "a" }], weight: 4 },
   ];
   const merged = withExtraChecks(report, hr);
   const mergedHr = merged.categories.find((c) => c.id === "hr_red_flags")!;
-  check("merged HR score 25%", mergedHr.score === 25, mergedHr.score);
+  check("LLM-only category is not scored", mergedHr.score === null, mergedHr.score);
+  check("LLM findings still visible for review", mergedHr.checks.length === 2, mergedHr.checks.length);
+  check("LLM findings still counted as issues", mergedHr.issues === 2, mergedHr.issues);
   check("merged usingLlm true", merged.usingLlm === true);
-  check("merged overall < rule overall", merged.overallScore < report.overallScore, `${merged.overallScore} vs ${report.overallScore}`);
+  check("merged overall === rule overall", merged.overallScore === report.overallScore, `${merged.overallScore} vs ${report.overallScore}`);
   check("empty extra is a no-op", withExtraChecks(report, []) === report);
+
+  // A second identical merge must land on the same number — the determinism
+  // guarantee itself, not just this one case.
+  check(
+    "repeat merge is deterministic",
+    withExtraChecks(report, hr).overallScore === merged.overallScore,
+    `${withExtraChecks(report, hr).overallScore} vs ${merged.overallScore}`,
+  );
 
   // LinkedIn compat now auto-checks the visible resume URL; LLM diffs can still merge in later.
   const baseLinkedIn = Object.fromEntries(report.categories.map((c) => [c.id, c])).linkedin_compat;
@@ -333,7 +350,40 @@ Bachelor's degree or equivalent practical education. 1+ years of relevant experi
   const liCat = withLi.categories.find((c) => c.id === "linkedin_compat")!;
   check("linkedin_compat accepts LLM merge", liCat.checks.some((c) => c.id === "linkedin_compatibility"));
   check("linkedin_compat remains active after merge", liCat.checks.length >= 2);
-  check("linkedin_compat counts toward overall", withLi.categories.filter((c) => c.checks.length > 0).length === 6);
+  check("linkedin_compat is populated after merge", withLi.categories.filter((c) => c.checks.length > 0).length === 6);
+  // ATS_SCORING_ENGINE 1.1: brand sources are their own family and must not
+  // move resume quality. Connecting or refreshing LinkedIn cannot change it.
+  check(
+    "linkedin_compat does NOT move the quality score",
+    withLi.overallScore === report.overallScore,
+    `${withLi.overallScore} vs ${report.overallScore}`,
+  );
+
+  // ── Determinism guarantee ──────────────────────────────────────────
+  // PRODUCT_PRINCIPLES 8: "A score changes only when the analyzed artifact
+  // changes." ATS_SCORING_ENGINE 1.2: "The same Resume Version ... produce the
+  // same score." The live app violated both, drifting 56 -> 49 -> 51 on one
+  // untouched resume, because LLM findings and live GitHub/LinkedIn/job-match
+  // lookups were folded into the number.
+  const runA = buildRuleReport({ resumeText: RESUME, now });
+  const runB = buildRuleReport({ resumeText: RESUME, now });
+  check("identical resume yields identical score", runA.overallScore === runB.overallScore, `${runA.overallScore} vs ${runB.overallScore}`);
+
+  // Optional sources arriving on one run but not another must not move it.
+  const external: CheckResult[] = [
+    { id: "gh_proof", category: "github_compat", title: "GitHub Proof", status: "fail", engine: "rule", summary: "g", faqs: [{ q: "q", a: "a" }], weight: 5 },
+    { id: "jd_match", category: "job_match", title: "Job Match", status: "fail", engine: "rule", summary: "j", faqs: [{ q: "q", a: "a" }], weight: 5 },
+    { id: "li_match", category: "linkedin_compat", title: "LinkedIn", status: "fail", engine: "rule", summary: "l", faqs: [{ q: "q", a: "a" }], weight: 5 },
+  ];
+  const withExternal = withExtraChecks(runA, external);
+  check(
+    "external sources do NOT move the quality score",
+    withExternal.overallScore === runA.overallScore,
+    `${withExternal.overallScore} vs ${runA.overallScore}`,
+  );
+  check("job match reported as its own score", withExternal.scoreFamilies.jobMatch !== null, withExternal.scoreFamilies);
+  check("brand reported as its own score", withExternal.scoreFamilies.brand !== null, withExternal.scoreFamilies);
+  check("families absent when unmeasured", runA.scoreFamilies.jobMatch === null, runA.scoreFamilies);
 
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail) process.exit(1);

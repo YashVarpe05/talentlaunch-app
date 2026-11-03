@@ -1,0 +1,239 @@
+% TalentLaunch — IEEE conference paper draft (IEEEtran).
+% Compile: pdflatex main -> bibtex main -> pdflatex main -> pdflatex main
+% (Overleaf does this automatically; IEEEtran.cls/.bst are built in.)
+%
+% Every red \todo{...} marks something only the authors can supply: names,
+% affiliations, measured results. Do not submit while any \todo remains.
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{algorithm}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{url}
+
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+
+\begin{document}
+
+\title{Ask, Don't Invent: Evidence-Bound Resume Improvement with Deterministic Scoring and Grounded Metric Elicitation}
+
+\author{
+\IEEEauthorblockN{\todo{Author 1 Name}}
+\IEEEauthorblockA{\textit{\todo{Department}} \\
+\textit{\todo{Institution}}\\
+\todo{City, Country} \\
+\todo{email}}
+\and
+\IEEEauthorblockN{\todo{Author 2 Name}}
+\IEEEauthorblockA{\textit{\todo{Department}} \\
+\textit{\todo{Institution}}\\
+\todo{City, Country} \\
+\todo{email}}
+}
+
+\maketitle
+
+\begin{abstract}
+Large language models (LLMs) are now widely used to score and rewrite resumes, but two failure modes limit their trustworthiness: scores that vary between runs and presentation changes, and rewrites that introduce achievements, metrics, or skills the candidate never had. We present TalentLaunch, a career platform whose resume pipeline is designed around a single constraint: the system may obtain evidence, but never generate it. TalentLaunch combines (i) a deterministic resume scorer with eight weighted categories that yields an identical score for an identical document and reports missing evidence as uncertainty, (ii) a skill vocabulary that layers a hand-curated software taxonomy with a normalized subset of the O*NET Software Skills database, (iii) an evidence-elicitation loop that detects bullets lacking measurable outcomes and asks the candidate for the missing number under a bounded question budget, and (iv) a strict numeric grounding gate that rejects any rewrite containing a number absent from both the original text and the candidate's answer. The same principle extends to a LinkedIn coach that treats a resume as an authored claim rather than independent proof. \todo{Summarize the measured results in one sentence, e.g. change in Impact score and rejection rate of ungrounded rewrites.}
+\end{abstract}
+
+\begin{IEEEkeywords}
+resume analysis, applicant tracking systems, large language models, hallucination, grounding, skill extraction, O*NET, human-in-the-loop
+\end{IEEEkeywords}
+
+%======================================================================
+\section{Introduction}
+%======================================================================
+Automated resume screening and resume-improvement tools have moved rapidly from keyword matching toward LLM-based assessment and rewriting \cite{lo2025aihiring,chowdhury2026resume}. This shift brings two problems that matter directly to candidates.
+
+First, LLM judgments are unstable. Varshney and Ganuthula report that LLM screeners diverge substantially from human recruiters and from each other across contextual variations \cite{varshney2025signal}, and Chen and Xiao show that competence-preserving changes to a resume's presentation can move LLM screening outcomes \cite{chen2026perturbations}. A candidate who receives a different score for the same document cannot use that score to decide what to fix.
+
+Second, LLM rewriting fabricates. Indukuri and Agrawal identify invented content, anachronistic technologies, and cross-domain terminology as recurring hallucinations in automated resume rewriting \cite{indukuri2026grounded}, and Takano shows that a fabrication introduced early in a multi-stage hiring pipeline propagates into later stages \cite{takano2026fabrication}. For a resume, an invented metric is not a stylistic flaw: it is a false statement made in the candidate's name.
+
+The most common weakness in student and early-career resumes is the absence of measurable outcomes. A rewriting model asked to ``add impact'' to such a bullet faces a choice between leaving it unchanged and inventing a number; generative models tend toward the latter. Our central observation is that this gap cannot be closed by better vocabulary or a better model, because the number does not exist in the document. The only honest source is the candidate.
+
+This paper makes the following contributions:
+\begin{itemize}
+  \item A deterministic, reproducible resume-quality scorer that reports uncertainty intervals and withholds a score when evidence is insufficient, with job match and external-profile signals reported separately so they cannot shift resume quality (Section~\ref{sec:scoring}).
+  \item A layered skill vocabulary combining a curated core with a normalized O*NET Software Skills subset to extend coverage beyond software roles (Section~\ref{sec:taxonomy}).
+  \item An evidence-elicitation loop that selects the highest-value unquantified bullets, asks templated questions with an explicit ``I don't know'' path, and enforces a bounded question budget (Section~\ref{sec:elicitation}).
+  \item A strict numeric grounding gate that admits a rewrite only if every number in it is licensed by the candidate's answer or the original bullet (Section~\ref{sec:grounding}).
+\end{itemize}
+
+%======================================================================
+\section{Related Work}
+%======================================================================
+\subsection{Resume Parsing and Skill Extraction}
+Early systems extracted skills from resumes using ontologies, encyclopedic knowledge, and part-of-speech patterns \cite{chifu2017skills}. Vukadin \textit{et al.} address information extraction from free-form CVs across multiple languages \cite{vukadin2021cv}, and Bakliwal \textit{et al.} use knowledge graphs to allocate entities that resume parsers fail to place \cite{bakliwal2023kg}. On the job-posting side, Khaouja \textit{et al.} survey skill identification from online job ads \cite{khaouja2021survey}, and SkillSpan provides span-level annotations of hard and soft skills \cite{zhang2022skillspan}.
+
+\subsection{Taxonomy-Grounded Matching}
+Standard taxonomies such as ESCO and O*NET provide a shared vocabulary for skills and occupations. CareerBERT maps resumes and ESCO occupations into a shared embedding space for job recommendation \cite{rosenberger2025careerbert}, Clavi\'e and Souli\'e use LLMs as zero-shot ESCO skill matchers \cite{clavie2023esco}, and Meisenbacher \textit{et al.} extract O*NET features from large job-posting corpora and relate O*NET to other taxonomies \cite{meisenbacher2025onet}. Unlike embedding-based matchers, our use of O*NET is lexical and deterministic: it extends a vocabulary rather than introducing a learned similarity.
+
+\subsection{LLM-Based Screening and Its Reliability}
+Multi-agent LLM frameworks have been proposed for explainable resume screening \cite{lo2025aihiring} and for automated resume evaluation with fine-tuning and prompt engineering \cite{chowdhury2026resume}. Their reliability, however, is contested \cite{varshney2025signal,chen2026perturbations}. These findings motivate our decision to keep the scored path deterministic and to treat LLM output as advisory.
+
+\subsection{Hallucination in Document Rewriting}
+Indukuri and Agrawal propose a layered defense against hallucination in personal-document rewriting, combining temporal validation, deterministic contamination detection, structural checks, prompt grounding, and an evaluator agent \cite{indukuri2026grounded}. Takano evaluates prompt guardrails and human-in-the-loop checkpoints in hiring pipelines \cite{takano2026fabrication}. Our work is complementary: rather than detecting fabricated content after generation, we change where the content comes from, eliciting missing facts from the candidate and admitting only rewrites whose numbers are traceable to that answer.
+
+%======================================================================
+\section{System Overview}
+%======================================================================
+TalentLaunch is a web platform (Next.js, TypeScript, PostgreSQL via Supabase) for resume building, analysis, and career-profile coaching. All resume features operate on a single canonical Resume JSON document; parsing, scoring, elicitation, and rewriting read and write this representation rather than raw text. AI calls are routed through one orchestrator with provider failover, and every production prompt is versioned in a prompt registry.
+
+The resume pipeline proceeds in four stages: (1) parse the uploaded resume into the canonical document; (2) score it deterministically and report category-level findings; (3) run evidence elicitation on bullets that lack measurable outcomes; and (4) admit a rewrite only if it passes the grounding gate. \todo{Insert a pipeline figure: Fig.~1, parse $\rightarrow$ score $\rightarrow$ elicit $\rightarrow$ ground $\rightarrow$ re-score.}
+
+%======================================================================
+\section{Deterministic Resume Scoring}\label{sec:scoring}
+%======================================================================
+Seven deterministic engines (ATS, content, readability, sections, skills, experience, and projects) evaluate the canonical document and emit \textit{factors}. Each factor $f$ belongs to one of eight categories (Table~\ref{tab:categories}) and carries a maximum $m_f$, earned points $e_f$ (or none, if the evidence needed to judge it is absent), a confidence, and an uncertainty interval. A category score uses only the factors that could be judged:
+\begin{equation}
+S_k = 100 \cdot \frac{\sum_{f \in k^{\ast}} e_f}{\sum_{f \in k^{\ast}} m_f},
+\end{equation}
+where $k^{\ast}$ is the set of judged factors in category $k$. If no factor in a category can be judged, the category is marked \textit{insufficient evidence} rather than scored. The overall score is $S = \sum_k W_k S_k / 100$ over category weights $W_k$ summing to 100. An unscored category enters the point estimate at a neutral 50 but widens the reported interval to its full $[0, 100]$ range, so missing evidence appears as uncertainty rather than as a confident low score.
+
+The report is withheld, not shown, if the parse is invalid, if extraction or layout confidence falls below 0.45, if the scored categories cover less than 70\% of the total weight, or if a required engine fails. It is marked provisional when any category is unscored or overall confidence is below 0.75.
+
+\begin{table}[t]
+\caption{Resume Quality Categories and Weights}
+\label{tab:categories}
+\centering
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Category} & \textbf{Weight (\%)} \\
+\midrule
+Impact and Evidence & 20 \\
+ATS Interoperability & 15 \\
+Content and Writing & 15 \\
+Skill Evidence and Technical Depth & 15 \\
+Project Quality & 15 \\
+Structure and Completeness & 10 \\
+Career Narrative and Progression Evidence & 5 \\
+Professional Basics & 5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three design rules follow from the reliability concerns in \cite{varshney2025signal,chen2026perturbations}. First, the score is reproducible: the same document always yields the same score, and each run is identified by a hash of the document and the engine version. Second, job match, LinkedIn, and GitHub signals are reported as separate scores, so connecting an optional external source cannot move resume quality. Third, LLM checks may add recruiter-style commentary, but they are never scored and never decide eligibility.
+
+%======================================================================
+\section{Layered Skill Vocabulary}\label{sec:taxonomy}
+%======================================================================
+Skill evidence depends on recognizing skills as candidates actually write them. Our curated core vocabulary of \todo{verify count: about 186} canonical skills with aliases was built for software roles. Testing it on a corpus of non-software resumes exposed a coverage gap: \todo{state the observed case, e.g. an electronics resume matched 2 of 10 declared skills, missing tools such as Verilog, AutoCAD and SolidWorks}.
+
+To close this gap without sacrificing precision, we import an expansion layer from the O*NET 30.3 Software Skills database, which is published under CC BY 4.0. Only rows flagged ``Hot Technology'' or ``In Demand'' are imported; importing all distinct technologies (8{,}753 in this release) would flood the vocabulary with vendor-specific products and degrade extraction precision. Raw O*NET names are normalized to the form candidates write: vendor prefixes and trailing category words are removed (e.g., ``Autodesk AutoCAD'' $\rightarrow$ ``AutoCAD''), and the original string is kept as an alias. Entries already present in the curated core are skipped, so the core remains authoritative. The generated layer adds \todo{verify count: about 147} skills and is committed as reviewable source.
+
+%======================================================================
+\section{Evidence Elicitation}\label{sec:elicitation}
+%======================================================================
+\subsection{Target Selection}
+Each bullet is analyzed for an action, an outcome, and a metric. A bullet is an elicitation target if it falls into one of three gap classes, in order of urgency:
+\begin{itemize}
+  \item \textit{Unfilled placeholder}: a bracketed placeholder such as ``[X\%]'' left by a previous rewrite (base priority 100).
+  \item \textit{Outcome without metric}: states that something improved but not by how much (base priority 60).
+  \item \textit{Action only}: describes an activity with neither outcome nor metric (base priority 30).
+\end{itemize}
+Bullets in the Experience section receive an additional 20 points, since recruiters read that section first, and a capped length term adds up to 10 points:
+\begin{equation}
+P = G_{\text{gap}} + 20 \cdot \mathbb{1}[\text{experience}] + \operatorname{round}\!\left(10 \cdot \frac{\min(n_w, 30)}{30}\right),
+\end{equation}
+where $n_w$ is the bullet's word count. Selection is deterministic and uses the same bullet signals as the scorer, so a successful elicitation directly targets the Impact and Evidence category.
+
+\subsection{Question Generation}
+Questions are generated from templates rather than by a model. The wording is formulaic, and a template is free, instant, and testable. Each question quotes the bullet, asks a gap-specific question (``by how much did it change?'' or ``what changed because of it?''), and offers domain-appropriate example units selected by keyword (e.g., latency $\rightarrow$ ``milliseconds saved''; testing $\rightarrow$ ``coverage percent before and after''). Every question carries an explicit escape option: \textit{``If you do not know, say so and we will leave the number out rather than guess.''}
+
+\subsection{Bounded Sessions}
+An interrogation is a worse experience than a partially quantified resume. Each session therefore has a question budget, three by default and clamped to $[1, 8]$; answered and skipped questions both count against it. \todo{Justify the default budget with your user-study data, or describe it as a design choice to be evaluated.}
+
+%======================================================================
+\section{Numeric Grounding Gate}\label{sec:grounding}
+%======================================================================
+An optional LLM may polish the final wording of a bullet, but its output must pass a deterministic gate (Algorithm~\ref{alg:ground}). The gate is numeric, not linguistic. If the candidate's answer contains no number, no metric can be grounded, whatever the answer says. This avoids enumerating the many ways people express ``I don't know,'' each of which would otherwise risk attributing a number to someone who never gave one.
+
+\begin{algorithm}[t]
+\caption{Grounding a proposed rewrite}
+\label{alg:ground}
+\begin{algorithmic}[1]
+\REQUIRE original bullet $b$, candidate answer $a$, proposed rewrite $r$
+\IF{$a$ is empty \OR $\mathrm{digits}(a) = \emptyset$}
+  \RETURN \textsc{NoAnswer} \COMMENT{keep $b$, add no metric}
+\ENDIF
+\STATE $L \leftarrow \mathrm{digits}(a) \cup \mathrm{digits}(b)$ \COMMENT{licensed numbers}
+\STATE $I \leftarrow \{\, x \in \mathrm{digits}(r) : x \notin L \,\}$
+\IF{$I \neq \emptyset$}
+  \RETURN \textsc{Rejected}$(I)$ \COMMENT{invented numbers}
+\ENDIF
+\IF{$r$ contains a placeholder}
+  \RETURN \textsc{Rejected}
+\ENDIF
+\RETURN \textsc{Grounded}$(r)$
+\end{algorithmic}
+\end{algorithm}
+
+Here $\mathrm{digits}(\cdot)$ extracts numeric cores with thousands separators removed, so ``35\%'' in an answer licenses ``35'' in the rewrite. The gate is intentionally strict: rejecting a good rewrite costs one regeneration, while admitting an invented metric places a false claim in the candidate's name.
+
+%======================================================================
+\section{Extension: Evidence-Bound Profile Coaching}
+%======================================================================
+The same principle governs the LinkedIn coach. A skill is presented as \textit{supported} only when it is backed by connected, inspectable evidence such as public repository activity. Resume text alone does not qualify: a resume is an authored claim, not independent proof. Evidence carries freshness metadata, and generated headline, About, post, and experience copy is blocked from reusing values that are still under reconciliation between sources.
+
+%======================================================================
+\section{Evaluation}
+%======================================================================
+\todo{This section must be filled with your own measured results. Do not submit without it. Suggested design follows.}
+
+\subsection{Research Questions}
+\begin{itemize}
+  \item \textbf{RQ1 (Reproducibility):} Does the scorer return identical scores across repeated runs, compared with an LLM scorer on the same documents \cite{varshney2025signal}?
+  \item \textbf{RQ2 (Fabrication):} How often do unconstrained LLM rewrites introduce unlicensed numbers, and what fraction does the grounding gate reject?
+  \item \textbf{RQ3 (Impact):} How much does a three-question elicitation session raise the Impact and Evidence score?
+  \item \textbf{RQ4 (Coverage):} How much does the O*NET layer improve declared-skill recall on non-software resumes, and at what precision cost?
+  \item \textbf{RQ5 (Experience):} What fraction of candidates complete the session, and how often do they choose the escape option?
+\end{itemize}
+
+\subsection{Setup}
+\todo{Dataset: number of resumes, source, consent, anonymization, and domain mix. LLM models and temperature used for the baseline rewriter. Number of repeated runs for RQ1. Annotation protocol for RQ4.}
+
+\subsection{Results}
+\begin{table}[t]
+\caption{Results \todo{replace every cell with measured values}}
+\label{tab:results}
+\centering
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Metric} & \textbf{Baseline} & \textbf{TalentLaunch} \\
+\midrule
+Score std.\ dev.\ over repeated runs (RQ1) & \todo{} & \todo{} \\
+Rewrites with unlicensed numbers (RQ2) & \todo{} & \todo{} \\
+Impact and Evidence score (RQ3) & \todo{} & \todo{} \\
+Skill recall, non-software (RQ4) & \todo{} & \todo{} \\
+Skill precision, non-software (RQ4) & \todo{} & \todo{} \\
+Session completion rate (RQ5) & --- & \todo{} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\todo{Describe the results in Table~\ref{tab:results} and discuss them.}
+
+%======================================================================
+\section{Discussion and Limitations}
+%======================================================================
+The grounding gate checks numbers only. It does not detect invented non-numeric claims, such as a technology or a responsibility the candidate never held; Indukuri and Agrawal's contamination and structural checks address part of that space \cite{indukuri2026grounded}. The gate also cannot verify that a number the candidate supplies is true; it guarantees provenance, not accuracy. Lexical skill matching misses paraphrased skills that embedding approaches capture \cite{rosenberger2025careerbert,clavie2023esco}, a trade-off we accept for determinism and auditability. Finally, rule-based weights encode design judgments that should be validated against recruiter outcomes. \todo{Add limitations specific to your dataset and user study.}
+
+%======================================================================
+\section{Conclusion}
+%======================================================================
+We presented TalentLaunch, a resume-improvement pipeline built on the principle that a system may obtain evidence but must not generate it. Deterministic scoring makes feedback reproducible. A layered O*NET vocabulary extends skill coverage beyond software. Templated, budgeted elicitation recovers missing metrics from the only source that has them, and a strict numeric gate ensures that every number in a rewrite traces to the candidate. \todo{Restate the headline result.} Future work includes grounding non-numeric claims and validating category weights against hiring outcomes.
+
+\section*{Acknowledgment}
+This work uses the O*NET 30.3 Database by the U.S. Department of Labor, Employment and Training Administration (USDOL/ETA), used under the CC BY 4.0 license. USDOL/ETA has not approved, endorsed, or tested these modifications. \todo{Add funding or institutional acknowledgments, if any.}
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

@@ -75,7 +75,16 @@ export type CheckResult = {
 export type CategoryReport = {
   id: CheckCategoryId;
   name: string;
-  score: number; // 0–100
+  /**
+   * 0–100 from deterministic rule checks only, or `null` when the category has
+   * no rule evidence to score.
+   *
+   * `null` rather than a number because a category we never evaluated has no
+   * score — it is not a 0 (failing) and it is certainly not a 100 (perfect),
+   * and either would be a figure we invented. Unscored categories are also
+   * excluded from the overall average.
+   */
+  score: number | null;
   issues: number; // count of fail+warning
   checks: CheckResult[];
   confidence: ScoreConfidence;
@@ -122,7 +131,21 @@ export type ResumeReportSummary = {
 };
 
 export type ResumeReport = {
+  /**
+   * General Resume Quality Score: `core` categories only, from deterministic
+   * rule checks. Reproducible for an unchanged resume regardless of whether
+   * GitHub/LinkedIn/job-match/AI were available on a given run.
+   */
   overallScore: number;
+  /**
+   * The other score families from ATS_SCORING_ENGINE 1.1, reported beside the
+   * quality score instead of inside it. `null` means the family had no
+   * deterministic evidence on this run, which is a real state — not a zero.
+   */
+  scoreFamilies: {
+    jobMatch: number | null;
+    brand: number | null;
+  };
   jdMatchScore?: number | null;
   categories: CategoryReport[];
   summary: ResumeReportSummary;
@@ -156,16 +179,36 @@ export type CheckerInput = {
 // Weights need not sum to 1 — the overall score normalizes by the weight of
 // the categories that actually have checks (linkedin_compat is auto-generated
 // from the visible resume URL; HR red flags only run when the LLM ran).
-const CATEGORY_META: { id: CheckCategoryId; name: string; weight: number }[] = [
-  { id: "content", name: "Content", weight: 0.28 },
-  { id: "sections", name: "Sections", weight: 0.14 },
-  { id: "ats_essentials", name: "ATS Essentials", weight: 0.18 },
-  { id: "hr_red_flags", name: "HR Red Flags", weight: 0.22 },
-  { id: "linkedin_compat", name: "LinkedIn Match", weight: 0.12 },
-  { id: "github_compat", name: "GitHub Proof", weight: 0.10 },
-  { id: "discrimination", name: "Discrimination", weight: 0.08 },
-  { id: "seniority", name: "Seniority", weight: 0.10 },
-  { id: "job_match", name: "Job Match", weight: 0.22 },
+/**
+ * Score families, per ATS_SCORING_ENGINE 1.1.
+ *
+ * `core` categories are evidence read out of the resume document itself, and
+ * they alone produce the general Resume Quality Score. Their weights sum to
+ * exactly 1.00, which is the original design: the external families below were
+ * added later and pushed the total to 1.44.
+ *
+ * `job_match` and `brand` are reported as their own numbers and MUST NOT enter
+ * the quality score. 1.1: "The Job Match, brand, benchmark, GitHub, LinkedIn,
+ * and optional AI outputs never silently enter the general Resume Quality
+ * Score. This prevents a score from changing because a user connected an
+ * optional source or because an AI provider happened to be available."
+ *
+ * They are derived from live GitHub/LinkedIn/JD lookups, so folding them in
+ * made the score move while the resume sat unchanged — observed drifting
+ * 56 -> 49 -> 51 on one untouched file.
+ */
+type ScoreFamily = "core" | "job_match" | "brand";
+
+const CATEGORY_META: { id: CheckCategoryId; name: string; weight: number; family: ScoreFamily }[] = [
+  { id: "content", name: "Content", weight: 0.28, family: "core" },
+  { id: "sections", name: "Sections", weight: 0.14, family: "core" },
+  { id: "ats_essentials", name: "ATS Essentials", weight: 0.18, family: "core" },
+  { id: "hr_red_flags", name: "HR Red Flags", weight: 0.22, family: "core" },
+  { id: "linkedin_compat", name: "LinkedIn Match", weight: 0.12, family: "brand" },
+  { id: "github_compat", name: "GitHub Proof", weight: 0.10, family: "brand" },
+  { id: "discrimination", name: "Discrimination", weight: 0.08, family: "core" },
+  { id: "seniority", name: "Seniority", weight: 0.10, family: "core" },
+  { id: "job_match", name: "Job Match", weight: 0.22, family: "job_match" },
 ];
 
 const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length;
@@ -1357,31 +1400,52 @@ function assembleReport(
 ): ResumeReport {
   const categories: CategoryReport[] = CATEGORY_META.map((meta) => {
     const checks = byCategory[meta.id];
+    // Only deterministic rule checks produce the number. ATS_SCORING_ENGINE 1.2:
+    // "LLMs do not directly assign a core numeric score... The same Resume Version
+    // ... produce the same score." LLM findings stay fully visible in `checks` as
+    // advisory recruiter review, but must not move the score between two runs over
+    // an unchanged resume.
+    const ruleChecks = checks.filter((check) => check.engine === "rule");
+    const llmCount = checks.length - ruleChecks.length;
     return {
       id: meta.id,
       name: meta.name,
-      score: checks.length ? scoreCategory(checks) : usingLlm ? 100 : 0,
+      score: ruleChecks.length ? scoreCategory(ruleChecks) : null,
       issues: checks.filter((c) => c.status === "fail" || c.status === "warning").length,
       checks,
       confidence: categoryConfidence(checks),
-      rationale: checks.length
-        ? `${checks.length} transparent check${checks.length === 1 ? "" : "s"}; ${checks.filter((check) => check.engine === "rule").length} deterministic and ${checks.filter((check) => check.engine === "llm").length} AI-assisted.`
-        : "No evidence was available for this category.",
+      rationale: ruleChecks.length
+        ? `${ruleChecks.length} deterministic check${ruleChecks.length === 1 ? "" : "s"} scored${llmCount ? `; ${llmCount} AI-assisted finding${llmCount === 1 ? "" : "s"} shown but not scored` : ""}.`
+        : llmCount
+          ? `${llmCount} AI-assisted finding${llmCount === 1 ? "" : "s"} shown for review; not scored because no deterministic evidence was available.`
+          : "No evidence was available for this category.",
     };
   });
 
-  // Overall = weight-normalized average of categories that actually have checks.
-  const active = CATEGORY_META.filter((m) => byCategory[m.id].length > 0);
-  const totalWeight = active.reduce((n, m) => n + m.weight, 0) || 1;
-  const overall = Math.round(
-    active.reduce((sum, m) => {
-      const cat = categories.find((c) => c.id === m.id)!;
-      return sum + cat.score * (m.weight / totalWeight);
-    }, 0),
-  );
+  // Weight-normalized average over one score family. A category with no rule
+  // checks is left out entirely rather than counted as 0 or 100 — both would be
+  // numbers we made up, and either would silently re-weight the rest.
+  const scoreFamily = (family: ScoreFamily): number | null => {
+    const active = CATEGORY_META.filter(
+      (m) => m.family === family && byCategory[m.id].some((check) => check.engine === "rule"),
+    );
+    if (active.length === 0) return null;
+    const totalWeight = active.reduce((n, m) => n + m.weight, 0) || 1;
+    return Math.round(
+      active.reduce((sum, m) => {
+        const cat = categories.find((c) => c.id === m.id)!;
+        return sum + (cat.score ?? 0) * (m.weight / totalWeight);
+      }, 0),
+    );
+  };
+
+  // The general quality score is core-only (ATS_SCORING_ENGINE 1.1). Job match
+  // and brand travel beside it, never inside it.
+  const overall = scoreFamily("core") ?? 0;
 
   return {
     overallScore: overall,
+    scoreFamilies: { jobMatch: scoreFamily("job_match"), brand: scoreFamily("brand") },
     categories,
     summary: buildSummary(categories, scan, overall, targetRole),
     scan,
@@ -1393,7 +1457,8 @@ function assembleReport(
       version: "2026.07",
       confidence: categoryConfidence(categories.flatMap((category) => category.checks)),
       advisory: true,
-      explanation: "The overall score is a normalized weighted average of active categories. Rule checks are reproducible; AI checks add recruiter-style review but never decide candidate eligibility.",
+      explanation:
+        "The overall score is a normalized weighted average of the resume-quality categories that had deterministic rule evidence. It is reproducible: the same resume produces the same score. Job match, LinkedIn and GitHub are reported as separate scores so connecting or refreshing an optional source cannot move resume quality. AI checks add recruiter-style review and are shown in full, but are never scored and never decide candidate eligibility.",
       fairnessNote: "Only role-related resume evidence is scored. Names and demographic traits are not used to infer employability or rank candidates.",
       limitations: [
         "No checker can reproduce every employer ATS or recruiter decision.",

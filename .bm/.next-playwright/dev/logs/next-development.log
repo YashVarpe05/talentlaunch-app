@@ -1,0 +1,14 @@
+{"timestamp":"00:00:14.210","source":"Server","level":"LOG","message":"○ Compiling /instrumentation ..."}
+{"timestamp":"00:00:23.164","source":"Server","level":"ERROR","message":"⨯ ./node_modules/@opentelemetry/api/build/esm/api/diag.js\nError: ENOENT: no such file or directory, open 'C:\\Project\\talentlaunch-app\\.bm\\node_modules\\@opentelemetry\\api\\build\\esm\\api\\diag.js'\n\nImport trace for requested module:\n./node_modules/@opentelemetry/api/build/esm/api/diag.js\n./node_modules/@opentelemetry/api/build/esm/baggage/utils.js\n./node_modules/@opentelemetry/api/build/esm/index.js\n./node_modules/@sentry/nextjs/build/cjs/server/handleOnSpanStart.js\n./node_modules/@sentry/nextjs/build/cjs/server/index.js\n./node_modules/@sentry/nextjs/build/cjs/index.server.js"}
+{"timestamp":"00:00:23.216","source":"Server","level":"LOG","message":"- Experiments (use with caution):"}
+{"timestamp":"00:00:23.216","source":"Server","level":"LOG","message":"  · clientTraceMetadata"}
+{"timestamp":"00:00:23.217","source":"Server","level":"LOG","message":"  · proxyClientMaxBodySize: \"25mb\""}
+{"timestamp":"00:00:23.217","source":"Server","level":"LOG","message":"  · serverActions"}
+{"timestamp":"00:00:23.218","source":"Server","level":"LOG","message":""}
+{"timestamp":"00:00:23.224","source":"Server","level":"LOG","message":"✓ Generated AGENTS.md and CLAUDE.md for AI agents. Set `agentRules: false` in next.config to disable."}
+{"timestamp":"00:00:50.579","source":"Server","level":"ERROR","message":"⨯ \"unhandledRejection:\" Error: ENOENT: no such file or directory, scandir 'C:\\Project\\talentlaunch-app\\.bm\\src\\app'"}
+{"timestamp":"00:00:50.613","source":"Server","level":"ERROR","message":"⨯ \"unhandledRejection:\" Error: ENOENT: no such file or directory, scandir 'C:\\Project\\talentlaunch-app\\.bm\\src\\app'"}
+{"timestamp":"00:00:50.628","source":"Server","level":"ERROR","message":"⨯ \"unhandledRejection:\" Error: ENOENT: no such file or directory, scandir 'C:\\Project\\talentlaunch-app\\.bm\\src\\app'"}
+{"timestamp":"00:00:50.708","source":"Server","level":"ERROR","message":"⨯ \"unhandledRejection:\" Error: ENOENT: no such file or directory, scandir 'C:\\Project\\talentlaunch-app\\.bm\\src\\app'"}
+{"timestamp":"00:00:50.740","source":"Server","level":"ERROR","message":"⨯ \"unhandledRejection:\" Error: ENOENT: no such file or directory, scandir 'C:\\Project\\talentlaunch-app\\.bm\\src\\app'"}
+{"timestamp":"00:00:50.836","source":"Server","level":"ERROR","message":"⨯ \"unhandledRejection:\" Error: ENOENT: no such file or directory, scandir 'C:\\Project\\talentlaunch-app\\.bm\\src\\app'"}

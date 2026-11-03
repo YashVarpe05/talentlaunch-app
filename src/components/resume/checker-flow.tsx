@@ -2365,7 +2365,13 @@ function CategorySection({
               {cat.issues} issue{cat.issues === 1 ? "" : "s"}
             </span>
           )}
-          <span className={`text-sm font-semibold tabular-nums ${scoreTone(cat.score)}`}>{cat.score}%</span>
+          {cat.score === null ? (
+            // No deterministic evidence for this category, so it has no score.
+            // Showing a number here (0 or 100) would invent one.
+            <span className="text-xs font-medium text-subtle">Not scored</span>
+          ) : (
+            <span className={`text-sm font-semibold tabular-nums ${scoreTone(cat.score)}`}>{cat.score}%</span>
+          )}
         </div>
       </div>
       <div className="divide-y divide-ui">
