@@ -173,6 +173,7 @@ function verifyRouteArchitecture(): void {
     [path.join("career-guidance", "calcom-webhook", "route.ts"), "x-cal-signature-256"],
     [path.join("admin", "reminders", "run", "route.ts"), "safeEqual"],
     [path.join("internal", "jobs", "domain-events", "route.ts"), "safeEqual"],
+    [path.join("internal", "jobs", "learning-catalog", "route.ts"), "safeEqual"],
     [path.join("test-auth", "sign-in", "route.ts"), "isLocalPlaywrightRuntime"],
   ]);
   for (const file of routeFiles) {
@@ -226,12 +227,33 @@ async function verifyCronAuthentication(): Promise<void> {
   }
 }
 
+async function verifyLearningCatalogCronAuthentication(): Promise<void> {
+  const previousSecret = process.env.CRON_SECRET;
+  const route = await import("../src/app/api/internal/jobs/learning-catalog/route");
+  const url = "https://talentlaunch.test/api/internal/jobs/learning-catalog";
+  try {
+    delete process.env.CRON_SECRET;
+    for (const [method, handler] of [["GET", route.GET], ["POST", route.POST]] as const) {
+      assert.equal((await handler(new Request(url, { method }))).status, 503, `${method} learning-catalog fails closed without CRON_SECRET`);
+    }
+    process.env.CRON_SECRET = "test-cron-secret";
+    for (const [method, handler] of [["GET", route.GET], ["POST", route.POST]] as const) {
+      const unauthorized = await handler(new Request(url, { method, headers: { Authorization: "Bearer wrong-secret" } }));
+      assert.equal(unauthorized.status, 401, `${method} learning-catalog rejects the wrong cron credential`);
+    }
+  } finally {
+    if (previousSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = previousSecret;
+  }
+}
+
 async function main(): Promise<void> {
   await verifyResponses();
   await verifyInputs();
   await verifyMutationOriginProtection();
   verifyRouteArchitecture();
   await verifyCronAuthentication();
+  await verifyLearningCatalogCronAuthentication();
   console.log("API contract tests passed.");
 }
 

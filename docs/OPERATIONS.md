@@ -171,6 +171,20 @@ trusted private network.
 - Source updates schedule idempotent post-response refreshes. Opening Career Memory also repairs a
   missed refresh from the latest source records.
 
+### Learning recommendations
+
+- Apply `20261108140500_learning_resources.sql`. It adds `learning_resources`,
+  `learning_catalog_searches`, and `learning_resource_proposals`, all service-role only.
+- Set `YOUTUBE_API_KEY` (YouTube Data API v3, a key restricted to that API). Without it the sync
+  skips YouTube and still refreshes the seed and Microsoft Learn.
+- `GET /api/internal/jobs/learning-catalog` runs daily with `Authorization: Bearer <CRON_SECRET>`.
+  The response reports each source's status, resource count, and YouTube searches used.
+- The quota guard counts searches in the last 24 hours from `learning_catalog_searches`, so a manual
+  rerun on the same day cannot exceed 80 searches (8,000 of the 10,000 daily units). A failed
+  search stops the YouTube step for that run.
+- To retire a resource, set `active = false`; the next sync of a seed or Microsoft Learn row sets it
+  back to active, so remove it from the seed too.
+
 ### Interview Intelligence
 
 - Apply `20260711233000_interview_intelligence_platform.sql` after Resume Foundation, Profile Sync,
