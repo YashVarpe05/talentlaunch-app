@@ -780,7 +780,7 @@ function sectionChecks(s: ResumeAnalysisProjection): CheckResult[] {
   return checks;
 }
 
-function atsEssentialChecks(s: ResumeAnalysisProjection, file: FileMeta | undefined, text: string): CheckResult[] {
+function atsEssentialChecks(s: ResumeAnalysisProjection, file: FileMeta | undefined, text: string, now: Date): CheckResult[] {
   const p = s.parsed;
   const checks: CheckResult[] = [];
 
@@ -894,7 +894,7 @@ function atsEssentialChecks(s: ResumeAnalysisProjection, file: FileMeta | undefi
   });
 
   // Dates & links consistency — surface any future-dated role here too.
-  const timeline = analyzeTimeline(s.experience, undefined);
+  const timeline = analyzeTimeline(s.experience, now);
   const dateIssue = timeline.find((t) => t.kind === "future_dated");
   checks.push({
     id: "date_link_consistency",
@@ -1179,7 +1179,7 @@ export function buildRuleReport(input: CheckerInput): ResumeReport {
   const byCategory: Record<CheckCategoryId, CheckResult[]> = {
     content: contentChecks(s, input.resumeText),
     sections: sectionChecks(s),
-    ats_essentials: atsEssentialChecks(s, input.file, input.resumeText),
+    ats_essentials: atsEssentialChecks(s, input.file, input.resumeText, now),
     hr_red_flags: [], // filled by LLM merge (HR red flags)
     linkedin_compat: linkedinProfileChecks(s, input.resumeText),
     github_compat: [],

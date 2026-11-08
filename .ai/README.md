@@ -27,6 +27,7 @@ schemas, prompts, checklists, or architecture documents. Update the canonical fi
 | Database bootstrap and history | [`supabase/schema.sql`](../supabase/schema.sql), [`supabase/migrations`](../supabase/migrations) |
 | AI evaluations | [`evals/promptfooconfig.yaml`](../evals/promptfooconfig.yaml) |
 | Loop eligibility, verification, and stop rules | [`.ai/LOOP_ENGINEERING.md`](./LOOP_ENGINEERING.md) |
+| Engineering agent team, routing, and guardrails | [`.ai/AGENT_TEAM.md`](./AGENT_TEAM.md), [`.claude/agents`](../.claude/agents) |
 | Enforced architecture checks | [`tests/api-contract.ts`](../tests/api-contract.ts), [`tests/resume-json-contract.ts`](../tests/resume-json-contract.ts) |
 
 ## Module boundaries
