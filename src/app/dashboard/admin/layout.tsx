@@ -13,6 +13,7 @@ const adminNav = [
   { href: "/dashboard/admin/ai", label: "AI" },
   { href: "/dashboard/admin/interviews", label: "Interview Preview" },
   { href: "/dashboard/admin/integrations", label: "Integrations" },
+  { href: "/dashboard/admin/job-sources", label: "Job Sources" },
   { href: "/dashboard/admin/pricing", label: "Pricing" },
   { href: "/dashboard/admin/payments", label: "Payments" },
   { href: "/dashboard/admin/guidance", label: "Guidance" },

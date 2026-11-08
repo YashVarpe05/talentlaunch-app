@@ -173,6 +173,7 @@ function verifyRouteArchitecture(): void {
     [path.join("career-guidance", "calcom-webhook", "route.ts"), "x-cal-signature-256"],
     [path.join("admin", "reminders", "run", "route.ts"), "safeEqual"],
     [path.join("internal", "jobs", "domain-events", "route.ts"), "safeEqual"],
+    [path.join("internal", "jobs", "job-feed", "route.ts"), "safeEqual"],
     [path.join("test-auth", "sign-in", "route.ts"), "isLocalPlaywrightRuntime"],
   ]);
   for (const file of routeFiles) {
@@ -197,12 +198,14 @@ async function verifyCronAuthentication(): Promise<void> {
   const previousSecret = process.env.CRON_SECRET;
   try {
     delete process.env.CRON_SECRET;
+    const cronPaths = ["/api/admin/reminders/run", "/api/internal/jobs/domain-events", "/api/internal/jobs/job-feed"];
     const routes = await Promise.all([
       import("../src/app/api/admin/reminders/run/route"),
       import("../src/app/api/internal/jobs/domain-events/route"),
+      import("../src/app/api/internal/jobs/job-feed/route"),
     ]);
     for (const [index, route] of routes.entries()) {
-      const path = index === 0 ? "/api/admin/reminders/run" : "/api/internal/jobs/domain-events";
+      const path = cronPaths[index];
       for (const [method, handler] of [["GET", route.GET], ["POST", route.POST]] as const) {
         const missing = await handler(new Request(`https://talentlaunch.test${path}`, { method }));
         assert.equal(missing.status, 503, `${method} ${path} fails closed without CRON_SECRET`);
@@ -211,7 +214,7 @@ async function verifyCronAuthentication(): Promise<void> {
 
     process.env.CRON_SECRET = "test-cron-secret";
     for (const [index, route] of routes.entries()) {
-      const path = index === 0 ? "/api/admin/reminders/run" : "/api/internal/jobs/domain-events";
+      const path = cronPaths[index];
       for (const [method, handler] of [["GET", route.GET], ["POST", route.POST]] as const) {
         const unauthorized = await handler(new Request(`https://talentlaunch.test${path}`, {
           method,

@@ -8,6 +8,10 @@
     {
       "path": "/api/admin/reminders/run",
       "schedule": "17 23 * * *"
+    },
+    {
+      "path": "/api/internal/jobs/job-feed",
+      "schedule": "47 1 * * *"
     }
   ]
 }
