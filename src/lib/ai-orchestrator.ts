@@ -498,7 +498,12 @@ function outputTokenLimit(opts: AiGenerateOptions): number {
   return Math.max(16, Math.min(MAX_OUTPUT_TOKENS, requested));
 }
 
-async function postJson(candidate: RuntimeCandidate, url: string, body: JsonRecord): Promise<JsonRecord> {
+async function providerRequest<T>(
+  candidate: RuntimeCandidate,
+  url: string,
+  init: () => { body: BodyInit; headers: Record<string, string> },
+  read: (response: Response) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), candidate.timeoutMs);
   try {
@@ -507,20 +512,21 @@ async function postJson(candidate: RuntimeCandidate, url: string, body: JsonReco
       allowHttp: allowPrivateNetwork,
       allowPrivateNetwork,
     });
+    const { body, headers } = init();
     const response = await fetch(safeUrl, {
       method: "POST",
-      headers: providerHeaders(candidate),
-      body: JSON.stringify(body),
+      headers,
+      body,
       redirect: "error",
       signal: controller.signal,
     });
-    const payload = (await response.json().catch(() => ({}))) as JsonRecord;
     if (!response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as JsonRecord;
       const error = asRecord(payload.error);
       const code = String(error.code ?? error.type ?? payload.code ?? `http_${response.status}`);
       throw new ProviderRequestError(`${candidate.providerName} returned HTTP ${response.status}`, response.status, code.slice(0, 80));
     }
-    return payload;
+    return await read(response);
   } catch (error) {
     if (error instanceof ProviderRequestError) throw error;
     if (error instanceof Error && error.name === "AbortError") {
@@ -540,6 +546,15 @@ async function postJson(candidate: RuntimeCandidate, url: string, body: JsonReco
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function postJson(candidate: RuntimeCandidate, url: string, body: JsonRecord): Promise<JsonRecord> {
+  return providerRequest(
+    candidate,
+    url,
+    () => ({ body: JSON.stringify(body), headers: providerHeaders(candidate) }),
+    async (response) => (await response.json().catch(() => ({}))) as JsonRecord,
+  );
 }
 
 function toGeminiSchema(schema: unknown): unknown {
@@ -1076,4 +1091,270 @@ export async function testAiProvider(providerId: string): Promise<{ ok: boolean;
       message: error instanceof Error ? error.message : "Provider health check failed.",
     };
   }
+}
+
+// Audio capabilities. Speech-to-text and realtime calls reuse the same key
+// store, routing order, attempt log, and provider health as text generation;
+// only the endpoint and the per-minute cost model differ.
+const TRANSCRIPTION_PROVIDERS: Record<string, { keyEnv: string; modelEnv: string; model: string; costPerMinute: number }> = {
+  openai: { keyEnv: "OPENAI_API_KEY", modelEnv: "OPENAI_TRANSCRIBE_MODEL", model: "gpt-4o-mini-transcribe", costPerMinute: 0.003 },
+  groq: { keyEnv: "GROQ_API_KEY", modelEnv: "GROQ_TRANSCRIBE_MODEL", model: "whisper-large-v3-turbo", costPerMinute: 0.04 / 60 },
+};
+const MAX_TRANSCRIPTION_BYTES = 10 * 1024 * 1024;
+
+export type TranscribeAudioOptions = {
+  audio: Blob;
+  durationSeconds: number;
+  feature: string;
+  userId?: string;
+  language?: string;
+  vocabularyHint?: string;
+};
+
+export type TranscriptionResult = { text: string; provider: string; model: string };
+
+function multipartHeaders(candidate: RuntimeCandidate): Record<string, string> {
+  const headers = providerHeaders(candidate);
+  delete headers["Content-Type"];
+  return headers;
+}
+
+function audioCostPerMinute(candidate: RuntimeCandidate): number {
+  const configured = Number(candidate.capabilities.cost_per_minute);
+  return Number.isFinite(configured) && configured >= 0
+    ? configured
+    : TRANSCRIPTION_PROVIDERS[candidate.providerSlug]?.costPerMinute ?? 0;
+}
+
+function transcriptionCandidates(routed: RuntimeCandidate[]): RuntimeCandidate[] {
+  const http = routed.filter((candidate) => candidate.adapter === "openai_responses" || candidate.adapter === "openai_compatible");
+  // A model row flagged `capabilities.transcription = true` is used as is.
+  // Any other OpenAI or Groq key falls back to that provider's speech model,
+  // including Groq keys that have no text model configured.
+  const explicit = http.filter((candidate) => candidate.capabilities.transcription === true);
+  const derived = http
+    .filter((candidate) => candidate.capabilities.transcription === undefined && TRANSCRIPTION_PROVIDERS[candidate.providerSlug])
+    .map((candidate) => ({ ...candidate, modelId: null, modelName: speechModel(candidate.providerSlug), modelLabel: speechModel(candidate.providerSlug) }));
+  const environment = Object.entries(TRANSCRIPTION_PROVIDERS).flatMap(([slug, provider]) => {
+    const key = usableKey(process.env[provider.keyEnv]);
+    return key ? [fallbackCandidate(slug, key, speechModel(slug))] : [];
+  });
+  const seen = new Set<string>();
+  return [...explicit, ...derived, ...environment].filter((candidate) => {
+    const key = `${candidate.providerSlug}\0${candidate.modelName}\0${candidate.apiKey}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function speechModel(providerSlug: string): string {
+  const provider = TRANSCRIPTION_PROVIDERS[providerSlug];
+  return process.env[provider.modelEnv]?.trim() || provider.model;
+}
+
+export async function transcribeAudio(opts: TranscribeAudioOptions): Promise<TranscriptionResult> {
+  if (!opts.audio.size || opts.audio.size > MAX_TRANSCRIPTION_BYTES) throw new Error("Audio is empty or too large to transcribe.");
+  const feature = opts.feature;
+  const userId = opts.userId ?? requestContext.getStore()?.userId;
+  const routing = await resolveRouting(feature);
+  const candidates = transcriptionCandidates(routing.candidates);
+  if (!candidates.length) throw new Error("No enabled AI provider can transcribe audio.");
+
+  const requestId = randomUUID();
+  const logOpts: AiGenerateOptions = { system: "", prompt: "", feature };
+  const extension = opts.audio.type.includes("mp4") ? "mp4" : opts.audio.type.includes("ogg") ? "ogg" : "webm";
+  let attemptNumber = 0;
+  let fallbackFrom: string | null = null;
+  let lastError: Error | null = null;
+  const blockedKeys = new Set<string>();
+
+  for (const candidate of candidates) {
+    const candidateKey = candidate.keyId ?? `environment:${candidate.providerSlug}:${candidate.apiKey.slice(-6)}`;
+    if (blockedKeys.has(candidateKey)) continue;
+    if (attemptNumber >= routing.maxAttempts) break;
+    attemptNumber += 1;
+    if (!(await withinProviderRateLimit(candidate))) {
+      const logId = await startAttemptLog(requestId, feature, routing.agent, routing.mode, candidate, attemptNumber, 0, fallbackFrom, logOpts, userId);
+      await finishAttemptLog(logId, "failed", 0, undefined, undefined, "local_rate_limit", "Configured provider request limit reached");
+      lastError = new Error("Configured provider request limit reached");
+      continue;
+    }
+    const logId = await startAttemptLog(requestId, feature, routing.agent, routing.mode, candidate, attemptNumber, 0, fallbackFrom, logOpts, userId);
+    const startedAt = Date.now();
+    try {
+      const payload = await providerRequest(
+        candidate,
+        `${candidate.baseUrl}/audio/transcriptions`,
+        () => {
+          const form = new FormData();
+          form.set("file", opts.audio, `answer.${extension}`);
+          form.set("model", candidate.modelName);
+          form.set("response_format", "json");
+          if (opts.language) form.set("language", opts.language);
+          if (opts.vocabularyHint) form.set("prompt", opts.vocabularyHint.slice(0, 800));
+          return { body: form, headers: multipartHeaders(candidate) };
+        },
+        async (response) => (await response.json().catch(() => ({}))) as JsonRecord,
+      );
+      const text = String(payload.text ?? "").trim();
+      if (!text) throw new ProviderRequestError(`${candidate.providerName} returned no transcript`, 502, "empty_response");
+      // Bill on the provider's measured duration when it reports one; the
+      // client-stated length is only a fallback.
+      const usage = asRecord(payload.usage);
+      const billedSeconds = usage.type === "duration" && Number(usage.seconds) > 0 ? Number(usage.seconds) : Math.max(0, opts.durationSeconds);
+      const cost = audioCostPerMinute(candidate) * billedSeconds / 60;
+      await Promise.all([
+        finishAttemptLog(logId, "success", Date.now() - startedAt, undefined, cost),
+        recordAttemptHealth(candidate, true),
+      ]);
+      return { text, provider: candidate.providerSlug, model: candidate.modelName };
+    } catch (error) {
+      const providerError = error instanceof ProviderRequestError ? error : new ProviderRequestError("Transcription request failed");
+      const classification = classifyAiError(providerError.status, `${providerError.code ?? ""} ${providerError.message}`);
+      const safeMessage = `${candidate.providerName} ${classification.kind} failure`;
+      await Promise.all([
+        finishAttemptLog(logId, "failed", Date.now() - startedAt, undefined, undefined, providerError.code ?? classification.kind, safeMessage),
+        recordAttemptHealth(candidate, false, safeMessage),
+      ]);
+      lastError = providerError;
+      if (classification.kind === "authentication" || classification.kind === "quota") blockedKeys.add(candidateKey);
+    }
+    fallbackFrom = `${candidate.providerSlug}:${candidate.modelName}`;
+  }
+
+  throw new Error(lastError?.message ?? "All configured transcription providers failed.");
+}
+
+export type RealtimeCallOptions = {
+  feature: string;
+  userId: string;
+  model: string;
+  sdpOffer: string;
+  session: JsonRecord;
+};
+
+export type RealtimeCall = {
+  sdpAnswer: string;
+  callId: string | null;
+  credentialRef: string;
+  logId: string | null;
+  provider: string;
+  model: string;
+};
+
+const REALTIME_CALL_ID = /^[A-Za-z0-9_-]{4,128}$/;
+
+function realtimeCredentialRef(candidate: RuntimeCandidate): string {
+  return candidate.keyId ?? `environment:${candidate.providerSlug}`;
+}
+
+async function realtimeCandidates(feature: string): Promise<{ routing: ResolvedRouting; candidates: RuntimeCandidate[] }> {
+  const routing = await resolveRouting(feature);
+  const seen = new Set<string>();
+  const environmentKey = usableKey(process.env.OPENAI_API_KEY);
+  const environment = environmentKey ? [fallbackCandidate("openai", environmentKey, "realtime")] : [];
+  const candidates = [...routing.candidates, ...environment]
+    .filter((candidate) => candidate.providerSlug === "openai" && candidate.adapter === "openai_responses")
+    .filter((candidate) => {
+      if (seen.has(candidate.apiKey)) return false;
+      seen.add(candidate.apiKey);
+      return true;
+    });
+  return { routing, candidates };
+}
+
+/**
+ * Start an OpenAI Realtime call over WebRTC with the unified interface: the
+ * browser's SDP offer and the server-built session configuration are sent from
+ * the server with the server's key, so no key or client secret reaches the
+ * browser and the client cannot choose the instructions it starts with.
+ */
+export async function createRealtimeCall(opts: RealtimeCallOptions): Promise<RealtimeCall> {
+  const { routing, candidates } = await realtimeCandidates(opts.feature);
+  if (!candidates.length) throw new Error("No enabled OpenAI key is available for live calls.");
+  const requestId = randomUUID();
+  const logOpts: AiGenerateOptions = { system: String(opts.session.instructions ?? ""), prompt: "", feature: opts.feature };
+  const safetyIdentifier = createHash("sha256").update(`talentlaunch:${opts.userId}`).digest("hex").slice(0, 32);
+  let attemptNumber = 0;
+  let lastError: Error | null = null;
+
+  for (const candidate of candidates) {
+    if (attemptNumber >= routing.maxAttempts) break;
+    attemptNumber += 1;
+    const modelCandidate = { ...candidate, modelId: null, modelName: opts.model, modelLabel: opts.model };
+    const logId = await startAttemptLog(requestId, opts.feature, routing.agent, routing.mode, modelCandidate, attemptNumber, 0, null, logOpts, opts.userId);
+    const startedAt = Date.now();
+    try {
+      const result = await providerRequest(
+        candidate,
+        `${candidate.baseUrl}/realtime/calls`,
+        () => {
+          const form = new FormData();
+          form.set("sdp", opts.sdpOffer);
+          form.set("session", JSON.stringify({ ...opts.session, type: "realtime", model: opts.model }));
+          return { body: form, headers: { ...multipartHeaders(candidate), Accept: "application/sdp", "OpenAI-Safety-Identifier": safetyIdentifier } };
+        },
+        async (response) => ({ sdp: await response.text(), location: response.headers.get("location") ?? "" }),
+      );
+      if (!result.sdp.startsWith("v=")) throw new ProviderRequestError(`${candidate.providerName} returned no SDP answer`, 502, "invalid_response");
+      const callId = result.location.split("/").filter(Boolean).pop() ?? "";
+      await Promise.all([
+        finishAttemptLog(logId, "success", Date.now() - startedAt),
+        recordAttemptHealth(candidate, true),
+      ]);
+      return {
+        sdpAnswer: result.sdp,
+        callId: REALTIME_CALL_ID.test(callId) ? callId : null,
+        credentialRef: realtimeCredentialRef(candidate),
+        logId,
+        provider: candidate.providerSlug,
+        model: opts.model,
+      };
+    } catch (error) {
+      const providerError = error instanceof ProviderRequestError ? error : new ProviderRequestError("Realtime call request failed");
+      const classification = classifyAiError(providerError.status, `${providerError.code ?? ""} ${providerError.message}`);
+      const safeMessage = `${candidate.providerName} ${classification.kind} failure`;
+      await Promise.all([
+        finishAttemptLog(logId, "failed", Date.now() - startedAt, undefined, undefined, providerError.code ?? classification.kind, safeMessage),
+        recordAttemptHealth(candidate, false, safeMessage),
+      ]);
+      lastError = providerError;
+      // Only a rejected key is worth retrying with another key; a bad offer or
+      // model fails the same way everywhere.
+      if (classification.kind !== "authentication" && classification.kind !== "quota") break;
+    }
+  }
+  throw new Error(lastError?.message ?? "The live call could not be started.");
+}
+
+/** End a realtime call server-side. Best effort: the call may already be over. */
+export async function hangupRealtimeCall(feature: string, callId: string, credentialRef: string): Promise<boolean> {
+  if (!REALTIME_CALL_ID.test(callId)) return false;
+  const { candidates } = await realtimeCandidates(feature);
+  const candidate = candidates.find((entry) => realtimeCredentialRef(entry) === credentialRef);
+  if (!candidate) return false;
+  try {
+    await providerRequest(
+      candidate,
+      `${candidate.baseUrl}/realtime/calls/${encodeURIComponent(callId)}/hangup`,
+      () => ({ body: "", headers: multipartHeaders(candidate) }),
+      async () => true,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Record the measured length and estimated cost of a finished realtime call on its attempt log. */
+export async function recordRealtimeCallUsage(logId: string | null, durationMs: number, cost: number): Promise<void> {
+  if (!logId) return;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  const { error } = await supabase
+    .from("ai_request_logs")
+    .update({ latency_ms: Math.max(0, Math.round(durationMs)), estimated_cost: Math.max(0, cost), completed_at: new Date().toISOString() })
+    .eq("id", logId);
+  if (error && !isMissingSchemaError(error)) console.error("[ai-orchestrator] realtime usage update failed:", error.message);
 }

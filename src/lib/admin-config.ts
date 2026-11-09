@@ -25,7 +25,8 @@ export type IntegrationService =
   | "browserless"
   | "pagespeed"
   | "email"
-  | "supabase";
+  | "supabase"
+  | "interview_voice";
 
 export type IntegrationField = {
   name: string;
@@ -171,6 +172,20 @@ export const INTEGRATION_DEFINITIONS: IntegrationDefinition[] = [
     ],
   },
   {
+    id: "interview_voice",
+    label: "Interview Live Call",
+    description: "Live voice interviews. INTERVIEW_LIVE_ENABLED=true in the deployment is required; set live_enabled to false here to switch it off. The provider key comes from Admin > AI.",
+    editable: true,
+    fields: [
+      { name: "live_enabled", label: "Live call enabled", secret: false, env: "INTERVIEW_LIVE_ENABLED", placeholder: "true" },
+      { name: "live_provider", label: "Provider", secret: false, env: "INTERVIEW_LIVE_PROVIDER", placeholder: "openai" },
+      { name: "live_model", label: "Realtime model", secret: false, env: "INTERVIEW_LIVE_MODEL", placeholder: "gpt-realtime-mini" },
+      { name: "live_voice", label: "Interviewer voice", secret: false, env: "INTERVIEW_LIVE_VOICE", placeholder: "marin" },
+      { name: "live_daily_minutes", label: "Daily minutes per user", secret: false, env: "INTERVIEW_LIVE_DAILY_MINUTES", placeholder: "20" },
+      { name: "live_cost_per_minute", label: "Estimated USD cost per minute", secret: false, env: "INTERVIEW_LIVE_COST_PER_MINUTE", placeholder: "0.06" },
+    ],
+  },
+  {
     id: "supabase",
     label: "Supabase Bootstrap",
     description: "Read-only status. Supabase URL and service role stay in environment bootstrap secrets.",
@@ -226,6 +241,13 @@ function validateIntegrationField(
   }
   if (field.name === "model" && !/^[a-z0-9._:/-]{2,120}$/i.test(raw)) {
     return `${field.label} contains unsupported characters.`;
+  }
+  if (service === "interview_voice") {
+    if (field.name === "live_enabled" && raw !== "true" && raw !== "false") return `${field.label} must be true or false.`;
+    if (field.name === "live_provider" && raw !== "openai" && raw !== "gemini") return `${field.label} must be openai or gemini.`;
+    if ((field.name === "live_model" || field.name === "live_voice") && !/^[a-z0-9._:-]{2,80}$/i.test(raw)) return `${field.label} contains unsupported characters.`;
+    if (field.name === "live_daily_minutes" && !(/^\d{1,3}$/.test(raw) && Number(raw) >= 1 && Number(raw) <= 240)) return `${field.label} must be a whole number from 1 to 240.`;
+    if (field.name === "live_cost_per_minute" && !(/^\d{1,2}(?:\.\d{1,4})?$/.test(raw))) return `${field.label} must be a number such as 0.06.`;
   }
   if (field.name === "api_version" && !/^\d{6}$/.test(raw)) {
     return `${field.label} must use YYYYMM format.`;

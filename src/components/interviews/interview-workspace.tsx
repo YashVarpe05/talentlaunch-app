@@ -35,6 +35,12 @@ import {
 } from "@/components/ui/feedback";
 import { Input, Label, Select, Textarea } from "@/components/ui/form";
 import {
+  AnswerModeSwitcher,
+  LiveCall,
+  VoiceAnswer,
+  type AnswerMode,
+} from "@/components/interviews/interview-voice";
+import {
   INTERVIEW_TYPES,
   type InterviewDifficulty,
   type InterviewType,
@@ -54,9 +60,11 @@ type Envelope<T> = { data?: T; detail?: string; error?: string };
 export function InterviewWorkspace({
   initialWorkspace,
   initialApplicationId,
+  liveCallEnabled = false,
 }: {
   initialWorkspace: WorkspaceData;
   initialApplicationId?: string;
+  liveCallEnabled?: boolean;
 }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [workspace, setWorkspace] = useState(initialWorkspace);
@@ -79,6 +87,7 @@ export function InterviewWorkspace({
     () => session?.answers.length ?? 0,
   );
   const [answer, setAnswer] = useState("");
+  const [answerMode, setAnswerMode] = useState<AnswerMode>("text");
   const [busy, setBusy] = useState<BusyState>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -285,18 +294,38 @@ export function InterviewWorkspace({
       ) : session.status === "completed" ? (
         <FinalReport session={session} onRestart={newPractice} />
       ) : (
-        <Practice
-          session={session}
-          question={currentQuestion}
-          index={questionIndex}
-          answer={answer}
-          completion={completion}
-          busy={busy}
-          onIndex={setQuestionIndex}
-          onAnswer={setAnswer}
-          onSubmit={submitAnswer}
-          onFinish={finish}
-        />
+        <div className="space-y-5">
+          <AnswerModeSwitcher
+            mode={answerMode}
+            onMode={setAnswerMode}
+            liveEnabled={liveCallEnabled}
+            disabled={busy !== null}
+          />
+          {answerMode === "live" ? (
+            <LiveCall
+              session={session}
+              onSession={setSession}
+              onReview={() => setAnswerMode("text")}
+              onFinish={finish}
+              finishing={busy === "finish"}
+            />
+          ) : (
+            <Practice
+              session={session}
+              question={currentQuestion}
+              index={questionIndex}
+              answer={answer}
+              answerMode={answerMode}
+              completion={completion}
+              busy={busy}
+              onIndex={setQuestionIndex}
+              onAnswer={setAnswer}
+              onSession={setSession}
+              onSubmit={submitAnswer}
+              onFinish={finish}
+            />
+          )}
+        </div>
       )}
 
       {session?.status !== "in_progress" && (
@@ -704,10 +733,12 @@ type PracticeProps = {
   question: ResumeInterviewQuestion | null;
   index: number;
   answer: string;
+  answerMode: AnswerMode;
   completion: number;
   busy: BusyState;
   onIndex: (value: number) => void;
   onAnswer: (value: string) => void;
+  onSession: (session: ResumeInterviewSession) => void;
   onSubmit: () => void;
   onFinish: () => void;
 };
@@ -858,6 +889,12 @@ function Practice(props: PracticeProps) {
             <AnswerFeedback
               feedbackRef={feedbackRef}
               answer={answerForQuestion}
+            />
+          ) : props.answerMode === "voice" ? (
+            <VoiceAnswer
+              session={session}
+              question={question}
+              onSession={props.onSession}
             />
           ) : (
             <div className="mt-6">

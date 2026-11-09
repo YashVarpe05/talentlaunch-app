@@ -22,6 +22,11 @@ export type UsageFeature =
   | "linkedin_content"
   | "application_kit"
   | "interview_prep"
+  | "interview_answer"
+  | "interview_finish"
+  | "interview_voice_answer"
+  | "interview_live"
+  | "interview_live_start"
   | "github_readme"
   | "cover_letter"
   | "payment_order"
@@ -42,7 +47,7 @@ export type UsageFeature =
 // they cost real tokens and the Gemini free tier is ~10 req/min.
 // match/export are cheap (deterministic / CPU-only). Features a plan can't
 // reach (403 at the gate) simply have no entry.
-function startOfUtcDay(): string {
+export function startOfUtcDay(): string {
   const d = new Date();
   d.setUTCHours(0, 0, 0, 0);
   return d.toISOString();
@@ -171,6 +176,72 @@ async function consumeUsageEvent(
   const { error: insertError } = await supabase.from("usage_events").insert({ user_id: userId, feature });
   if (insertError) console.error("[usage] record failed:", insertError.message);
   return null;
+}
+
+/**
+ * Atomically reserve up to `units` usage events against `limit` within the
+ * window. Each event counts as one unit (for example, one live-call minute).
+ * Returns how many units were reserved; fewer than requested means the cap
+ * was reached part-way. Production fails closed when the limiter is down.
+ */
+export async function reserveUsageUnits(
+  userId: string,
+  feature: UsageFeature,
+  units: number,
+  limit: number,
+  windowStart: string,
+): Promise<number> {
+  if (!Number.isInteger(units) || units < 1 || !Number.isInteger(limit) || limit < 1) {
+    throw new Error("Invalid usage reservation.");
+  }
+  let reserved = 0;
+  while (reserved < units) {
+    const limited = await consumeUsageEvent(userId, feature, limit, windowStart, "day");
+    if (limited) break;
+    reserved += 1;
+  }
+  return reserved;
+}
+
+export async function countUsageSince(userId: string, feature: UsageFeature, since: string): Promise<number | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return process.env.NODE_ENV === "production" && !isLocalPlaywrightRuntime() ? null : 0;
+  const { count, error } = await supabase
+    .from("usage_events")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("feature", feature)
+    .gte("created_at", since);
+  if (error) {
+    console.error("[usage] count failed:", error.message);
+    return null;
+  }
+  return count ?? 0;
+}
+
+/** Return unused reserved units by deleting the newest events in the window. */
+export async function releaseUsageUnits(userId: string, feature: UsageFeature, units: number, since: string): Promise<void> {
+  if (!Number.isInteger(units) || units < 1) return;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  const { data, error } = await supabase
+    .from("usage_events")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("feature", feature)
+    .gte("created_at", since)
+    .order("created_at", { ascending: false })
+    .limit(units);
+  if (error || !data?.length) {
+    if (error) console.error("[usage] release lookup failed:", error.message);
+    return;
+  }
+  const { error: deleteError } = await supabase
+    .from("usage_events")
+    .delete()
+    .eq("user_id", userId)
+    .in("id", data.map((row) => String(row.id)));
+  if (deleteError) console.error("[usage] release failed:", deleteError.message);
 }
 
 function rateLimitResponse(limit: number, windowLabel: string): NextResponse {

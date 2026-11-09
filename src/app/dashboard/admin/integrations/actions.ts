@@ -152,6 +152,12 @@ async function testIntegration(service: IntegrationService): Promise<{ status: "
       return { status: "error", message: "PageSpeed Insights test request failed." };
     }
   }
+  if (service === "interview_voice") {
+    if (process.env.INTERVIEW_LIVE_ENABLED !== "true") return { status: "warning", message: "Live calls are off: set INTERVIEW_LIVE_ENABLED=true in the deployment." };
+    if (config.live_enabled === "false") return { status: "warning", message: "Live calls are switched off in this configuration." };
+    if ((config.live_provider || "openai") !== "openai") return { status: "error", message: "Only the openai live provider is implemented." };
+    return { status: "ok", message: "Live calls are enabled. Check that Admin > AI has an enabled OpenAI key." };
+  }
   return config.api_key || config.provider
     ? { status: "ok", message: "Email provider config is present." }
     : { status: "warning", message: "Email provider is not configured yet." };

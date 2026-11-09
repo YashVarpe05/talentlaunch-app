@@ -403,6 +403,20 @@ atomically append an attempt, update the session projection, and audit completio
 `/api/v1/interviews` routes use the shared API contract, authentication, feature gate, rate limit, and
 request logging. Completed sessions refresh the existing Career Memory graph and timeline.
 
+### Interview voice
+
+Voice answers (`POST /api/v1/interviews/[sessionId]/answer-audio`) send the raw recording (at most
+3 minutes, 10 MB) to `transcribeAudio()` in `src/lib/ai-orchestrator.ts`, which uses the same key
+store, fallback, and attempt log as text calls. The transcript goes through
+`answerResumeInterviewQuestion`, so scoring is unchanged; audio is never stored. Live calls
+(`POST`/`DELETE .../live-session`) use the OpenAI Realtime unified interface: the browser sends its
+SDP offer to our API, the server adds instructions built by `buildLiveInterviewerInstructions`
+(`src/lib/interview-voice.ts`, no contact details) and posts both to `/v1/realtime/calls` with the
+server key, so no key or client secret reaches the browser and the CSP needs no provider origin.
+Each finished answer is posted to `/answer`. Minutes are reserved in `usage_events`
+(`interview_live`), refunded only after a confirmed server hangup, and start/end are recorded in
+`interview_audit_log`. Gemini Live is not implemented; `getLiveCallConfig` is the seam.
+
 ## GitHub and project library
 
 - Public profile enrichment is read-only and does not require OAuth.
