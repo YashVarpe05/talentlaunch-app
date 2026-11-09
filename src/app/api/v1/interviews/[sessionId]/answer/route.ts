@@ -1,6 +1,7 @@
 import { apiData, apiLogError, apiProblem, isApiUuid, readApiJson, withApiContract } from "@/lib/api-contract";
 import { requireInterviewApiAccess } from "@/lib/interview-access";
 import { answerResumeInterviewQuestion, ResumeInterviewError } from "@/lib/resume-interview";
+import { enforceFixedWindowLimit } from "@/lib/usage";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -11,6 +12,8 @@ async function POSTHandler(request: Request, context: Context) {
   if (access.response) return access.response;
   const { sessionId } = await context.params;
   if (!isApiUuid(sessionId)) return apiProblem(request, 400, "VALIDATION_FAILED", "Interview session ID is invalid.");
+  const limited = await enforceFixedWindowLimit(access.userId, "interview_answer", 120, 3_600);
+  if (limited) return limited;
   try {
     const body = await readApiJson(request, 12_288);
     const questionId = typeof body.questionId === "string" ? body.questionId.trim() : "";

@@ -198,6 +198,24 @@ trusted private network.
 - Completing a session schedules a Career Memory refresh after the response. Opening Career Memory
   repairs a missed derived refresh from source records.
 
+### Interview voice
+
+- Voice answers need an OpenAI or Groq key (env or Admin > AI). Rate limits: 60 voice answers and
+  120 typed answers per hour per user.
+- Live calls need migration `20261108120000_interview_live_call_audit.sql`, an OpenAI key, and
+  `INTERVIEW_LIVE_ENABLED=true`. Admin > Integrations > Interview Live Call sets model, voice, daily
+  minutes (default 20), and cost per minute; calls cap at 15 minutes and 6 starts per day.
+- Before setting `INTERVIEW_LIVE_ENABLED=true`, resolve two open risks. Nothing on the server ends a
+  call at its granted length yet, so a modified client that never sends the end request keeps the call
+  open until the provider's session limit (its minutes are charged, not refunded). And the browser owns
+  the Realtime data channel, so a modified client can send `session.update` to replace the interviewer
+  instructions and use the call as a general voice model on the operator's key. The fix is a scheduled
+  sweeper that hangs up calls past `startedAt + grantedMinutes`, plus a server sideband connection
+  (`wss://api.openai.com/v1/realtime?call_id=…`) that re-asserts or ends a modified session.
+- Concurrent starts keep only the earliest call, and a unique index makes ending a call (and refunding
+  its unused minutes) happen once. Voice uploads are capped at 48 KB per stated second, and
+  transcription cost uses the provider's measured duration when it reports one.
+
 ### Account deletion lifecycle
 
 - Apply `20260723223523_linkedin_upload_manifest.sql` before enabling self-service account deletion.

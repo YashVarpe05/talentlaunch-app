@@ -27,7 +27,14 @@ const nextConfig: NextConfig = {
         ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" }]
         : []),
     ];
-    return [{ source: "/:path*", headers }];
+    // Only the Interview Coach pages may use the microphone (voice answers and
+    // live calls). A later rule overrides the same header for matching paths.
+    const microphonePolicy = [{ key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=(self), usb=()" }];
+    return [
+      { source: "/:path*", headers },
+      { source: "/dashboard/interviews/:path*", headers: microphonePolicy },
+      { source: "/dashboard/admin/interviews/:path*", headers: microphonePolicy },
+    ];
   },
   webpack: (config) => {
     if (localPlaywright) {
