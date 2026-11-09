@@ -236,7 +236,7 @@ reliable authenticated scheduler. Change domain events to `*/5 * * * *` and remi
 
 ### Job feed
 
-- Apply `20261108120000_job_feed.sql`. It seeds 29 public employer boards verified on 2026-11-08.
+- Apply `20261109090000_job_feed.sql`. It seeds 29 public employer boards verified on 2026-11-08.
 - Manage boards at `/dashboard/admin/job-sources`. "Verify and add" runs a live fetch and refuses a
   board with no roles open to India. "Sync now" runs a 45-second admin sync; the cron covers the rest.
 - A board that fails repeatedly shows its failure count and last error. Pause it if the employer
