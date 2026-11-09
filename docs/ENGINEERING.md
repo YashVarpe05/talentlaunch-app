@@ -367,6 +367,25 @@ Only career tasks that benefit from cross-module history receive it by default. 
 part of the provider cache key, while duplicate post-response refreshes are coalesced per user.
 Users control memory and AI-context settings and can export or delete the derived projection.
 
+## Learning recommendations
+
+Skill-gap learning is deterministic; no model call chooses or writes a recommendation. The catalog
+lives in `learning_resources` (unique `provider, external_id`, GIN index on `skills`) and is filled
+by `runLearningCatalogSync` in `src/lib/learning-catalog/sync.ts` from three sources: the
+hand-verified seed in `seed.ts` (official docs, NPTEL, freeCodeCamp, CS50, Cisco, and certification
+pages), the public Microsoft Learn catalog (`microsoft-learn.ts`, product and subject slugs mapped
+onto the skill taxonomy), and the YouTube Data API (`youtube.ts`). YouTube spends quota only on
+in-demand skills, runs a medium and a long `search.list` per skill, caches each query for 14 days in
+`learning_catalog_searches`, and never plans more than 80 searches in a rolling 24 hours.
+`recommendLearningForSkills(skills)` in `src/lib/learning-recommendations.ts` is the one entry point
+for every surface (Career dashboard gaps today; job cards and application intelligence can call it
+too). Per skill it picks one course or path, one video from the last 24 months, one certification
+when one exists, and the official docs, ranking free above paid, then certificate, then recency.
+Every pick carries a reason string, and the seed is merged in so reads still work without the
+database. "Add to my learning plan" writes through the existing Career Memory learning API; the
+generic `learningPath` text remains the fallback when no resource matches.
+`learning_resource_proposals` is a review queue for a future scout and is never read by users.
+
 ## Portfolio intelligence
 
 Portfolio Intelligence imports bounded public HTML into versioned Portfolio JSON. The crawler

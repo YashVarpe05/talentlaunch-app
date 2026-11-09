@@ -114,6 +114,7 @@ for (const [name, route] of [["reminders", reminderRoute], ["domain events", dom
 assert.deepEqual(vercelConfig.crons, [
   { path: "/api/internal/jobs/domain-events", schedule: "17 0 * * *" },
   { path: "/api/admin/reminders/run", schedule: "17 23 * * *" },
+  { path: "/api/internal/jobs/learning-catalog", schedule: "41 1 * * *" },
 ]);
 
 for (const marker of ["Total revenue", "Revenue this month", "Revenue by gateway", "Payment operation", "Manage subscription", "Run due reminders", "Invoice PDF", "Proof and verification"]) {
