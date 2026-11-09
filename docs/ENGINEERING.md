@@ -338,6 +338,34 @@ that fingerprint and its one-use claim token. The older unfenced RPCs are owner-
 details. External LinkedIn changes remain unknown until the member supplies or imports fresh
 LinkedIn evidence; age alone does not make a report stale.
 
+## Job feed
+
+The Jobs page lists open roles from public employer job boards: Greenhouse, Lever and Ashby
+posting APIs, which need no credentials and link to the employer's own posting page. An Adzuna
+adapter exists for broader coverage but stays disabled until a commercial licence is configured.
+`src/lib/job-sources/` normalizes each board into one bounded, plain-text posting shape; HTML never
+leaves the adapter. Only roles located in India, or remote roles open to India or APAC, are kept,
+because remote roles scoped to another country usually need local work rights.
+
+`src/lib/job-ingestion.ts` syncs the stalest boards first within a time budget. It upserts by
+`(source, external id)` without overwriting `first_seen_at`, closes postings missing from a
+successful fetch, and keeps a large board's roles open when it suddenly returns nothing. Skills
+come from `buildJobProfile`, so feed postings use the same taxonomy as saved job descriptions.
+Seniority is read from the title only, because descriptions mention "lead" and "senior" in ordinary
+sentences. Boards are added only after a live fetch proves they publish roles open to India.
+
+Recommendations reuse the Job Match methodology: `rankJobPostings` scores each candidate with
+`matchResumeDeterministic` and `buildJobMatchIntelligence`, then adds recency, the member's stated
+target role, and an early-career adjustment that ranks intern and entry roles above senior ones for
+members with under three years of timeline. Fit labels describe visible Resume evidence, not hiring
+probability. One snapshot per member is recomputed when the Base Resume version or the feed day
+changes; it stores posting references and fit projections only.
+
+Saving a posting creates an ordinary application through `createApplication`, with the employer link
+as its source. A `(user, posting, saved)` claim row prevents duplicate tracker entries from double
+clicks. The Job Profile is confirmed later through the normal Applications review. TalentLaunch
+never submits applications: students apply on the employer's site.
+
 ## Unified career profile
 
 The AI Profile Sync Engine is a versioned derived read model over the Base Resume, public GitHub
@@ -366,6 +394,25 @@ The compact AI context excludes contact details and is encrypted with `CONFIG_EN
 Only career tasks that benefit from cross-module history receive it by default. Its fingerprint is
 part of the provider cache key, while duplicate post-response refreshes are coalesced per user.
 Users control memory and AI-context settings and can export or delete the derived projection.
+
+## Learning recommendations
+
+Skill-gap learning is deterministic; no model call chooses or writes a recommendation. The catalog
+lives in `learning_resources` (unique `provider, external_id`, GIN index on `skills`) and is filled
+by `runLearningCatalogSync` in `src/lib/learning-catalog/sync.ts` from three sources: the
+hand-verified seed in `seed.ts` (official docs, NPTEL, freeCodeCamp, CS50, Cisco, and certification
+pages), the public Microsoft Learn catalog (`microsoft-learn.ts`, product and subject slugs mapped
+onto the skill taxonomy), and the YouTube Data API (`youtube.ts`). YouTube spends quota only on
+in-demand skills, runs a medium and a long `search.list` per skill, caches each query for 14 days in
+`learning_catalog_searches`, and never plans more than 80 searches in a rolling 24 hours.
+`recommendLearningForSkills(skills)` in `src/lib/learning-recommendations.ts` is the one entry point
+for every surface (Career dashboard gaps today; job cards and application intelligence can call it
+too). Per skill it picks one course or path, one video from the last 24 months, one certification
+when one exists, and the official docs, ranking free above paid, then certificate, then recency.
+Every pick carries a reason string, and the seed is merged in so reads still work without the
+database. "Add to my learning plan" writes through the existing Career Memory learning API; the
+generic `learningPath` text remains the fallback when no resource matches.
+`learning_resource_proposals` is a review queue for a future scout and is never read by users.
 
 ## Portfolio intelligence
 

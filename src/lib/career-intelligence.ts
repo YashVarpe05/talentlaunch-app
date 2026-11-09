@@ -10,6 +10,7 @@ import type { ResumeIntelligenceReport } from "./resume-intelligence-types";
 import { RESUME_SKILL_NAMES, resumeSkillCategory } from "./resume-skill-taxonomy";
 import { textHasSkill } from "./skill-match";
 import { getCareerRoleProfile, normalizeCareerTargetRole, type CareerRoleProfile } from "./career-roles";
+import { OFFICIAL_DOCS } from "./learning-catalog/seed";
 import { normalizeGithubPublicScan, type GithubPublicScan } from "./github-public-scan";
 import { normalizeObservedLinkedInIntelligenceProjection } from "./linkedin-source-policy";
 import type { PortfolioIntelligence } from "./portfolio-intelligence";
@@ -152,22 +153,6 @@ function inspectableGeneratedProjects(
 
 const EXTRA_SKILLS = ["Communication", "Leadership", "User Research", "UI/UX", "Research", "Technical Writing", "Networking", "Cloud", "Monitoring", "AI"];
 const ALL_SKILLS = [...new Set([...RESUME_SKILL_NAMES, ...EXTRA_SKILLS])];
-
-const DOCS: Record<string, string> = {
-  JavaScript: "https://developer.mozilla.org/docs/Web/JavaScript",
-  TypeScript: "https://www.typescriptlang.org/docs/",
-  React: "https://react.dev/learn",
-  "Next.js": "https://nextjs.org/docs",
-  Python: "https://docs.python.org/3/tutorial/",
-  Docker: "https://docs.docker.com/get-started/",
-  Kubernetes: "https://kubernetes.io/docs/tutorials/",
-  "REST APIs": "https://developer.mozilla.org/docs/Glossary/REST",
-  SQL: "https://www.postgresql.org/docs/current/tutorial.html",
-  AWS: "https://docs.aws.amazon.com/",
-  Git: "https://git-scm.com/docs/gittutorial",
-  "Machine Learning": "https://scikit-learn.org/stable/getting_started.html",
-  Security: "https://owasp.org/www-project-top-ten/",
-};
 
 function clamp(value: number, min = 0, max = 100): number { return Math.min(max, Math.max(min, value)); }
 function round(value: number): number { return Math.round(clamp(value)); }
@@ -461,7 +446,7 @@ function recommendations(input: CareerIntelligenceInput, profile: CareerRoleProf
     priority: 100 - index * 5,
     effort: gap.estimatedEffort,
     impact: gap.readinessImpact,
-    href: DOCS[gap.skill] ?? null,
+    href: OFFICIAL_DOCS[gap.skill] ?? null,
     source: "role_baseline",
   }));
   const missing = new Set(gaps.map((gap) => gap.skill.toLowerCase()));

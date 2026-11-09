@@ -18,6 +18,7 @@ const auditPage = source("src/app/dashboard/admin/audit/page.tsx");
 const webhook = source("src/app/api/payments/webhook/route.ts");
 const reminderRoute = source("src/app/api/admin/reminders/run/route.ts");
 const domainEventsRoute = source("src/app/api/internal/jobs/domain-events/route.ts");
+const jobFeedRoute = source("src/app/api/internal/jobs/job-feed/route.ts");
 const vercelConfig = JSON.parse(source("vercel.json")) as {
   crons?: Array<{ path?: string; schedule?: string }>;
 };
@@ -106,7 +107,7 @@ assert.equal(scheduledReminderFor(Number.NaN, 7, "09:00"), null);
 assert.equal(scheduledReminderFor(scheduledAt, 366, "09:00"), null);
 assert.equal(scheduledReminderFor(scheduledAt, 7, "25:00"), null);
 
-for (const [name, route] of [["reminders", reminderRoute], ["domain events", domainEventsRoute]] as const) {
+for (const [name, route] of [["reminders", reminderRoute], ["domain events", domainEventsRoute], ["job feed", jobFeedRoute]] as const) {
   assert.match(route, /export const GET = withApiContract\(scheduledHandler, \{ csrfProtection: false \}\)/, `${name} supports authenticated Vercel GET invocations`);
   assert.match(route, /export const POST = withApiContract\(scheduledHandler, \{ csrfProtection: false \}\)/, `${name} retains authenticated POST compatibility`);
   assert.match(route, /safeEqual\(/, `${name} compares the cron credential safely`);
@@ -114,6 +115,8 @@ for (const [name, route] of [["reminders", reminderRoute], ["domain events", dom
 assert.deepEqual(vercelConfig.crons, [
   { path: "/api/internal/jobs/domain-events", schedule: "17 0 * * *" },
   { path: "/api/admin/reminders/run", schedule: "17 23 * * *" },
+  { path: "/api/internal/jobs/learning-catalog", schedule: "41 1 * * *" },
+  { path: "/api/internal/jobs/job-feed", schedule: "47 1 * * *" },
 ]);
 
 for (const marker of ["Total revenue", "Revenue this month", "Revenue by gateway", "Payment operation", "Manage subscription", "Run due reminders", "Invoice PDF", "Proof and verification"]) {

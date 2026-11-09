@@ -171,6 +171,20 @@ trusted private network.
 - Source updates schedule idempotent post-response refreshes. Opening Career Memory also repairs a
   missed refresh from the latest source records.
 
+### Learning recommendations
+
+- Apply `20261108140500_learning_resources.sql`. It adds `learning_resources`,
+  `learning_catalog_searches`, and `learning_resource_proposals`, all service-role only.
+- Set `YOUTUBE_API_KEY` (YouTube Data API v3, a key restricted to that API). Without it the sync
+  skips YouTube and still refreshes the seed and Microsoft Learn.
+- `GET /api/internal/jobs/learning-catalog` runs daily with `Authorization: Bearer <CRON_SECRET>`.
+  The response reports each source's status, resource count, and YouTube searches used.
+- The quota guard counts searches in the last 24 hours from `learning_catalog_searches`, so a manual
+  rerun on the same day cannot exceed 80 searches (8,000 of the 10,000 daily units). A failed
+  search stops the YouTube step for that run.
+- To retire a resource, set `active = false`; the next sync of a seed or Microsoft Learn row sets it
+  back to active, so remove it from the seed too.
+
 ### Interview Intelligence
 
 - Apply `20260711233000_interview_intelligence_platform.sql` after Resume Foundation, Profile Sync,
@@ -234,8 +248,10 @@ Configure a scheduler for:
 
 - `GET /api/internal/jobs/domain-events`
 - `GET /api/admin/reminders/run`
+- `GET /api/internal/jobs/job-feed` (daily job board sync; `maxDuration` 300 with a 240-second
+  sync budget, so sources that do not fit wait for the next run)
 
-Both calls require `Authorization: Bearer <CRON_SECRET>`. Authenticated `POST` remains available for
+All three calls require `Authorization: Bearer <CRON_SECRET>`. Authenticated `POST` remains available for
 external scheduler compatibility.
 
 The checked-in `vercel.json` uses one daily invocation per route so the project remains deployable on
@@ -249,6 +265,19 @@ not automatically retried.
 For production-scale or user-visible scheduled publishing, use Vercel Pro/Enterprise or another
 reliable authenticated scheduler. Change domain events to `*/5 * * * *` and reminders to
 `*/15 * * * *`, then monitor backlog, duration, failures, and overlapping invocations.
+
+### Job feed
+
+- Apply `20261109090000_job_feed.sql`. It seeds 29 public employer boards verified on 2026-11-08.
+- Manage boards at `/dashboard/admin/job-sources`. "Verify and add" runs a live fetch and refuses a
+  board with no roles open to India. "Sync now" runs a 45-second admin sync; the cron covers the rest.
+- A board that fails repeatedly shows its failure count and last error. Pause it if the employer
+  moved to another platform; its open roles close on the next sync after the board is fixed or removed.
+- Adzuna stays off unless `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` and `ADZUNA_LICENSED=true` are set.
+  Only set the flag once a commercial licence is signed; listings then carry the required "Adzuna" label.
+- Outbound board fetches use the shared SSRF guard. Networks whose DNS returns NAT64 addresses
+  (`64:ff9b::/96`) are treated as private by that guard, so local syncs on such networks fail while
+  Vercel deployments are unaffected.
 
 ### Recruiter Workspace
 

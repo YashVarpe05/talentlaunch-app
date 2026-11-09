@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BrainCircuit, CheckCircle2, Clock3, Download, GitBranch, Lightbulb, Plus, RefreshCw, ShieldCheck, Target, Trash2 } from "lucide-react";
+import { BrainCircuit, Clock3, Download, GitBranch, Lightbulb, Plus, RefreshCw, ShieldCheck, Target, Trash2 } from "lucide-react";
 import type { CareerGraphNode, CareerMemory, CareerMemoryInsight } from "@/lib/career-memory";
 import type { CareerMemorySettings, CareerMemoryState } from "@/lib/career-memory-repository";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/form";
 import { Alert, Progress } from "@/components/ui/feedback";
+import { LearningProgressPanel } from "./learning-progress-panel";
 
 type ApiPayload<T> = { data?: T; detail?: string; error?: string };
 
@@ -18,7 +19,6 @@ export function CareerMemoryDashboard({ initialState }: { initialState: CareerMe
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [goalRole, setGoalRole] = useState(""); const [goalCompany, setGoalCompany] = useState(""); const [goalTech, setGoalTech] = useState("");
-  const [learningSkill, setLearningSkill] = useState(""); const [learningActivity, setLearningActivity] = useState("");
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
   const memory = state.memory;
   const nodeTypes = useMemo(() => [...new Set(memory.graph.nodes.map((node) => node.type))].sort(), [memory.graph.nodes]);
@@ -45,15 +45,6 @@ export function CareerMemoryDashboard({ initialState }: { initialState: CareerMe
       await request("/api/v1/career-memory/goals", { method: "POST", body: JSON.stringify({ targetRole: goalRole, targetCompany: goalCompany, preferredTechnologies: goalTech.split(","), progress: 0, status: "active" }) });
       setGoalRole(""); setGoalCompany(""); setGoalTech(""); await refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Goal could not be saved."); setBusy(null); }
-  }
-
-  async function addLearning() {
-    if (!learningSkill.trim() || !learningActivity.trim()) { setError("Add a skill and learning activity."); return; }
-    setBusy("learning"); setError(null);
-    try {
-      await request("/api/v1/career-memory/learning", { method: "POST", body: JSON.stringify({ skill: learningSkill, activity: learningActivity, status: "in_progress", progress: 10 }) });
-      setLearningSkill(""); setLearningActivity(""); await refresh();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Learning record could not be saved."); setBusy(null); }
   }
 
   async function changeSetting(key: keyof Omit<CareerMemorySettings, "updatedAt">, value: boolean) {
@@ -88,7 +79,7 @@ export function CareerMemoryDashboard({ initialState }: { initialState: CareerMe
     <section className="border-y border-ui py-5"><div className="flex items-center gap-2"><Clock3 className="h-4 w-4 text-brand-light" /><h2 className="font-semibold">Unified timeline</h2></div><div className="mt-4 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{memory.timeline.slice(0, 30).map((item) => <div key={item.id} className="rounded-md border border-ui p-3"><div className="flex items-center justify-between gap-2"><span className="text-[10px] uppercase text-subtle">{label(item.source)}</span><time className="text-[10px] text-subtle">{new Date(item.occurredAt).toLocaleDateString()}</time></div><p className="mt-1 text-sm font-medium">{item.title}</p>{item.summary && <p className="mt-1 line-clamp-2 text-xs text-muted">{item.summary}</p>}</div>)}</div></section>
 
     <section className="grid gap-7 xl:grid-cols-2"><div><div className="flex items-center gap-2"><Target className="h-4 w-4 text-emerald-300" /><h2 className="font-semibold">Career goals</h2></div><div className="mt-4 grid gap-3 sm:grid-cols-2"><Field label="Target role" value={goalRole} onChange={setGoalRole} placeholder="Product Engineer" /><Field label="Target company" value={goalCompany} onChange={setGoalCompany} placeholder="Optional" /><div className="sm:col-span-2"><Field label="Preferred technologies" value={goalTech} onChange={setGoalTech} placeholder="React, TypeScript, PostgreSQL" /></div></div><Button className="mt-3" onClick={addGoal} disabled={busy !== null}><Plus className="h-4 w-4" />Save goal</Button><div className="mt-4 space-y-2">{memory.goals.map((goal) => <div key={goal.id} className="rounded-md border border-ui p-3"><div className="flex justify-between gap-3"><p className="text-sm font-medium">{goal.targetRole || goal.targetCompany || goal.targetIndustry}</p><span className="text-xs text-muted">{goal.progress}%</span></div><Progress value={goal.progress} className="mt-2" /><p className="mt-2 text-xs text-subtle">{[goal.targetCompany, goal.targetIndustry, ...goal.preferredTechnologies].filter(Boolean).join(" · ")}</p></div>)}</div></div>
-      <div><div className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-sky-300" /><h2 className="font-semibold">Learning progress</h2></div><div className="mt-4 grid gap-3 sm:grid-cols-2"><Field label="Skill" value={learningSkill} onChange={setLearningSkill} placeholder="System design" /><Field label="Activity" value={learningActivity} onChange={setLearningActivity} placeholder="Complete course and project" /></div><Button className="mt-3" onClick={addLearning} disabled={busy !== null}><Plus className="h-4 w-4" />Track learning</Button><div className="mt-4 space-y-2">{memory.learning.map((item) => <div key={item.id} className="rounded-md border border-ui p-3"><div className="flex justify-between gap-3"><p className="text-sm font-medium">{item.skill}</p><span className="text-xs text-muted">{item.progress}%</span></div><p className="mt-1 text-xs text-muted">{item.activity}</p><Progress value={item.progress} className="mt-2" /></div>)}</div></div></section>
+      <LearningProgressPanel records={memory.learning} onSaved={refresh} /></section>
 
     <section className="border-t border-ui pt-6"><div className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-emerald-300" /><h2 className="font-semibold">Privacy and control</h2></div><p className="mt-2 text-sm text-muted">AI context is encrypted and excludes contact details. Disabling memory stops new snapshots; deleting memory does not delete your source resume, applications, or connected profiles.</p><div className="mt-4 grid gap-2 md:grid-cols-2 xl:grid-cols-5">{settingRows(state.settings).map((item) => <label key={item.key} className="flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-md border border-ui px-3 py-2 text-xs"><span>{item.label}</span><input type="checkbox" checked={item.value} disabled={busy !== null} onChange={(event) => changeSetting(item.key, event.target.checked)} className="h-4 w-4 accent-brand" /></label>)}</div><details className="mt-6 rounded-md border border-rose-400/20 p-4"><summary className="cursor-pointer text-sm font-medium text-rose-200">Delete derived Career Memory</summary><p className="mt-2 text-xs text-muted">This permanently removes snapshots, graph data, goals, learning records, and recommendation memory.</p><div className="mt-3 flex flex-wrap gap-2"><Input aria-label="Delete confirmation" className="max-w-xs" value={deleteConfirmation} onChange={(event) => setDeleteConfirmation(event.target.value)} placeholder="DELETE CAREER MEMORY" /><Button variant="danger" onClick={removeMemory} disabled={deleteConfirmation !== "DELETE CAREER MEMORY" || busy !== null}><Trash2 className="h-4 w-4" />Delete memory</Button></div></details></section>
   </div>;

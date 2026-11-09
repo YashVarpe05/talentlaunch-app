@@ -37,7 +37,25 @@ import { Input, Label, Select } from "@/components/ui/form";
 import { Alert, EmptyState, Progress } from "@/components/ui/feedback";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import { ProfileSyncPanel } from "./profile-sync-panel";
+import { LearningProgressPanel, saveLearningRecord } from "./learning-progress-panel";
 import type { ProfileSyncState } from "@/lib/profile-sync-repository";
+import type { CareerLearningRecord } from "@/lib/career-memory";
+import type { LearningPick, SkillLearningRecommendation } from "@/lib/learning-recommendations";
+
+const PICK_LABELS: Record<LearningPick["slot"], string> = {
+  course: "Course",
+  video: "Video",
+  certification: "Certification",
+  docs: "Docs",
+};
+
+function learningMap(recommendations: SkillLearningRecommendation[]): Map<string, SkillLearningRecommendation> {
+  return new Map(recommendations.map((item) => [item.skill.toLowerCase(), item]));
+}
+
+function pickActivity(pick: LearningPick): string {
+  return `${PICK_LABELS[pick.slot]}: ${pick.resource.title}`.slice(0, 200);
+}
 
 type ApiResponse = {
   data?: { report?: CareerIntelligenceReport; persisted?: boolean };
@@ -82,11 +100,15 @@ export function CareerDashboard({
   initialPersisted,
   initialProfileSync,
   profileSyncError,
+  initialLearningRecommendations = [],
+  initialLearning = [],
 }: {
   initialReport: CareerIntelligenceReport;
   initialPersisted: boolean;
   initialProfileSync: ProfileSyncState | null;
   profileSyncError?: string | null;
+  initialLearningRecommendations?: SkillLearningRecommendation[];
+  initialLearning?: CareerLearningRecord[];
 }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [report, setReport] = useState(initialReport);
@@ -100,6 +122,11 @@ export function CareerDashboard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [persisted, setPersisted] = useState(initialPersisted);
+  const [learningBySkill, setLearningBySkill] = useState(() => learningMap(initialLearningRecommendations));
+  const [learning, setLearning] = useState(initialLearning);
+  const [planBusy, setPlanBusy] = useState<string | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const plannedActivities = useMemo(() => new Set(learning.map((item) => `${item.skill.toLowerCase()}|${item.activity}`)), [learning]);
 
   const categories = useMemo(() => [...new Set(report.skills.map((skill) => skill.category))], [report.skills]);
   const visibleSkills = useMemo(
@@ -136,10 +163,41 @@ export function CareerDashboard({
       }
       setReport(payload.data.report);
       setPersisted(Boolean(payload.data.persisted));
+      void loadLearning(payload.data.report.gaps.slice(0, 8).map((gap) => gap.skill));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Career profile refresh failed.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function loadLearning(skills: string[]) {
+    const missing = skills.filter((skill) => !learningBySkill.has(skill.toLowerCase()));
+    if (!missing.length) return;
+    const params = new URLSearchParams();
+    for (const skill of missing) params.append("skill", skill);
+    try {
+      const response = await authenticatedFetch(`/api/v1/learning-recommendations?${params.toString()}`);
+      const payload = await response.json() as { data?: { recommendations?: SkillLearningRecommendation[] } };
+      const loaded = payload.data?.recommendations;
+      if (!response.ok || !loaded) return;
+      setLearningBySkill((current) => new Map([...current, ...learningMap(loaded)]));
+    } catch {
+      // The gap keeps its generic learning path text, so a failed lookup degrades quietly.
+    }
+  }
+
+  async function addToPlan(skill: string, pick: LearningPick) {
+    const key = `${skill}:${pick.resource.provider}:${pick.resource.externalId}`;
+    setPlanBusy(key);
+    setPlanError(null);
+    try {
+      const record = await saveLearningRecord(authenticatedFetch, { skill, activity: pickActivity(pick), status: "planned", progress: 0 });
+      setLearning((current) => [record, ...current]);
+    } catch (cause) {
+      setPlanError(cause instanceof Error ? cause.message : "Learning record could not be saved.");
+    } finally {
+      setPlanBusy(null);
     }
   }
 
@@ -373,6 +431,7 @@ export function CareerDashboard({
         <div className="mt-7 grid gap-12 xl:grid-cols-2 xl:gap-16">
           <div>
             <SectionHeader id="priority-gaps-heading" title="Priority skill gaps" description="Highest-impact gaps against the selected role baseline." icon={<CircleAlert className="h-4 w-4 text-warning" />} level={3} />
+            {planError && <Alert tone="danger" className="mt-4">{planError}</Alert>}
             {report.gaps.length > 0 ? (
               <div className="mt-4 divide-y divide-ui border-y border-ui">
                 {report.gaps.slice(0, 8).map((gap) => (
@@ -383,7 +442,14 @@ export function CareerDashboard({
                       <span className="ml-auto text-xs font-medium text-warning-light">Potential +{gap.readinessImpact}</span>
                     </div>
                     <p className="mt-2 text-sm leading-6 text-muted">{gap.whyItMatters}</p>
-                    <p className="mt-2 text-xs leading-5 text-subtle"><span className="font-medium text-foreground">Next:</span> {gap.learningPath}</p>
+                    <GapLearning
+                      skill={gap.skill}
+                      fallback={gap.learningPath}
+                      recommendation={learningBySkill.get(gap.skill.toLowerCase()) ?? null}
+                      planned={(pick) => plannedActivities.has(`${gap.skill.toLowerCase()}|${pickActivity(pick)}`)}
+                      busyKey={planBusy}
+                      onAdd={(pick) => addToPlan(gap.skill, pick)}
+                    />
                   </article>
                 ))}
               </div>
@@ -411,6 +477,14 @@ export function CareerDashboard({
             )}
           </div>
         </div>
+      </section>
+
+      <section aria-labelledby="career-learning-progress-heading" className="border-y border-ui py-6">
+        <LearningProgressPanel
+          headingId="career-learning-progress-heading"
+          records={learning}
+          onSaved={(record) => setLearning((current) => [record, ...current])}
+        />
       </section>
 
       <section aria-labelledby="career-activity-heading" data-testid="career-mission-activity">
@@ -600,6 +674,51 @@ function PortfolioHealth({ portfolio }: { portfolio: NonNullable<CareerIntellige
         <p className="mt-5 text-xs leading-5 text-muted"><span className="font-medium text-warning-light">Priority:</span> {portfolio.priorityIssues.slice(0, 3).join("; ")}</p>
       )}
     </section>
+  );
+}
+
+function GapLearning({ skill, fallback, recommendation, planned, busyKey, onAdd }: {
+  skill: string;
+  fallback: string;
+  recommendation: SkillLearningRecommendation | null;
+  planned: (pick: LearningPick) => boolean;
+  busyKey: string | null;
+  onAdd: (pick: LearningPick) => void;
+}) {
+  if (!recommendation?.picks.length) {
+    return <p className="mt-2 text-xs leading-5 text-subtle"><span className="font-medium text-foreground">Next:</span> {fallback}</p>;
+  }
+  return (
+    <div className="mt-3" data-testid="gap-learning">
+      {recommendation.demandReason && <p className="text-xs font-medium text-foreground">{recommendation.demandReason}</p>}
+      <ul className="mt-2 space-y-3">
+        {recommendation.picks.map((pick) => {
+          const key = `${skill}:${pick.resource.provider}:${pick.resource.externalId}`;
+          const added = planned(pick);
+          return (
+            <li key={key} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+              <div className="min-w-0">
+                <p className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="rounded-md bg-surface-raised px-2 py-0.5 text-xs text-muted">{PICK_LABELS[pick.slot]}</span>
+                  <a href={pick.resource.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1 font-medium text-brand-light hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/55">
+                    <span className="truncate">{pick.resource.title}</span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="sr-only">(opens in a new tab)</span>
+                  </a>
+                </p>
+                <p className="mt-1 text-xs leading-5 text-subtle">{pick.reason}</p>
+              </div>
+              {pick.slot !== "docs" && (
+                <Button size="sm" variant="secondary" disabled={added || busyKey !== null} onClick={() => onAdd(pick)} aria-label={`Add ${pick.resource.title} to my learning plan`}>
+                  {added ? <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> : null}
+                  {added ? "In your plan" : busyKey === key ? "Adding…" : "Add to my learning plan"}
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
