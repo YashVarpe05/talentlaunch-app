@@ -5,7 +5,9 @@ import { EvidenceLedger } from "@/components/career/evidence-ledger";
 import { buttonStyles } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/feedback";
 import { Page, PageHeader } from "@/components/ui/page";
+import { listCareerLearning } from "@/lib/career-memory-repository";
 import { CareerIntelligenceError, getSavedCareerIntelligence } from "@/lib/career-service";
+import { recommendLearningForSkills } from "@/lib/learning-recommendations";
 import { getAuthUserId } from "@/lib/server-auth";
 import { getProfileSyncState } from "@/lib/profile-sync-service";
 
@@ -20,11 +22,14 @@ export default async function CareerPage() {
   let result: Awaited<ReturnType<typeof getSavedCareerIntelligence>> | null = null;
   let profileSync: Awaited<ReturnType<typeof getProfileSyncState>> | null = null;
   let profileSyncError: string | null = null;
+  let learning: Awaited<ReturnType<typeof listCareerLearning>> = [];
   let loadError: unknown = null;
   try {
-    [result, profileSync] = await Promise.all([
+    [result, profileSync, learning] = await Promise.all([
       getSavedCareerIntelligence(userId),
       getProfileSyncState(userId).catch((error: unknown) => { profileSyncError = error instanceof Error ? error.message : "Profile Sync is unavailable."; return null; }),
+      // Learning progress is supplementary; the page renders without it.
+      listCareerLearning(userId).catch(() => []),
     ]);
   } catch (error) {
     loadError = error;
@@ -58,6 +63,7 @@ export default async function CareerPage() {
       </Page>
     );
   }
+  const learningRecommendations = await recommendLearningForSkills(result.report.gaps.slice(0, 8).map((gap) => gap.skill));
   return (
     <Page className="pb-12">
       <PageHeader
@@ -86,6 +92,8 @@ export default async function CareerPage() {
           initialPersisted={result.persisted}
           initialProfileSync={profileSync}
           profileSyncError={profileSyncError}
+          initialLearningRecommendations={learningRecommendations}
+          initialLearning={learning}
         />
       </div>
     </Page>
