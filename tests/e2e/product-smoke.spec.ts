@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { gotoWithDevRetry, signInAsMockUser } from "./helpers";
+import { gotoWithDevRetry, MIN_TAP_TARGET_PX, signInAsMockUser } from "./helpers";
 
 test.setTimeout(240_000);
 
@@ -115,8 +115,8 @@ test("polished journeys remain structurally consistent across supported breakpoi
   const notificationTarget = page.getByRole("button", { name: /Notifications/ });
   await expect(notificationTarget).toBeVisible();
   const targetBox = await notificationTarget.boundingBox();
-  expect(targetBox?.width).toBeGreaterThanOrEqual(44);
-  expect(targetBox?.height).toBeGreaterThanOrEqual(44);
+  expect(targetBox?.width).toBeGreaterThanOrEqual(MIN_TAP_TARGET_PX);
+  expect(targetBox?.height).toBeGreaterThanOrEqual(MIN_TAP_TARGET_PX);
 });
 
 test("dashboard shell exposes route context and accessible mobile navigation", async ({ page, context }) => {

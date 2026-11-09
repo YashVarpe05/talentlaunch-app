@@ -6,6 +6,12 @@ import os from "node:os";
 import path from "node:path";
 
 export const MOCK_USER_ID = "test_playwright_user";
+
+// Smallest acceptable tap target in CSS pixels (WCAG 2.5.5). Layout boxes are floats: a control
+// whose CSS height is exactly 44px measured 43.99993896484375px while its parent's entrance
+// animation left it at a fractional y offset. The 0.01px tolerance absorbs that rounding noise
+// and still fails any control that is genuinely smaller than 44px.
+export const MIN_TAP_TARGET_PX = 44 - 0.01;
 export const MOCK_DB_PATH = path.join(os.tmpdir(), "talentlaunch-mock-db.json");
 
 type MockPlan = "free" | "resume_ats" | "resume_linkedin" | "full_package";

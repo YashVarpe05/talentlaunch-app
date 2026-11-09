@@ -3,6 +3,7 @@ import type { CanonicalResumeDocument } from "../../src/lib/resume-foundation";
 import type { ResumeBuilderSettings } from "../../src/lib/resume-templates";
 import {
   gotoWithDevRetry,
+  MIN_TAP_TARGET_PX,
   seedMockPlans,
   signInAsMockUser,
 } from "./helpers";
@@ -445,7 +446,7 @@ test("structured Resume editor preserves identity, accessibility, and autosave r
     }));
   expect(visibleActionSizes.length).toBeGreaterThan(0);
   for (const size of visibleActionSizes) {
-    expect(size.width).toBeGreaterThanOrEqual(44);
-    expect(size.height).toBeGreaterThanOrEqual(44);
+    expect(size.width).toBeGreaterThanOrEqual(MIN_TAP_TARGET_PX);
+    expect(size.height).toBeGreaterThanOrEqual(MIN_TAP_TARGET_PX);
   }
 });

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import JSZip from "jszip";
-import { signInAsMockUser } from "./helpers";
+import { MIN_TAP_TARGET_PX, signInAsMockUser } from "./helpers";
 
 const connectedStatus = {
   connected: true,
@@ -290,14 +290,14 @@ test("GitHub evidence workspace remains usable from 320px through desktop", asyn
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 
     if (viewport.width <= 390) {
-      const undersizedControls = await page.locator("main").evaluate((root) =>
+      const undersizedControls = await page.locator("main").evaluate((root, minimum) =>
         [...root.querySelectorAll<HTMLElement>("button, a[href]")]
           .filter((element) => {
             const rect = element.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0 && (rect.width < 44 || rect.height < 44);
+            return rect.width > 0 && rect.height > 0 && (rect.width < minimum || rect.height < minimum);
           })
           .map((element) => element.textContent?.trim() || element.getAttribute("aria-label") || element.tagName),
-      );
+      MIN_TAP_TARGET_PX);
       expect(undersizedControls).toEqual([]);
 
       const [assistantBox, refreshBox, disconnectBox] = await Promise.all([
