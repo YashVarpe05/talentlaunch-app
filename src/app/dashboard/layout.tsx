@@ -12,6 +12,7 @@ const baseNav: NavItem[] = [
   { href: "/dashboard/linkedin", label: "LinkedIn", icon: "linkedin", section: "profile" },
   { href: "/dashboard/github", label: "GitHub", icon: "github", section: "profile" },
   { href: "/dashboard/portfolio", label: "Portfolio", icon: "portfolio", section: "profile" },
+  { href: "/dashboard/jobs", label: "Jobs", icon: "jobs", section: "opportunities", keywords: ["openings", "vacancies", "internships", "apply", "job search"] },
   { href: "/dashboard/applications", label: "Applications", icon: "applications", section: "opportunities", keywords: ["create", "jobs", "job description"] },
   { href: "/dashboard/interviews", label: "Interview Coach", icon: "interviews", section: "opportunities", keywords: ["practice", "questions", "readiness"] },
   { href: "/dashboard/billing", label: "Billing", icon: "billing", section: "account" },

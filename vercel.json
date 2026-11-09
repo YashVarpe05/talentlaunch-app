@@ -12,6 +12,10 @@
     {
       "path": "/api/internal/jobs/learning-catalog",
       "schedule": "41 1 * * *"
+    },
+    {
+      "path": "/api/internal/jobs/job-feed",
+      "schedule": "47 1 * * *"
     }
   ]
 }
