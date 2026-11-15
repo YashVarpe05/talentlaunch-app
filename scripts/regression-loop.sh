@@ -23,7 +23,7 @@ log "build exit=$build ($(( $(date +%s) - start ))s)"
 
 # The e2e server runs through a wrapper that records how it exits (137 means it was killed), so a
 # server death is not mistaken for a test failure.
-server_log="$PWD/$logs/server-exits.log"
+server_log="$(cd "$logs" && pwd)/server-exits.log"
 : > "$server_log"
 port="${PLAYWRIGHT_PORT:-3100}"
 export PLAYWRIGHT_SERVER_COMMAND="bash -c 'npx next start -p $port; code=\$?; echo \"\$(date +%H:%M:%S) next start exited code=\$code\" >> \"$server_log\"; exit \$code'"
