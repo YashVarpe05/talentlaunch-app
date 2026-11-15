@@ -64,6 +64,7 @@ for (const route of ["src/app/api/resume/check/route.ts", "src/app/api/v1/resume
   assert.match(file(route), /triggerCareerAgentInBackground/, `${route} starts a career agent run`);
 }
 assert.match(file("src/app/dashboard/page.tsx"), /<CareerPlan \/>/, "the dashboard shows the career plan");
+assert.match(file("src/app/api/v1/career-agent/runs/latest/route.ts"), /unavailable: true/, "missing plan storage shows a calm unavailable state on the dashboard instead of a failing request");
 const migration = file("supabase/migrations/20261116090000_career_agent_runs.sql");
 assert.match(migration, /unique \(user_id, input_fingerprint\)/, "one run per student per input fingerprint");
 assert.match(migration, /enable row level security/);

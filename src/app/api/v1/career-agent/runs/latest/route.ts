@@ -1,5 +1,5 @@
 import { after } from "next/server";
-import { apiData, apiProblem, withApiContract } from "@/lib/api-contract";
+import { apiData, apiLogError, apiProblem, withApiContract } from "@/lib/api-contract";
 import { CareerAgentUnavailableError, getLatestCareerAgentRun } from "@/lib/career-agent/repository";
 import { advanceCareerAgentRun } from "@/lib/career-agent/runner";
 import { getAuthUserId } from "@/lib/server-auth";
@@ -22,7 +22,12 @@ async function GETHandler(request: Request) {
     if (run?.status === "running") after(async () => { await advanceCareerAgentRun(userId, run).catch(() => undefined); });
     return apiData(request, { run });
   } catch (error) {
-    if (error instanceof CareerAgentUnavailableError) return apiProblem(request, 503, "CAREER_AGENT_UNAVAILABLE", error.message, true);
+    // The plan is an extra on the dashboard, so missing storage is logged for operators and the
+    // student sees a calm "not available yet" instead of a failing request.
+    if (error instanceof CareerAgentUnavailableError) {
+      apiLogError(request, "career_agent_unavailable", error);
+      return apiData(request, { run: null, unavailable: true });
+    }
     throw error;
   }
 }

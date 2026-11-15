@@ -13,9 +13,10 @@ import { ProcessingSteps } from "@/components/ui/processing-steps";
 const POLL_MS = 3_000;
 const MAX_POLLS = 30;
 
-async function readRun(response: Response): Promise<CareerAgentRun | null> {
-  const body = await response.json().catch(() => null) as { data?: { run: CareerAgentRun | null }; detail?: string; error?: string } | null;
+async function readRun(response: Response, onUnavailable?: () => void): Promise<CareerAgentRun | null> {
+  const body = await response.json().catch(() => null) as { data?: { run: CareerAgentRun | null; unavailable?: boolean }; detail?: string; error?: string } | null;
   if (!response.ok || !body?.data) throw new Error(body?.detail ?? body?.error ?? `Request failed (${response.status}).`);
+  if (body.data.unavailable) onUnavailable?.();
   return body.data.run;
 }
 
@@ -32,8 +33,8 @@ export function CareerPlan() {
 
   const load = useCallback(async () => {
     try {
-      setRun(await readRun(await authenticatedFetch("/api/v1/career-agent/runs/latest")));
       setError(null);
+      setRun(await readRun(await authenticatedFetch("/api/v1/career-agent/runs/latest"), () => setError("Your career plan is not available yet. Check back soon.")));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Your career plan could not be loaded.");
       setRun((current) => current ?? null);
