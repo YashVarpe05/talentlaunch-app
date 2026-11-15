@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { getIntegrationRuntimeConfig } from "./admin-config";
+import { isLocalPlaywrightRuntime } from "./runtime-mode";
 import { canStartRealtimeCall, canTranscribeAudio, createRealtimeCall, hangupRealtimeCall, recordRealtimeCallUsage, transcribeAudio } from "./ai-orchestrator";
 import { resolveRegisteredPrompt } from "./ai-prompt-registry";
 import { apiData, apiLogError, apiProblem, ApiError, isApiUuid, readApiJson } from "./api-contract";
@@ -60,6 +61,8 @@ export async function getLiveCallConfig(): Promise<LiveCallConfig> {
 
 /** Whether voice answers can be transcribed right now; the interview page hides the option otherwise. */
 export async function isVoiceAnswerAvailable(): Promise<boolean> {
+  // Browser tests mock the upload route and run without provider keys.
+  if (isLocalPlaywrightRuntime()) return true;
   return canTranscribeAudio("interview_voice");
 }
 
