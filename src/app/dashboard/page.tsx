@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { buttonStyles } from "@/components/ui/button";
 import { Alert, Progress } from "@/components/ui/feedback";
+import { CareerPlan } from "@/components/dashboard/career-plan";
 import { Page, PageHeader } from "@/components/ui/page";
 import {
   buildCareerPriorities,
@@ -179,6 +180,7 @@ export default async function DashboardOverview() {
         </div>
       </section>
 
+      <CareerPlan />
       <RecentProgress items={progressItems} />
 
       <section className="mt-10 grid gap-8 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start" aria-labelledby="follow-up-title">
