@@ -39,6 +39,7 @@
     "qa:scoring-divergence": "tsx --require ./tests/_stub-server-only.cjs scripts/compare-scoring-engines.ts",
     "qa:db": "tsx --require ./tests/_stub-server-only.cjs tests/_integration.ts",
     "qa:loop": "tsx --require ./tests/_stub-server-only.cjs tests/_loop-quality.ts",
+    "qa:regression": "bash scripts/regression-loop.sh",
     "eval:ai": "tsx scripts/run-promptfoo.ts",
     "eval:setup": "npm ci --prefix evals",
     "benchmark:parsers": "tsx --require ./tests/_stub-server-only.cjs scripts/benchmark-resume-parsers.ts"
