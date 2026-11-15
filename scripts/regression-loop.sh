@@ -13,7 +13,7 @@ summary="$logs/summary.txt"
 : > "$summary"
 log() { echo "$(date '+%H:%M:%S') $*" | tee -a "$summary"; }
 
-log "commit $(git rev-parse --short HEAD) on $(git branch --show-current) node $(node -v)"
+log "commit $(git rev-parse --short HEAD) on $(git branch --show-current) node $(node -v) load=$(cut -d" " -f1 /proc/loadavg)"
 rm -rf .next-playwright
 start=$(date +%s)
 PLAYWRIGHT_TEST=true PLAYWRIGHT_SERVER_MODE=prod npm run build > "$logs/build.log" 2>&1
@@ -37,7 +37,7 @@ for round in $(seq 1 "$rounds"); do
   PLAYWRIGHT_TEST=true PLAYWRIGHT_SERVER_MODE=prod PLAYWRIGHT_PORT="$port" npx playwright test > "$logs/round-$round-e2e.log" 2>&1; e2e=$?
   t_e2e=$(( $(date +%s) - t ))
   e2e_line=$(grep -E "^\s+[0-9]+ (passed|failed|flaky)" "$logs/round-$round-e2e.log" | tr -s ' ' | tr '\n' ' ')
-  log "round $round: unit=$unit (${t_unit}s) e2e=$e2e (${t_e2e}s) $e2e_line"
+  log "round $round: unit=$unit (${t_unit}s) e2e=$e2e (${t_e2e}s) load=$(cut -d" " -f1 /proc/loadavg) $e2e_line"
   if [ "$unit" -ne 0 ] || [ "$e2e" -ne 0 ]; then
     log "STOP: round $round failed after $passed passing round(s)"
     exit 1
