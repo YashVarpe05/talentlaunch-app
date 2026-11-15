@@ -498,6 +498,12 @@ export function previewLocalCheckerFix(text: string, checkId?: string): LocalChe
   return after && normalizeResumeLine(before) !== normalizeResumeLine(after) ? { before, after } : null;
 }
 
+// Uses the same matcher as replaceResumeEvidenceText, so "present" here always means the
+// replacement below can find the line.
+export function resumeEvidenceTextIsPresent(markdown: string, evidence: string): boolean {
+  return findBlockIndex(markdownToBlocks(markdown), evidence) >= 0;
+}
+
 export function replaceResumeEvidenceText(markdown: string, evidence: string, text: string): ApplyFixResult {
   const blocks = markdownToBlocks(markdown);
   const index = findBlockIndex(blocks, evidence);

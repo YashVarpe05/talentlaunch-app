@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { MOCK_USER_ID } from "./helpers";
+import { MIN_TAP_TARGET_PX, MOCK_USER_ID } from "./helpers";
 
 test("Landing Page content and features", async ({ page }) => {
   await page.goto("/");
@@ -60,5 +60,5 @@ test("Landing Page remains readable and overflow-free at supported breakpoints",
   await page.setViewportSize({ width: 390, height: 844 });
   const startFree = page.getByRole("button", { name: "Start free", exact: true }).first();
   const target = await startFree.boundingBox();
-  expect(target?.height).toBeGreaterThanOrEqual(44);
+  expect(target?.height).toBeGreaterThanOrEqual(MIN_TAP_TARGET_PX);
 });

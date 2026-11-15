@@ -90,6 +90,7 @@ import {
   moveMarkdownSection,
   previewLocalCheckerFix,
   replaceResumeEvidenceText,
+  resumeEvidenceTextIsPresent,
   resumeTextToMarkdown,
 } from "../src/lib/resume-checker-builder";
 import { markdownToTiptapDoc, tiptapDocToMarkdown } from "../src/lib/resume-editor-doc";
@@ -291,6 +292,10 @@ Bachelor's degree or equivalent practical education. 1+ years of relevant experi
 
   const aiReplace = replaceResumeEvidenceText(builderMd, "Worked on APIs", "Built APIs handling [N] requests/day");
   check("AI replacement targets evidence line", aiReplace.changed && aiReplace.markdown.includes("Built APIs handling [N] requests/day"), aiReplace);
+  check("presence check agrees with replacement for a current line", resumeEvidenceTextIsPresent(builderMd, "Worked on APIs"));
+  const removedLine = "Worked on APIs";
+  const draftWithoutLine = aiReplace.markdown;
+  check("presence check reports a line the draft no longer contains", !resumeEvidenceTextIsPresent(draftWithoutLine, removedLine) && !replaceResumeEvidenceText(draftWithoutLine, removedLine, "x").changed);
 
   const noMatch = applyLocalCheckerFix(builderMd, { evidence: "missing bullet", checkId: "quantify_impact" });
   check("apply fix no match falls back safely", !noMatch.changed && noMatch.markdown === builderMd, noMatch);
