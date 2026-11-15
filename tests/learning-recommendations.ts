@@ -216,4 +216,16 @@ function resource(overrides: Partial<LearningResource> & Pick<LearningResource, 
   assert.equal(new Set(skills.map((skill) => learningSkillName(skill).toLowerCase())).size, skills.length);
 }
 
+// Seed videos keep the video pick available without a YouTube key.
+{
+  const seedVideos = SEED_LEARNING_RESOURCES.filter((resource) => resource.kind === "video");
+  assert.ok(seedVideos.length >= 6, "the seed carries evergreen beginner videos");
+  assert.ok(seedVideos.every((video) => video.url.startsWith("https://www.youtube.com/watch?v=") && video.isFree && video.metadata.evergreen === true));
+  const python = recommendLearningFromCatalog(["Python"], SEED_LEARNING_RESOURCES, { now: new Date("2026-11-12T00:00:00Z") })[0];
+  assert.ok(python.picks.some((pick) => pick.slot === "video"), "an old evergreen video still fills the video slot");
+  const unvetted = { ...seedVideos[0], externalId: "old", metadata: {}, publishedAt: "2020-01-01T00:00:00.000Z" };
+  const stale = recommendLearningFromCatalog(["Python"], [unvetted], { now: new Date("2026-11-12T00:00:00Z") })[0];
+  assert.ok(!stale.picks.some((pick) => pick.slot === "video"), "an old video without the evergreen flag is still rejected");
+}
+
 console.log("Learning recommendation tests passed.");

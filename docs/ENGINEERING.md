@@ -366,6 +366,28 @@ as its source. A `(user, posting, saved)` claim row prevents duplicate tracker e
 clicks. The Job Profile is confirmed later through the normal Applications review. TalentLaunch
 never submits applications: students apply on the employer's site.
 
+## Journey connections
+
+The Jobs, Applications, learning, Career and Interview Coach pages hand a student to the next step
+with context, so one resume carries through the whole journey:
+
+- A job card saves the posting as an application and opens **Applications** or the **Interview
+  Coach** with `?applicationId=` set; both pages select that application only if it belongs to the
+  signed-in student.
+- A job card's missing skills open learning picks for exactly those skills
+  (`SkillLearningPicks`, backed by `/api/v1/learning-recommendations?skill=`). The interview report
+  does the same for its `missingKnowledge` and `technicalGaps`.
+- `src/lib/job-demand.ts` counts how many of the student's top ten matched jobs ask for each missing
+  skill, so a pick can say "Required by 4 of your top 10 jobs". The learning-catalog cron uses the
+  most frequent skills in open postings to decide which skills get YouTube searches.
+- Learning records are versioned: saving with an existing `id` updates status and progress, and the
+  progress panel offers +25% and Mark complete.
+- The seed carries freeCodeCamp beginner videos flagged `evergreen`, which pass the 24-month recency
+  rule that applies to synced videos, so the video pick is never empty without `YOUTUBE_API_KEY`.
+- The voice answer option is hidden when no enabled provider can transcribe audio, and the live call
+  option also needs an enabled OpenAI key, so students are not offered something that fails after
+  they record.
+
 ## Unified career profile
 
 The AI Profile Sync Engine is a versioned derived read model over the Base Resume, public GitHub

@@ -8,7 +8,7 @@ import { Alert } from "@/components/ui/feedback";
 import { Page, PageHeader } from "@/components/ui/page";
 import { getCurrentAdmin } from "@/lib/admin";
 import { getInterviewWorkspace } from "@/lib/interview-intelligence-service";
-import { getLiveCallConfig } from "@/lib/interview-voice-service";
+import { getLiveCallConfig, isVoiceAnswerAvailable } from "@/lib/interview-voice-service";
 import { appUserAllowsConfiguredFeature, ensureAppUser } from "@/lib/users";
 
 export const metadata: Metadata = {
@@ -73,7 +73,7 @@ async function InterviewExperience({
   userId: string;
   requestedApplicationId?: string;
 }) {
-  const [workspace, liveCall] = await Promise.all([getInterviewWorkspace(userId), getLiveCallConfig()]);
+  const [workspace, liveCall, voiceAvailable] = await Promise.all([getInterviewWorkspace(userId), getLiveCallConfig(), isVoiceAnswerAvailable()]);
   const selectedApplicationId = requestedApplicationId && workspace.applications.some((item) => item.id === requestedApplicationId)
     ? requestedApplicationId
     : undefined;
@@ -87,7 +87,7 @@ async function InterviewExperience({
         </span>
       </Alert>
       <div className="mt-7">
-        <InterviewWorkspace initialWorkspace={workspace} initialApplicationId={selectedApplicationId} liveCallEnabled={liveCall.enabled} />
+        <InterviewWorkspace initialWorkspace={workspace} initialApplicationId={selectedApplicationId} liveCallEnabled={liveCall.enabled} voiceEnabled={voiceAvailable} />
       </div>
     </>
   );

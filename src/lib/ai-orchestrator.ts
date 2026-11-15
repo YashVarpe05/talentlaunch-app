@@ -1265,6 +1265,26 @@ async function realtimeCandidates(feature: string): Promise<{ routing: ResolvedR
 }
 
 /**
+ * Cheap availability checks for the interview UI, so voice and live options are not offered when no
+ * enabled provider key could serve them. They only inspect configuration; no provider is called.
+ */
+export async function canTranscribeAudio(feature: string): Promise<boolean> {
+  try {
+    return transcriptionCandidates((await resolveRouting(feature)).candidates).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function canStartRealtimeCall(feature: string): Promise<boolean> {
+  try {
+    return (await realtimeCandidates(feature)).candidates.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Start an OpenAI Realtime call over WebRTC with the unified interface: the
  * browser's SDP offer and the server-built session configuration are sent from
  * the server with the server's key, so no key or client secret reaches the

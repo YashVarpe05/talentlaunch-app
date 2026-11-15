@@ -1,4 +1,5 @@
 import { apiData, apiProblem, withApiContract } from "@/lib/api-contract";
+import { getSkillDemandForUser } from "@/lib/job-demand";
 import { MAX_LEARNING_SKILLS, recommendLearningForSkills } from "@/lib/learning-recommendations";
 import { getAuthUserId } from "@/lib/server-auth";
 
@@ -14,7 +15,7 @@ async function GETHandler(request: Request) {
   if (!skills.length || skills.length > MAX_LEARNING_SKILLS) {
     return apiProblem(request, 400, "INVALID_SKILLS", `Pass between 1 and ${MAX_LEARNING_SKILLS} skill parameters.`);
   }
-  return apiData(request, { recommendations: await recommendLearningForSkills(skills) });
+  return apiData(request, { recommendations: await recommendLearningForSkills(skills, { demand: await getSkillDemandForUser(userId) }) });
 }
 
 export const GET = withApiContract(GETHandler);

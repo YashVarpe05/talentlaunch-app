@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/ui/feedback";
 import { Page, PageHeader } from "@/components/ui/page";
 import { listCareerLearning } from "@/lib/career-memory-repository";
 import { CareerIntelligenceError, getSavedCareerIntelligence } from "@/lib/career-service";
+import { getSkillDemandForUser } from "@/lib/job-demand";
 import { recommendLearningForSkills } from "@/lib/learning-recommendations";
 import { getAuthUserId } from "@/lib/server-auth";
 import { getProfileSyncState } from "@/lib/profile-sync-service";
@@ -63,7 +64,7 @@ export default async function CareerPage() {
       </Page>
     );
   }
-  const learningRecommendations = await recommendLearningForSkills(result.report.gaps.slice(0, 8).map((gap) => gap.skill));
+  const learningRecommendations = await recommendLearningForSkills(result.report.gaps.slice(0, 8).map((gap) => gap.skill), { demand: userId ? await getSkillDemandForUser(userId) : {} });
   return (
     <Page className="pb-12">
       <PageHeader

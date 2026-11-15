@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { getIntegrationRuntimeConfig } from "./admin-config";
-import { createRealtimeCall, hangupRealtimeCall, recordRealtimeCallUsage, transcribeAudio } from "./ai-orchestrator";
+import { canStartRealtimeCall, canTranscribeAudio, createRealtimeCall, hangupRealtimeCall, recordRealtimeCallUsage, transcribeAudio } from "./ai-orchestrator";
 import { resolveRegisteredPrompt } from "./ai-prompt-registry";
 import { apiData, apiLogError, apiProblem, ApiError, isApiUuid, readApiJson } from "./api-contract";
 import {
@@ -49,13 +49,18 @@ export async function getLiveCallConfig(): Promise<LiveCallConfig> {
   const dailyMinutes = Number(config.live_daily_minutes);
   const costPerMinute = Number(config.live_cost_per_minute);
   return {
-    enabled: process.env.INTERVIEW_LIVE_ENABLED === "true" && config.live_enabled !== "false" && provider === "openai",
+    enabled: process.env.INTERVIEW_LIVE_ENABLED === "true" && config.live_enabled !== "false" && provider === "openai" && await canStartRealtimeCall(LIVE_FEATURE),
     provider,
     model: config.live_model || "gpt-realtime-mini",
     voice: config.live_voice || "marin",
     dailyMinutes: Number.isInteger(dailyMinutes) && dailyMinutes > 0 ? Math.min(240, dailyMinutes) : LIVE_CALL_LIMITS.defaultDailyMinutes,
     costPerMinute: Number.isFinite(costPerMinute) && costPerMinute >= 0 ? costPerMinute : 0.06,
   };
+}
+
+/** Whether voice answers can be transcribed right now; the interview page hides the option otherwise. */
+export async function isVoiceAnswerAvailable(): Promise<boolean> {
+  return canTranscribeAudio("interview_voice");
 }
 
 async function readBoundedBody(request: Request, maxBytes: number): Promise<Uint8Array> {

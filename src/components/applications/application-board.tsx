@@ -43,6 +43,7 @@ export function ApplicationBoard({
   initialAnalytics,
   initialResumeVariants,
   initialAdding = false,
+  initialSelectedId = null,
   canKit,
   canExport,
 }: {
@@ -53,6 +54,7 @@ export function ApplicationBoard({
   initialAnalytics: ApplicationAnalytics;
   initialResumeVariants: ResumeVariantSummary[];
   initialAdding?: boolean;
+  initialSelectedId?: string | null;
   canKit: boolean;
   canExport: boolean;
 }) {
@@ -61,7 +63,7 @@ export function ApplicationBoard({
   const [stages, setStages] = useState<ApplicationStage[]>(initialStages);
   const [followUps, setFollowUps] = useState<ApplicationFollowUp[]>(initialFollowUps);
   const [companies, setCompanies] = useState<ApplicationCompany[]>(initialCompanies);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [adding, setAdding] = useState(initialAdding);
   const [addingStage, setAddingStage] = useState(false);
   const [query, setQuery] = useState("");

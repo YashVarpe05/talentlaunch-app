@@ -83,6 +83,7 @@ export function learningResourceScore(resource: LearningResource, skill: string,
 function eligible(resource: LearningResource, slot: LearningPickSlot, now: Date): boolean {
   if (!SLOT_KINDS[slot].includes(resource.kind)) return false;
   if (slot !== "video") return true;
+  if (resource.metadata.evergreen === true) return true;
   const age = ageInDays(resource.publishedAt, now);
   return age !== null && age <= 730;
 }

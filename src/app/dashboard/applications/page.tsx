@@ -12,7 +12,7 @@ export const metadata = {
   description: "Track job applications, generate tailored kits, and prep for interviews.",
 };
 
-export default async function ApplicationsPage({ searchParams }: { searchParams: Promise<{ start?: string | string[] }> }) {
+export default async function ApplicationsPage({ searchParams }: { searchParams: Promise<{ start?: string | string[]; applicationId?: string | string[] }> }) {
   const params = await searchParams;
   const { userId } = await auth();
   const user = await ensureAppUser();
@@ -25,6 +25,8 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
     listResumeVariants(userId).catch(() => []),
   ]) : [{ applications: [], stages: [], followUps: [], companies: [], analytics: { total: 0, active: 0, interviews: 0, offers: 0, accepted: 0, rejected: 0, followUpsDue: 0, interviewRate: 0, offerRate: 0, successRate: 0, averageMatchScore: 0, averageResumeScore: 0, averageAtsScore: 0, applicationsByWeek: [], applicationsByMonth: [], topCompanies: [], topRoles: [], bestResumeVariant: null } }, []];
   const usingMockAi = await isUsingMockAi();
+  const requestedApplicationId = typeof params.applicationId === "string" ? params.applicationId : null;
+  const initialSelectedId = requestedApplicationId && workspace.applications.some((application) => application.id === requestedApplicationId) ? requestedApplicationId : null;
 
   return (
     <Page className="pb-12">
@@ -54,7 +56,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
       )}
 
       <div className="mt-7">
-        <ApplicationBoard initialApplications={workspace.applications} initialStages={workspace.stages} initialFollowUps={workspace.followUps} initialCompanies={workspace.companies} initialAnalytics={workspace.analytics} initialResumeVariants={resumeVariants} initialAdding={params.start === "job"} canKit={canKit} canExport={canExport} />
+        <ApplicationBoard initialApplications={workspace.applications} initialStages={workspace.stages} initialFollowUps={workspace.followUps} initialCompanies={workspace.companies} initialAnalytics={workspace.analytics} initialResumeVariants={resumeVariants} initialAdding={params.start === "job"} initialSelectedId={initialSelectedId} canKit={canKit} canExport={canExport} />
       </div>
     </Page>
   );
