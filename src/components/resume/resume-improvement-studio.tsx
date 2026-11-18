@@ -32,6 +32,7 @@ import {
   type ResumeImprovementTechnique,
   type ResumeSummaryStyle,
 } from "@/lib/resume-improvement";
+import { resumeEvidenceTextIsPresent } from "@/lib/resume-checker-builder";
 import type { ResumeBuilderEvidenceContext, ResumeImprovementPlanItem } from "@/lib/resume-improvement-plan";
 import type { CanonicalResumeDocument } from "@/lib/resume-foundation";
 import { Button, buttonStyles } from "@/components/ui/button";
@@ -196,7 +197,13 @@ export function ResumeImprovementStudio({
     [activeSuggestion],
   );
   const location = activeSuggestion ? resumeImprovementLocationLabel(activeSuggestion) : target ? resumeImprovementLocationLabel(target) : "Resume Draft";
-  const generationBlocked = planItem?.status === "conflict" || planItem?.status === "needs_external_evidence" || (planItem?.status === "needs_user_fact" && factEntries.length === 0);
+  // Recommendations come from a debounced re-analysis, so right after an edit the target can still
+  // point at a line the draft no longer contains. A suggestion for that line can only end in "No
+  // exact matching line found", so wait for the analysis to catch up instead of offering it.
+  const targetMissingFromDraft = Boolean(target?.operation === "replace" && target.currentContent.trim() && !resumeEvidenceTextIsPresent(markdown, target.currentContent));
+  const suggestionMissingFromDraft = Boolean(status !== "accepted" && activeSuggestion?.operation === "replace" && activeSuggestion.currentContent.trim() && !resumeEvidenceTextIsPresent(markdown, activeSuggestion.currentContent));
+  const evidenceBlocked = planItem?.status === "conflict" || planItem?.status === "needs_external_evidence" || (planItem?.status === "needs_user_fact" && factEntries.length === 0);
+  const generationBlocked = evidenceBlocked || targetMissingFromDraft;
   const recommendationIndex = recommendations.findIndex((item) => item.recommendationId === recommendation?.recommendationId);
   const nextRecommendation = recommendationIndex >= 0 ? recommendations[recommendationIndex + 1] ?? null : null;
   const inspector = presentation === "inspector";
@@ -481,7 +488,7 @@ export function ResumeImprovementStudio({
           {planItem?.status === "conflict" && <Alert tone="danger">Resolve the conflicting title, organization, or timeline before generating a rewrite.</Alert>}
 
           <Button variant={activeSuggestion ? "secondary" : "primary"} size="lg" data-testid="improvement-generate" onClick={() => void generateSuggestion()} pending={status === "loading"} pendingLabel="Preparing suggestion" disabled={generationBlocked} className="w-full">
-            <Sparkles className="h-4 w-4" aria-hidden="true" />{generationBlocked ? "Add evidence to continue" : activeSuggestion ? "Generate another version" : status === "error" ? "Try again" : "Prepare suggestion"}
+            <Sparkles className="h-4 w-4" aria-hidden="true" />{evidenceBlocked ? "Add evidence to continue" : targetMissingFromDraft ? "Updating for your latest edit" : activeSuggestion ? "Generate another version" : status === "error" ? "Try again" : "Prepare suggestion"}
           </Button>
         </aside>
 
@@ -493,7 +500,7 @@ export function ResumeImprovementStudio({
 
           {error && <Alert tone="danger">{error}</Alert>}
           {status === "loading" ? <ProcessingState title="Building a grounded suggestion" description="Comparing the selected Resume content with the recommendation and available evidence." detail="The draft will not change until you approve the result." /> : !activeSuggestion ? (
-            <EmptyState icon={<Sparkles className="h-5 w-5" />} title={generationBlocked ? "Evidence is required" : "Preparing your suggestion"} description={generationBlocked ? "Resolve the evidence request on the left before the AI can produce a safe rewrite." : "The first suggestion starts automatically when this Studio enters view."} compact />
+            <EmptyState icon={<Sparkles className="h-5 w-5" />} title={evidenceBlocked ? "Evidence is required" : targetMissingFromDraft ? "Catching up with your latest edit" : "Preparing your suggestion"} description={evidenceBlocked ? "Resolve the evidence request on the left before the AI can produce a safe rewrite." : targetMissingFromDraft ? "This recommendation points at a line you just changed. It refreshes in a moment, then the suggestion is prepared for the current text." :"The first suggestion starts automatically when this Studio enters view."} compact />
           ) : (
             <div className="space-y-4" data-testid="improvement-diff-viewer">
               {activeSuggestion.alternatives.length > 0 && <div className="flex max-w-full gap-2 overflow-x-auto pb-1" aria-label="Alternative writing styles">{activeSuggestion.alternatives.map((alternative) => <button type="button" key={`${alternative.style}-${alternative.content}`} onClick={() => setSelectedContent(alternative.content)} aria-pressed={selectedContent === alternative.content} className={`shrink-0 rounded-md border px-3 py-2 text-xs capitalize transition-colors ${selectedContent === alternative.content ? "border-brand bg-brand/15 text-brand-light" : "border-ui text-muted hover:border-ui-strong hover:text-foreground"}`}>{styleLabel(alternative.style)}</button>)}</div>}
@@ -524,13 +531,14 @@ export function ResumeImprovementStudio({
 
               {activeSuggestion.groundingIssues.length > 0 && <Alert tone="danger">Not supported by the supplied evidence: {activeSuggestion.groundingIssues.join(", ")}. Confirm or remove these facts before applying.</Alert>}
               {activeSuggestion.needsClarification && <Alert tone="warning">{activeSuggestion.clarificationQuestion}</Alert>}
+              {suggestionMissingFromDraft && <Alert tone="warning">This line changed in your draft after the suggestion was prepared. Generate another version for the current text.</Alert>}
 
               {rejecting && <fieldset className="rounded-lg border border-ui bg-surface-elevated/35 p-3" data-testid="tailoring-rejection-reasons"><legend className="px-1 text-xs font-medium text-muted">Why does this suggestion not fit?</legend><div className="mt-2 flex flex-wrap gap-2">{TAILORING_REJECTION_REASONS.map((reason) => <button type="button" key={reason} onClick={() => setRejectReason(reason)} aria-pressed={rejectReason === reason} className={`rounded-md border px-2.5 py-1.5 text-xs ${rejectReason === reason ? "border-brand bg-brand/15 text-brand-light" : "border-ui text-muted hover:bg-surface-hover"}`}>{REJECTION_LABELS[reason]}</button>)}</div><div className="mt-3 flex justify-end gap-2"><Button variant="ghost" size="sm" onClick={() => setRejecting(false)}>Cancel</Button><Button variant="secondary" size="sm" onClick={() => void confirmRejection()} disabled={!rejectReason || status === "deciding"}>Confirm rejection</Button></div></fieldset>}
 
               <div className="flex flex-wrap justify-end gap-2 border-t border-ui pt-4">
                 {onReviewDecision && <Button variant="ghost" size="sm" onClick={() => void skipSuggestion()} disabled={status === "deciding" || status === "accepted" || Boolean(pendingDecision)}>Skip for now</Button>}
                 <Button variant="secondary" size="sm" data-testid="improvement-reject" onClick={rejectSuggestion} disabled={status === "deciding" || status === "accepted" || Boolean(pendingDecision)}><X className="h-3.5 w-3.5" aria-hidden="true" />Not useful</Button>
-                <Button variant="primary" size="sm" data-testid="improvement-accept" onClick={() => void acceptSuggestion()} pending={status === "deciding"} pendingLabel="Saving decision" disabled={activeSuggestion.needsClarification || status === "accepted" || status === "rejected" || !activeSuggestion.suggestedContent}><Check className="h-3.5 w-3.5" aria-hidden="true" />{status === "accepted" ? "Applied to Draft" : pendingDecision ? "Retry confirmation" : selectedContent.trim() !== suggestion?.suggestedContent.trim() ? "Apply my edit" : "Apply improvement"}</Button>
+                <Button variant="primary" size="sm" data-testid="improvement-accept" onClick={() => void acceptSuggestion()} pending={status === "deciding"} pendingLabel="Saving decision" disabled={activeSuggestion.needsClarification || suggestionMissingFromDraft || status === "accepted" || status === "rejected" || !activeSuggestion.suggestedContent}><Check className="h-3.5 w-3.5" aria-hidden="true" />{status === "accepted" ? "Applied to Draft" : pendingDecision ? "Retry confirmation" : selectedContent.trim() !== suggestion?.suggestedContent.trim() ? "Apply my edit" : "Apply improvement"}</Button>
               </div>
 
               {status === "accepted" && <div data-testid="improvement-applied" className={inspector ? "flex flex-col gap-3 border-l-2 border-success bg-success/5 px-4 py-3" : "flex flex-col gap-3 border-l-2 border-success bg-success/5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"} role="status"><div><p className="flex items-center gap-2 text-sm font-medium text-success-light"><Check className="h-4 w-4" aria-hidden="true" />Applied to Draft</p><p className="mt-1 text-xs leading-5 text-muted">{saving ? "Saving the approved draft now." : saveMode === "external" ? "The approved change and review decision were saved to this draft." : saveMode === "automatic" ? "The approved change was applied and a draft save was requested automatically." : "The approved change is in this session draft. Persistent draft storage is currently unavailable."}</p></div><div className="flex flex-wrap gap-2">{nextRecommendation && <Button variant="primary" size="sm" onClick={() => onSelectRecommendation(nextRecommendation)}>Review next</Button>}<Button variant="secondary" size="sm" onClick={onCreateVersion} disabled={versioning || !hasDraftChanges} data-testid="improvement-create-version"><GitCompare className="h-3.5 w-3.5" aria-hidden="true" />{versioning ? "Creating" : "Publish version"}</Button><Button variant="ghost" size="sm" onClick={onDiscard} disabled={!hasDraftChanges}><Undo2 className="h-3.5 w-3.5" aria-hidden="true" />Reset draft</Button></div></div>}

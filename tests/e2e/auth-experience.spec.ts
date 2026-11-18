@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { MIN_TAP_TARGET_PX } from "./helpers";
 
 test.setTimeout(120_000);
 
@@ -42,8 +43,8 @@ test("authentication routes share one responsive Talent Launch entry shell", asy
       if (viewport.width === 390) {
         const backHomeBox = await backHome.boundingBox();
         const actionBox = await page.getByRole("button", { name: route.action, exact: true }).boundingBox();
-        expect(backHomeBox?.height ?? 0).toBeGreaterThanOrEqual(44);
-        expect(actionBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+        expect(backHomeBox?.height ?? 0).toBeGreaterThanOrEqual(MIN_TAP_TARGET_PX);
+        expect(actionBox?.height ?? 0).toBeGreaterThanOrEqual(MIN_TAP_TARGET_PX);
       }
     }
   }

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { makeResumeDocx, MOCK_USER_ID, seedMockPlans, signInAsMockUser } from "./helpers";
+import { makeResumeDocx, MIN_TAP_TARGET_PX, MOCK_USER_ID, seedMockPlans, signInAsMockUser } from "./helpers";
 
 test.setTimeout(240_000);
 
@@ -179,7 +179,7 @@ test("checker upload generates workbench with templates, filters, fixes, and PDF
   await expect(mobileCategoryNavigation).toBeVisible();
   const firstMobileCategory = mobileCategoryNavigation.getByRole("link").first();
   const mobileCategoryBox = await firstMobileCategory.boundingBox();
-  expect(mobileCategoryBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(mobileCategoryBox?.height ?? 0).toBeGreaterThanOrEqual(MIN_TAP_TARGET_PX);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   const reportReviewButton = primaryReport.getByRole("button", { name: "Review this in the resume editor" }).first();

@@ -574,6 +574,10 @@ npm run test:e2e:prod
 npm run eval:ai
 ```
 
+Use the Node version in `.nvmrc` (the one CI pins). For changes that touch shared UI or timing,
+`npm run qa:regression` runs the full unit and browser suites ten times with no retries and stops at
+the first failure; a flake found this way is fixed at its cause, not retried.
+
 Architecture tests enforce the API wrapper, authentication declarations, canonical Resume JSON,
 database hardening, shared authenticated client requests and critical production guards.
 
