@@ -1,14 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { BookmarkPlus, BriefcaseBusiness, ExternalLink, EyeOff, FileText, LoaderCircle, MapPin, RefreshCw, Search } from "lucide-react";
+import { BookmarkPlus, BriefcaseBusiness, ClipboardCheck, ExternalLink, EyeOff, FileText, GraduationCap, LoaderCircle, MapPin, MessageSquareText, RefreshCw, Search } from "lucide-react";
 
 import type { JobFeedPosting, JobFeedPostingDetail, JobRecommendation, JobRecommendationsResult } from "@/lib/job-recommendations";
 import { useAuthenticatedFetch } from "@/lib/use-authenticated-fetch";
 import { cn } from "@/lib/cn";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { SkillLearningPicks } from "@/components/learning/skill-learning-picks";
 import { Dialog } from "@/components/ui/dialog";
 import { Alert, EmptyState, Skeleton } from "@/components/ui/feedback";
 import { FormField, Input, Select } from "@/components/ui/form";
@@ -254,22 +256,45 @@ function JobCard({ job, onDismissed }: { job: JobFeedPosting | JobRecommendation
   const [saving, setSaving] = useState(false);
   const [savedApplicationId, setSavedApplicationId] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [learningOpen, setLearningOpen] = useState(false);
+  const [navigating, setNavigating] = useState<"apply" | "interview" | null>(null);
+  const router = useRouter();
   const fit = isRecommendation(job) ? job : null;
   const level = seniorityLabel(job.seniority);
   const posted = postedAgo(job.postedAt);
 
+  async function saveToTracker(): Promise<string> {
+    const response = await authenticatedFetch(`/api/v1/jobs/${job.id}/save`, { method: "POST" });
+    if (!response.ok) throw new Error(await readProblem(response));
+    const body = await response.json() as { data: { applicationId: string; created: boolean } };
+    setSavedApplicationId(body.data.applicationId);
+    return body.data.applicationId;
+  }
+
   async function save() {
     setSaving(true);
     try {
-      const response = await authenticatedFetch(`/api/v1/jobs/${job.id}/save`, { method: "POST" });
-      if (!response.ok) throw new Error(await readProblem(response));
-      const body = await response.json() as { data: { applicationId: string; created: boolean } };
-      setSavedApplicationId(body.data.applicationId);
-      toast({ tone: "success", title: body.data.created ? "Saved to your tracker" : "Already in your tracker", description: `${job.title} at ${job.company}` });
+      const existing = savedApplicationId;
+      const applicationId = existing ?? await saveToTracker();
+      toast({ tone: "success", title: existing ? "Already in your tracker" : "Saved to your tracker", description: `${job.title} at ${job.company}` });
+      return applicationId;
     } catch (cause) {
       toast({ tone: "danger", title: "Couldn't save this job", description: cause instanceof Error ? cause.message : undefined });
+      return null;
     } finally {
       setSaving(false);
+    }
+  }
+
+  // Both journey actions save the job first, then open the next step with this application selected.
+  async function continueWith(step: "apply" | "interview") {
+    setNavigating(step);
+    try {
+      const applicationId = savedApplicationId ?? await saveToTracker();
+      router.push(`${step === "apply" ? "/dashboard/applications" : "/dashboard/interviews"}?applicationId=${encodeURIComponent(applicationId)}`);
+    } catch (cause) {
+      setNavigating(null);
+      toast({ tone: "danger", title: "Couldn't open the next step", description: cause instanceof Error ? cause.message : undefined });
     }
   }
 
@@ -317,9 +342,9 @@ function JobCard({ job, onDismissed }: { job: JobFeedPosting | JobRecommendation
           <SkillRow label="You show" skills={fit.matchedSkills} tone="success" />
           <SkillRow label="To build" skills={[...fit.missingRequiredSkills, ...fit.missingPreferredSkills].slice(0, 8)} tone="warning" />
           {(fit.missingRequiredSkills.length > 0 || fit.missingPreferredSkills.length > 0) && (
-            <Link href="/dashboard/career" className="inline-block text-xs font-medium text-brand-light underline-offset-4 hover:underline">
-              See how to close these skill gaps
-            </Link>
+            <button type="button" onClick={() => setLearningOpen(true)} className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-light underline-offset-4 hover:underline max-sm:min-h-11" data-testid="job-learning-open">
+              <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />Courses, videos and certificates for these skills
+            </button>
           )}
         </div>
       ) : (
@@ -337,10 +362,18 @@ function JobCard({ job, onDismissed }: { job: JobFeedPosting | JobRecommendation
           View &amp; apply on company site<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="sr-only">(opens in a new tab)</span>
         </a>
+        <Button variant="secondary" size="sm" onClick={() => void continueWith("apply")} disabled={navigating !== null} data-testid="job-prepare-application">
+          {navigating === "apply" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />}
+          Prepare application
+        </Button>
+        <Button variant="secondary" size="sm" onClick={() => void continueWith("interview")} disabled={navigating !== null} data-testid="job-practise-interview">
+          {navigating === "interview" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />}
+          Practise interview
+        </Button>
         {savedApplicationId ? (
-          <Link href="/dashboard/applications" className={buttonStyles({ variant: "secondary", size: "sm" })}>Open in tracker</Link>
+          <Link href={`/dashboard/applications?applicationId=${encodeURIComponent(savedApplicationId)}`} className={buttonStyles({ variant: "ghost", size: "sm" })}>Open in tracker</Link>
         ) : (
-          <Button variant="secondary" size="sm" onClick={() => void save()} disabled={saving}>
+          <Button variant="ghost" size="sm" onClick={() => void save()} disabled={saving}>
             {saving ? <LoaderCircle className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />}
             Save to tracker
           </Button>
@@ -354,7 +387,29 @@ function JobCard({ job, onDismissed }: { job: JobFeedPosting | JobRecommendation
         )}
       </div>
       {detailsOpen && <JobDetailsDialog jobId={job.id} title={job.title} company={job.company} onClose={() => setDetailsOpen(false)} />}
+      {learningOpen && fit && (
+        <JobLearningDialog
+          title={job.title}
+          company={job.company}
+          skills={[...fit.missingRequiredSkills, ...fit.missingPreferredSkills].slice(0, 6)}
+          onClose={() => setLearningOpen(false)}
+        />
+      )}
     </Card>
+  );
+}
+
+// Learning picks for exactly the skills this job asks for that the resume does not yet show.
+function JobLearningDialog({ title, company, skills, onClose }: { title: string; company: string; skills: string[]; onClose: () => void }) {
+  return (
+    <Dialog open onClose={onClose} title="Close the gaps for this job" description={`${title} at ${company}`} size="lg">
+      <div className="max-h-[60vh] space-y-4 overflow-y-auto" data-testid="job-learning-dialog">
+        <SkillLearningPicks skills={skills} />
+        <p className="text-xs text-subtle">
+          Add any of these to your learning plan from the <Link href="/dashboard/career" className="font-medium text-brand-light hover:underline">Career page</Link>.
+        </p>
+      </div>
+    </Dialog>
   );
 }
 

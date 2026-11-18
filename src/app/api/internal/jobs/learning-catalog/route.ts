@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getInDemandSkillsFromFeed } from "@/lib/job-demand";
 import { withApiContract } from "@/lib/api-contract";
 import { runLearningCatalogSync } from "@/lib/learning-catalog/sync";
 import { safeEqual } from "@/lib/signatures";
@@ -12,7 +13,7 @@ async function scheduledHandler(request: Request) {
   if (!safeEqual(request.headers.get("authorization") ?? "", `Bearer ${secret}`)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  return NextResponse.json(await runLearningCatalogSync());
+  return NextResponse.json(await runLearningCatalogSync({ inDemandSkills: await getInDemandSkillsFromFeed() }));
 }
 
 export const GET = withApiContract(scheduledHandler, { csrfProtection: false });

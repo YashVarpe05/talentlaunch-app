@@ -1954,6 +1954,10 @@ function CareerProfileCompleteness({
           </div>
         ))}
       </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-ui pt-3">
+        <p className="text-xs text-muted">Next: see live openings ranked against this resume.</p>
+        <Link href="/dashboard/jobs" className={buttonStyles({ variant: "secondary", size: "sm" })} data-testid="checker-see-jobs">See matching jobs</Link>
+      </div>
     </section>
   );
 }

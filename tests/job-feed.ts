@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
+import { aggregateSkillDemand, rankSkillsByFrequency } from "../src/lib/job-demand";
 import { orderSourcesForSync, postingRow, shouldCloseMissingPostings, titleSeniority } from "../src/lib/job-ingestion";
 import { rankJobPostings, type JobFeedPostingDetail } from "../src/lib/job-recommendations";
 import { classifyJobLocation, htmlToPlainText } from "../src/lib/job-sources/normalize";
@@ -128,5 +131,32 @@ assert.deepEqual(
   rankJobPostings(resume, [posting("junior", "Junior Frontend Engineer"), posting("data", "Data Engineer")], { now }).map((job) => job.rankScore),
   "ranking is reproducible",
 );
+
+// ── Journey connections: demand and deep links ─────────────────────
+const demand = aggregateSkillDemand([
+  { missingRequiredSkills: ["Docker", "SQL"], missingPreferredSkills: ["AWS"] },
+  { missingRequiredSkills: ["Docker"], missingPreferredSkills: ["docker", "Kubernetes"] },
+  { missingRequiredSkills: [], missingPreferredSkills: [] },
+]);
+assert.deepEqual(demand.Docker, { count: 2, total: 3 }, "a skill counts once per job, however many lists name it");
+assert.deepEqual(demand.SQL, { count: 1, total: 3 });
+assert.equal(Object.keys(demand).length, 4, "case variants of one skill are not counted separately");
+assert.deepEqual(aggregateSkillDemand([]), {}, "no matched jobs means no demand claims");
+assert.deepEqual(
+  rankSkillsByFrequency([["React", "SQL"], ["React", "Docker", "React"], ["sql"]], 2),
+  ["React", "SQL"],
+  "in-demand skills rank by how many postings ask for them, once per posting",
+);
+
+const repoFile = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+const jobCard = repoFile("src/components/jobs/job-feed.tsx");
+assert.match(jobCard, /\/dashboard\/applications" : "\/dashboard\/interviews"\}\?applicationId=/, "job cards open Applications and the interview coach with the saved application selected");
+assert.match(jobCard, /SkillLearningPicks skills=/, "the job card skill gap opens learning for that job's own skills");
+assert.doesNotMatch(jobCard, /href="\/dashboard\/career"[^>]*>\s*See how to close/, "the job card no longer sends gaps to an unrelated Career view");
+assert.match(repoFile("src/app/dashboard/applications/page.tsx"), /initialSelectedId/, "the Applications page selects the requested application");
+const career = repoFile("src/lib/career-intelligence.ts");
+assert.doesNotMatch(career, /id: "interview"[^\n]*href: "\/dashboard\/checker"/, "the interview roadmap step does not point at the Resume Checker");
+assert.doesNotMatch(career, /id: "practice-interview"[^\n]*href: "\/dashboard\/checker"/, "the practice-interview recommendation does not point at the Resume Checker");
+assert.match(repoFile("src/components/resume/checker-flow.tsx"), /data-testid="checker-see-jobs"/, "the checker report hands off to matching jobs");
 
 console.log("Job feed tests passed.");

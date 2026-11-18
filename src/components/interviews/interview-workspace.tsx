@@ -34,6 +34,7 @@ import {
   Progress,
 } from "@/components/ui/feedback";
 import { Input, Label, Select, Textarea } from "@/components/ui/form";
+import { SkillLearningPicks } from "@/components/learning/skill-learning-picks";
 import {
   AnswerModeSwitcher,
   LiveCall,
@@ -61,10 +62,12 @@ export function InterviewWorkspace({
   initialWorkspace,
   initialApplicationId,
   liveCallEnabled = false,
+  voiceEnabled = true,
 }: {
   initialWorkspace: WorkspaceData;
   initialApplicationId?: string;
   liveCallEnabled?: boolean;
+  voiceEnabled?: boolean;
 }) {
   const { authenticatedFetch } = useAuthenticatedFetch();
   const [workspace, setWorkspace] = useState(initialWorkspace);
@@ -299,6 +302,7 @@ export function InterviewWorkspace({
             mode={answerMode}
             onMode={setAnswerMode}
             liveEnabled={liveCallEnabled}
+            voiceEnabled={voiceEnabled}
             disabled={busy !== null}
           />
           {answerMode === "live" ? (
@@ -1237,6 +1241,8 @@ function FinalReport({
         </details>
       )}
 
+      <WeakAreaLearning report={report} />
+
       <div className="mt-7 flex flex-wrap gap-2">
         <Button variant="primary" onClick={onRestart}>
           <RotateCcw className="h-4 w-4" />
@@ -1249,6 +1255,21 @@ function FinalReport({
           View career evidence <ArrowRight className="h-4 w-4" />
         </Link>
       </div>
+    </section>
+  );
+}
+
+// Skills the interview exposed as gaps, matched to vetted courses, videos and certificates.
+function WeakAreaLearning({ report }: { report: NonNullable<ResumeInterviewSession["finalReport"]> }) {
+  const skills = [...new Set([...(report.missingKnowledge ?? []), ...(report.technicalGaps ?? [])]
+    .map((item) => item.replace(/\s+/g, " ").trim())
+    .filter((item) => item.length >= 2 && item.length <= 60))].slice(0, 4);
+  if (!skills.length) return null;
+  return (
+    <section className="mt-7" aria-labelledby="interview-learning-heading" data-testid="interview-weak-area-learning">
+      <h3 id="interview-learning-heading" className="text-sm font-semibold">Build these before your next round</h3>
+      <p className="mt-1 text-xs text-muted">Gaps from this session, matched to free and certificate options.</p>
+      <div className="mt-3"><SkillLearningPicks skills={skills} hideEmpty /></div>
     </section>
   );
 }

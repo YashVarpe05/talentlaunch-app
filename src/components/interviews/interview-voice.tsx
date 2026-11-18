@@ -20,13 +20,13 @@ const MODES: Array<{ id: AnswerMode; label: string; icon: typeof Mic }> = [
 ];
 
 /** Native radio group, so arrow keys, Tab, and screen readers work without custom key handling. */
-export function AnswerModeSwitcher({ mode, onMode, liveEnabled, disabled }: { mode: AnswerMode; onMode: (mode: AnswerMode) => void; liveEnabled: boolean; disabled?: boolean }) {
+export function AnswerModeSwitcher({ mode, onMode, liveEnabled, voiceEnabled = true, disabled }: { mode: AnswerMode; onMode: (mode: AnswerMode) => void; liveEnabled: boolean; voiceEnabled?: boolean; disabled?: boolean }) {
   return (
     <fieldset className="flex flex-wrap items-center gap-3" data-testid="interview-answer-mode">
       <legend className="sr-only">Answer mode</legend>
       <span className="text-xs font-medium text-muted" aria-hidden="true">Answer by</span>
       <div className="inline-flex rounded-lg border border-ui bg-surface/40 p-1">
-        {MODES.filter((item) => item.id !== "live" || liveEnabled).map((item) => {
+        {MODES.filter((item) => (item.id !== "live" || liveEnabled) && (item.id !== "voice" || voiceEnabled)).map((item) => {
           const Icon = item.icon;
           const checked = mode === item.id;
           return (

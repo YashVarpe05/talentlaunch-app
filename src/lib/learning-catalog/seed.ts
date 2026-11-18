@@ -115,9 +115,43 @@ function docsResource(skill: string, title: string, url: string): LearningResour
 }
 
 /** Curated, hand-verified catalog. The sync upserts it; reads fall back to it. */
+
+/**
+ * Evergreen beginner courses on freeCodeCamp's YouTube channel. The daily YouTube sync only adds
+ * recent videos when YOUTUBE_API_KEY is set; these keep the video pick from being empty without it.
+ * Every id was opened through YouTube's oEmbed endpoint on SEED_VERIFIED_AT and the title below is
+ * the one it returned. `evergreen` lets them pass the recency rule that applies to synced videos.
+ */
+type SeedVideo = { id: string; title: string; skills: string[]; level: LearningResourceLevel };
+
+const VIDEOS: SeedVideo[] = [
+  { id: "rfscVS0vtbw", title: "Learn Python - Full Course for Beginners [Tutorial]", skills: ["Python"], level: "beginner" },
+  { id: "PkZNo7MFNFg", title: "Learn JavaScript - Full Course for Beginners", skills: ["JavaScript"], level: "beginner" },
+  { id: "gp5H0Vw39yw", title: "Learn TypeScript - Full Course for Beginners", skills: ["TypeScript"], level: "beginner" },
+  { id: "bMknfKXIFA8", title: "React Course - Beginner's Tutorial for React JavaScript Library [2022]", skills: ["React"], level: "beginner" },
+  { id: "Oe421EPjeBE", title: "Node.js and Express.js - Full Course", skills: ["Node.js", "Express"], level: "beginner" },
+  { id: "HXV3zeQKqGY", title: "SQL Tutorial - Full Database Course for Beginners", skills: ["SQL"], level: "beginner" },
+  { id: "RGOj5yH7evk", title: "Git and GitHub for Beginners - Crash Course", skills: ["Git", "GitHub"], level: "beginner" },
+];
+
 export const SEED_LEARNING_RESOURCES: readonly LearningResource[] = [
   ...Object.entries(OFFICIAL_DOCS).map(([skill, url]) => docsResource(skill, `${skill} official documentation`, url)),
   ...EXTRA_DOCS.map((doc) => docsResource(doc.skill, doc.title, doc.url)),
+  ...VIDEOS.map((video): LearningResource => ({
+    provider: "youtube",
+    externalId: video.id,
+    title: video.title,
+    url: `https://www.youtube.com/watch?v=${video.id}`,
+    kind: "video",
+    skills: uniqueLearningSkills(video.skills),
+    level: video.level,
+    isFree: true,
+    hasCertificate: false,
+    durationMinutes: null,
+    publishedAt: null,
+    lastVerifiedAt: SEED_VERIFIED_AT,
+    metadata: { channel: "freeCodeCamp.org", evergreen: true },
+  })),
   ...COURSES.map((course): LearningResource => ({
     provider: course.provider,
     externalId: course.id,

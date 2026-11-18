@@ -483,7 +483,7 @@ export function CareerDashboard({
         <LearningProgressPanel
           headingId="career-learning-progress-heading"
           records={learning}
-          onSaved={(record) => setLearning((current) => [record, ...current])}
+          onSaved={(record) => setLearning((current) => current.some((item) => item.id === record.id) ? current.map((item) => item.id === record.id ? record : item) : [record, ...current])}
         />
       </section>
 

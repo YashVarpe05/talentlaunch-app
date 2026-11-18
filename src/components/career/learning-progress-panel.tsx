@@ -9,9 +9,9 @@ import { Input, Label } from "@/components/ui/form";
 import { Alert, Progress } from "@/components/ui/feedback";
 
 type ApiPayload = { data?: { id: string; version: number }; detail?: string; error?: string };
-export type NewLearningRecord = Pick<CareerLearningRecord, "skill" | "activity" | "status" | "progress">;
+export type NewLearningRecord = Pick<CareerLearningRecord, "skill" | "activity" | "status" | "progress"> & Partial<Pick<CareerLearningRecord, "id" | "evidenceUrl">>;
 
-/** Save one learning record through the existing Career Memory learning API. */
+/** Save one learning record through the Career Memory learning API. Passing `id` saves a new version of that record. */
 export async function saveLearningRecord(
   authenticatedFetch: ReturnType<typeof useAuthenticatedFetch>["authenticatedFetch"],
   record: NewLearningRecord,
@@ -23,7 +23,7 @@ export async function saveLearningRecord(
   });
   const payload = await response.json() as ApiPayload;
   if (!response.ok || !payload.data) throw new Error(payload.detail ?? payload.error ?? "Learning record could not be saved.");
-  return { ...record, id: payload.data.id, evidenceUrl: null, occurredAt: new Date().toISOString() };
+  return { ...record, id: payload.data.id, evidenceUrl: record.evidenceUrl ?? null, occurredAt: new Date().toISOString() };
 }
 
 export function LearningProgressPanel({
@@ -39,7 +39,19 @@ export function LearningProgressPanel({
   const [skill, setSkill] = useState("");
   const [activity, setActivity] = useState("");
   const [busy, setBusy] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  async function update(item: CareerLearningRecord, patch: Pick<CareerLearningRecord, "status" | "progress">) {
+    setBusyId(item.id); setError(null);
+    try {
+      await onSaved(await saveLearningRecord(authenticatedFetch, { id: item.id, skill: item.skill, activity: item.activity, evidenceUrl: item.evidenceUrl, ...patch }));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Learning record could not be updated.");
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   async function add() {
     if (!skill.trim() || !activity.trim()) { setError("Add a skill and learning activity."); return; }
@@ -60,7 +72,19 @@ export function LearningProgressPanel({
     <div className="mt-4 grid gap-3 sm:grid-cols-2"><Field label="Skill" value={skill} onChange={setSkill} placeholder="System design" /><Field label="Activity" value={activity} onChange={setActivity} placeholder="Complete course and project" /></div>
     <Button className="mt-3" onClick={add} disabled={busy}><Plus className="h-4 w-4" aria-hidden="true" />Track learning</Button>
     <div className="mt-4 space-y-2">
-      {records.map((item) => <div key={item.id} className="rounded-md border border-ui p-3"><div className="flex justify-between gap-3"><p className="text-sm font-medium">{item.skill}</p><span className="text-xs text-muted">{item.progress}%</span></div><p className="mt-1 text-xs text-muted">{item.activity}</p><Progress value={item.progress} className="mt-2" /></div>)}
+      {records.map((item) => (
+        <div key={item.id} className="rounded-md border border-ui p-3" data-testid="learning-record">
+          <div className="flex justify-between gap-3"><p className="text-sm font-medium">{item.skill}</p><span className="text-xs text-muted">{item.status === "completed" ? "Completed" : `${item.progress}%`}</span></div>
+          <p className="mt-1 text-xs text-muted">{item.activity}</p>
+          <Progress value={item.progress} className="mt-2" />
+          {item.status !== "completed" && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" disabled={busyId !== null} onClick={() => void update(item, { status: "in_progress", progress: Math.min(90, Math.max(item.progress, 0) + 25) })} aria-label={`Add 25 percent progress to ${item.skill}`}>+25%</Button>
+              <Button size="sm" variant="primary" disabled={busyId !== null} onClick={() => void update(item, { status: "completed", progress: 100 })} aria-label={`Mark ${item.skill} complete`}><CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />Mark complete</Button>
+            </div>
+          )}
+        </div>
+      ))}
       {!records.length && <p className="text-sm text-muted">Nothing tracked yet. Add a course from a skill gap or log your own.</p>}
     </div>
   </div>;
