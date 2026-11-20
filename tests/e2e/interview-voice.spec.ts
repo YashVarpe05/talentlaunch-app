@@ -99,7 +99,8 @@ test("a spoken answer is recorded from the microphone, uploaded, and scored", as
   const voice = page.getByTestId("interview-voice-answer");
   await expect(voice.getByText("How voice practice uses your microphone")).toBeVisible();
   await voice.getByRole("button", { name: "Start recording" }).click();
-  await expect(voice.getByRole("button", { name: "Stop recording" })).toBeVisible();
+  // Chromium starts its fake capture device on first use, which can take over five seconds on a busy machine; the app shows "Waiting for microphone" until it does.
+  await expect(voice.getByRole("button", { name: "Stop recording" })).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(2_000);
   await voice.getByRole("button", { name: "Stop recording" }).click();
   await voice.getByRole("button", { name: "Submit spoken answer" }).click();

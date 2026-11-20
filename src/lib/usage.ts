@@ -41,6 +41,7 @@ export type UsageFeature =
   | "tailoring_review_start"
   | "tailoring_review_decision"
   | "job_feed"
+  | "career_agent"
   | "job_save";
 
 // Daily caps per plan. Free gets enough to genuinely evaluate the product;

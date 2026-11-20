@@ -2,6 +2,7 @@ import { after } from "next/server";
 
 import { apiData, apiProblem, withApiContract } from "@/lib/api-contract";
 import { analyzeApplication } from "@/lib/application-intelligence-service";
+import { triggerCareerAgentInBackground } from "@/lib/career-agent/runner";
 import { refreshCareerMemoryInBackground } from "@/lib/career-memory-service";
 import { invalidPostingId, jobFeedFailure } from "@/lib/job-feed-api";
 import { getJobPosting, saveJobPostingToTracker } from "@/lib/job-recommendations";
@@ -28,6 +29,7 @@ async function save(request: Request, ctx: Ctx) {
       after(async () => {
         await analyzeApplication(userId, application.id).catch(() => undefined);
         await refreshCareerMemoryInBackground(userId);
+        await triggerCareerAgentInBackground(userId, "job_saved", request);
       });
     }
     return apiData(request, { applicationId: application.id, created }, created ? 201 : 200);
