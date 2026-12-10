@@ -1,3 +1,4 @@
+import { triggerCareerAgentInBackground } from "@/lib/career-agent/runner";
 import { after } from "next/server";
 import { apiData, apiLogError, apiProblem, isApiUuid, withApiContract } from "@/lib/api-contract";
 import { requireInterviewApiAccess } from "@/lib/interview-access";
@@ -15,7 +16,7 @@ async function POSTHandler(request: Request, context: Context) {
   if (!isApiUuid(sessionId)) return apiProblem(request, 400, "VALIDATION_FAILED", "Interview session ID is invalid.");
   const limited = await enforceFixedWindowLimit(access.userId, "interview_finish", 30, 3_600);
   if (limited) return limited;
-  try { const session = await finishResumeInterviewSession(access.userId, sessionId); after(() => refreshCareerMemoryInBackground(access.userId)); return apiData(request, session); }
+  try { const session = await finishResumeInterviewSession(access.userId, sessionId); after(async () => { await refreshCareerMemoryInBackground(access.userId); await triggerCareerAgentInBackground(access.userId, "interview_finished", request); }); return apiData(request, session); }
   catch (error) { if (error instanceof ResumeInterviewError) return apiProblem(request, error.status, "INTERVIEW_ERROR", error.message, error.status >= 500); apiLogError(request, "interview_intelligence.finish_failed", error); return apiProblem(request, 503, "DEPENDENCY_UNAVAILABLE", "Interview session could not be completed.", true); }
 }
 

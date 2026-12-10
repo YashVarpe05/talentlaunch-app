@@ -1,4 +1,7 @@
+import { after } from "next/server";
 import { withApiContract } from "@/lib/api-contract";
+import { refreshCareerMemoryInBackground } from "@/lib/career-memory-service";
+import { triggerCareerAgentInBackground } from "@/lib/career-agent/runner";
 import { handleResumeApiError, isResumeUuid, resumeData, resumeProblem, resumeRequestId } from "@/lib/resume-api";
 import { completeResumeUploadSession } from "@/lib/resume-service";
 import { getAuthUserId } from "@/lib/server-auth";
@@ -17,6 +20,7 @@ async function POSTHandler(request: Request, context: { params: Promise<{ upload
       idempotencyKey: request.headers.get("idempotency-key"),
       requestId: resumeRequestId(request),
     });
+    after(async () => { await refreshCareerMemoryInBackground(userId); await triggerCareerAgentInBackground(userId, "resume_upload", request); });
     return resumeData(request, {
       uploadSessionId,
       status: "completed",

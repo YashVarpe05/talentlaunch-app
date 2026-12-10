@@ -233,6 +233,7 @@ for (const promptId of Object.keys(AI_PROMPTS)) {
     fs.readFileSync(path.join(process.cwd(), "src/lib/recruiter-intelligence-ai.ts"), "utf8"),
     fs.readFileSync(path.join(process.cwd(), "src/lib/ai-orchestrator.ts"), "utf8"),
     fs.readFileSync(path.join(process.cwd(), "src/lib/interview-voice-service.ts"), "utf8"),
+    fs.readFileSync(path.join(process.cwd(), "src/lib/career-agent/summary.ts"), "utf8"),
   ].join("\n");
   assert.ok(
     promptSources.includes(`registeredPrompt(\"${promptId}\")`) || promptSources.includes(`resolveRegisteredPrompt(\"${promptId}\",`),

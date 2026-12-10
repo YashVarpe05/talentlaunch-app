@@ -388,6 +388,28 @@ with context, so one resume carries through the whole journey:
   option also needs an enabled OpenAI key, so students are not offered something that fails after
   they record.
 
+## Career agents
+
+`src/lib/career-agent/` runs six specialist agents (Resume, Profile, Jobs, Applications, Learning,
+Interview) and a coordinator that turns their output into one career plan on the dashboard. Agents
+are deterministic readers of services that already exist (`getSavedCareerIntelligence`,
+`getJobRecommendations`, `recommendLearningForSkills`, `getInterviewWorkspace`, and the GitHub and
+LinkedIn readers). Each returns a headline, primitive facts and next actions; no agent calls a model.
+
+- **Runs.** `career_agent_runs` holds one run per student per input fingerprint (resume version,
+  GitHub and LinkedIn state, applications, completed interviews, feed day), so unchanged inputs reuse
+  the last run. A run stores each agent's step and the plan, never resume text, prompts or model
+  responses. Runs start after a resume upload (both paths), saving a job, finishing an interview, and
+  a manual refresh. A lease column stops two requests advancing the same run.
+- **Resumable and isolated.** Each step is saved when it finishes. A cut-off run resumes with the
+  agents that have no result; a failing agent is retried once, then shown as unavailable while the
+  others still report. `GET /api/v1/career-agent/runs/latest` advances a working run after responding.
+- **Ranking.** `plan.ts` orders actions by journey priority. An action that needs a paid feature is
+  shown locked and is never chosen as the next step, so a free student is not sent to a paywall first.
+- **Summary.** One model call (`career_agent.plan_summary`, feature `profile_sync`, agent `career`)
+  receives only the agents' facts. Its text is used only if every number in it already appears in
+  those facts; otherwise the deterministic template is used.
+
 ## Unified career profile
 
 The AI Profile Sync Engine is a versioned derived read model over the Base Resume, public GitHub

@@ -37,6 +37,19 @@ function normalizeUser(row: AppUserRow): AppUser {
   return { ...row, current_plan: effectivePlan(row) };
 }
 
+/** The app row for a user id, for background work that runs without a request (agents, crons). */
+export async function getAppUserById(userId: string): Promise<AppUser | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from("app_users")
+    .select("id, email, name, current_plan, is_admin, account_status, subscription_status, plan_expires_at, feature_overrides")
+    .eq("id", userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return normalizeUser(data as AppUserRow);
+}
+
 export function appUserAllowsFeature(user: AppUser | null, feature: Feature): boolean {
   if (!user || user.account_status !== "active") return false;
   const override = user.feature_overrides?.[feature];

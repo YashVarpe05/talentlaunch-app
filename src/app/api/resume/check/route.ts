@@ -30,6 +30,7 @@ import { getLinkedInIntelligenceProjection } from "@/lib/linkedin-repository";
 import { getProfileSyncState } from "@/lib/profile-sync-service";
 import { buildProfileSyncReportChecks } from "@/lib/profile-sync-report";
 import { refreshCareerMemoryInBackground } from "@/lib/career-memory-service";
+import { triggerCareerAgentInBackground } from "@/lib/career-agent/runner";
 import { after } from "next/server";
 
 export const runtime = "nodejs";
@@ -269,7 +270,7 @@ async function POSTHandler(req: Request) {
       githubScan,
       baseResume,
     });
-    if (baseResume) after(() => refreshCareerMemoryInBackground(userId));
+    if (baseResume) after(async () => { await refreshCareerMemoryInBackground(userId); await triggerCareerAgentInBackground(userId, "resume_upload", req); });
   }
 
   return NextResponse.json({
